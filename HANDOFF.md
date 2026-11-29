@@ -2,7 +2,7 @@
 
 Last updated: **28.11.2026**
 
-- **28.11.2026 (latest) — round 8's months made runnable on DEMO** (branch `fix/round8-month-reexec`, one PR into `staging`, opened and not merged; no migration, no product code). The coordinator ran the DEMO seed on staging at `5d20d92` (`demo_share_percent=31`, `demo_return_to_base=on`) and asked three questions before the months are trusted.
+- **28.11.2026 (latest) — round 8's months made runnable on DEMO** (branch `fix/round8-month-reexec`, merged into `staging` as #395; no migration, no product code). The coordinator ran the DEMO seed on staging at `5d20d92` (`demo_share_percent=31`, `demo_return_to_base=on`) and asked three questions before the months are trusted.
   1. **`--fetch` stopped at its second run** with vite-node's `No files specified.`: the script runs itself again with staging's settings, and vite-node leaves the script's own path out of `process.argv`. It now passes it (`377c566`).
   2. **The month needs a city as well as a base.** With no `company_settings.city` the address pool is empty and the run exits 4 with `CONFIGURATION_REQUIRED`, whatever `return_to_base` says; DEMO had neither.
      - The seed takes `-v demo_city=<city> [-v demo_postal_code=<plz>]` and writes it only where the city is empty.
@@ -23,6 +23,74 @@ Last updated: **28.11.2026**
     - **September:** `VERIFICATION_INCOMPLETE` (only `drivers_planned`, because Clara, Dieter and the Inhaber have no valid hours range), financial RECONCILED, 31 %.
     - **October:** the same verdict, financial INCOMPLETE on 9 rows, 42 two-part duties.
     - Both pass the verifier and the route check. The real months are run after the seed's second run.
+- **28.11.2026 — a person may unlink a Reidey driver link, an automatic one included** (branch `feat/reidey-unlink`, from staging `166c2af`, merged into `staging` as #397; migration `20261128120000`). This is the owner's answer to #394's third question. The coordinator's brief gave the defaults below; each one is built as given, and each extension is listed with its reason.
+  - **Who:** `public.partner_driver_link_unlink(p_link_id)` is SECURITY DEFINER and asks the gate of `partner_driver_link_confirm` character for character (`get_active_company_id()`, `auth.uid()`, `current_role_permits('drivers', true)`). The vitest file `partnerDriverUnlinkMigration.test.ts` compares the two gate blocks as text.
+    - Matrix line `PTYYYTT`, override `TY`: anon is refused by privilege, the viewer and the other company's admin are refused, a view context is refused, and a support session is allowed, the same cells confirm and reject read.
+    - Reasons: `not_authorized`, `invalid_request`, `link_not_found`, `not_linked`.
+  - **What:** the row goes back to `pending` with no driver, `decision_reason = 'unlinked'`, and `unlinked_by` / `unlinked_at` record who and when. `link_method`, `linked_by` and `linked_at` are cleared.
+  - **No automatic relink, by any path.** The nightly placement, the update button (`partner_drivers_import`) and the human earnings resolve (`partner_earners_resolve`) each skip the row with reason `'unlinked'`.
+    - The brief named only the night. The other two would re-make the same link, by the certain rule and by the looser match.
+    - Cost: the earnings backfill reports that earner unresolved until a person decides.
+    - The skip comes before the name lookup; vitest pins the order, and the restated placement is checked to be the 27.11 body plus that one branch and nothing else.
+  - **The way back:** the row is pending, so it is in the "Entscheiden" notice, and `partner_driver_link_confirm` links it as `manual`.
+    - `partner_driver_links_unlinked_stays_manual` refuses any automatic link of a row with the record, whichever function writes it.
+    - `_unlinked_pair` and `_unlinked_reason_recorded` keep the record whole.
+  - **What it never does:** the function names no Beleg, note, income or submission table; the kit compares a hash of those rows before and after.
+    - A claimed Beleg that is still waiting (no date) keeps its driver.
+    - A submission that arrives after the unlink waits with no driver, and is claimed by whoever the link is confirmed to next.
+    - The dialog says all of this.
+  - **Record protection:** `app_private.partner_link_guard_unlink_record` (SECURITY INVOKER, `current_user` among the API roles) refuses with HINT `unlink_record_protected` a direct INSERT or PATCH that erases or forges `unlinked_by` / `unlinked_at`.
+  - **Screen:** `UnlinkDriverDialog` opens from a button beside the Reidey badge (linked or departed) on Fahrer, gated on `canEdit('drivers')`.
+    - It is a `Dialog`, not `ConfirmDialog`: it stays open while the call runs and after a failure.
+    - It explains three things: what stays, never an automatic relink, and how to relink by hand.
+    - `not_linked` and `link_not_found` both say the link was already gone, and reload.
+    - `unlinked` was added to `decisionReasonKey`, `SKIP_KEYS` and `PLACEMENT_BLOCK_REASONS` (edge function code, `uber-pull-core.ts`) with their sentences.
+    - 14 keys in de/en/ar.
+  - **Tests:**
+    - `tests/rls/partner-unlink.sql`: 66 probes, including mutation controls on the gate, the status check, the recorded caller, both skips, the guard and each of the three CHECKs.
+    - `partnerDriverUnlinkMigration.test.ts`: 13 tests.
+    - `DriversManagement.unlink.test.ts`: 8 tests, with a mutation control on the button's gate.
+    - `partnerFleetImportMigration.test.ts` now reads the import from `20261128120000`.
+  - **Left open, on purpose:**
+    - `partner_driver_links_update` still lets the drivers page PATCH `status` and `driver_id` directly, as it has since `20261005120000`. Closing that changes the table's policies and matrix cells outside this slice;
+    - the Reidey column is hidden below `sm`, so on a phone there is no badge and no unlink button. The row actions are where a phone would get it;
+    - the notice's body ("Der Name passt nicht sicher…") is written for a name proposal; an unlinked row shows its own reason in the dialog, but the notice's sentence is unchanged;
+    - undo of an import (`uber_undo_plan`) no longer deletes a driver the import created once that driver's link is unlinked. The plan reads only `linked` rows, and the trigger of `20261016120000` clears `created_by_import` when `driver_id` changes. A manual relink is not the import's creation, so the driver stays out of the undo.
+- **28.11.2026 — the Fahrer and Fahrzeuge lists in Reidey's layout, a certain-only auto-link, and a driver delete only when nothing refers to them** (branch `feat/drivers-vehicles-reidey-list`, merged into `staging` as #394, `166c2af`; migrations `20261127120000` and `20261127130000`). Brief `/home/ahmad/design-inputs/briefs/drivers-reidey.md`; the owner approved the plan on 27.11.2026. **Two owner rules are reversed**, and both are now written in CLAUDE.md under *Domain rules*:
+  1. **06.10.2026's "the name is shown, never matched".** `partner_drivers_import` and the nightly `partner_place_earners('active')` decide through `app_private.partner_driver_certain_match`: exact `lower(btrim(name))`, exactly one active namesake, no inactive one, not linked already → linked; no namesake → created and linked; anything else stays `pending` with a `decision_reason` (`name_missing`, `name_ambiguous`, `name_inactive`, `name_taken`). Every link goes through `app_private.partner_driver_link_apply`, which records `link_method` and claims the waiting submissions with or without a session. The proposals tab is gone. `PendingLinksNotice` counts the pending rows and opens `PartnerLinkProposals` in a dialog. `'Unbekannter Fahrer'` is `name_missing` now (it used to be created as a driver), which moved four probes in `partner-fleet-import.sql`.
+  2. **25.10.2026's "Fahrer werden deaktiviert, nicht gelöscht".** The `drivers_delete_guard` trigger refuses any delete that a catalogue-read reference blocks (84 columns today, pinned in `tests/rls/driver-delete-guard.sql`), with 23503 / HINT `driver_has_references`. It stands aside once the company row is gone. `drivers_delete` is `is_company_admin()` with no page gate, so editor and supervisor lost the delete (matrix `drivers D`). `driver_delete_check` feeds `DriverDeleteDialog`. `uber_undo_plan` is restated so that a json reference becomes a preview blocker, not an exception in the middle of an undo. Nine kit files changed their expectations from "the cascade removes it" to "refused, every row kept".
+  - **The update button** (`FleetUpdateButton`, `useFleetUpdate`) sits in the `PageHeader` of both pages: `RefreshCw`, a spinner, then `FleetUpdateOutcome` (seen, new, linked automatically, need a decision, departed). It is gated on `isAdmin && canEdit('drivers') && connected`; without that, the page shows the link to the full import.
+  - **The red banner was the masked edge-function error.** `supabase.functions.invoke` turns every non-2xx into `FunctionsHttpError` with `data: null`, so every 401/403/409/500/502/503 of `partner-pull` read as `import.error.pullGeneric`. `pullFailureReason()` reads `error.context.clone().json().reason`. No host read was needed (owner's answer Q3).
+  - **Columns we lack** (Reidey shows them, `partner-pull` delivers none): rating, app/device and manager for drivers; make/model, year, VIN, colour, photo and "Driving now" for vehicles. Trips was dropped by the owner (Q5). Each would need Reidey to add the field to its partner API first.
+  - **Open:**
+    - the RLS kit: CI's `rls-kit` job runs it on every push (run 46139693309 was the first). It failed `partner-certain-link.sql` on 6 of 50 probes, all test defects; one of them exposed a real wrong shape, now fixed:
+      - 40 and 43 read the link in the same statement as the confirm and the reject, so the STABLE read kept the statement's snapshot and showed the row from before the call. The call and the read are now two statements;
+      - 52 and 53 found the subject probe 43 left set (`set_config(..., true)` lasts the transaction) as `linked_by`. That only happened because `partner_place_earners` read `auth.uid()` on the nightly path. It now takes `p_caller`, the doors pass it (NULL for the job), the four-argument version is dropped, and §5 runs with a stray subject on purpose. Production wrote NULL there, because the service key carries no `sub`;
+      - 88 and 89 read probe 87's links, because 87's unmutated import linked every pending proposal. 87 is rolled back now, and new controls 90–94 break each door's caller and the placement's;
+      - the second run (46141197979) passed that file and then failed `partner-link-review.sql` probe 26, on a **product defect of this branch**. `partner_driver_link_apply` had copied the claim of `20261005140000` (two UPDATEs), not the live one of `20261013100000`, which also applies what it claimed. So a confirmed link left its dated Beleg pending for ever: the door applies only on arrival, and nothing applies a submission later. The core now applies, oldest first, as the live claim does, for every door. Self-check 5 pins it, and `partner-certain-link.sql` probes 25, 26, 95 and 96 cover it, with a mutation control. **Behaviour change on the nightly path:** `20261126110000`'s no-session branch claimed and never applied, so it had the same gap; it now applies too, which is the 13.10 rule;
+      - the files that sort after `partner-link-review.sql` have never run on this branch, so more may fail. The two dblink files never ran locally;
+    - **nothing in the product unlinked a linked Reidey row**, so a wrong automatic link had no button to undo it. **The owner answered on 28.11: yes, a person may undo a link.** Built in the entry above (`feat/reidey-unlink`);
+    - **the delete points were accepted as built** (owner, 28.11): only the administrator deletes, a platform account in a support session included, and a Beleg or income row carrying the same name blocks the delete;
+    - a driver whose name appears on another company's Beleg is blocked too when its own `company_id` is NULL (a defensive, wider scan).
+    - **the guard's cost, measured on staging on 28.11.2026.** The coordinator ran it as `supabase_admin` in ONE transaction that was rolled back: `BEGIN`, both migrations of `0fc57ec` (both self-checks passed on staging's real data), the timings, `ROLLBACK`. Afterwards `driver_delete_check` and the `drivers_delete_guard` trigger were confirmed absent, no temporary driver was left, and the ledger was unchanged. Nothing was run from this branch's session.
+
+      | | company with 17 drivers, 2,239 trips | the largest by data, 16 drivers, 11,720 trips |
+      |---|---|---|
+      | `driver_references`, once per driver | 17 calls, 416 ms in total, slowest 78 ms | 16 calls, 1,228 ms in total, slowest 502 ms |
+      | `driver_reference_counts` over all drivers | 41 ms | 135 ms |
+      | `uber_undo_plan` | 11 ms | 7 ms |
+      | `DELETE` of 25 fresh, unreferenced drivers in ONE statement (the trigger path) | 491 ms | 1,030 ms, about 41 ms per row |
+
+      **The limit, stated rather than fixed:**
+      - the API roles' statement timeout is 8 s, and an undo of 25 drivers in today's largest company takes about 1 s, so the headroom is about 8×;
+      - the cost per deleted row grows with the company's data, mostly its trips;
+      - a company with about ten times today's largest trip count that undoes 20 or more drivers in one statement would reach the timeout;
+      - this does not block anything today;
+    - review follow-ups done on the branch:
+      - a failed links read now says so instead of hiding the notice and every badge, and an older answer can no longer overwrite a newer company's;
+      - a throw from the import RPC reads `importGeneric`, not "nothing was changed";
+      - Deaktivieren is offered in the delete dialog only when the caller may edit;
+      - the `name_inactive` sentence says to reactivate the old record first, because the picker offers active drivers only.
 - **28.11.2026 — round 8's four open items, decided under the owner's delegation** (branch `feat/fleetbook-round8-followup`, one PR into `staging`; no migration). He was asleep and delegated them through the peer session: *"ايش بدك سوي الي بتشوفو صح"*.
   1. **Premiums (D1 point 2): none assumed, and the document says so.** The hours range stays salary ÷ hourly rate with no night, Sunday or holiday Zuschlag until he sends each driver's contract rates. Sheet 3's two hours headers name the rule (`Gehalt / Stundenlohn, ohne Zuschlaege`), and sheet 7 states it under `Regeln` and `Nicht verfuegbar`.
   2. **139 h: the working-time law decides it** (`full-month/4.2.0`). A day may hold 480 minutes of work (§3 ArbZG). The 10-hour extension is not used: it needs an 8-hour average over six months that a simulated month cannot show. A duty over 360 minutes is two parts on one vehicle, each at most 360, around one unpaid 30-minute break at the base (§4). Part 1 ends at the base even when the company does not require a return, and part 2 starts there. At most 48 h a week. A day of 360 minutes or less is unchanged, and a month whose goal fitted under 360 a day plans the same minutes as before.
