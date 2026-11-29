@@ -11,8 +11,9 @@ import type { GeneratorOptions } from './types';
  * The defaults are the owner's: declined orders on at 6,00 EUR (kept in the
  * internal operational report only, never in the Fahrtenbuch report), a
  * cancellation fee of 6,00 EUR on (round 6: "6 € is acceptable in this
- * scenario"), the monthly share on with tips out of its basis and cancellation
- * fees in. They differ from `DEFAULT_SIMULATION_TENANT_SETTINGS` (which ships
+ * scenario"). The seeded monthly share this form used to switch on is gone
+ * (29.11.2026): the calendar month's one share is the company setting's (D1).
+ * They differ from `DEFAULT_SIMULATION_TENANT_SETTINGS` (which ships
  * every fee off for every other caller) on purpose: this screen is where the
  * owner turned them on. The safety margin on every empty drive is the
  * generator's default, 60 s plus 15 % of the road time.
@@ -28,9 +29,6 @@ export interface CalendarForm {
   declinedFee: string;
   cancellationFeeEnabled: boolean;
   cancellationFee: string;
-  monthlyRevenueShareEnabled: boolean;
-  basisIncludesTips: boolean;
-  basisIncludesCancellationFees: boolean;
   marginSeconds: string;
   marginPercent: string;
 }
@@ -43,9 +41,6 @@ export const DEFAULT_CALENDAR_FORM: CalendarForm = {
   declinedFee: '6,00',
   cancellationFeeEnabled: true,
   cancellationFee: '6,00',
-  monthlyRevenueShareEnabled: true,
-  basisIncludesTips: false,
-  basisIncludesCancellationFees: true,
   marginSeconds: String(DEFAULT_OPTIONS.repositioningMarginSeconds),
   marginPercent: String(DEFAULT_OPTIONS.repositioningMarginPercent),
 };
@@ -98,9 +93,6 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
       declinedFeeCents: fee,
       cancellationFeeEnabled: form.cancellationFeeEnabled,
       cancellationFeeCents: cancellationFee,
-      monthlyRevenueShareEnabled: form.monthlyRevenueShareEnabled,
-      basisIncludesTips: form.basisIncludesTips,
-      basisIncludesCancellationFees: form.basisIncludesCancellationFees,
     },
   };
 }

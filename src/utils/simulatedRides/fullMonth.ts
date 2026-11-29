@@ -24,7 +24,7 @@ import {
 import { buildPeriod, operatingDayIn, type PeriodDay } from './period';
 import { fnv1a } from './hash';
 import { createRng } from './rng';
-import { countRevenue, inExportScope, revenueBasis, type RevenueBasis, type RevenueBreakdown } from './revenue';
+import { countRevenue, inExportScope, type RevenueBreakdown } from './revenue';
 import { marginProblem } from './repositioning';
 import {
   buildRepositioningLegs,
@@ -32,7 +32,7 @@ import {
   type RepositioningLeg,
   type RepositioningSummary,
 } from './repositioningLegs';
-import { applyMonthlyShare, selectMonthlyShareRate, type MonthlyShareRate, type ShareResult, type ShareSetting } from './monthlyRate';
+import type { ShareSetting } from './monthlyRate';
 import { allocateImportedTips, reconcileMonth, type FinancialReconciliation, type ReconcileUber } from './reconciliation';
 import { resolveSettings, type SettingsProblem, type SimulationTenantSettings } from './tenantSettings';
 import { routeChecks, summariseRouteChecks, type RouteCheck, type RouteCheckSummary } from './routeCheck';
@@ -367,7 +367,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 
 // 4.1.0 (27.11.2026): the wait for the next order is capped at CALENDAR_MAX_WAIT_SECONDS.
 // 4.2.0 (28.11.2026): a day holds up to 480 minutes, as two parts around a 30-minute break at the base.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.2.0';
+// 4.3.0 (29.11.2026): the seeded monthly share on the simulated fares is gone; the only share is D1's.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.3.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -381,9 +382,6 @@ export interface FullMonthResult {
   period: PeriodDay[];
   days: DaySummary[];
   revenue: RevenueBreakdown;
-  basis: RevenueBasis;
-  /** Null when the tenant has the share switched off, which is the default. */
-  share: { rate: MonthlyShareRate; result: ShareResult } | null;
   constraints: ConstraintDecision[];
   constraintSummary: ConstraintLogSummary;
   refusals: CapacityRefusal[];
@@ -400,7 +398,7 @@ export interface FullMonthResult {
   repositioningSummary: RepositioningSummary;
   /**
    * The declined orders' money, counted apart. Internal: it is in no total of
-   * the Fahrtenbuch report and in no basis of the monthly share.
+   * the Fahrtenbuch report.
    */
   internal: { declined: RevenueBreakdown };
   /** How each accepted shift was scheduled: what the ride loop refused before it stopped. */
@@ -760,8 +758,6 @@ export function generateFullMonth(
   // declined order's fee is counted apart and reaches none of it.
   const revenue = countRevenue(month.rides.filter(inExportScope), settings);
   const declined = countRevenue(month.rides.filter(r => !inExportScope(r)), settings);
-  const basis = revenueBasis(revenue, settings);
-  const share = settings.monthlyRevenueShareEnabled ? computeShare(basis, input) : null;
 
   const constraints = buildConstraintDecisionLog({
     drivers: input.drivers,
@@ -835,8 +831,6 @@ export function generateFullMonth(
       period,
       days,
       revenue,
-      basis,
-      share,
       constraints,
       constraintSummary: summariseConstraintLog(constraints),
       refusals,
@@ -934,12 +928,6 @@ function refusalDecision(vehicles: readonly FullMonthVehicle[]) {
     endMs: null,
     count: 1,
   });
-}
-
-function computeShare(basis: RevenueBasis, input: FullMonthInput): { rate: MonthlyShareRate; result: ShareResult } | null {
-  const rate = selectMonthlyShareRate(input.seed, input.year, input.month);
-  const applied = applyMonthlyShare(basis.basisCents, rate.rateBasisPoints);
-  return applied.ok ? { rate, result: applied.result } : null;
 }
 
 const isActiveDriver = (d: FullMonthDriver): boolean => d.status == null || d.status === 'active';

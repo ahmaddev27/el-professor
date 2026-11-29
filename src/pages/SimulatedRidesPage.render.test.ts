@@ -226,11 +226,13 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.generatorSettings.length = 0;
   });
 
-  it('shows the share rate before generating, then 28 days for February 2026 and a downloadable report', async () => {
+  it('offers no share of its own before generating, then 28 days for February 2026 and a downloadable report', async () => {
     const renderer = await mount();
     await chooseFebruary(renderer);
-    expect(collect(renderer.root)).toMatch(/Der Startwert zieht für diesen Monat \d\d,\d\d %/);
-    expect(collect(renderer.root)).toContain('weder Steuer noch Provision');
+    // One share since 29.11.2026, D1's from the company settings: the form no
+    // longer previews a seeded rate on the simulated fares, or switches one on.
+    const form = collect(renderer.root);
+    expect(form).not.toMatch(/Startwert zieht|Monatsanteil|weder Steuer noch Provision/);
 
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
@@ -238,7 +240,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(text).toContain('Erzeugter Kalendermonat');
     expect(text).toContain('Tage im Monat28');
     expect(text).toContain('Fahrzeiten aus Routenberechnung');
-    expect(text).toContain('falls als Abzug behandelt');
+    expect(text).not.toMatch(/falls als Abzug behandelt|Monatsanteil|Anspruchsberechtigte Einnahmen/);
     expect(text).not.toContain('Schätzung, keine Routenprüfung');
 
     // Generation and verification are two answers: a routed, clean month is generated, and says what its verdict is.

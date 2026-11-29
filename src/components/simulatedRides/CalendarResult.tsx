@@ -52,7 +52,6 @@ const CHECK_KEY: Record<VerificationCheck['code'], TranslationKey> = {
   reconciliation: 'simrides.cal.check.code.reconciliation',
   amounts_readable: 'simrides.cal.check.code.amountsReadable',
   events_reviewed: 'simrides.cal.check.code.eventsReviewed',
-  monthly_share: 'simrides.cal.check.code.monthlyShare',
   drivers_planned: 'simrides.cal.check.code.driversPlanned',
   base_configured: 'simrides.cal.check.code.baseConfigured',
   real_trips_kept: 'simrides.cal.check.code.realTripsKept',
@@ -74,28 +73,6 @@ function decisionCounts(result: FullMonthResult) {
     else out.excluded += d.count;
   }
   return out;
-}
-
-function ShareBlock({ result }: { result: FullMonthResult }) {
-  const { t } = useTranslation();
-  if (!result.share) return null;
-  const { rate, result: share } = result.share;
-  const parts = [
-    t('simrides.cal.result.basisFares'),
-    result.basis.includesTips ? t('simrides.cal.result.basisTips') : null,
-    result.basis.includesCancellationFees ? t('simrides.cal.result.basisCancellationFees') : null,
-  ].filter(Boolean).join(', ');
-  return (
-    <div className="grid grid-cols-1 gap-3">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard label={t('simrides.cal.result.shareBasis')} value={formatEuroCents(share.basisCents)} caption={parts} />
-        <KpiCard label={t('simrides.cal.result.shareRate')} value={`${formatNumber(rate.ratePercent, 2)} %`} />
-        <KpiCard label={t('simrides.cal.result.shareAmount')} value={formatEuroCents(share.amountCents)} />
-        <KpiCard label={t('simrides.cal.result.shareRemainder')} value={formatEuroCents(share.remainderCents)} caption={t('simrides.cal.result.shareRemainderNote')} />
-      </div>
-      <p className="text-xs text-fg-subtle">{t('simrides.cal.share.simulationOnly')}</p>
-    </div>
-  );
 }
 
 const FIN_TONE: Record<FinancialStatus, 'positive' | 'caution' | 'critical'> = {
@@ -227,7 +204,6 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.declinedInternal')} value={String(declined.counts.declined)}
             caption={t('simrides.cal.result.declinedInternalFees', { amount: formatEuroCents(declined.declinedFeeCents) })} />
         </div>
-        <ShareBlock result={result} />
         <RoutingSummary measured={result.provenance.travel.measured} source={result.provenance.travel.source}
           routing={result.provenance.routing} summary={result.routeSummary} />
         <RepositioningBlock result={result} />

@@ -10,6 +10,7 @@ are the generator's counts in the sidecar, used where a file cannot know them
 import calendar
 import io
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -105,7 +106,7 @@ def test_zero_declined_rows_in_the_fahrtenbuch_report(book, expected):
             assert not any(isinstance(c, str) and c.startswith("AB0") for c in row), sheet.title
 
 
-def test_ride_fares_resum_to_b_c_d_and_the_basis(book, expected):
+def test_ride_fares_resum_to_b_c_d_and_f(book, expected):
     rides, total = fares(book)
     assert len(rides) == expected["reportRides"]
     assert total == expected["fareCents"] > 0
@@ -120,20 +121,30 @@ def test_ride_fares_resum_to_b_c_d_and_the_basis(book, expected):
         assert sum(cents(r["Stornogebuehren (EUR)"]) for r in body) == cents(sums[0]["Stornogebuehren (EUR)"]), name
         assert sum(r["Fahrten"] for r in body) == sums[0]["Fahrten"] == len(rides), name
     _, checks = table(book, "F Pruefung und Grenzen")
-    posten = {r["Posten"]: r for r in checks if r["Abschnitt"] not in ("Abgleich", "Pruefung fuer den Export")}
+    posten = {r["Posten"]: r for r in checks if r["Abschnitt"] == "Einnahmen des Berichts"}
     value = lambda key: cents(posten[key]["Wert / Summe der Teile"])  # noqa: E731
     assert value("Fahrpreise (EUR)") == total
     assert value("Monatssumme Fahrpreise App + Bar (EUR)") == total
-    basis = total
-    if posten["Trinkgeld in Grundlage"]["Wert / Summe der Teile"] == "Ja":
-        basis += value("Trinkgeld (EUR)")
-    if posten["Stornogebuehren in Grundlage"]["Wert / Summe der Teile"] == "Ja":
-        basis += value("Stornogebuehren (EUR)")
-    assert value("Anspruchsberechtigte Einnahmen (EUR)") == basis
-    assert value("Betrag (EUR)") + value("Rest, falls Abzug (EUR)") == basis
-    assert float(posten["Satz (%)"]["Wert / Summe der Teile"]) in (30, 31, 32, 33)
-    assert "weder eine Steuer noch eine Provision" in posten["Hinweis Monatsanteil"]["Wert / Summe der Teile"]
+    assert value("Zahlung App (EUR)") + value("Zahlung Bar (EUR)") == total
+    # One share since 29.11.2026, D1's on the imported Uber umsatz: F names it and prints no figure for it.
+    assert "(D1)" in posten["Unternehmensanteil"]["Wert / Summe der Teile"]
     assert all(r["Ergebnis"] == "OK" and r["Differenz"] == 0 for r in checks if r["Abschnitt"] == "Abgleich")
+
+
+# The seeded share on the simulated fares that F printed until 29.11.2026, by
+# every word its lines used; D1's labels ("Anteil: Grundlage", "Unternehmensanteil")
+# use none of them.
+OLD_SHARE = re.compile(
+    r"monatsanteil|einnahmengrundlage|anspruchsberechtigt|rest, falls abzug|beteiligung|in grundlage|revenueshare|basisincludes",
+    re.IGNORECASE)
+
+
+def test_no_share_on_the_simulated_fares_in_any_sheet(book):
+    found = [f"{sheet.title}: {c}" for sheet in book.worksheets for row in sheet.iter_rows(values_only=True)
+             for c in row if isinstance(c, str) and (OLD_SHARE.search(c) or c == "Satz (%)")]
+    assert found == []
+    _, checks = table(book, "F Pruefung und Grenzen")
+    assert "Einnahmengrundlage und Monatsanteil" not in {r["Abschnitt"] for r in checks}
 
 
 def test_cancelled_rides_stay_with_the_company_fee_and_their_status(book, expected):

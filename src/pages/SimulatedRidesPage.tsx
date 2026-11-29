@@ -40,7 +40,7 @@ import { prepareSimulatedImport, type PreparedSimulatedImport } from '../utils/s
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
 import { buildMonthReport } from '../utils/simulatedRides/monthWorkbook';
 import { buildOperationalReport } from '../utils/simulatedRides/operationalReport';
-import { selectMonthlyShareRate, type ShareSetting } from '../utils/simulatedRides/monthlyRate';
+import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import { routeChecks, summariseRouteChecks, type RouteCheckSummary } from '../utils/simulatedRides/routeCheck';
 import { rideDate, ridesToRows } from '../utils/simulatedRides/sheet';
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from '../utils/simulatedRides/travelModel';
@@ -299,13 +299,6 @@ export default function SimulatedRidesPage() {
     return year >= 2000 && month >= 1 && month <= 12 ? { year, month } : null;
   }, [monthKey]);
 
-  // What the seed will draw, shown before anything is generated: it is a
-  // simulation figure, and an operator should not first meet it in the report.
-  const ratePreview = useMemo(
-    () => (mode === 'calendar' && form.monthlyRevenueShareEnabled && period ? selectMonthlyShareRate(seed, period.year, period.month) : null),
-    [mode, form.monthlyRevenueShareEnabled, period, seed],
-  );
-
   const ensurePool = useCallback(async (): Promise<{ pool: AddressPool; cached: boolean }> => {
     const storage = typeof window === 'undefined' ? null : window.localStorage;
     const cached = readCachedPool(city, storage);
@@ -547,7 +540,7 @@ export default function SimulatedRidesPage() {
           </fieldset>
           {mode === 'calendar' ? (
             <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
-              disabled={busy} errorField={formError} ratePreview={ratePreview} />
+              disabled={busy} errorField={formError} />
           ) : null}
           <details className="text-sm text-fg-muted">
             <summary className="cursor-pointer">{t('simrides.field.advanced')}</summary>
