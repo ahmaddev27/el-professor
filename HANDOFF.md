@@ -1,8 +1,9 @@
 # Handoff
 
-Last updated: **28.11.2026**
+Last updated: **29.11.2026**
 
-- **28.11.2026 (latest) — round 8's months made runnable on DEMO** (branch `fix/round8-month-reexec`, merged into `staging` as #395; no migration, no product code). The coordinator ran the DEMO seed on staging at `5d20d92` (`demo_share_percent=31`, `demo_return_to_base=on`) and asked three questions before the months are trusted.
+- **29.11.2026 (latest) — the Excel-export e2e spec stops typing income into DEMO's months** (branch `fix/e2e-export-spec-stops-writing`, one PR into `staging`; no migration, no product code). `e2e/tests/excel-exports.spec.ts` decided whether Umsätze was empty under the list's default filter, the current business month, so every run in a month with no rows yet typed four more (Anna Beispiel, "E2E Prüfung Export"); round 8 found 21 hand-typed rows in DEMO's October, most of them these. It widens the filter to every date first now, so a company with any income gets none. `scripts/demo-remove-e2e-income.sql` removes what it already wrote: rows of DEMO only, with no `source`, the spec's description and exactly one of its four type/amount pairs; it lists them, rolls back if the delete count differs, keeps and lists every other hand-typed row, and a second run deletes nothing. **Host step, root, before round 8's months:** that script, then round 8's seed re-run with the city, then the check file. The owner delegated the call ("زبط سوي الصح").
+- **28.11.2026 — round 8's months made runnable on DEMO** (branch `fix/round8-month-reexec`, merged into `staging` as #395; no migration, no product code). The coordinator ran the DEMO seed on staging at `5d20d92` (`demo_share_percent=31`, `demo_return_to_base=on`) and asked three questions before the months are trusted.
   1. **`--fetch` stopped at its second run** with vite-node's `No files specified.`: the script runs itself again with staging's settings, and vite-node leaves the script's own path out of `process.argv`. It now passes it (`377c566`).
   2. **The month needs a city as well as a base.** With no `company_settings.city` the address pool is empty and the run exits 4 with `CONFIGURATION_REQUIRED`, whatever `return_to_base` says; DEMO had neither.
      - The seed takes `-v demo_city=<city> [-v demo_postal_code=<plz>]` and writes it only where the city is empty.

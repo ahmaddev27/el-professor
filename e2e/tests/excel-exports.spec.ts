@@ -16,12 +16,19 @@
  *
  * ## It creates its own data, through the UI
  *
- * DEMO Monatsplanung GmbH has six drivers and no income, so the export button is
+ * When DEMO Monatsplanung GmbH has no income at all, the export button is
  * `disabled` with `title="Keine Daten zum Exportieren"` — which is correct
- * behaviour and was the first thing this spec found. The rows are therefore
+ * behaviour and was the first thing this spec found. The rows are then
  * entered through the product's own form rather than seeded with SQL, which also
  * tests that path, and only into the synthetic demo company at an address the
  * staging mail relay never forwards. No real customer's company is touched.
+ *
+ * **It writes only when the company has no income in ANY month** (29.11.2026).
+ * Until then it asked under the list's default filter, the current business
+ * month, so every run in a month with no rows yet added four more, dated the
+ * day it ran: most of the 21 hand-typed rows audit round 8 found for Anna
+ * Beispiel in October 2026, the month it simulates from Uber's figures. The filter is widened first now,
+ * so a company with any income (the DEMO seed writes November's) gets none.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -69,6 +76,13 @@ async function download(page: Page, button: RegExp, as: string): Promise<void> {
   console.log(`  ${as}  <-  "${file.suggestedFilename()}"`);
 }
 
+/** Widens the Umsätze list from its default business month to every date the spec could have written. */
+async function showEveryDate(page: Page): Promise<void> {
+  await fillByLabel(page, /Von Datum/, '2026-01-01');
+  await fillByLabel(page, /Bis Datum/, '2027-12-31');
+  await page.waitForTimeout(4000);
+}
+
 /** Today in `YYYY-MM-DD`, which is what a date input takes. */
 function today(): string {
   const now = new Date();
@@ -93,6 +107,7 @@ test('all three exports download a real file', async ({ page }) => {
   // ── Umsätze ───────────────────────────────────────────────────────────────
   await page.goto('/umsaetze');
   await page.waitForTimeout(7000);
+  await showEveryDate(page);
 
   const exportUmsaetze = page.getByRole('button', { name: /Nach Excel exportieren/ }).first();
   if (!(await exportUmsaetze.isEnabled())) {
@@ -118,9 +133,8 @@ test('all three exports download a real file', async ({ page }) => {
   // written (verified directly in the database); the filter is what has to move.
   // Widened rather than worked around, because an export of a hidden row would
   // prove nothing about the file the operator actually gets.
-  await fillByLabel(page, /Von Datum/, '2026-01-01');
-  await fillByLabel(page, /Bis Datum/, '2027-12-31');
-  await page.waitForTimeout(4000);
+  // Asked again after a save, in case the form resets the filter.
+  await showEveryDate(page);
 
   await download(page, /Nach Excel exportieren/, 'umsaetze.xlsx');
 
