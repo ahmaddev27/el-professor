@@ -16,7 +16,10 @@ zoneinfo):
     and by id, and every one of them in the operational report;
   - the money of the report's own scope: fares, tips and cancellation fees of
     A re-summed against B, C, D; the cancellation fee per row against the
-    company setting in I; the basis, amount, remainder and rate of F;
+    company setting in I; the report's revenue in F re-derived from A;
+  - one share only (owner, 29.11.2026): D1's company share on the imported
+    Uber umsatz. No cell of any sheet may name the seeded share on the
+    simulated fares that F used to print (basis, rate, amount, remainder);
   - the calendar: every day of the month a row of B, 24 h or 23/25;
   - overlaps: no vehicle and no driver (by id) holds two rides at once;
   - shifts (parts) at most 360 minutes (no universal floor since Round 8: a
@@ -45,8 +48,8 @@ sheets and the notice, a label of SIMULIERT, IMPORTIERT or ABGELEITET on every
 row, no declined order in its Fahrtenbuch, the fares and Uber's turnover
 re-summed against the calendar total, every shift's empty kilometres against
 its drives, the return drives against the base of sheet 7, every pay header
-saying it is configuration, simulated or not booked, and the verdict in the
-file name equal to sheet 7's.
+saying it is configuration, simulated or not booked, no share but D1's, and
+the verdict in the file name equal to sheet 7's.
 
 One line per check; a check it cannot make says so and is never counted as
 passed. Exit 1 when any check fails.
@@ -54,6 +57,7 @@ passed. Exit 1 when any check fails.
 import calendar
 import json
 import math
+import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -141,6 +145,28 @@ def labels(check, book, sheets, which):
     check(formulas == 0, f"{which}: no formula anywhere", f"{formulas} formula cells")
 
 
+# The calendar month states one share since 29.11.2026: D1's company share on
+# the imported Uber umsatz (the closing's sheet 4, the sources' "Anteil" lines).
+# The seeded 30 to 33 % on the simulated fares that sheet F printed until then
+# is gone, and a cell naming it, in any sheet of any of the files, is a failure.
+# "Satz (%)" is D1's per-day rate in the closing's Uber sheet and nowhere else.
+OLD_SHARE = re.compile(
+    r"monatsanteil|einnahmengrundlage|anspruchsberechtigt|rest, falls abzug|beteiligung|in grundlage|revenueshare|basisincludes",
+    re.IGNORECASE)
+D1_RATE_SHEET = "Uber Tagesabgleich"
+
+
+def second_share(book):
+    """Every cell that names a share on the simulated fares, as 'sheet: text'."""
+    found = []
+    for ws in book.worksheets:
+        for row in ws.iter_rows(values_only=True):
+            for c in row:
+                if isinstance(c, str) and (OLD_SHARE.search(c) or (c == "Satz (%)" and ws.title != D1_RATE_SHEET)):
+                    found.append(f"{ws.title}: {c}")
+    return found
+
+
 def settings_of(book):
     _, rows = table(book, "I Quelle und Einstellungen")
     return {r["Angabe"]: r["Wert"] for r in rows}
@@ -202,25 +228,21 @@ def verify(report_path, ops_path):
     check(len(e_rows) == len(cancelled) and sum(cents(r["Stornogebuehr (EUR)"]) for r in e_rows) == storno,
           "cancellations of A = sheet E", f"{len(e_rows)} rows, {storno / 100:.2f} EUR")
 
-    # ── F: basis, share, verdict ─────────────────────────────────────────────
+    # ── F: the report's revenue, one share, verdict ──────────────────────────
     _, f_rows = table(book, "F Pruefung und Grenzen")
-    posten = {r["Posten"]: r["Wert / Summe der Teile"] for r in f_rows if r["Abschnitt"] == "Einnahmengrundlage und Monatsanteil"}
+    posten = {r["Posten"]: r["Wert / Summe der Teile"] for r in f_rows if r["Abschnitt"] == "Einnahmen des Berichts"}
     verify_rows = {r["Posten"]: r for r in f_rows if r["Abschnitt"] == "Pruefung fuer den Export"}
     check(all(r["Ergebnis"] == "OK" and r["Differenz"] == 0 for r in f_rows if r["Abschnitt"] == "Abgleich"),
           "F: every reconciliation line is OK")
-    basis = fare + (tips if posten.get("Trinkgeld in Grundlage") == "Ja" else 0)
-    basis += storno if posten.get("Stornogebuehren in Grundlage") == "Ja" else 0
-    check(cents(posten.get("Anspruchsberechtigte Einnahmen (EUR)")) == basis, "F: basis re-derived from A, no decline fee in it",
-          f"{basis / 100:.2f} EUR")
-    if "Satz (%)" in posten:
-        amount, rest = cents(posten["Betrag (EUR)"]), cents(posten["Rest, falls Abzug (EUR)"])
-        rate = float(posten["Satz (%)"])
-        bp = round(rate * 100)
-        check(amount + rest == basis, "F: amount + remainder = basis", f"{amount / 100:.2f} + {rest / 100:.2f}")
-        check(bp in (3000, 3100, 3200, 3300) and amount == (basis * bp + 5000) // 10000,
-              "F: rate is 30, 31, 32 or 33 % and amount = basis x rate", f"{rate} %")
-    else:
-        check(False, "F: the monthly share is in the file", "no 'Satz (%)' line")
+    check(cents(posten.get("Fahrpreise (EUR)")) == fare and cents(posten.get("Trinkgeld (EUR)")) == tips
+          and cents(posten.get("Stornogebuehren (EUR)")) == storno,
+          "F: the report's fares, tips and cancellation fees re-derived from A, no decline fee in them",
+          f"{fare / 100:.2f} / {tips / 100:.2f} / {storno / 100:.2f} EUR")
+    check(cents(posten.get("Zahlung App (EUR)")) + cents(posten.get("Zahlung Bar (EUR)")) == fare,
+          "F: App + Bar = the fares of A")
+    seconds = second_share(book) + [f"(operational) {c}" for c in second_share(ops)]
+    check(not seconds, "report and operational: no share on the simulated fares, only D1's on the imported umsatz",
+          "; ".join(seconds[:6]) or "none")
     verdict = verify_rows.get("Exportstatus", {}).get("Wert / Summe der Teile")
     check(verdict in ("VALIDATED_FOR_EXPORT", "VERIFICATION_INCOMPLETE", "NOT_VALIDATED"), "F: states a verdict", str(verdict))
     check(str(verdict) in str(report_path), "the verdict is in the file name", str(verdict))
@@ -492,6 +514,8 @@ def verify_closing(path):
     check(formulas == 0, "closing: no formula anywhere", f"{formulas} formula cells")
     _, info = table(book, "Pruefung und Herkunft")
     facts = {r["Angabe"]: r["Wert"] for r in info}
+    seconds = second_share(book)
+    check(not seconds, "closing: no share on the simulated fares, only D1's on the imported umsatz", "; ".join(seconds[:6]) or "none")
 
     _, rides = table(book, "Fahrtenbuch")
     statuses = Counter(r["Status"] for r in rides)

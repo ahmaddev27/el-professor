@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cancellationFeeOf, countRevenue, declineFeeOf, inExportScope, revenueBasis } from './revenue';
+import { cancellationFeeOf, countRevenue, declineFeeOf, inExportScope } from './revenue';
 import { DEFAULT_SIMULATION_TENANT_SETTINGS, type SimulationTenantSettings } from './tenantSettings';
 import type { SimRide, SimRideStatus } from './types';
 
@@ -127,44 +127,13 @@ describe('cancelledSheetFareCents', () => {
     expect(r.fareCents).toBe(1000);
   });
 
-  it('is in no basis, for any combination of the flags', () => {
-    for (const tips of [false, true]) {
-      for (const fees of [false, true]) {
-        for (const charge of [false, true]) {
-          const s = S({ basisIncludesTips: tips, basisIncludesCancellationFees: fees, cancellationFeeEnabled: charge });
-          const r = countRevenue(rides, s);
-          const b = revenueBasis(r, s);
-          const expected = r.fareCents + (tips ? r.tipCents : 0) + (fees ? r.cancelledFeeCents : 0);
-          expect(b.basisCents).toBe(expected);
-          expect(Object.values(b.parts)).not.toContain(r.cancelledSheetFareCents);
-        }
-      }
+  it('is added to no other figure, with or without the company cancellation fee', () => {
+    for (const charge of [false, true]) {
+      const r = countRevenue(rides, S({ cancellationFeeEnabled: charge }));
+      expect(r.cancelledSheetFareCents).toBe(1320);
+      expect(r.fareCents).toBe(1000);
+      expect(r.cancelledFeeCents).toBe(charge ? 1200 : 0);
     }
-  });
-});
-
-describe('the basis flags', () => {
-  const rides = [completed(100, 10), declined(), cancelled(6)];
-  const cases: [boolean, boolean, number][] = [
-    [false, false, 10000],
-    [true, false, 11000],
-    [false, true, 10600],
-    [true, true, 11600],
-  ];
-  it.each(cases)('tips=%s cancellation fees=%s gives %i cents', (tips, fees, expected) => {
-    const s = S({ basisIncludesTips: tips, basisIncludesCancellationFees: fees, cancellationFeeEnabled: true });
-    const b = revenueBasis(countRevenue(rides, s), s);
-    expect(b.basisCents).toBe(expected);
-    expect(b.includesTips).toBe(tips);
-    expect(b.includesCancellationFees).toBe(fees);
-    expect(b.parts).toEqual({ fareCents: 10000, tipCents: 1000, cancelledFeeCents: 600 });
-  });
-
-  it('never takes a decline fee into the basis, even from a breakdown that counted one', () => {
-    const s = S({ basisIncludesTips: true, basisIncludesCancellationFees: true, cancellationFeeEnabled: true });
-    const all = countRevenue(rides, s);
-    expect(all.declinedFeeCents).toBe(600);
-    expect(revenueBasis(all, s).basisCents).toBe(11600);
   });
 });
 
