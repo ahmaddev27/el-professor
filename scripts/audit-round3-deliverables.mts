@@ -22,6 +22,14 @@
  * The properties are asserted in `fullMonth.test.ts`, `revenue.test.ts`,
  * `monthWorkbook.test.ts` and `monthlyRate.test.ts`. This script only writes
  * what those tests already cover, so that an auditor has the artefact in hand.
+ *
+ * ## Historic since `full-month/4.3.0` (29.11.2026)
+ *
+ * Round 3 audited the seeded monthly share on the simulated fares (sheet F's
+ * basis, rate and remainder). The owner removed that share from the calendar
+ * month on 29.11.2026, so this script no longer matches the generator it
+ * imports and is not maintained. Run it from round 3's own commit
+ * (`git worktree add <dir> 1ea7d93`) to reproduce what the auditor received.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -79,9 +87,9 @@ const VEHICLES: FullMonthVehicle[] = [
  * reason. `fullMonth.test.ts` asserts the property; this makes it visible.
  */
 const DRIVERS: FullMonthDriver[] = [
-  { id: '22222222-2222-4222-8222-222222222201', name: 'Fahrer 1', allowed_weekdays: [1, 2, 3, 4, 5] },
-  { id: '22222222-2222-4222-8222-222222222202', name: 'Fahrer 2', allowed_weekdays: [1, 2, 3, 4, 5] },
-  { id: '22222222-2222-4222-8222-222222222203', name: 'Fahrer 3', allowed_weekdays: [1, 2, 3, 4, 5], notes: 'keine Nachtschicht' },
+  { id: '22222222-2222-4222-8222-222222222201', name: 'Fahrer 1', allowed_weekdays: [1, 2, 3, 4, 5], planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
+  { id: '22222222-2222-4222-8222-222222222202', name: 'Fahrer 2', allowed_weekdays: [1, 2, 3, 4, 5], planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
+  { id: '22222222-2222-4222-8222-222222222203', name: 'Fahrer 3', allowed_weekdays: [1, 2, 3, 4, 5], notes: 'keine Nachtschicht', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
 ];
 
 const note = (over: Partial<StructuredNote> & { id: string; driver_id: string; note_type: string }): StructuredNote => ({

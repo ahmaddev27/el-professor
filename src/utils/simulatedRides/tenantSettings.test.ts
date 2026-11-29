@@ -10,9 +10,8 @@ import {
 const with_ = (o: Partial<SimulationTenantSettings>): SimulationTenantSettings => ({ ...D, ...o });
 
 describe('defaults', () => {
-  it('ship both scenario features off, so an unconfigured month is unchanged', () => {
+  it('ship the scenario features off, so an unconfigured month is unchanged', () => {
     expect(D.declinedRidesEnabled).toBe(false);
-    expect(D.monthlyRevenueShareEnabled).toBe(false);
     expect(D.cancellationFeeEnabled).toBe(false);
   });
 
@@ -25,9 +24,6 @@ describe('defaults', () => {
       declinedFeeCents: 600,
       cancellationFeeEnabled: false,
       cancellationFeeCents: 600,
-      monthlyRevenueShareEnabled: false,
-      basisIncludesTips: false,
-      basisIncludesCancellationFees: true,
     });
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRACT_LIMITS, type PayloadCell } from '../../lib/workbookContract';
+import { CONTRACT_LIMITS, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { FullMonthResult } from './fullMonth';
 import { SIMULATED_FILE_PREFIX, SIMULATED_NOTICE, SIMULATED_SHEET_NAME } from './marker';
 import {
@@ -7,7 +7,9 @@ import {
   SHEET_EVENTS, SHEET_ORDER, SHEET_RIDES, SHEET_ROUTES, SHEET_SOURCE, SHEET_VEHICLES, TOTAL_LABEL,
   buildMonthReport, contractProblem, labelled, monthTotals, payloadCost, reconcile, totalsByDriver, totalsByVehicle,
 } from './monthWorkbook';
-import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
+import { buildFixtureMonth, closingExtra } from '../../../scripts/lib/reportFixture';
+import { buildMonthClosing } from './monthClosing';
+import { buildOperationalReport } from './operationalReport';
 
 /** Invented data only: see reportFixture.ts. */
 const month = (year: number, m: number, extra: Partial<Parameters<typeof buildFixtureMonth>[0]> = {}): Promise<FullMonthResult> =>
@@ -175,31 +177,98 @@ describe('declined and cancelled rides, the final rule of round 6', () => {
     }
   });
 
-  it('keeps the decline fees out of every total and out of the basis', async () => {
+  it('keeps the decline fees out of every total', async () => {
     const result = await month(2026, 10);
     const declinedFees = result.internal.declined.declinedFeeCents;
     expect(declinedFees).toBe(result.internal.declined.counts.declined * 600);
     expect(result.revenue.declinedFeeCents).toBe(0);
     const t = monthTotals(result);
-    expect(result.basis.basisCents).toBe(t.fareCents + t.cancelledFeeCents);
+    expect(t.fareCents + t.cancelledFeeCents).toBe(result.revenue.fareCents + result.revenue.cancelledFeeCents);
   });
 });
 
-describe('the share block, the decisions and the source sheet', () => {
-  it('prints basis, contents, rate, amount and remainder, and says the share is no tax and no commission', async () => {
+/**
+ * One share in the files (owner, 29.11.2026). The calendar month used to carry
+ * a second one: a seeded 30 to 33 % on the simulated fares, printed in sheet F
+ * as basis, rate, amount and remainder beside D1's company share on the
+ * imported Uber `umsatz`. It is gone, and these two tests are what keeps it
+ * gone: the first reads sheet F, the second every cell of all three workbooks
+ * of a month that has D1's share, against the closed list of D1's own labels.
+ * A share label that is not D1's, in any sheet, fails the second.
+ */
+const OLD_SHARE_WORDS = /monatsanteil|beteiligung|grundlage|satz \(%\)|rest, falls abzug|anspruchsberechtigt|weder eine steuer|revenueshare|basisincludes/i;
+const SHARE_LABEL = /anteil|satz \(%\)|beteiligung|revenueshare|basisincludes/i;
+const D1_SOURCE_LABELS = [
+  'I Quelle und Einstellungen | Anteil: Bedeutung',
+  'I Quelle und Einstellungen | Anteil: Grundlage',
+  'I Quelle und Einstellungen | Unternehmensanteil (D1) - berechnet und angezeigt, nicht gebucht, nicht in den Fahrpreisen',
+  'I Quelle und Einstellungen | Unternehmensanteil berechnet (EUR, Summe der Tage)',
+];
+const ONLY_D1: Record<'report' | 'closing' | 'operational', string[]> = {
+  report: [
+    'F Pruefung und Grenzen | Unternehmensanteil',
+    'F Pruefung und Grenzen | kein Anteil auf den Fahrpreisen; nur der Unternehmensanteil laut Firmeneinstellung (D1) auf dem importierten Uber-Umsatz, Blatt I Quelle und Einstellungen',
+    ...D1_SOURCE_LABELS,
+  ],
+  closing: [
+    'Kalendermonat | Unternehmensanteil (EUR, berechnet, nicht gebucht)',
+    'Pruefung und Herkunft | ABGELEITET: Umsatz, Aktionen, Bargeld, Trinkgeld importiert; Anteil berechnet; Fahrpreise simuliert',
+    'Pruefung und Herkunft | Anteil',
+    'Pruefung und Herkunft | Anteil: Bedeutung',
+    'Pruefung und Herkunft | Anteil: Grundlage',
+    'Pruefung und Herkunft | Unternehmensanteil (D1) - berechnet und angezeigt, nicht gebucht, nicht in den Fahrpreisen',
+    'Pruefung und Herkunft | Unternehmensanteil (D1, Entscheidung des Inhabers vom 27.11.2026); ein Prozentsatz des Umsatzes, kein Faktor auf die Fahrpreise',
+    'Pruefung und Herkunft | Unternehmensanteil berechnet (EUR, Summe der Tage)',
+    'Uber Tagesabgleich | Formelergebnis (EUR, Unternehmensanteil = Umsatz x Satz)',
+    'Uber Tagesabgleich | Satz (%)',
+    'Uber Tagesabgleich | Unternehmensanteil (EUR, berechnet, nicht gebucht)',
+  ],
+  operational: D1_SOURCE_LABELS,
+};
+
+function shareLabels(payload: WorkbookPayload): string[] {
+  const seen = new Set<string>();
+  for (const sheet of payload.sheets) {
+    for (const row of sheet.rows) {
+      for (const cell of row) if (typeof cell === 'string' && SHARE_LABEL.test(cell)) seen.add(`${sheet.name} | ${cell}`);
+    }
+  }
+  return [...seen].sort();
+}
+
+describe('one share in the files: D1 only (29.11.2026)', () => {
+  it('sheet F lists the report\'s revenue from sheet A and no basis, rate, amount or remainder', async () => {
     const result = await month(2026, 10);
-    const lines = new Map(readBack(result).tableOf(SHEET_CHECKS).filter(r => r.Abschnitt !== 'Abgleich').map(r => [r.Posten, r['Wert / Summe der Teile']]));
-    expect(result.share).not.toBeNull();
-    expect(cents(lines.get('Betrag (EUR)') as PayloadCell) + cents(lines.get('Rest, falls Abzug (EUR)') as PayloadCell))
-      .toBe(result.basis.basisCents);
-    expect(cents(lines.get('Zahlung App (EUR)') as PayloadCell) + cents(lines.get('Zahlung Bar (EUR)') as PayloadCell))
+    const book = readBack(result);
+    const rows = book.tableOf(SHEET_CHECKS);
+    expect(rows.map(r => r.Abschnitt)).not.toContain('Einnahmengrundlage und Monatsanteil');
+    const revenue = new Map(rows.filter(r => r.Abschnitt === 'Einnahmen des Berichts').map(r => [String(r.Posten), r['Wert / Summe der Teile']]));
+    expect([...revenue.keys()]).toEqual([
+      'Fahrten im Bericht', 'Abgeschlossen', 'Storniert', 'Fahrpreise (EUR)', 'Stornogebuehren (EUR)', 'Trinkgeld (EUR)',
+      'Kilometer', 'Zahlung App (EUR)', 'Zahlung Bar (EUR)', 'Monatssumme Fahrpreise App + Bar (EUR)',
+      'Stornogebuehr der Firma (EUR)', 'Abgelehnte Auftraege', 'Unternehmensanteil',
+    ]);
+    const a = book.tableOf(SHEET_RIDES);
+    const completed = a.filter(r => r.Status === 'abgeschlossen');
+    expect(cents(revenue.get('Fahrpreise (EUR)') as PayloadCell)).toBe(sum(completed.map(r => cents(r['Fahrpreis (EUR)']))));
+    expect(cents(revenue.get('Trinkgeld (EUR)') as PayloadCell)).toBe(sum(completed.map(r => cents(r['Trinkgeld (EUR)']))));
+    expect(cents(revenue.get('Stornogebuehren (EUR)') as PayloadCell))
+      .toBe(sum(a.filter(r => r.Status === 'storniert').map(r => cents(r['Stornogebuehr (EUR)']))));
+    expect(cents(revenue.get('Zahlung App (EUR)') as PayloadCell) + cents(revenue.get('Zahlung Bar (EUR)') as PayloadCell))
       .toBe(result.revenue.fareCents);
-    expect(Number(lines.get('Satz (%)'))).toBeGreaterThanOrEqual(30);
-    expect(Number(lines.get('Satz (%)'))).toBeLessThanOrEqual(33);
-    expect(String(lines.get('Grundlage enthaelt'))).toContain('Fahrpreise');
-    expect(String(lines.get('Hinweis Monatsanteil'))).toContain('weder eine Steuer noch eine Provision');
+    const words = rows.flatMap(r => Object.values(r)).filter(v => typeof v === 'string' && OLD_SHARE_WORDS.test(v));
+    expect(words).toEqual([]);
   });
 
+  it('every share label in the report, the closing and the operational report is one of D1\'s', async () => {
+    const result = await month(2026, 10, { extra: closingExtra(2026, 10) });
+    expect(shareLabels(buildMonthReport(result).payload)).toEqual(ONLY_D1.report);
+    expect(shareLabels(buildMonthClosing(result).payload)).toEqual(ONLY_D1.closing);
+    expect(shareLabels(buildOperationalReport(result).payload)).toEqual(ONLY_D1.operational);
+  });
+});
+
+describe('the decisions and the source sheet', () => {
   it('lists the constraint log and every shift decision with the driver resolved by id', async () => {
     const result = await month(2026, 10);
     const book = readBack(result);
