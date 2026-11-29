@@ -1,4 +1,3 @@
-import { isShareRateAllowed } from './monthlyRate';
 import { checkDriverShifts, checkRealTrips, type FullMonthResult } from './fullMonth';
 import { BREAK_MINUTES, MAX_DAY_WORK_MINUTES, MAX_PART_MINUTES } from './driverMonthPlan';
 import { reconcile } from './monthTotals';
@@ -39,7 +38,6 @@ export interface VerificationCheck {
     | 'reconciliation'
     | 'amounts_readable'
     | 'events_reviewed'
-    | 'monthly_share'
     | 'drivers_planned'
     | 'base_configured'
     | 'rides_generated'
@@ -103,17 +101,6 @@ function eventsReviewed(result: FullMonthResult): VerificationCheck {
   return review === 0
     ? check('events_reviewed', 'Ereignisse vor der Erzeugung gelesen und angewendet', 'passed', `${notes} strukturierte Notizen gelesen, keine offene Pruefung`)
     : check('events_reviewed', 'Ereignisse vor der Erzeugung gelesen und angewendet', 'not_verified', `${review} Schichten auf unbestaetigter Notiz oder fehlendem TUEV - menschliche Pruefung noetig`);
-}
-
-function monthlyShare(result: FullMonthResult): VerificationCheck {
-  const label = 'Monatsanteil 30, 31, 32 oder 33 % auf der Grundlage des Berichts';
-  if (!result.provenance.settings.monthlyRevenueShareEnabled) return check('monthly_share', label, 'passed', 'abgeschaltet');
-  if (!result.share) return check('monthly_share', label, 'failed', 'nicht berechenbar');
-  const { rate, result: share } = result.share;
-  const adds = share.amountCents + share.remainderCents === share.basisCents && share.basisCents === result.basis.basisCents;
-  const ok = adds && isShareRateAllowed(rate.rateBasisPoints);
-  return check('monthly_share', label, ok ? 'passed' : 'failed',
-    `Satz ${rate.ratePercent} %, Betrag + Rest ${adds ? '=' : '≠'} Grundlage`);
 }
 
 /**
@@ -236,7 +223,6 @@ export function verifyMonth(result: FullMonthResult): MonthVerification {
     check('amounts_readable', 'Alle Betraege lesbar', result.revenue.findings.length === 0 ? 'passed' : 'failed',
       `${result.revenue.findings.length} unlesbare Betraege`),
     eventsReviewed(result),
-    monthlyShare(result),
     driversPlanned(result),
     baseConfigured(result),
     ridesGenerated(result),

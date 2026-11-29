@@ -260,7 +260,7 @@ describe('the wait for the next order (owner, 27.11.2026)', () => {
   });
 
   it('is named in the generator version, so an older month never shares a run id with a newer one', () => {
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.2.0');
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.3.0');
     expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1_800);
   });
 });
@@ -338,17 +338,12 @@ describe('refusals of the input', () => {
   });
 });
 
-describe('the monthly share', () => {
-  it('is null by default', () => {
-    expect(run().share).toBeNull();
-  });
-
-  it('when on, adds up to the basis exactly', () => {
-    const r = run({ settings: { monthlyRevenueShareEnabled: true } });
-    expect(r.share).not.toBeNull();
-    const res = r.share!.result;
-    expect(res.basisCents).toBe(r.basis.basisCents);
-    expect(res.basisCents).toBeGreaterThan(0);
-    expect(res.amountCents + res.remainderCents).toBe(res.basisCents);
+describe('the share (29.11.2026: D1 only)', () => {
+  it('the result carries no share of its own on the simulated fares, and the settings no switch for one', () => {
+    const r = run();
+    expect(Object.keys(r)).not.toContain('share');
+    expect(Object.keys(r)).not.toContain('basis');
+    expect(Object.keys(r.provenance.settings).sort()).toEqual(Object.keys(DEFAULT_SIMULATION_TENANT_SETTINGS).sort());
+    expect(Object.keys(r.provenance.settings).filter(k => /revenueshare|basisincludes/i.test(k))).toEqual([]);
   });
 });

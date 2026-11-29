@@ -23,6 +23,14 @@
  * A figure that only agrees with itself proves nothing, which is why the
  * comparison is between sheets rather than against a number this script was
  * told. It exits non-zero on the first disagreement.
+ *
+ * ## Historic since `full-month/4.3.0` (29.11.2026)
+ *
+ * Round 3 audited the seeded monthly share on the simulated fares (sheet F's
+ * basis, rate and remainder). The owner removed that share from the calendar
+ * month on 29.11.2026, so this script no longer matches the generator it
+ * imports and is not maintained. Run it from round 3's own commit
+ * (`git worktree add <dir> 1ea7d93`) to reproduce what the auditor received.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';

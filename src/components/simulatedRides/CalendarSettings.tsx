@@ -1,12 +1,11 @@
-import { Alert, Field, Input, formatNumber } from '../ui';
+import { Field, Input } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
 import type { CalendarForm, CalendarFormField } from '../../utils/simulatedRides/calendarForm';
-import type { MonthlyShareRate } from '../../utils/simulatedRides/monthlyRate';
 
 /**
  * The calendar-month settings: declined orders (internal only), the
- * cancellation fee, the monthly share, and under "advanced" the zone, the
+ * cancellation fee, and under "advanced" the zone, the
  * operating-day start, the shifts per vehicle and the safety margin on every
  * empty drive. Presentation only; `calendarForm.ts` reads what is typed here.
  */
@@ -27,8 +26,6 @@ interface Props {
   onChange: (patch: Partial<CalendarForm>) => void;
   disabled: boolean;
   errorField: CalendarFormField | null;
-  /** The rate the seed draws for the chosen month, or null when the share is off or the month is unreadable. */
-  ratePreview: MonthlyShareRate | null;
 }
 
 function Check({ checked, onChange, disabled, label, hint }: {
@@ -45,7 +42,7 @@ function Check({ checked, onChange, disabled, label, hint }: {
   );
 }
 
-export function CalendarSettings({ form, onChange, disabled, errorField, ratePreview }: Props) {
+export function CalendarSettings({ form, onChange, disabled, errorField }: Props) {
   const { t } = useTranslation();
   const error = (field: CalendarFormField) => (errorField === field ? t(FIELD_ERROR_KEYS[field]) : undefined);
   return (
@@ -73,22 +70,6 @@ export function CalendarSettings({ form, onChange, disabled, errorField, ratePre
               disabled={disabled || !form.cancellationFeeEnabled} />
           </Field>
         </div>
-      </fieldset>
-
-      <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0" disabled={disabled}>
-        <legend className="mb-1 text-[13px] font-medium text-fg-muted">{t('simrides.cal.share.title')}</legend>
-        <Check checked={form.monthlyRevenueShareEnabled} disabled={disabled} label={t('simrides.cal.share.enabled')}
-          onChange={monthlyRevenueShareEnabled => onChange({ monthlyRevenueShareEnabled })} />
-        <Check checked={form.basisIncludesTips} disabled={disabled || !form.monthlyRevenueShareEnabled} label={t('simrides.cal.share.tips')}
-          onChange={basisIncludesTips => onChange({ basisIncludesTips })} />
-        <Check checked={form.basisIncludesCancellationFees} disabled={disabled || !form.monthlyRevenueShareEnabled}
-          label={t('simrides.cal.share.cancellationFees')} hint={t('simrides.cal.share.noDeclined')}
-          onChange={basisIncludesCancellationFees => onChange({ basisIncludesCancellationFees })} />
-        {ratePreview ? (
-          <Alert tone="neutral" role="note">
-            {t('simrides.cal.share.preview', { rate: formatNumber(ratePreview.ratePercent, 2) })}
-          </Alert>
-        ) : null}
       </fieldset>
 
       <details className="text-sm text-fg-muted">

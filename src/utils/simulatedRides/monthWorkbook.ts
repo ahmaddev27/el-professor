@@ -1,6 +1,5 @@
 import { CONTRACT_LIMITS, CONTRACT_VERSION, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { ConstraintDecision } from '../constraintDecisionLog';
-import { formatCentsDe } from '../money';
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import { SIMULATED_NOTICE, SIMULATED_SHEET_NAME, simulatedFileName } from './marker';
 import {
@@ -58,8 +57,7 @@ export type { DriverTotals, ReconciliationRow, Totals, VehicleTotals } from './m
  *
  * Passenger rides and cancelled rides, nothing else. A **declined** order is
  * not a ride of this book (the owner's final rule): no row, no count and no
- * fee of one reaches any sheet here, and the basis of the monthly share is the
- * report's own. The **empty drives** are not rides either. Both live in the
+ * fee of one reaches any sheet here. The **empty drives** are not rides either. Both live in the
  * separate operational report (`operationalReport.ts`). A cancelled ride stays,
  * with its cancellation fee under the company's setting and its financial
  * status on its row.
@@ -248,10 +246,10 @@ export function cancelledSheetRows(result: FullMonthResult): Row[] {
   return [[...CANCELLED_HEADERS], ...rows];
 }
 
-// ── Sheet F: verification, reconciliation, revenue basis ───────────────────
+// ── Sheet F: verification, reconciliation, the report's revenue ────────────
 
 const SECTION_RECON = 'Abgleich';
-const SECTION_BASIS = 'Einnahmengrundlage und Monatsanteil';
+const SECTION_REVENUE = 'Einnahmen des Berichts';
 const SECTION_VERIFY = 'Pruefung fuer den Export';
 const SECTION_LIMITS = 'Pruefergebnisse und Einschraenkungen';
 
@@ -262,51 +260,31 @@ const reconciliationLines = (result: FullMonthResult): Row[] =>
     return [SECTION_RECON, r.label, r.partsSum, r.total, diff, diff === 0 ? 'OK' : 'ABWEICHUNG'];
   });
 
-const NOT_A_TAX =
-  'Der Monatsanteil ist weder eine Steuer noch eine Provision. Er ist eine simulierte Rechengroesse '
-  + 'auf der genannten Grundlage und keine tatsaechlich erhobene Abgabe.';
-
-/** What the basis adds up, in words, so the amount can be re-derived from the sheet alone. */
-function basisContents(s: SimulationTenantSettings): string {
-  const parts = ['Fahrpreise abgeschlossener Fahrten'];
-  if (s.basisIncludesTips) parts.push('Trinkgeld');
-  if (s.basisIncludesCancellationFees) parts.push('Stornogebuehren');
-  return parts.join(' + ');
-}
-
-function shareLines(result: FullMonthResult): Row[] {
-  const { basis, share, revenue } = result;
+/**
+ * The report's own revenue, for re-adding from sheet A. It carries no share
+ * (29.11.2026, owner): the seeded 30 to 33 % on the simulated fares that sheet
+ * F used to print beside it is gone from the calendar month, so a file states
+ * one share only, D1's company share on the imported Uber `umsatz` (sheet I,
+ * `financialLines`). The line that says so names no figure.
+ */
+export function revenueLines(result: FullMonthResult): Row[] {
+  const { revenue } = result;
   const s = result.provenance.settings;
-  const line = (label: string, value: Cell): Row => [SECTION_BASIS, label, value];
-  const lines: Row[] = [
+  const line = (label: string, value: Cell): Row => [SECTION_REVENUE, label, value];
+  return [
     line('Fahrten im Bericht', revenue.counts.completed + revenue.counts.cancelled),
     line('Abgeschlossen', revenue.counts.completed),
     line('Storniert', revenue.counts.cancelled),
-    line('Fahrpreise (EUR)', euro(basis.parts.fareCents)),
-    line('Stornogebuehren (EUR)', euro(basis.parts.cancelledFeeCents)),
-    line('Trinkgeld (EUR)', euro(basis.parts.tipCents)),
+    line('Fahrpreise (EUR)', euro(revenue.fareCents)),
+    line('Stornogebuehren (EUR)', euro(revenue.cancelledFeeCents)),
+    line('Trinkgeld (EUR)', euro(revenue.tipCents)),
     line('Kilometer', revenue.km),
     line('Zahlung App (EUR)', euro(revenue.appFareCents)),
     line('Zahlung Bar (EUR)', euro(revenue.cashFareCents)),
     line('Monatssumme Fahrpreise App + Bar (EUR)', euro(revenue.appFareCents + revenue.cashFareCents)),
     line('Stornogebuehr der Firma (EUR)', s.cancellationFeeEnabled ? euro(s.cancellationFeeCents) : 'keine'),
-    line('Trinkgeld in Grundlage', yesNo(s.basisIncludesTips)),
-    line('Stornogebuehren in Grundlage', yesNo(s.basisIncludesCancellationFees)),
-    line('Grundlage enthaelt', basisContents(s)),
-    line('Abgelehnte Auftraege', 'nicht im Bericht und nicht in der Grundlage (intern im Betriebsbericht)'),
-    line('Anspruchsberechtigte Einnahmen (EUR)', euro(basis.basisCents)),
-    line('Anspruchsberechtigte Einnahmen (Text)', formatCentsDe(basis.basisCents)),
-  ];
-  const note = line('Hinweis Monatsanteil', NOT_A_TAX);
-  if (!share) {
-    return [...lines, line('Monatsanteil', s.monthlyRevenueShareEnabled ? 'nicht berechenbar' : 'abgeschaltet'), note];
-  }
-  return [
-    ...lines,
-    line('Satz (%)', share.rate.ratePercent),
-    line('Betrag (EUR)', euro(share.result.amountCents)),
-    line('Rest, falls Abzug (EUR)', euro(share.result.remainderCents)),
-    note,
+    line('Abgelehnte Auftraege', 'nicht im Bericht (intern im Betriebsbericht)'),
+    line('Unternehmensanteil', `kein Anteil auf den Fahrpreisen; nur der Unternehmensanteil laut Firmeneinstellung (D1) auf dem importierten Uber-Umsatz, Blatt ${SHEET_SOURCE}`),
   ];
 }
 
@@ -345,7 +323,7 @@ export const CHECKS_HEADERS: readonly string[] = ['Abschnitt', 'Posten', 'Wert /
 
 export function checksSheetRows(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): Row[] {
   return [
-    [...CHECKS_HEADERS], ...verificationLines(verification), ...reconciliationLines(result), ...shareLines(result),
+    [...CHECKS_HEADERS], ...verificationLines(verification), ...reconciliationLines(result), ...revenueLines(result),
     ...limitLines(result),
   ];
 }

@@ -22,6 +22,14 @@
  * The properties are asserted in `fullMonth.test.ts`, `revenue.test.ts`,
  * `monthWorkbook.test.ts` and `monthlyRate.test.ts`. This script only writes
  * what those tests already cover, so that an auditor has the artefact in hand.
+ *
+ * ## Historic since `full-month/4.3.0` (29.11.2026)
+ *
+ * Round 3 audited the seeded monthly share on the simulated fares (sheet F's
+ * basis, rate and remainder). The owner removed that share from the calendar
+ * month on 29.11.2026, so this script no longer matches the generator it
+ * imports and is not maintained. Run it from round 3's own commit
+ * (`git worktree add <dir> 1ea7d93`) to reproduce what the auditor received.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

@@ -78,8 +78,7 @@ export interface RevenueBreakdown {
    *
    * Adding both would charge one cancellation twice. Silently dropping one
    * would leave a figure on the sheet that no total accounts for. So this one
-   * is summed, shown, and excluded from every basis by construction —
-   * `revenueBasis` cannot reach it, because it is not one of the four `parts`.
+   * is summed apart, and no total of the report adds it.
    */
   cancelledSheetFareCents: number;
   /** Fares of completed rides paid through the app. */
@@ -215,47 +214,4 @@ function readCents(
     return null;
   }
   return cents;
-}
-
-/** What the eligible-revenue basis is made of, named so a report can print it. */
-export interface RevenueBasis {
-  basisCents: number;
-  includesTips: boolean;
-  includesCancellationFees: boolean;
-  /** The parts, so the basis can be checked by addition rather than believed. */
-  parts: { fareCents: number; tipCents: number; cancelledFeeCents: number };
-}
-
-/**
- * The basis the monthly share is taken of.
- *
- * Section 4 asks that tips and fees be **configurable** members of it, so both
- * are flags and both are printed beside the figure. Fares of completed rides
- * are always in it.
- *
- * A decline fee is **never** in it, whatever a flag says (the owner's final
- * rule of round 6): the share is a figure of the Fahrtenbuch report, and a
- * declined order is not in that report. The breakdown handed in is the
- * report's own (`inExportScope`), so a declined fee cannot reach this sum even
- * through a breakdown counted over the whole order list — `parts` does not
- * name it.
- */
-export function revenueBasis(
-  breakdown: RevenueBreakdown,
-  settings: SimulationTenantSettings,
-): RevenueBasis {
-  const parts = {
-    fareCents: breakdown.fareCents,
-    tipCents: breakdown.tipCents,
-    cancelledFeeCents: breakdown.cancelledFeeCents,
-  };
-  let basisCents = parts.fareCents;
-  if (settings.basisIncludesTips) basisCents += parts.tipCents;
-  if (settings.basisIncludesCancellationFees) basisCents += parts.cancelledFeeCents;
-  return {
-    basisCents,
-    includesTips: settings.basisIncludesTips,
-    includesCancellationFees: settings.basisIncludesCancellationFees,
-    parts,
-  };
 }

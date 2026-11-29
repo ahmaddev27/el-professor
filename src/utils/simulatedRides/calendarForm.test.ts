@@ -4,7 +4,7 @@ import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm } from './c
 const form = (patch: Partial<CalendarForm> = {}): CalendarForm => ({ ...DEFAULT_CALENDAR_FORM, ...patch });
 
 describe('parseCalendarForm', () => {
-  it('reads the scenario defaults: declined at 6,00 internal, a 6,00 cancellation fee, share on, tips out, cancellation fees in', () => {
+  it('reads the scenario defaults: declined at 6,00 internal and a 6,00 cancellation fee, and no share switch', () => {
     expect(parseCalendarForm(form())).toEqual({
       ok: true,
       shiftsPerVehicleDay: 3,
@@ -12,7 +12,6 @@ describe('parseCalendarForm', () => {
       settings: {
         timeZone: 'Europe/Berlin', operatingDayStartHour: 4,
         declinedRidesEnabled: true, declinedFeeCents: 600, cancellationFeeEnabled: true, cancellationFeeCents: 600,
-        monthlyRevenueShareEnabled: true, basisIncludesTips: false, basisIncludesCancellationFees: true,
       },
     });
   });

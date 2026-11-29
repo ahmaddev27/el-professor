@@ -86,7 +86,7 @@ export const DECLINED_INTERNAL_HEADERS: readonly string[] = [
   'Ablehnungsgebuehr intern (EUR)', 'Gebuehrenregel', 'Abholort', 'Zielort', 'Hinweis',
 ];
 
-const NOT_IN_BOOK = 'intern - nicht im Fahrtenbuch, nicht in dessen Summen und nicht in der Grundlage des Monatsanteils';
+const NOT_IN_BOOK = 'intern - nicht im Fahrtenbuch und nicht in dessen Summen';
 
 function declinedRides(result: FullMonthResult): SimRide[] {
   return result.month.rides.filter(r => !inExportScope(r));

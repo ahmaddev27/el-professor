@@ -22,12 +22,11 @@ import { SOURCE_TIME_ZONE } from '../fahrtenbuchImportParser';
  * header of `CANCELLED_STATUS_WORDS` states that rule — and it is not taken
  * here under an audit's name.
  *
- * ## Both features ship off
+ * ## The declined rides ship off
  *
- * `declinedRidesEnabled` and `monthlyRevenueShareEnabled` default to `false`.
- * A month generated with the defaults is byte-identical to one generated
- * before this file existed: `declinedShare` is applied only when the first is
- * on, and the share report is produced only when the second is.
+ * `declinedRidesEnabled` defaults to `false`, and `declinedShare` is applied
+ * only when it is on. The section-4 share had a switch here too; it went with
+ * the share itself (29.11.2026, see the end of the interface).
  */
 export interface SimulationTenantSettings {
   // ── Section 2: the period ────────────────────────────────────────────────
@@ -70,8 +69,8 @@ export interface SimulationTenantSettings {
   /**
    * The declined orders' place in the output, stated once (the owner's final
    * rule of round 6): a declined order is **never** a row of the Fahrtenbuch
-   * report and its fee is in none of that report's totals or in the basis of
-   * the monthly share. It is kept, with its fee, in the internal operational
+   * report and its fee is in none of that report's totals. It is kept, with
+   * its fee, in the internal operational
    * report, whose revenue is labelled as internal.
    */
 
@@ -86,17 +85,12 @@ export interface SimulationTenantSettings {
   /** The cancellation fee, in **integer cents**. 6,00 EUR in the audited scenario. */
   cancellationFeeCents: number;
 
-  // ── Section 4: the monthly revenue share ────────────────────────────────
-  /** Off by default. On, the month's report carries the share figure. */
-  monthlyRevenueShareEnabled: boolean;
-  /** Whether tips enter the eligible-revenue basis. Configurable, per section 4. */
-  basisIncludesTips: boolean;
-  /**
-   * Whether cancellation fees enter the eligible-revenue basis. Configurable.
-   * A declined order's fee never does: it is not in the report the basis is
-   * taken from.
-   */
-  basisIncludesCancellationFees: boolean;
+  // ── Section 4: the share ────────────────────────────────────────────────
+  // No field here (29.11.2026). The section-4 share on the simulated fares, a
+  // seeded 30 to 33 % with its own basis switches, is gone from the calendar
+  // month, the only caller. The one share left is D1's: the company setting
+  // (`company_simulation_settings`, read as `FullMonthInput.shareSetting`) on
+  // the imported Uber `umsatz`, computed in `reconciliation.ts`.
 }
 
 export const DEFAULT_SIMULATION_TENANT_SETTINGS: SimulationTenantSettings = {
@@ -107,9 +101,6 @@ export const DEFAULT_SIMULATION_TENANT_SETTINGS: SimulationTenantSettings = {
   declinedFeeCents: 600,
   cancellationFeeEnabled: false,
   cancellationFeeCents: 600,
-  monthlyRevenueShareEnabled: false,
-  basisIncludesTips: false,
-  basisIncludesCancellationFees: true,
 };
 
 /** A reason a settings object is refused. One code per rule, stable. */
