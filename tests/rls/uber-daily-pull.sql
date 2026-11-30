@@ -13,7 +13,8 @@
 --    §1  who may call what. The four functions answer service_role and nobody
 --        else: anon and authenticated (an administrator included) are refused
 --        by a missing privilege, not by a gate inside. The runs table cannot be
---        written by a client at all, and the schedule only by an administrator.
+--        written by a client at all, and since 20261130100000 neither can the
+--        schedule: an administrator no longer switches the pull on or off.
 --    §2  the claim: a completed day, once. The running day, today and a day
 --        beyond the window are refused; a second claim of the same (day, pass)
 --        answers NULL.
@@ -32,7 +33,22 @@
 --        survive; a recheck refused halfway leaves the old rows standing.
 --    §7  the human path is unchanged: an editor still imports, a viewer is
 --        still refused, anon still cannot execute.
---    §8  the candidates: only a company with the switch on, with its runs.
+--    §8  the old candidates (kept for a rollback): only a company with a
+--        schedule row the platform has not paused, with its runs.
+--   §12  (20261130100000) the morning's candidates: every approved, active,
+--        subscribed company with a live sealed Reidey token, no switch; only
+--        the platform's pause takes one out.
+--   §13  the morning's claim: one (company, day, morning), the seven completed
+--        days before the morning, beside the old passes.
+--   §14  the morning's writer: a driver's day is replaced only when its figures
+--        changed, a reported driver with nothing loses the day, an unreported
+--        one is never touched, a hand-typed week and a week imported by the
+--        button hold the driver back with a reason, and a refusal writes
+--        nothing. A control removes the hand-typed row and the driver is written.
+--   §15  `held_back` is a record of names: the driver delete guard excludes it
+--        with a reason and still searches the run's two other json columns, and
+--        the table refuses any shape that could carry an id. A control stores
+--        a well-formed value, so the refusals are the CHECK and nothing else.
 --
 --  A refusal of the writer is a returned value ({ok:false, reason}); a refusal
 --  of a privilege is an error. They are read apart on purpose.
@@ -96,9 +112,9 @@ BEGIN
   v_ok := CASE WHEN p_like THEN p_actual LIKE p_expected ELSE p_actual = p_expected END;
   INSERT INTO _ud_out VALUES (p_n, p_label, p_actual, p_expected, v_ok);
   IF v_ok THEN
-    RAISE NOTICE 'ok  %  %', lpad(p_n::text, 2), p_label;
+    RAISE NOTICE 'ok  %  %', lpad(p_n::text, 4), p_label;
   ELSE
-    RAISE WARNING 'XX  %  %', lpad(p_n::text, 2), p_label;
+    RAISE WARNING 'XX  %  %', lpad(p_n::text, 4), p_label;
     RAISE WARNING '        expected: %', p_expected;
     RAISE WARNING '        actual:   %', p_actual;
   END IF;
@@ -191,15 +207,22 @@ BEGIN
     _ud_call('service', format($q$INSERT INTO uber_pull_runs (company_id, day_key, pass) VALUES (%L, %L, 'first') RETURNING 'x'$q$, co_a, _ud_day())),
     'ERR 42501%', true);
 
-  -- The schedule: an administrator of the company writes it, nobody else.
-  PERFORM _ud_rec(123, 'an administrator of A writes A''s schedule',
-    _ud_call(admin_a, format($q$INSERT INTO uber_pull_schedules (company_id, enabled, run_time) VALUES (%L, true, '06:00') RETURNING 'ok'$q$, co_a)),
-    'ok');
-  PERFORM _ud_rec(124, 'an administrator of B cannot write A''s schedule',
-    _ud_call(admin_b, format($q$UPDATE uber_pull_schedules SET enabled = false WHERE company_id = %L RETURNING 'changed'$q$, co_a)),
-    'null');
-  PERFORM _ud_rec(125, 'and A''s schedule is unchanged',
-    (SELECT enabled::text FROM uber_pull_schedules WHERE company_id = co_a), 'true');
+  -- The schedule (20261130100000): no client writes it. A company cannot switch
+  -- the morning pull off; the platform pauses one from the database.
+  PERFORM _ud_rec(123, 'an administrator of A cannot write A''s schedule',
+    _ud_call(admin_a, format($q$INSERT INTO uber_pull_schedules (company_id, enabled, run_time) VALUES (%L, false, '06:00') RETURNING 'ok'$q$, co_a)),
+    'ERR 42501%', true);
+  PERFORM _ud_rec(124, 'nor switch it off, and neither can an administrator of B',
+    _ud_call(admin_a, format($q$UPDATE uber_pull_schedules SET enabled = false WHERE company_id = %L RETURNING 'changed'$q$, co_a))
+    || ' | ' ||
+    _ud_call(admin_b, format($q$DELETE FROM uber_pull_schedules WHERE company_id = %L RETURNING 'deleted'$q$, co_a)),
+    'ERR 42501% | ERR 42501%', true);
+  PERFORM _ud_rec(125, 'and no schedule row was written',
+    (SELECT count(*)::text FROM uber_pull_schedules WHERE company_id = co_a), '0');
+
+  -- The old candidates (§8, kept for a rollback) list a company by its row,
+  -- so the platform writes one, as the owner.
+  INSERT INTO uber_pull_schedules (company_id) VALUES (co_a);
 END $$;
 
 -- ─── 2. the claim ───────────────────────────────────────────────────────────
@@ -468,7 +491,7 @@ DECLARE
   co_a constant uuid := 'c0000000-0000-4000-8000-00000000000a';
   v_open text;
 BEGIN
-  PERFORM _ud_rec(801, 'only the company with the switch on is a candidate',
+  PERFORM _ud_rec(801, 'the old candidates list only the company with a schedule row',
     _ud_call('service', $q$SELECT string_agg(company_id::text, ',' ORDER BY company_id) FROM uber_pull_candidates(100, NULL)$q$),
     co_a::text);
 
@@ -479,12 +502,12 @@ BEGIN
     '4');
 
   UPDATE uber_pull_schedules SET enabled = false WHERE company_id = co_a;
-  PERFORM _ud_rec(803, 'switched off, it is no candidate',
+  PERFORM _ud_rec(803, 'paused by the platform, it is no candidate',
     _ud_call('service', $q$SELECT count(*)::text FROM uber_pull_candidates(100, NULL)$q$), '0');
   UPDATE uber_pull_schedules SET enabled = true WHERE company_id = co_a;
   v_open := _ud_claim(co_a, _ud_day(7));
   UPDATE companies SET approval_status = 'pending' WHERE id = co_a;
-  PERFORM _ud_rec(804, 'a company that is not approved is no candidate, switch or not',
+  PERFORM _ud_rec(804, 'a company that is not approved is no candidate, paused or not',
     _ud_call('service', $q$SELECT count(*)::text FROM uber_pull_candidates(100, NULL)$q$), '0');
   PERFORM _ud_rec(805, 'and the writer refuses it too, as a returned reason',
     _ud_sys(v_open, jsonb_build_array(_ud_row('1002', 'umsatz', '1.00', _ud_day(7)))),
@@ -671,6 +694,419 @@ BEGIN
     _ud_sys(v_run, jsonb_build_array(_ud_row('1001', 'bargeld', '-3.00', _ud_day(8)))) || ' / ' ||
     (SELECT count(*) FROM income WHERE company_id = co_b)::text,
     '{"ok": false, "reason": "invalid_request"} / ' || v_cnt::text);
+END $$;
+
+-- ═══ the morning pull for every company (20261130100000) ════════════════════
+--
+--  Company C carries the writer's probes and D the candidates' changes, both
+--  new, so nothing here depends on the days §2-§11 wrote for A and B. The
+--  morning is computed the way the functions compute it.
+
+CREATE OR REPLACE FUNCTION _ud_morning() RETURNS date
+LANGUAGE sql STABLE AS $$
+  SELECT ((now() AT TIME ZONE 'Europe/Berlin') - interval '6 hours')::date
+$$;
+
+CREATE OR REPLACE FUNCTION _ud_claim_daily(p_company uuid, p_day date, p_morning date) RETURNS text
+LANGUAGE sql AS $$
+  SELECT _ud_call('service', format('SELECT uber_pull_claim_daily(%L, %L, %L)::text', p_company, p_day, p_morning))
+$$;
+
+/* An open daily claim written by the owner: the writer reads the claim's day
+   and never its morning, so a day can be synced more often than the two
+   mornings the claim function admits. */
+CREATE OR REPLACE FUNCTION _ud_open_daily(p_company uuid, p_day date, p_morning date) RETURNS text
+LANGUAGE sql AS $$
+  INSERT INTO uber_pull_runs (company_id, day_key, pass, occurrence_day)
+  VALUES (p_company, p_day, 'daily', p_morning) RETURNING id::text
+$$;
+
+CREATE OR REPLACE FUNCTION _ud_dsync(p_run text, p_rows jsonb, p_reported jsonb) RETURNS text
+LANGUAGE sql AS $$
+  SELECT _ud_call('service', format('SELECT income_uber_day_sync(%L::uuid, %L::jsonb, %L::jsonb)::text',
+                                    p_run, p_rows::text, p_reported::text))
+$$;
+
+/* The writer's answer on one line: `outcome +inserted -deleted c<changed>
+   u<unchanged> h<held back>`, `refused <reason>`, or an error as it came. */
+CREATE OR REPLACE FUNCTION _ud_brief(p text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE j jsonb;
+BEGIN
+  IF p NOT LIKE '{%' THEN RETURN p; END IF;
+  j := p::jsonb;
+  IF (j->>'ok')::boolean IS NOT TRUE THEN RETURN 'refused ' || coalesce(j->>'reason', '?'); END IF;
+  RETURN format('%s +%s -%s c%s u%s h%s', j->>'outcome', j->>'inserted', j->>'deleted',
+                j->>'changed_drivers', j->>'unchanged_drivers', j->>'held_back');
+END $$;
+
+/* The candidates among C and D, comma-separated (other files' companies, if
+   any are left, are not this file's to count). */
+CREATE OR REPLACE FUNCTION _ud_cd_candidates(p_after uuid DEFAULT NULL) RETURNS text
+LANGUAGE sql AS $$
+  SELECT _ud_call('service', format(
+    $q$SELECT coalesce(string_agg(right(company_id::text, 2), ',' ORDER BY company_id), '-')
+         FROM uber_pull_daily_candidates(100, %L)
+        WHERE company_id IN ('c0000000-0000-4000-8000-00000000002c', 'c0000000-0000-4000-8000-00000000002d')$q$,
+    p_after))
+$$;
+
+DO $$
+DECLARE
+  co_c constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  co_d constant uuid := 'c0000000-0000-4000-8000-00000000002d';
+BEGIN
+  INSERT INTO companies (id, name, slug, approval_status, status, plan, subscription_status)
+  VALUES (co_c, 'Test C (morning pull)', 'test-c-morning-pull', 'approved', 'active', 'basic', 'active'),
+         (co_d, 'Test D (morning pull)', 'test-d-morning-pull', 'approved', 'active', 'basic', 'active');
+
+  INSERT INTO drivers (id, company_id, name) VALUES
+    ('2f000000-0000-4000-8000-0000000000c1', co_c, 'Lena  Weiß'),
+    ('2f000000-0000-4000-8000-0000000000c2', co_c, 'Hand Typed'),
+    ('2f000000-0000-4000-8000-0000000000c3', co_c, 'Week Imp'),
+    ('2f000000-0000-4000-8000-0000000000c4', co_c, 'Quiet Driver');
+  INSERT INTO partner_driver_links (company_id, partner, external_driver_id, driver_id, status, linked_at)
+  VALUES (co_c, 'reidey', '3001', '2f000000-0000-4000-8000-0000000000c1', 'linked', now()),
+         (co_c, 'reidey', '3002', '2f000000-0000-4000-8000-0000000000c2', 'linked', now()),
+         (co_c, 'reidey', '3003', '2f000000-0000-4000-8000-0000000000c3', 'linked', now()),
+         (co_c, 'reidey', '3004', '2f000000-0000-4000-8000-0000000000c4', 'linked', now());
+  INSERT INTO partner_driver_links (company_id, partner, external_driver_id, status, proposed_name)
+  VALUES (co_c, 'reidey', '3009', 'pending', 'Nobody Linked');
+
+  -- C holds a sealed token; D a credential that was never sealed.
+  INSERT INTO app_private.partner_credentials (company_id, partner, key_hash, sealed_token)
+  VALUES (co_c, 'reidey', repeat('c', 64), 'v1.morning.pull'),
+         (co_d, 'reidey', repeat('d', 64), NULL);
+END $$;
+
+-- ─── 12. the morning's candidates ──────────────────────────────────────────
+
+DO $$
+DECLARE
+  co_c    constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  co_d    constant uuid := 'c0000000-0000-4000-8000-00000000002d';
+  admin_a constant text := 'a0000000-0000-4000-8000-000000000001';
+  v_fn    text;
+  v_n     integer := 0;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    $q$SELECT count(*)::text FROM uber_pull_daily_candidates(1, NULL)$q$,
+    $q$SELECT uber_pull_claim_daily('c0000000-0000-4000-8000-00000000002c', current_date - 2, current_date)::text$q$,
+    $q$SELECT income_uber_day_sync(gen_random_uuid(), '[]'::jsonb, '["1"]'::jsonb)::text$q$
+  ] LOOP
+    v_n := v_n + 1;
+    PERFORM _ud_rec(1200 + v_n, 'anon cannot execute the morning function ' || v_n,
+      _ud_call('anon', v_fn), 'ERR 42501%', true);
+    PERFORM _ud_rec(1203 + v_n, 'an administrator cannot execute the morning function ' || v_n,
+      _ud_call(admin_a, v_fn), 'ERR 42501%', true);
+  END LOOP;
+
+  PERFORM _ud_rec(1210, 'a sealed token makes C a candidate with no schedule row; an unsealed one leaves D out',
+    _ud_cd_candidates() || ' | ' || (SELECT count(*)::text FROM uber_pull_schedules WHERE company_id = co_c), '2c | 0');
+
+  UPDATE app_private.partner_credentials SET sealed_token = 'v1.morning.pull' WHERE company_id = co_d;
+  PERFORM _ud_rec(1211, 'sealed, D starts by itself: nobody switched anything on',
+    _ud_cd_candidates(), '2c,2d');
+
+  INSERT INTO uber_pull_schedules (company_id, enabled) VALUES (co_d, false);
+  PERFORM _ud_rec(1212, 'the platform''s pause takes D out',
+    _ud_cd_candidates(), '2c');
+  UPDATE uber_pull_schedules SET enabled = true WHERE company_id = co_d;
+  PERFORM _ud_rec(1213, 'and lifting it brings D back',
+    _ud_cd_candidates(), '2c,2d');
+
+  UPDATE app_private.partner_credentials SET disabled_at = now() WHERE company_id = co_d;
+  PERFORM _ud_rec(1214, 'a disabled credential is no connection',
+    _ud_cd_candidates(), '2c');
+  UPDATE app_private.partner_credentials SET disabled_at = NULL WHERE company_id = co_d;
+
+  UPDATE companies SET subscription_expires_at = now() - interval '1 day' WHERE id = co_d;
+  PERFORM _ud_rec(1215, 'nor is a company whose subscription has run out',
+    _ud_cd_candidates(), '2c');
+  UPDATE companies SET subscription_expires_at = NULL, approval_status = 'pending' WHERE id = co_d;
+  PERFORM _ud_rec(1216, 'nor one that is not approved',
+    _ud_cd_candidates(), '2c');
+  UPDATE companies SET approval_status = 'approved', status = 'suspended' WHERE id = co_d;
+  PERFORM _ud_rec(1217, 'nor a suspended one',
+    _ud_cd_candidates(), '2c');
+  UPDATE companies SET status = 'active' WHERE id = co_d;
+
+  PERFORM _ud_rec(1218, 'pages after the last company of the page before',
+    _ud_cd_candidates(co_c), '2d');
+  PERFORM _ud_rec(1219, 'a limit of 0 or above 500 is a broken contract',
+    _ud_call('service', $q$SELECT count(*)::text FROM uber_pull_daily_candidates(0, NULL)$q$) || ' | ' ||
+    _ud_call('service', $q$SELECT count(*)::text FROM uber_pull_daily_candidates(501, NULL)$q$),
+    'ERR 22023% | ERR 22023%', true);
+END $$;
+
+-- ─── 13. the morning's claim ───────────────────────────────────────────────
+
+DO $$
+DECLARE
+  co_c constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  co_d constant uuid := 'c0000000-0000-4000-8000-00000000002d';
+  m    constant date := _ud_morning();
+  c_uuid constant text := '________-____-____-____-____________';
+  v_run text;
+BEGIN
+  v_run := _ud_claim_daily(co_c, m - 1, m);
+  PERFORM _ud_rec(1301, 'the day before the morning is claimed: a uuid comes back', v_run, c_uuid, true);
+  PERFORM _ud_rec(1302, 'the same (day, morning) again answers NULL',
+    _ud_claim_daily(co_c, m - 1, m), 'null');
+  PERFORM _ud_rec(1303, 'the claim is a daily one and names its morning',
+    (SELECT pass || ' ' || (occurrence_day = m)::text || ' ' || (settled_at IS NULL)::text
+       FROM uber_pull_runs WHERE id = v_run::uuid),
+    'daily true true');
+  PERFORM _ud_rec(1304, 'a day is claimed again by the next morning: that is how a correction comes in',
+    _ud_claim_daily(co_c, m - 2, m - 1) || ' | ' || _ud_claim_daily(co_c, m - 2, m),
+    c_uuid || ' | ' || c_uuid, true);
+  PERFORM _ud_rec(1305, 'the old first pass of the same day is its own claim, and still claimed once',
+    _ud_claim(co_c, m - 1) || ' | ' || _ud_claim(co_c, m - 1), c_uuid || ' | null', true);
+
+  PERFORM _ud_rec(1306, 'the morning''s own day is not a completed day of it',
+    _ud_claim_daily(co_c, m, m), 'ERR 22023%', true);
+  PERFORM _ud_rec(1307, 'nor is a day eight before the morning',
+    _ud_claim_daily(co_c, m - 8, m), 'ERR 22023%', true);
+  PERFORM _ud_rec(1308, 'a morning two back, or one still to come, is refused',
+    _ud_claim_daily(co_c, m - 3, m - 2) || ' | ' || _ud_claim_daily(co_c, m - 1, m + 1),
+    'ERR 22023% | ERR 22023%', true);
+  PERFORM _ud_rec(1309, 'a missing day or morning is a broken contract',
+    _ud_claim_daily(co_c, NULL, m) || ' | ' || _ud_claim_daily(co_c, m - 1, NULL),
+    'ERR 22023% | ERR 22023%', true);
+
+  UPDATE companies SET approval_status = 'pending' WHERE id = co_d;
+  v_run := _ud_claim_daily(co_d, m - 1, m);
+  PERFORM _ud_rec(1310, 'a company that is not approved claims nothing, and no row is written',
+    v_run || ' | ' ||
+    (SELECT count(*)::text FROM uber_pull_runs WHERE company_id = co_d), 'null | 0');
+  UPDATE companies SET approval_status = 'approved' WHERE id = co_d;
+
+  PERFORM _ud_rec(1311, 'the table refuses a daily row eight days from its morning, one with no morning, and a first pass with one',
+    _ud_call('owner', format($q$INSERT INTO uber_pull_runs (company_id, day_key, pass, occurrence_day) VALUES (%L, %L, 'daily', %L) RETURNING 'x'$q$, co_c, m - 9, m - 1))
+    || ' | ' ||
+    _ud_call('owner', format($q$INSERT INTO uber_pull_runs (company_id, day_key, pass) VALUES (%L, %L, 'daily') RETURNING 'x'$q$, co_c, m - 9))
+    || ' | ' ||
+    _ud_call('owner', format($q$INSERT INTO uber_pull_runs (company_id, day_key, pass, occurrence_day) VALUES (%L, %L, 'first', %L) RETURNING 'x'$q$, co_c, m - 9, m)),
+    'ERR 23514 uber_pull_runs_occurrence_check | ERR 23514 uber_pull_runs_occurrence_check | ERR 23514 uber_pull_runs_occurrence_check');
+
+  PERFORM _ud_rec(1312, 'the candidates carry C''s daily claims of the last mornings, and not the first pass',
+    _ud_call('service', format($q$SELECT (SELECT count(*) FROM jsonb_array_elements(runs) r
+                                          WHERE r->>'occurrence_day' IS NOT NULL)::text
+                                         || '/' || jsonb_array_length(runs)::text
+                                    FROM uber_pull_daily_candidates(100, NULL) WHERE company_id = %L$q$, co_c)),
+    '3/3');
+END $$;
+
+-- ─── 14. the morning's writer ──────────────────────────────────────────────
+--
+--  d1 = morning - 3: Hand Typed has a hand-typed row that week, Week Imp an
+--  Uber row the button imported over several days around d1. The writer reads
+--  the claim's day, never its morning, so the owner opens more claims of a day
+--  than the claim function would.
+
+DO $$
+DECLARE
+  co_c constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  m    constant date := _ud_morning();
+  d1   constant date := _ud_morning() - 3;
+  d2   constant date := _ud_morning() - 4;
+  d3   constant date := _ud_morning() - 5;
+  d4   constant date := _ud_morning() - 6;
+  d5   constant date := _ud_morning() - 7;
+  v_run   text;
+  v_first text;
+  v_ids   text;
+  v_got   text;
+  v_cnt   integer;
+BEGIN
+  -- A probe that reads what the writer did reads it in a statement of its own:
+  -- a subquery beside the call shares the statement's snapshot, taken before
+  -- the writer ran, and would see the day as it was.
+  INSERT INTO income (description, amount, type, driver_name, date, company_id)
+  VALUES ('hand typed', 40.00, 'umsatz', 'Hand Typed', d1, co_c);
+  INSERT INTO income (description, amount, type, driver_name, date, company_id,
+                      source, source_period_start, source_period_end, source_driver_key)
+  VALUES ('Woche 1 - Uber', 210.00, 'umsatz', 'Week Imp', d1 - 1, co_c,
+          'uber', d1 - 1, d1 + 1, '3003');
+
+  -- d1, first morning.
+  v_run := _ud_open_daily(co_c, d1, m - 2);
+  PERFORM _ud_rec(1401, 'a first sync writes the synced driver and holds back the other two, with no row for Quiet Driver',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(
+      _ud_row('3001', 'umsatz',    '100.00', d1, 5),
+      _ud_row('3001', 'trinkgeld', '4.50',   d1),
+      _ud_row('3002', 'umsatz',    '50.00',  d1, 2),
+      _ud_row('3003', 'umsatz',    '70.00',  d1, 3)),
+      '["3001", "3002", "3003", "3004"]'::jsonb)),
+    'imported +2 -0 c1 u0 h2');
+  PERFORM _ud_rec(1402, 'driver_name is OUR drivers row''s name, double space included',
+    (SELECT string_agg(DISTINCT driver_name, '|') FROM income
+      WHERE company_id = co_c AND source = 'uber' AND source_period_start = d1 AND source_period_end = d1),
+    'Lena  Weiß');
+  PERFORM _ud_rec(1403, 'the held-back drivers are on the claim by name and reason',
+    (SELECT held_back::text FROM uber_pull_runs WHERE id = v_run::uuid),
+    '[{"name": "Hand Typed", "reason": "manual_rows"}, {"name": "Week Imp", "reason": "week_imported"}]');
+  PERFORM _ud_rec(1404, 'the claim was settled by the writer, in the same call',
+    (SELECT outcome || ' ' || rows_written || ' ' || rows_deleted || ' ' || driver_count || ' ' || (settled_at IS NOT NULL)::text
+       FROM uber_pull_runs WHERE id = v_run::uuid),
+    'imported 2 0 1 true');
+  PERFORM _ud_rec(1405, 'no Uber day row for a held-back driver; the hand row and the imported week stand',
+    (SELECT count(*)::text FROM income WHERE company_id = co_c AND source_driver_key IN ('3002', '3003')
+        AND source_period_start = d1 AND source_period_end = d1)
+    || ' | ' ||
+    (SELECT count(*)::text FROM income WHERE company_id = co_c AND (source IS NULL OR source_period_start <> source_period_end)),
+    '0 | 2');
+
+  -- d1, the next morning: Uber changed nothing.
+  v_ids := (SELECT string_agg(id::text, ',' ORDER BY id) FROM income
+             WHERE company_id = co_c AND source = 'uber' AND source_period_start = d1 AND source_period_end = d1);
+  v_run := _ud_open_daily(co_c, d1, m - 1);
+  v_got := _ud_brief(_ud_dsync(v_run, jsonb_build_array(
+      _ud_row('3001', 'trinkgeld', '4.50',   d1),
+      _ud_row('3001', 'umsatz',    '100.00', d1, 5)),
+      '["3001"]'::jsonb));
+  PERFORM _ud_rec(1406, 'the same figures again change nothing and say so',
+    v_got || ' | ' || (SELECT outcome FROM uber_pull_runs WHERE id = v_run::uuid),
+    'unchanged +0 -0 c0 u1 h0 | unchanged');
+  PERFORM _ud_rec(1407, 'the rows themselves were not touched',
+    ((SELECT string_agg(id::text, ',' ORDER BY id) FROM income
+       WHERE company_id = co_c AND source = 'uber' AND source_period_start = d1 AND source_period_end = d1) = v_ids)::text,
+    'true');
+
+  -- d1, the morning after: Uber corrected the fare and dropped the tip.
+  v_run := _ud_open_daily(co_c, d1, m);
+  PERFORM _ud_rec(1408, 'a correction replaces the driver''s day',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '120.00', d1, 6)), '["3001"]'::jsonb)),
+    'imported +1 -2 c1 u0 h0');
+  PERFORM _ud_rec(1409, 'and the day holds exactly the new figure',
+    (SELECT string_agg(type || ':' || amount::text || ':' || coalesce(trip_count::text, '-'), ' ' ORDER BY type)
+       FROM income WHERE company_id = co_c AND source = 'uber' AND source_period_start = d1 AND source_period_end = d1),
+    'umsatz:120.00:6');
+
+  -- d2: a reported driver with nothing loses the day.
+  v_run := _ud_open_daily(co_c, d2, m - 3);
+  PERFORM _ud_rec(1410, 'a day is written',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '10.00', d2)), '["3001"]'::jsonb)),
+    'imported +1 -0 c1 u0 h0');
+  v_run := _ud_open_daily(co_c, d2, m - 2);
+  v_got := _ud_brief(_ud_dsync(v_run, '[]'::jsonb, '["3001"]'::jsonb));
+  PERFORM _ud_rec(1411, 'reported with no rows, the driver''s day is removed',
+    v_got || ' | ' ||
+    (SELECT count(*)::text FROM income WHERE company_id = co_c AND source = 'uber' AND date = d2
+        AND source_driver_key = '3001'),
+    'imported +0 -1 c1 u0 h0 | 0');
+
+  -- d3: a driver Reidey did not report is never touched; a trip count alone
+  -- is a change; a fare below zero is stored.
+  v_run := _ud_open_daily(co_c, d3, m - 4);
+  PERFORM _ud_rec(1412, 'two drivers are written',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '10.00', d3),
+                                                 _ud_row('3004', 'umsatz', '20.00', d3)),
+                        '["3001", "3004"]'::jsonb)),
+    'imported +2 -0 c2 u0 h0');
+  v_run := _ud_open_daily(co_c, d3, m - 3);
+  v_got := _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3004', 'umsatz', '25.00', d3)), '["3004"]'::jsonb));
+  PERFORM _ud_rec(1413, 'a sync of one driver leaves the unreported one exactly as it was',
+    v_got || ' | ' ||
+    (SELECT string_agg(source_driver_key || ':' || amount::text, ' ' ORDER BY source_driver_key)
+       FROM income WHERE company_id = co_c AND source = 'uber' AND date = d3),
+    'imported +1 -1 c1 u0 h0 | 3001:10.00 3004:25.00');
+  v_run := _ud_open_daily(co_c, d3, m - 2);
+  PERFORM _ud_rec(1414, 'a trip count alone is a change',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '10.00', d3, 3)), '["3001"]'::jsonb)),
+    'imported +1 -1 c1 u0 h0');
+  v_run := _ud_open_daily(co_c, d3, m - 1);
+  v_got := _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '-5.00', d3)), '["3001"]'::jsonb));
+  PERFORM _ud_rec(1415, 'a fare below zero is stored with its sign',
+    v_got || ' | ' ||
+    (SELECT amount::text FROM income WHERE company_id = co_c AND source = 'uber' AND date = d3 AND source_driver_key = '3001'),
+    'imported +1 -1 c1 u0 h0 | -5.00');
+
+  -- d4: refusals are returned values, write nothing and leave the claim open.
+  v_cnt := (SELECT count(*) FROM income WHERE company_id = co_c);
+  v_run := _ud_open_daily(co_c, d4, m - 5);
+  PERFORM _ud_rec(1416, 'an unlinked driver with money stops the day',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '5.00', d4),
+                                                 _ud_row('3009', 'umsatz', '5.00', d4)),
+                        '["3001", "3009"]'::jsonb)),
+    'refused driver_not_linked');
+  PERFORM _ud_rec(1417, 'a row of another day',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '5.00', d4 - 1)), '["3001"]'::jsonb)),
+    'refused wrong_day');
+  PERFORM _ud_rec(1418, 'a row of a driver not reported, a type twice, an empty or malformed list, a negative cash figure',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '5.00', d4)), '["3004"]'::jsonb)) || ' | ' ||
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '5.00', d4), _ud_row('3001', 'umsatz', '6.00', d4)), '["3001"]'::jsonb)) || ' | ' ||
+    _ud_brief(_ud_dsync(v_run, '[]'::jsonb, '[]'::jsonb)) || ' | ' ||
+    _ud_brief(_ud_dsync(v_run, '[]'::jsonb, '["30 01"]'::jsonb)) || ' | ' ||
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'bargeld', '-1.00', d4)), '["3001"]'::jsonb)),
+    'refused invalid_request | refused invalid_request | refused invalid_request | refused invalid_request | refused invalid_request');
+  UPDATE companies SET status = 'suspended' WHERE id = co_c;
+  PERFORM _ud_rec(1419, 'a suspended company',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '5.00', d4)), '["3001"]'::jsonb)),
+    'refused company_blocked');
+  UPDATE companies SET status = 'active' WHERE id = co_c;
+  PERFORM _ud_rec(1420, 'nothing was written and the claim is still open',
+    (SELECT count(*) FROM income WHERE company_id = co_c)::text || ' ' ||
+    (SELECT (settled_at IS NULL)::text FROM uber_pull_runs WHERE id = v_run::uuid),
+    v_cnt::text || ' true');
+  v_first := _ud_claim(co_c, d4);
+  PERFORM _ud_rec(1421, 'an old first-pass claim, an unknown run and a settled one are not the writer''s',
+    _ud_brief(_ud_dsync(v_first, '[]'::jsonb, '["3001"]'::jsonb)) || ' | ' ||
+    _ud_brief(_ud_dsync(gen_random_uuid()::text, '[]'::jsonb, '["3001"]'::jsonb)) || ' | ' ||
+    _ud_brief(_ud_dsync((SELECT id::text FROM uber_pull_runs WHERE company_id = co_c AND day_key = d1 AND occurrence_day = m),
+                        '[]'::jsonb, '["3001"]'::jsonb)),
+    'refused wrong_pass | refused run_not_open | refused run_not_open');
+
+  -- d5: an earner Reidey could not place makes it a gap, the rest is written.
+  v_run := _ud_open_daily(co_c, d5, m - 6);
+  PERFORM _ud_call('service', format($q$SELECT uber_pull_note_unmatched(%L::uuid, '[{"name": "Nobody Linked", "trips": 2}]'::jsonb)::text$q$, v_run));
+  PERFORM _ud_rec(1422, 'with an unmatched earner on the claim the day is a gap',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '9.00', d5)), '["3001"]'::jsonb)),
+    'imported_with_gap +1 -0 c1 u0 h0');
+
+  -- Control: the hand-typed row is what held Hand Typed back. Without it the
+  -- next sync of d1 writes the driver, and Lena's unchanged day is left alone.
+  DELETE FROM income WHERE company_id = co_c AND source IS NULL AND driver_name = 'Hand Typed';
+  v_run := _ud_open_daily(co_c, d1, m + 1);
+  PERFORM _ud_rec(1423, 'CONTROL: without the hand-typed row, Hand Typed is written',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '120.00', d1, 6),
+                                                 _ud_row('3002', 'umsatz', '50.00',  d1, 2)),
+                        '["3001", "3002"]'::jsonb)),
+    'imported +1 -0 c1 u1 h0');
+END $$;
+
+-- ─── 15. held_back names a driver, never an id ─────────────────────────────
+
+DO $$
+DECLARE
+  co_c  constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  v_run uuid := (SELECT r.id FROM uber_pull_runs r
+                  WHERE r.company_id = co_c AND r.pass = 'daily' ORDER BY r.claimed_at, r.id LIMIT 1);
+  v_upd text := 'UPDATE uber_pull_runs SET held_back = %L::jsonb WHERE id = %L RETURNING ''stored''';
+BEGIN
+  PERFORM _ud_rec(1501, 'the driver delete guard excludes held_back, with a reason',
+    (SELECT count(*)::text FROM app_private.driver_reference_json_exclusions() e
+      WHERE e.tbl = 'uber_pull_runs' AND e.col = 'held_back' AND btrim(e.reason) <> ''), '1');
+  PERFORM _ud_rec(1502, 'and still searches the run''s two other json columns',
+    (SELECT string_agg(s.col::text || '|' || s.kind, ',' ORDER BY s.col)
+       FROM app_private.driver_reference_columns() s WHERE s.tbl = 'uber_pull_runs'),
+    'skipped|json,unmatched|json');
+
+  PERFORM _ud_rec(1503, 'an entry that carries a driver id beside the name is refused',
+    _ud_call('owner', format(v_upd,
+      '[{"name": "Lena  Weiß", "reason": "manual_rows", "driver_id": "2f000000-0000-4000-8000-0000000000c1"}]', v_run)),
+    'ERR 23514 uber_pull_runs_held_back_check');
+  PERFORM _ud_rec(1504, 'so is a bare id, an id in the name, and a reason nobody writes',
+    _ud_call('owner', format(v_upd, '["2f000000-0000-4000-8000-0000000000c1"]', v_run))
+    || ' | ' ||
+    _ud_call('owner', format(v_upd, '[{"name": {"id": "2f000000-0000-4000-8000-0000000000c1"}, "reason": "manual_rows"}]', v_run))
+    || ' | ' ||
+    _ud_call('owner', format(v_upd, '[{"name": "Lena  Weiß", "reason": "deleted"}]', v_run)),
+    'ERR 23514 uber_pull_runs_held_back_check | ERR 23514 uber_pull_runs_held_back_check | ERR 23514 uber_pull_runs_held_back_check');
+  PERFORM _ud_rec(1505, 'CONTROL: the same row takes a well-formed value, so the refusals are the CHECK',
+    coalesce(v_run::text, 'no daily run') || ' ' ||
+    _ud_call('owner', format(v_upd, '[{"name": "Lena  Weiß", "reason": "week_imported"}]', v_run)),
+    v_run::text || ' stored');
 END $$;
 
 -- ─── result ────────────────────────────────────────────────────────────────

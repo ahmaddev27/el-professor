@@ -19,9 +19,12 @@
  *
  * ─── Three jobs, one door ────────────────────────────────────────────────────
  *
- * `{"job":"uber_pull"}` is the scheduled Uber earnings pull for the operating day
- * that has just completed (`_shared/uber-pull-delivery.ts`). It rides the ten-minute
- * tick that already runs the other jobs: no host change, no new function. It
+ * `{"job":"uber_pull"}` is the morning Uber earnings pull: every connected,
+ * active company, from 06:00 Europe/Berlin, the seven completed operating days
+ * before the morning, with no switch of the company's own (owner, 30.11.2026;
+ * `_shared/uber-pull-delivery.ts`). It rides the ten-minute tick that already
+ * runs the other jobs, which is also what finishes a morning one tick did not:
+ * no host change, no new function. It
  * opens the sealed Reidey token, so this function's environment names
  * PARTNER_SEAL_KEY and PARTNER_REIDEY_BASE_URL in `main/index.ts`.
  *

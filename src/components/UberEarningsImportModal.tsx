@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { wordLocale, type Language, type TranslationKey } from '../i18n';
-import { addDaysIso, splitIntoBusinessWeeks, type UnmatchedEarner } from '../../supabase/functions/_shared/uber-earnings-core';
+import { addDaysIso, type UnmatchedEarner } from '../../supabase/functions/_shared/uber-earnings-core';
 import {
   blockingEarners,
   buildImportRows,
@@ -24,13 +24,12 @@ import {
   type DriverPreview,
   type WeekEarnings,
 } from '../utils/uberEarningsImport';
+import { dayPieces, mergePieces, type PulledPiece } from '../utils/uberDayPull';
 import {
   MAX_SELECTABLE_DAYS,
-  MAX_SELECTABLE_WEEKS,
   dayRangeExceedsCap,
   dayRangeToDates,
   defaultDayRange,
-  defaultWeekRange,
   groupDaysByMonthAndWeek,
   isDaySelected,
   rangeDayCount,
@@ -38,18 +37,7 @@ import {
   toggleDay,
   uberDayWindowLabel,
   type DayRange,
-  groupWeeksByMonth,
-  isWeekSelected,
   normalizePartnerReason,
-  rangeExceedsCap,
-  rangeForMonth,
-  rangeToDates,
-  rangeWeekCount,
-  recentUberMonths,
-  recentUberWeeks,
-  toggleWeek,
-  type UberMonth,
-  type WeekRange,
 } from '../utils/uberPeriods';
 import {
   Alert,
@@ -81,10 +69,6 @@ interface Props {
 }
 
 type PreviewView = 'weekly' | 'monthly';
-
-// The three ways to choose a period. Each keeps its own selection; only the open
-// tab's selection is pulled, and the line under the tabs says which.
-type PeriodTab = 'daily' | 'weekly' | 'monthly';
 
 type Stage = 'range' | 'pulling' | 'preview' | 'importing';
 
@@ -184,18 +168,10 @@ const MONTH_KEYS: readonly TranslationKey[] = [
   'doc.month.september', 'doc.month.october', 'doc.month.november', 'doc.month.december',
 ];
 
-const monthKeyOf = (m: { year: number; month: number }) => `${m.year}-${m.month}`;
-
-/** Why the chosen period cannot be pulled yet, or null. Said before any request is sent. */
-function periodProblemKey(
-  tab: PeriodTab, range: WeekRange | null, dayRange: DayRange | null,
-): TranslationKey | null {
-  if (tab === 'daily') {
-    if (!dayRange) return 'inc.uber.period.noDay';
-    return dayRangeExceedsCap(dayRange) ? 'inc.uber.period.tooManyDays' : null;
-  }
-  if (!range) return tab === 'weekly' ? 'inc.uber.period.noWeek' : 'inc.uber.period.noMonth';
-  return rangeExceedsCap(range) ? 'inc.uber.period.tooMany' : null;
+/** Why the chosen days cannot be pulled yet, or null. Said before any request is sent. */
+function periodProblemKey(dayRange: DayRange | null): TranslationKey | null {
+  if (!dayRange) return 'inc.uber.period.noDay';
+  return dayRangeExceedsCap(dayRange) ? 'inc.uber.period.tooManyDays' : null;
 }
 
 /** 'Di.' / 'Tue': display only, from the ISO date itself so no time zone moves it. */
@@ -209,14 +185,9 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
   const { t, tPlural, language } = useTranslation();
   const { success } = useToast();
   const now = useMemo(() => new Date(), []);
-  const weekGroups = useMemo(() => groupWeeksByMonth(recentUberWeeks(now)), [now]);
-  const monthOptions = useMemo(() => recentUberMonths(now), [now]);
   const dayGroups = useMemo(() => groupDaysByMonthAndWeek(recentUberDays(now)), [now]);
-  // Daily is the default (owner, 15.10.2026): the day is the finest unit Uber reports.
-  const [periodTab, setPeriodTab] = useState<PeriodTab>('daily');
+  // Days only (owner, 30.11.2026): the screens sum days into weeks and months.
   const [dayRange, setDayRange] = useState<DayRange | null>(() => defaultDayRange(now));
-  const [weekRange, setWeekRange] = useState<WeekRange | null>(() => defaultWeekRange(now));
-  const [monthKey, setMonthKey] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>('range');
   const [pulled, setPulled] = useState<Pulled | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -226,24 +197,10 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
   // A pull still in flight when the dialog closes must not open a preview later.
   const generation = useRef(0);
 
-  const monthRange = useMemo(() => {
-    const month = monthOptions.find(m => monthKeyOf(m) === monthKey);
-    return month ? rangeForMonth(month) : null;
-  }, [monthOptions, monthKey]);
-  const range = periodTab === 'weekly' ? weekRange : monthRange;
-  // A daily pick is a shorter range, not a different protocol: the pull below
-  // cuts it at business weeks all the same.
-  const { from, to } = periodTab === 'daily'
-    ? (dayRange ? dayRangeToDates(dayRange) : { from: '', to: '' })
-    : (range ? rangeToDates(range) : { from: '', to: '' });
-  const split = splitIntoBusinessWeeks(from, to);
-  const weekCount = rangeWeekCount(range);
+  const { from, to } = dayRange ? dayRangeToDates(dayRange) : { from: '', to: '' };
   const dayCount = rangeDayCount(dayRange);
-  const chosen = periodTab === 'daily'
-    ? dayRange !== null && !dayRangeExceedsCap(dayRange)
-    : range !== null && !rangeExceedsCap(range);
-  const canPull = chosen && split.ok;
-  const periodProblem = periodProblemKey(periodTab, range, dayRange);
+  const canPull = dayRange !== null && !dayRangeExceedsCap(dayRange);
+  const periodProblem = periodProblemKey(dayRange);
 
   const rows = useMemo(() => (pulled ? buildImportRows(pulled.weeks) : []), [pulled]);
   const unlinked = useMemo(() => (pulled ? findUnlinked(pulled.weeks, pulled.links) : []), [pulled]);
@@ -271,6 +228,36 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
     onClose();
   };
 
+  /** One request of at most three days; a refusal comes back as the sentence to show. */
+  const pullPiece = async (piece: { from: string; to: string }): Promise<PulledPiece | string> => {
+    // `granularity: 'day'` makes one row per day, the shape the daily job writes.
+    const { data, error } = await supabase.functions.invoke('uber-earnings-pull', {
+      body: { from: piece.from, to: piece.to, granularity: 'day' },
+    });
+    const body = data as
+      { reason?: string; partner_reason?: string; partner_detail?: string; problem?: string } | null;
+    const reason = error ? await failureReason(error) : body?.reason ?? null;
+    const problemCode = error ? await failureProblem(error) : body?.problem ?? '';
+    const read = error || reason ? null : readPullAnswer(data);
+    if (read) return read;
+    const partnerReason = reason === 'partner_refused' ? normalizePartnerReason(body?.partner_reason ?? '') : '';
+    // A reason we have no sentence for is shown with Reidey's own — `uber_error`
+    // is its catch-all for "Uber answered with something other than 2xx, 401
+    // or 403", so a 400 and a 429 arrive under one word and need different
+    // fixes. The status is in that sentence, and showing the code alone left
+    // nothing to act on.
+    const named = partnerReason !== '' && PARTNER_REASON_KEYS[partnerReason] !== undefined;
+    const detail = !named ? (body?.partner_detail ?? '').trim() : '';
+    if (reason === 'partner_refused') {
+      if (named) return t(PARTNER_REASON_KEYS[partnerReason]!);
+      return detail !== ''
+        ? t('inc.uber.err.partner.detail', { reason: partnerReason, detail })
+        : t('inc.uber.err.partner.generic', { reason: partnerReason });
+    }
+    return `${t(reason && PULL_REASON_KEYS[reason] ? PULL_REASON_KEYS[reason] : 'inc.uber.err.generic')}${
+      /^[a-z][a-z0-9_]{0,59}$/.test(problemCode) ? ` (${problemCode})` : ''}`;
+  };
+
   const pull = async () => {
     const mine = ++generation.current;
     setStage('pulling');
@@ -278,35 +265,19 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
     setView('weekly');
     setReplaceChosen(false);
     try {
-      const { data, error } = await supabase.functions.invoke('uber-earnings-pull', { body: { from, to } });
-      if (mine !== generation.current) return;
-      const body = data as
-        { reason?: string; partner_reason?: string; partner_detail?: string; problem?: string } | null;
-      const reason = error ? await failureReason(error) : body?.reason ?? null;
-      const problemCode = error ? await failureProblem(error) : body?.problem ?? '';
-      const read = error || reason ? null : readPullAnswer(data);
-      if (!read) {
-        const partnerReason = reason === 'partner_refused' ? normalizePartnerReason(body?.partner_reason ?? '') : '';
-        // A reason we have no sentence for is shown with Reidey's own — `uber_error`
-        // is its catch-all for "Uber answered with something other than 2xx, 401
-        // or 403", so a 400 and a 429 arrive under one word and need different
-        // fixes. The status is in that sentence, and showing the code alone left
-        // nothing to act on.
-        const named = partnerReason !== '' && PARTNER_REASON_KEYS[partnerReason] !== undefined;
-        const detail = !named ? (body?.partner_detail ?? '').trim() : '';
-        setProblem(
-          reason === 'partner_refused'
-            ? named
-              ? t(PARTNER_REASON_KEYS[partnerReason]!)
-              : detail !== ''
-                ? t('inc.uber.err.partner.detail', { reason: partnerReason, detail })
-                : t('inc.uber.err.partner.generic', { reason: partnerReason })
-            : `${t(reason && PULL_REASON_KEYS[reason] ? PULL_REASON_KEYS[reason] : 'inc.uber.err.generic')}${
-              /^[a-z][a-z0-9_]{0,59}$/.test(problemCode) ? ` (${problemCode})` : ''}`,
-        );
-        setStage('range');
-        return;
+      const parts: PulledPiece[] = [];
+      // Sequential: one failed piece shows its own reason and nothing half-merged is previewed.
+      for (const piece of dayPieces(from, to)) {
+        const part = await pullPiece(piece);
+        if (mine !== generation.current) return;
+        if (typeof part === 'string') {
+          setProblem(part);
+          setStage('range');
+          return;
+        }
+        parts.push(part);
       }
+      const read = mergePieces(parts);
       const existing = await loadExistingIncome(from, to, read.links);
       if (mine !== generation.current) return;
       setPulled({ ...read, existing: existing.rows, existingComplete: existing.complete });
@@ -325,7 +296,7 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
     if (error) {
       const hint = (error as { hint?: string }).hint ?? '';
       // A day inside an already imported period is the likeliest refusal of a daily import.
-      const key = hint === 'already_imported' && periodTab === 'daily'
+      const key = hint === 'already_imported'
         ? 'inc.uber.err.alreadyImportedDaily'
         : IMPORT_HINT_KEYS[hint] ?? 'inc.uber.err.generic';
       const detail = hint === 'driver_not_linked' ? (error as { details?: string }).details : undefined;
@@ -456,70 +427,6 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
     </div>
   );
 
-  const weekPicker = (
-    <div className="grid grid-cols-1 gap-4">
-      <p className="text-xs text-fg-subtle">{t('inc.uber.period.weekHint')}</p>
-      <div role="group" aria-label={t('inc.uber.period.weekListLabel')} className="grid max-h-80 grid-cols-1 gap-4 overflow-y-auto pe-1">
-        {weekGroups.map(group => (
-          <section key={`${group.year}-${group.month}`} className="grid grid-cols-1 gap-2">
-            <h3 className="text-sm font-semibold text-fg">{`${monthName(group.month)} ${group.year}`}</h3>
-            {group.weeks.map(week => {
-              const selected = isWeekSelected(weekRange, week.segment.monday);
-              return (
-                <label key={week.segment.monday} className={rowClass(selected)}>
-                  <input
-                    type="checkbox"
-                    className={inputClass}
-                    checked={selected}
-                    disabled={busy}
-                    onChange={() => setWeekRange(toggleWeek(weekRange, week.segment.monday))}
-                  />
-                  <span className="font-medium text-fg">{t('inc.weekLabel', { week: week.weekNumber })}</span>
-                  <span className="min-w-0 text-fg-muted tabular-nums">{uberWindowLabel(week.segment)}</span>
-                  {week.running && <Badge tone="brand">{t('inc.uber.period.running')}</Badge>}
-                </label>
-              );
-            })}
-          </section>
-        ))}
-      </div>
-    </div>
-  );
-
-  const monthTitle = (m: UberMonth) => tPlural(
-    { one: 'inc.uber.monthHeading.one', other: 'inc.uber.monthHeading.other' },
-    m.weeks.length,
-    { month: monthName(m.month), year: String(m.year) },
-  );
-  const monthPicker = (
-    <div className="grid grid-cols-1 gap-4">
-      <p className="text-xs text-fg-subtle">{t('inc.uber.period.monthHint')}</p>
-      <div role="radiogroup" aria-label={t('inc.uber.period.monthListLabel')} className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pe-1">
-        {monthOptions.map(m => {
-          const selected = monthKey === monthKeyOf(m);
-          return (
-            <label key={monthKeyOf(m)} className={rowClass(selected)}>
-              <input
-                type="radio"
-                name="uber-month"
-                className={inputClass}
-                checked={selected}
-                disabled={busy}
-                onChange={() => setMonthKey(monthKeyOf(m))}
-              />
-              <span className="font-medium text-fg">{monthTitle(m)}</span>
-              {m.completeCount < m.weeks.length && (
-                <Badge tone="caution">
-                  {t('inc.uber.period.monthProgress', { done: String(m.completeCount), total: String(m.weeks.length) })}
-                </Badge>
-              )}
-            </label>
-          );
-        })}
-      </div>
-    </div>
-  );
-
   const previewTable = (rows: DriverPreview[], caption: string) => {
     const sum = (pick: (row: DriverPreview) => number) => rows.reduce((acc, row) => acc + pick(row), 0);
     return (
@@ -569,28 +476,17 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
 
         {(stage === 'range' || stage === 'pulling') && (
           <div className="grid grid-cols-1 gap-4">
-            <Tabs value={periodTab} onValueChange={value => setPeriodTab(value as PeriodTab)}>
-              <TabsList aria-label={t('inc.uber.period.tabsLabel')}>
-                <TabsTrigger value="daily">{t('inc.uber.tab.daily')}</TabsTrigger>
-                <TabsTrigger value="weekly">{t('inc.uber.tab.weekly')}</TabsTrigger>
-                <TabsTrigger value="monthly">{t('inc.uber.tab.monthly')}</TabsTrigger>
-              </TabsList>
-              <TabsContent value="daily" className="pt-4">{dayPicker}</TabsContent>
-              <TabsContent value="weekly" className="pt-4">{weekPicker}</TabsContent>
-              <TabsContent value="monthly" className="pt-4">{monthPicker}</TabsContent>
-            </Tabs>
+            {dayPicker}
             {periodProblem ? (
               <p role="alert" className="text-sm text-critical">
                 {t(periodProblem, {
-                  max: String(periodTab === 'daily' ? MAX_SELECTABLE_DAYS : MAX_SELECTABLE_WEEKS),
-                  count: String(periodTab === 'daily' ? dayCount : weekCount),
+                  max: String(MAX_SELECTABLE_DAYS),
+                  count: String(dayCount),
                 })}
               </p>
             ) : (
               <p className="text-sm text-fg-muted">
-                {periodTab === 'daily'
-                  ? tPlural({ one: 'inc.uber.daysCount.one', other: 'inc.uber.daysCount.other' }, dayCount)
-                  : tPlural({ one: 'inc.uber.weeksCount.one', other: 'inc.uber.weeksCount.other' }, weekCount)}
+                {tPlural({ one: 'inc.uber.daysCount.one', other: 'inc.uber.daysCount.other' }, dayCount)}
               </p>
             )}
           </div>
