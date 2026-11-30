@@ -38,8 +38,13 @@ export interface IncomeTotals {
 }
 
 export interface DriverGroup { driverName: string; totals: IncomeTotals; rows: GroupableIncome[] }
-/** `date` is null for the bucket of rows that carry a whole week and no day. */
-export interface DayGroup { date: string | null; totals: IncomeTotals; drivers: DriverGroup[] }
+/** The days a no-day bucket's rows really cover, first to last; the figures are not spread over them. */
+export interface DaySpan { from: string; to: string }
+/**
+ * `date` is null for the bucket of rows that carry several days and no day of
+ * their own; `span` then names the days they cover, and is null for a real day.
+ */
+export interface DayGroup { date: string | null; span: DaySpan | null; totals: IncomeTotals; drivers: DriverGroup[] }
 export interface WeekGroup { monday: string; weekNumber: number; totals: IncomeTotals; days: DayGroup[] }
 export interface MonthGroup { year: number; month: number; totals: IncomeTotals; weeks: WeekGroup[] }
 
@@ -112,6 +117,13 @@ function driverGroups(rows: readonly GroupableIncome[]): DriverGroup[] {
     .map(([driverName, list]) => ({ driverName, totals: totalsOfRows(list), rows: list }));
 }
 
+/** First start to last end of the multi-day rows. A bucket holds no other kind. */
+function spanOfRows(rows: readonly GroupableIncome[]): DaySpan {
+  const starts = rows.map(r => r.source_period_start!).sort();
+  const ends = rows.map(r => r.source_period_end!).sort();
+  return { from: starts[0]!, to: ends[ends.length - 1]! };
+}
+
 function dayGroups(rows: readonly GroupableIncome[]): DayGroup[] {
   const byDay = new Map<string, GroupableIncome[]>();
   for (const row of rows) bucket(byDay, dayOf(row) ?? '', row);
@@ -119,7 +131,12 @@ function dayGroups(rows: readonly GroupableIncome[]): DayGroup[] {
   const keys = [...byDay.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : b.localeCompare(a)));
   return keys.map(key => {
     const drivers = driverGroups(byDay.get(key)!);
-    return { date: key === '' ? null : key, totals: sumTotals(drivers.map(d => d.totals)), drivers };
+    return {
+      date: key === '' ? null : key,
+      span: key === '' ? spanOfRows(byDay.get(key)!) : null,
+      totals: sumTotals(drivers.map(d => d.totals)),
+      drivers,
+    };
   });
 }
 
@@ -159,6 +176,11 @@ export function groupIncome(rows: readonly GroupableIncome[]): MonthGroup[] {
 export function weekEndOf(monday: string): string {
   const [y, m, d] = monday.split('-').map(Number);
   return new Date(Date.UTC(y!, m! - 1, d! + 6)).toISOString().slice(0, 10);
+}
+
+/** True only when the rows reach from the Monday to the Sunday of their week: the one case that is a whole week. */
+export function coversWholeWeek(span: DaySpan, monday: string): boolean {
+  return span.from <= monday && span.to >= weekEndOf(monday);
 }
 
 export interface DayEntry { day: DayGroup; week: WeekGroup }

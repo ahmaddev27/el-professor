@@ -4375,6 +4375,17 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
         'trip_count', NULL, 'period_start', '2026-01-05', 'period_end', '2026-01-11')))->>'inserted'$q$,
      'PTYYYET', NULL),
 
+    -- 20261130120000: the weekly-to-days swap asks the gates of the import it
+    -- calls, so its row reads like the import's: viewer T, B's administrator E
+    -- (the key is not linked there), the platform account T. The delete-then-
+    -- refuse behaviour is read in tests/rls/uber-weeks-to-days.sql.
+    ('income_import_uber_split_week(confirmed link of A)',
+     $q$SELECT income_import_uber_split_week('2026-01-05', '2026-01-11', jsonb_build_array(jsonb_build_object(
+        'external_driver_id', '4711', 'type', 'umsatz', 'amount', '1.00',
+        'date', '2026-01-05', 'week', 1, 'description', 'Woche 1 - Uber',
+        'trip_count', NULL, 'period_start', '2026-01-05', 'period_end', '2026-01-05')))->>'inserted'$q$,
+     'PTYYYET', NULL),
+
     -- 20261016140000, deleting a company completely. Both ask companies.hard_delete,
     -- the owner's alone, and write their own audit row. The preview is a read of
     -- any company; the deletion needs one marked deleted, so the line points at
@@ -4500,6 +4511,7 @@ UPDATE _mx_rpc r SET staff = o.staff
     -- Refused in both modes, with its own reason: importing a customer's
     -- earnings from the customer's own partner connection is not an agent's act.
     ('income_import_uber(confirmed link of A)',                       'TT'),
+    ('income_import_uber_split_week(confirmed link of A)',            'TT'),
     -- Refused in both modes with the same reason as the earnings import.
     ('partner_drivers_import(administrator)',                         'TT'),
     ('partner_vehicles_import(administrator)',                        'TT'),
@@ -4552,6 +4564,7 @@ BEGIN
       ('issue_salary_cash_receipt(no payment)'),
       ('abrechnung_schedule_preview(a week)'),
       ('income_import_uber(confirmed link of A)'),
+      ('income_import_uber_split_week(confirmed link of A)'),
       ('partner_drivers_import(administrator)'),
       ('partner_vehicles_import(administrator)'),
       ('partner_earners_resolve(administrator)'),

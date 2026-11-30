@@ -25,6 +25,10 @@ interface World {
   negativeCash: { value: boolean };
   resolveCalls: Array<Array<{ externalDriverId: string; name: string }>>;
   resolveAnswer: { value: 'created' | 'skipped' | 'refused' };
+  /** Multi-day rows the database holds, with the partner's driver id. */
+  weekly: Array<{ start: string; end: string; driverKey: string }>;
+  splitCalls: Array<{ from: string; to: string; keys: string[]; days: string[] }>;
+  splitAnswer: { value: 'ok' | 'refused' | 'corrected' };
 }
 
 function world(dataStart: string | null = DATA_START): World {
@@ -43,6 +47,9 @@ function world(dataStart: string | null = DATA_START): World {
     negativeCash: { value: false },
     resolveCalls: [] as World['resolveCalls'],
     resolveAnswer: { value: 'created' as World['resolveAnswer']['value'] },
+    weekly: [] as World['weekly'],
+    splitCalls: [] as World['splitCalls'],
+    splitAnswer: { value: 'ok' as World['splitAnswer']['value'] },
   };
   const driver = (fare: number) => ({
     externalDriverId: '7', uberDriverUuid: null, name: 'Anna', fareCents: fare,
@@ -51,7 +58,11 @@ function world(dataStart: string | null = DATA_START): World {
   const deps: BackfillDeps = {
     now: () => NOW,
     readState: async () => w.stateReadable.value
-      ? { uberPeriods: income.map(r => ({ start: r.start, end: r.end })), manualDates: [...w.manual.value] }
+      ? {
+        uberPeriods: [...income, ...w.weekly].map(r => ({ start: r.start, end: r.end })),
+        manualDates: [...w.manual.value],
+        weeklyRows: w.weekly.map(r => ({ ...r })),
+      }
       : null,
     pull: async (from, to, gran): Promise<PullResult> => {
       pulls.push({ from, to, gran });
@@ -88,10 +99,21 @@ function world(dataStart: string | null = DATA_START): World {
       for (const r of rows) income.push({ start: r.period_start, end: r.period_end });
       return { ok: true, inserted: rows.length };
     },
+    splitWeek: async (from, to, rows) => {
+      w.splitCalls.push({
+        from, to, keys: [...new Set(rows.map(r => r.external_driver_id))], days: rows.map(r => r.period_start),
+      });
+      if (w.splitAnswer.value === 'refused') return { ok: false, reason: 'inc.uber.err.notAuthorized' };
+      const before = { umsatz: 5000, aktionen: 0, trinkgeld: 0, bargeld: 0 };
+      const after = { ...before, umsatz: w.splitAnswer.value === 'corrected' ? 4500 : 5000 };
+      w.weekly = w.weekly.filter(r => !(r.start === from && r.end === to));
+      for (const r of rows) income.push({ start: r.period_start, end: r.period_end });
+      return { ok: true, deleted: 1, inserted: rows.length, before, after };
+    },
     sleep: async () => {},
     shouldStop: () => w.stop.value,
   };
-  return { deps, income, pulls, ...w };
+  return { deps, income, pulls, ...w, get weekly() { return w.weekly; } } as World;
 }
 
 describe('runEarningsBackfill', () => {
@@ -352,6 +374,77 @@ describe('the fleet import with the earnings leg', () => {
       report => runEarningsBackfill(x.deps, report),
     );
     expect(overallStatus(out)).toBe('success');
+  });
+});
+
+describe('runEarningsBackfill: weekly rows become day rows', () => {
+  function withWeek() {
+    const x = world();
+    x.weekly.push({ start: '2026-10-05', end: '2026-10-07', driverKey: '7' });
+    for (let d = '2026-10-08'; d <= THROUGH; d = addDaysIso(d, 1)) x.income.push({ start: d, end: d });
+    return x;
+  }
+  const splitOf = (o: unknown) => (o as { split: { converted: number; kept: Array<{ reason: string }>; changed: unknown[] } }).split;
+
+  it('pulls the stretch by day in pieces of at most three days and splits it in one call', async () => {
+    const x = withWeek();
+    const out = await runEarningsBackfill(x.deps);
+    expect(x.splitCalls).toEqual([{ from: '2026-10-05', to: '2026-10-07', keys: ['7'], days: ['2026-10-05', '2026-10-06', '2026-10-07'] }]);
+    expect(x.pulls.filter(p => p.gran === 'day' && p.from === '2026-10-05')).toEqual([{ from: '2026-10-05', to: '2026-10-07', gran: 'day' }]);
+    expect(splitOf(out)).toMatchObject({ converted: 1, kept: [], changed: [] });
+  });
+
+  it('reports a figure Uber corrected, with before and after', async () => {
+    const x = withWeek();
+    x.splitAnswer.value = 'corrected';
+    const out = await runEarningsBackfill(x.deps);
+    expect(splitOf(out).changed).toHaveLength(1);
+  });
+
+  it('keeps a refused stretch, reports it and goes on with the holes', async () => {
+    const x = withWeek();
+    x.splitAnswer.value = 'refused';
+    const out = await runEarningsBackfill(x.deps);
+    expect(splitOf(out)).toMatchObject({ converted: 0, kept: [{ reason: 'inc.uber.err.notAuthorized' }] });
+    expect(x.weekly).toHaveLength(1);
+    expect(x.income.some(r => r.start < '2026-10-05')).toBe(true);
+    expect(out).not.toMatchObject({ status: 'done', split: { kept: [] } });
+  });
+
+  it('keeps the weekly row of a driver Uber sent no days for', async () => {
+    const x = withWeek();
+    x.weekly.push({ start: '2026-10-05', end: '2026-10-07', driverKey: '99' });
+    const out = await runEarningsBackfill(x.deps);
+    expect(x.splitCalls[0]!.keys).toEqual(['7']);
+    expect(splitOf(out).kept.map(k => k.reason)).toEqual(['import.earnings.split.someDrivers']);
+  });
+
+  it('keeps a stretch whose drivers Uber sent nothing for, and makes no call', async () => {
+    const x = world();
+    x.weekly.push({ start: '2026-10-05', end: '2026-10-07', driverKey: '99' });
+    for (let d = '2026-10-08'; d <= THROUGH; d = addDaysIso(d, 1)) x.income.push({ start: d, end: d });
+    const out = await runEarningsBackfill(x.deps);
+    expect(x.splitCalls).toEqual([]);
+    expect(splitOf(out).kept.map(k => k.reason)).toEqual(['import.earnings.split.noDays']);
+  });
+
+  it('leaves a stretch that is not finished or not one week untouched, without a call', async () => {
+    const x = world();
+    x.weekly.push({ start: '2026-10-12', end: '2026-10-15', driverKey: '7' }, { start: '2026-10-01', end: '2026-10-07', driverKey: '7' });
+    for (let d = '2026-10-08'; d <= '2026-10-11'; d = addDaysIso(d, 1)) x.income.push({ start: d, end: d });
+    const out = await runEarningsBackfill(x.deps);
+    expect(x.splitCalls).toEqual([]);
+    expect(splitOf(out).kept.map(k => k.reason).sort()).toEqual(['import.earnings.split.notFinished', 'import.earnings.split.notOneWeek']);
+  });
+
+  it('stops between stretches and leaves the newer ones as they were', async () => {
+    const x = withWeek();
+    x.weekly.push({ start: '2026-09-28', end: '2026-09-30', driverKey: '7' });
+    const sleep = x.deps.sleep;
+    x.deps.sleep = async ms => { x.stop.value = true; await sleep(ms); };
+    await runEarningsBackfill(x.deps);
+    expect(x.splitCalls.map(c => c.from)).toEqual(['2026-09-28']);
+    expect(x.weekly.map(r => r.start)).toEqual(['2026-10-05']);
   });
 });
 

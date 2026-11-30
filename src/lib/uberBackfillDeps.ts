@@ -11,6 +11,7 @@ import { normalizePartnerReason } from '../utils/uberPeriods';
 import { readPullAnswer, readImportAnswer } from '../utils/uberEarningsImport';
 import type { UnlinkedDriver } from '../utils/uberEarningsImport';
 import type { BackfillDeps, BackfillState, PullResult, ResolveResult, WriteResult } from './uberBackfill';
+import { readSplitAnswer, weeklyRowsOf, type SplitResult } from './uberBackfillSplit';
 
 const PULL_REASON_KEYS: Record<string, TranslationKey> = {
   not_authorized: 'inc.uber.err.notAuthorized',
@@ -94,6 +95,19 @@ async function write(rows: unknown[]): Promise<WriteResult> {
   }
 }
 
+async function splitWeek(from: string, to: string, rows: unknown[]): Promise<SplitResult> {
+  try {
+    const { data, error } = await supabase.rpc('income_import_uber_split_week', { p_from: from, p_to: to, p_rows: rows });
+    if (error) {
+      const hint = (error as { hint?: string }).hint ?? '';
+      return { ok: false, reason: IMPORT_HINT_KEYS[hint] ?? 'inc.uber.err.generic' };
+    }
+    return readSplitAnswer(data);
+  } catch {
+    return { ok: false, reason: 'inc.uber.err.generic' };
+  }
+}
+
 /** The names in one array of `{ name }` objects, or null if it is anything else. */
 function namesOf(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
@@ -141,14 +155,17 @@ function readAll<T>(build: () => { order: (c: string) => { range: (a: number, b:
  */
 async function readState(): Promise<BackfillState | null> {
   try {
-    const uber = await readAll<{ source_period_start: string; source_period_end: string }>(() =>
-      supabase.from('income').select('source_period_start, source_period_end')
+    const uber = await readAll<{ source_period_start: string; source_period_end: string; source_driver_key?: string | null }>(() =>
+      supabase.from('income').select('source_period_start, source_period_end, source_driver_key')
         .eq('source', 'uber').not('source_period_start', 'is', null).not('source_period_end', 'is', null));
     const manual = await readAll<{ date: string }>(() =>
       supabase.from('income').select('date').is('source', null));
     return {
       uberPeriods: uber.map(r => ({ start: r.source_period_start, end: r.source_period_end })),
       manualDates: manual.map(r => r.date),
+      weeklyRows: weeklyRowsOf(uber.map(r => ({
+        start: r.source_period_start, end: r.source_period_end, driverKey: r.source_driver_key,
+      }))),
     };
   } catch {
     return null;
@@ -161,6 +178,7 @@ export function supabaseBackfillDeps(shouldStop: () => boolean): BackfillDeps {
     readState,
     pull,
     write,
+    splitWeek,
     resolve,
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     shouldStop,

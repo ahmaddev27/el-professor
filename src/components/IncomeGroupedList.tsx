@@ -3,12 +3,14 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from '../contexts/LanguageContext';
 import { wordLocale, type Language, type TranslationKey } from '../i18n';
 import {
+  coversWholeWeek,
   driversOfMonth,
   driversOfWeek,
   flattenDays,
   flattenWeeks,
   groupIncome,
   weekEndOf,
+  type DayGroup,
   type DriverGroup,
   type GroupableIncome,
   type IncomeTotals,
@@ -64,6 +66,12 @@ const PART_CELL = `${CELL} hidden text-fg-muted lg:table-cell`;
  * one below it. The caller withholds this whole list when the load failed; a
  * group that could not be read says so instead of a total.
  */
+/** "Ganze Woche" only when the rows really span Monday to Sunday; otherwise the dates they cover. */
+function noDayTitle(day: DayGroup, monday: string, t: ReturnType<typeof useTranslation>['t']): string {
+  if (!day.span || coversWholeWeek(day.span, monday)) return t('inc.group.weekLevel');
+  return t('inc.group.partWeekLevel', { from: formatDate(day.span.from), to: formatDate(day.span.to) });
+}
+
 export function IncomeGroupedList({ rows, level }: Props) {
   const { t, tPlural, language } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -100,7 +108,7 @@ export function IncomeGroupedList({ rows, level }: Props) {
     return flattenDays(grouped).map(({ day, week }) => ({
       key: `d-${week.monday}-${day.date ?? 'week'}`,
       title: day.date === null ? (
-        <span title={t('inc.group.weekLevelHint')}>{t('inc.group.weekLevel')}</span>
+        <span title={t('inc.group.weekLevelHint')}>{noDayTitle(day, week.monday, t)}</span>
       ) : (
         <span className="tabular-nums">{`${weekdayShort(day.date, language)} ${formatDate(day.date)}`}</span>
       ),

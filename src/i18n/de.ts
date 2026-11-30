@@ -7639,4 +7639,19 @@ export const de = {
   'settings.uberPull.unlinkedReason.run_not_open': 'Tag schon abgeschlossen',
   'settings.uberPull.unlinkedReason.too_many': 'zu viele neue Fahrer, folgt automatisch',
   'settings.uberPull.unlinkedReason.unlinked': 'von Hand getrennt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'import.earnings.split.changedBody':    'Bei diesen Wochen weichen die Beträge von Uber von der gespeicherten Woche ab. Es gilt der neue Betrag von Uber: {items}.',
+  'import.earnings.split.changedTitle':   'Uber hat Beträge korrigiert',
+  'import.earnings.split.convertedBody':  'Wochen, die als eine Zeile gespeichert waren, sind jetzt Tageszeilen: {count}.',
+  'import.earnings.split.convertedTitle': 'Wochen in Tage aufgeteilt',
+  'import.earnings.split.keptBody':       'Diese Wochen sind noch nicht in Tage aufgeteilt, ihre Zeilen blieben unverändert: {items}. Ein weiterer Klick versucht es erneut.',
+  'import.earnings.split.keptEntry':      '{range}: {reason}',
+  'import.earnings.split.keptTitle':      'Wochen unverändert gelassen',
+  'import.earnings.split.noDays':         'Uber hat für diese Tage keine Beträge geliefert.',
+  'import.earnings.split.notFinished':    'Die Woche ist noch nicht abgeschlossen.',
+  'import.earnings.split.notOneWeek':     'Der Zeitraum liegt nicht in einer einzigen Woche (Montag bis Sonntag).',
+  'import.earnings.split.someDrivers':    'Für {count} Fahrer kamen keine Tageswerte; deren Wochenzeile blieb stehen.',
+  'import.earnings.splitting':            'Umsätze: Woche {from} bis {to} wird in Tage aufgeteilt … {done} von {total}',
+  'inc.group.partWeekLevel':              '{from} – {to} (ohne Tag)',
 } as const;
