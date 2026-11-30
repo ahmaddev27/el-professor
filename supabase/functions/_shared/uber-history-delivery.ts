@@ -105,6 +105,8 @@ async function listCompanies(admin: SupabaseClient, report: UberHistoryReport): 
 
 const REPORT_NUMBERS = [
   'days_total', 'days_staged', 'days_with_data', 'days_incomplete', 'unmatched_total', 'hand_typed_in_range',
+  // 20261130130000: the hand-typed copies the yes would remove, and what stays held.
+  'hand_copy_rows', 'hand_copy_cents', 'hand_held_rows',
 ] as const;
 const PREVIEW_NUMBERS = ['rows_deleted', 'rows_inserted', 'multi_day_converted'] as const;
 
