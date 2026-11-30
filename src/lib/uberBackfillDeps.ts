@@ -5,6 +5,7 @@
  * decisions are in uberBackfill.ts and the rules in the database.
  */
 import { supabase } from './supabase';
+import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 import type { TranslationKey } from '../i18n';
 import { normalizePartnerReason } from '../utils/uberPeriods';
 import { readPullAnswer, readImportAnswer } from '../utils/uberEarningsImport';
@@ -129,15 +130,26 @@ async function resolve(earners: UnlinkedDriver[]): Promise<ResolveResult> {
   }
 }
 
+/** Every row of one query, paged: PostgREST stops at 1000 rows without an error. */
+function readAll<T>(build: () => { order: (c: string) => { range: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }> } }) {
+  return fetchAllPaginated<T>((from, to) => build().order('id').range(from, to), { label: 'income' });
+}
+
+/**
+ * The days the Uber rows cover and the dates of the hand-typed rows, or null
+ * when either read failed: a short answer must never read as "nothing stored".
+ */
 async function readState(): Promise<BackfillState | null> {
   try {
-    const newest = await supabase.from('income').select('source_period_end')
-      .eq('source', 'uber').not('source_period_end', 'is', null)
-      .order('source_period_end', { ascending: false }).limit(1);
-    const manual = await supabase.from('income').select('id', { count: 'exact', head: true }).is('source', null);
-    if (newest.error || manual.error || manual.count === null) return null;
-    const latest = (newest.data?.[0] as { source_period_end?: string } | undefined)?.source_period_end;
-    return { latestEnd: latest ?? null, manualRows: manual.count };
+    const uber = await readAll<{ source_period_start: string; source_period_end: string }>(() =>
+      supabase.from('income').select('source_period_start, source_period_end')
+        .eq('source', 'uber').not('source_period_start', 'is', null).not('source_period_end', 'is', null));
+    const manual = await readAll<{ date: string }>(() =>
+      supabase.from('income').select('date').is('source', null));
+    return {
+      uberPeriods: uber.map(r => ({ start: r.source_period_start, end: r.source_period_end })),
+      manualDates: manual.map(r => r.date),
+    };
   } catch {
     return null;
   }

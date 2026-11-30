@@ -7619,4 +7619,24 @@ export const de = {
   'settings.uberPull.runs.heldManual':     '{name} übersprungen: manuell erfasste Einnahmen in dieser Woche',
   'settings.uberPull.runs.heldWeek':       '{name} übersprungen: Woche bereits importiert',
   'settings.uberPull.runs.morning':        'Abruf vom {date}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'import.earnings.manualRange':        '{from} bis {to}',
+  'import.earnings.manualSkippedBody':  'Für diese Zeiträume fehlen Uber-Umsätze, aber in denselben Wochen gibt es von Hand erfasste Umsätze. Der Import würde sie verdoppeln und hat sie deshalb ausgelassen: {ranges}. Bitte importieren Sie diese Zeiträume auf der Umsätze-Seite.',
+  'import.earnings.manualSkippedTitle': 'Zeiträume nicht importiert',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'settings.uberPull.runs.unlinkedFix':    'Auf der Fahrer-Seite zuordnen: Der Tag wird an einem der nächsten Morgen nachgefüllt, innerhalb von sieben Tagen.',
+  'settings.uberPull.runs.unlinkedNames':  'Ohne Zuordnung, Umsätze nicht übernommen: {items}',
+  'settings.uberPull.unlinkedReason.company_blocked': 'Unternehmen gesperrt',
+  'settings.uberPull.unlinkedReason.limit_reached': 'Fahrerlimit des Tarifs erreicht',
+  'settings.uberPull.unlinkedReason.name_ambiguous': 'Name mehrfach vergeben',
+  'settings.uberPull.unlinkedReason.name_inactive': 'Name eines ausgeschiedenen Fahrers',
+  'settings.uberPull.unlinkedReason.name_missing': 'ohne Namen',
+  'settings.uberPull.unlinkedReason.name_taken': 'Fahrer schon mit anderem Uber-Konto verknüpft',
+  'settings.uberPull.unlinkedReason.not_linked': 'nicht zugeordnet',
+  'settings.uberPull.unlinkedReason.rejected': 'früher abgelehnt',
+  'settings.uberPull.unlinkedReason.run_not_open': 'Tag schon abgeschlossen',
+  'settings.uberPull.unlinkedReason.too_many': 'zu viele neue Fahrer, folgt automatisch',
+  'settings.uberPull.unlinkedReason.unlinked': 'von Hand getrennt',
 } as const;

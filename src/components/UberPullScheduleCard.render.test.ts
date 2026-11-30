@@ -19,6 +19,8 @@ const world = vi.hoisted(() => ({
   },
 }));
 
+const world2 = vi.hoisted(() => ({ run: null as null | Record<string, unknown> }));
+
 const RUN = {
   id: 'r1', day_key: '2026-11-29', occurrence_day: '2026-11-30', outcome: 'unchanged', detail: null,
   rows_written: 0, rows_deleted: 0, driver_count: 3, unmatched: [], skipped: [], placed_drivers: null,
@@ -33,7 +35,7 @@ vi.mock('../lib/supabase', async () => {
   const { createFakeSupabase } = await import('../test-utils/fakeSupabase');
   world.fake = createFakeSupabase((call: FakeCall) => {
     if (call.table === 'uber_pull_schedules') return { data: { enabled: world.scheduleEnabled }, error: null };
-    return { data: [RUN], error: null };
+    return { data: [world2.run ?? RUN], error: null };
   });
   return { supabase: world.fake.client };
 });
@@ -80,5 +82,31 @@ describe('UberPullScheduleCard', () => {
     expect(textOf(await mount())).toContain('settings.uberPull.auto.paused');
     world.scheduleEnabled = true;
     expect(textOf(await mount())).not.toContain('settings.uberPull.auto.paused');
+  });
+
+  describe('earners the day was written without', () => {
+    const GAP = { ...RUN, outcome: 'imported_with_gap', held_back: [] };
+
+    it('names them with a short reason each and points to the Fahrer page', async () => {
+      world2.run = { ...GAP, unlinked: [
+        { name: 'Anna Alt', reason: 'name_ambiguous' },
+        { name: 'Bora Neu', reason: 'a_reason_from_the_future' },
+      ] };
+      const text = textOf(await mount());
+      world2.run = null;
+      expect(text).toContain('Anna Alt (settings.uberPull.unlinkedReason.name_ambiguous)');
+      expect(text).toContain('Bora Neu (settings.uberPull.unlinkedReason.not_linked)');
+      expect(text).toContain('settings.uberPull.runs.unlinkedFix');
+    });
+
+    it('renders without the list when the value is malformed', async () => {
+      for (const bad of ['oops', { name: 'x' }, [null, { name: 3 }, { reason: 'rejected' }]]) {
+        world2.run = { ...GAP, unlinked: bad };
+        const text = textOf(await mount());
+        expect(text).toContain('settings.uberPull.outcome.imported_with_gap');
+        expect(text).not.toContain('settings.uberPull.runs.unlinkedNames');
+      }
+      world2.run = null;
+    });
   });
 });

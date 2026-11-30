@@ -257,6 +257,20 @@ BEGIN
   RETURN coalesce(v_answer->>'ok', 'null') || '|' || coalesce(v_out, 'no link');
 END $$;
 
+/* The job's door for one earner, then the address and phone of the driver
+   its link names (20261130110000), read in a statement of its own. */
+CREATE OR REPLACE FUNCTION _pc_door_contact(p_ext text, p_name text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v_answer jsonb; v_out text;
+BEGIN
+  v_answer := uber_pull_place_unlinked((SELECT id FROM _pc_run), jsonb_build_array(_pc_earner(p_ext, p_name)));
+  EXECUTE $q$SELECT coalesce(d.email, 'null') || '|' || coalesce(d.phone, 'null')
+               FROM partner_driver_links l JOIN drivers d ON d.id = l.driver_id
+              WHERE l.company_id = 'c0000000-0000-4000-8000-00000000000a' AND l.partner = 'reidey'
+                AND l.external_driver_id = $1$q$ INTO v_out USING p_ext;
+  RETURN coalesce(v_answer->>'ok', 'null') || '|' || coalesce(v_out, 'no driver');
+END $$;
+
 /* The human earnings resolve for one earner, as whoever _pc_call made the
    caller, then the link it wrote. */
 CREATE OR REPLACE FUNCTION _pc_resolve_then(p_ext text, p_name text) RETURNS text
@@ -536,6 +550,11 @@ BEGIN
   INSERT INTO partner_driver_links (company_id, partner, external_driver_id, driver_id, proposed_name, status, linked_at)
   VALUES (co_a, 'reidey', '6900', '2e000000-0000-4000-8000-0000000000e6', 'Pc N Besetzt', 'linked', now());
 
+  -- 6005's proposal, as the roster import leaves it, carries an address and a
+  -- phone the earnings do not (20261130110000).
+  INSERT INTO partner_driver_links (company_id, partner, external_driver_id, proposed_name, proposed_email, proposed_phone, status)
+  VALUES (co_a, 'reidey', '6005', 'Pc N Neu', '  Pc.N.Neu@Example.COM ', '0176 7654321', 'pending');
+
   v_next := app_private.next_driver_personalnummer(co_a);
   -- A subject left set in the transaction, on purpose: the placement reads no
   -- session, so it must still write no caller.
@@ -558,6 +577,9 @@ BEGIN
     (SELECT d.status || '|' || coalesce(d.personalnummer, 'null') || '|' || d.preferred_language
        FROM drivers d WHERE d.company_id = co_a AND d.name = 'Pc N Neu') || '|' || _pc_link('6005'),
     'active|' || v_next || '|de|linked|Pc N Neu|automatic_create|null|null');
+  PERFORM _pc_rec(63, 'and it carries the address and phone of the partner''s waiting proposal, cleaned (20261130110000)',
+    (SELECT coalesce(email, 'null') || '|' || coalesce(phone, 'null') FROM drivers WHERE company_id = co_a AND name = 'Pc N Neu'),
+    'pc.n.neu@example.com|+491767654321');
   PERFORM _pc_rec(54, 'the note that waited for the matched earner was claimed with no session',
     (SELECT (driver_id = '2e000000-0000-4000-8000-0000000000e1')::text
        FROM partner_note_submissions WHERE external_submission_id = 'pc-note-3'),
@@ -573,10 +595,15 @@ BEGIN
        FROM partner_receipt_submissions s JOIN receipts r ON r.id = s.receipt_id
       WHERE s.external_submission_id = 'pc-rec-3'),
     'accepted true / accepted Pc N Eins 7.25 no user');
-  PERFORM _pc_rec(55, 'the refused earners got no link row and nobody was created or linked for them',
-    (SELECT count(*)::text FROM partner_driver_links WHERE external_driver_id IN ('6002', '6003', '6004', '6006'))
+  -- Until 20261130110000 a refused earner left no row, so nobody saw it; now
+  -- each waits as a pending proposal that says why, for the Fahrer page.
+  PERFORM _pc_rec(55, 'nobody was created or linked for the refused earners; each waits as a pending proposal with its reason',
+    (SELECT string_agg(external_driver_id || ':' || status || ':' || coalesce(driver_id::text, 'none') || ':'
+                       || coalesce(decision_reason, 'null') || ':' || coalesce(proposed_name, 'null'), ',' ORDER BY external_driver_id)
+       FROM partner_driver_links WHERE company_id = co_a AND external_driver_id IN ('6002', '6003', '6004', '6006'))
     || '/' || (SELECT count(*)::text FROM drivers WHERE company_id = co_a AND lower(btrim(name)) IN ('pc n zwei', 'pc n alt', 'pc n besetzt', 'unbekannter fahrer')),
-    '0/5');
+    '6002:pending:none:name_ambiguous:Pc N Zwei,6003:pending:none:name_inactive:PC N ALT,'
+    || '6004:pending:none:name_taken:Pc N Besetzt,6006:pending:none:name_missing:Unbekannter Fahrer/5');
 
   -- The job's own door, on an open run, with a subject left set: it names no
   -- caller, so the links it makes carry none.
@@ -596,6 +623,9 @@ BEGIN
     'linked|Pc Tuer Eins|automatic_match|null|null linked|Pc Tuer Neu|automatic_create|null|null');
   PERFORM _pc_rec(59, 'and the run records both',
     (SELECT jsonb_array_length(placed_drivers)::text FROM uber_pull_runs WHERE id = v_run), '2');
+  PERFORM _pc_rec(64, 'a driver created with no waiting proposal carries no address and no phone',
+    (SELECT coalesce(email, 'null') || '|' || coalesce(phone, 'null') FROM drivers WHERE company_id = co_a AND name = 'Pc Tuer Neu'),
+    'null|null');
 END $$;
 
 -- ─── 6. the human earnings resolve keeps its matching ───────────────────────
@@ -694,6 +724,8 @@ DECLARE
   v_zwei text := $q$SELECT _pc_decide('Pc Zwei')$q$;
   v_door text := $q$SELECT _pc_door_then('6201', 'Pc Tuer Mut')$q$;
   v_resolve text := $q$SELECT _pc_resolve_then('7101', 'Pc Res Mut')$q$;
+  v_held text := $q$SELECT _pc_door_then('6202', 'Pc Zwei')$q$;
+  v_contact text := $q$SELECT _pc_door_contact('6203', 'Pc Tuer Kontakt')$q$;
 BEGIN
   -- An active and a departed namesake, both unlinked (section 4 linked Pc Alt).
   INSERT INTO drivers (id, company_id, name, status) VALUES
@@ -780,6 +812,23 @@ BEGIN
   PERFORM _pc_rec(94, 'control: a resolve that passes no caller is noticed',
     _pc_mutant(c_resolve, 'p_earners, ''inactive'', v_caller)', 'p_earners, ''inactive'', NULL)', admin_a, v_resolve),
     'true|linked|Pc Res Mut|automatic_match|null|null');
+
+  -- 20261130110000: a name the rule holds waits as a pending proposal, and a
+  -- created driver takes the address and phone the proposal carries.
+  INSERT INTO partner_driver_links (company_id, partner, external_driver_id, proposed_name, proposed_email, proposed_phone, status)
+  VALUES ('c0000000-0000-4000-8000-00000000000a', 'reidey', '6203', 'Pc Tuer Kontakt', ' Pc.Kontakt@Example.COM ', '0176 1112223', 'pending');
+  PERFORM _pc_rec(97, 'control: the job''s door as written leaves a held name pending, with its reason',
+    _pc_undone('owner', v_held), 'true|pending|no driver|null|name_ambiguous|null');
+  PERFORM _pc_rec(98, 'control: a placement that writes no proposal for a held name is noticed',
+    _pc_mutant(c_place, 'v_reason IN (''name_missing'', ''name_ambiguous'', ''name_inactive'', ''name_taken'')', 'false',
+               'owner', v_held),
+    'true|no link');
+  PERFORM _pc_rec(99, 'control: the door as written creates the driver with the proposal''s address and phone',
+    _pc_undone('owner', v_contact), 'true|pc.kontakt@example.com|+491761112223');
+  PERFORM _pc_rec(100, 'control: a placement that drops the proposal''s address and phone is noticed',
+    _pc_mutant(c_place, 'v_email, app_private.partner_normalise_phone(v_link.proposed_phone))', 'NULL, NULL)',
+               'owner', v_contact),
+    'true|null|null');
 END $$;
 
 -- ─── the verdict ────────────────────────────────────────────────────────────
