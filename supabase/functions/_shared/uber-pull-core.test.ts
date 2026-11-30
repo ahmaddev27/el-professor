@@ -6,7 +6,6 @@ import {
   buildDayRows,
   businessWeekNumber,
   completedOperatingDay,
-  dueOccurrence,
   earnersToPlace,
   placementBlockReason,
   isFailure,
@@ -14,19 +13,18 @@ import {
   planDay,
   unmatchedNotes,
   outcomeOfRefusal,
-  planCompany,
+  morningOf,
+  planDaily,
   runningOperatingDay,
-  type UberPullCompany,
+  WINDOW_DAYS,
+  type UberDailyCompany,
 } from './uber-pull-core';
 
 /** A Berlin wall-clock moment as an instant; summer is +02:00, winter +01:00. */
 const berlin = (iso: string, offset: '+01:00' | '+02:00') => new Date(`${iso}${offset}`);
 
-function company(over: Partial<UberPullCompany> = {}): UberPullCompany {
-  return {
-    company_id: 'c1', run_time: '06:00', replace_corrections: false,
-    armed_at: '2026-10-01T00:00:00Z', runs: [], ...over,
-  };
+function company(runs: UberDailyCompany['runs'] = []): UberDailyCompany {
+  return { company_id: 'c1', runs };
 }
 
 describe('the operating day', () => {
@@ -57,112 +55,78 @@ describe('the operating day', () => {
   });
 });
 
-describe('when an occurrence is due, and for which day', () => {
-  it('is due from the scheduled moment and pulls the day that completed at 04:00', () => {
-    const due = dueOccurrence(company(), berlin('2026-10-15T06:10:00', '+02:00'));
-    expect(due).toEqual({ due: { occurrenceDay: '2026-10-15', pullDay: '2026-10-14' } });
+describe('the morning a moment belongs to', () => {
+  it('is the Berlin date of the latest 06:00, so before 06:00 it is still yesterday', () => {
+    expect(morningOf(berlin('2026-10-15T05:59:00', '+02:00'))).toBe('2026-10-14');
+    expect(morningOf(berlin('2026-10-15T06:00:00', '+02:00'))).toBe('2026-10-15');
+    expect(morningOf(berlin('2026-10-15T23:59:00', '+02:00'))).toBe('2026-10-15');
   });
 
-  it('is not due before the moment: yesterday\'s occurrence is the candidate, and it is stale', () => {
-    const early = dueOccurrence(company(), berlin('2026-10-15T05:50:00', '+02:00'));
-    // 23h50 after yesterday's 06:00, far outside the grace window.
-    expect(early).toEqual({ due: null, reason: 'missed' });
+  it('is the same for every company: there is no time of day of its own any more', () => {
+    // A former 17:36 schedule is not consulted: the type has no field for it.
+    expect(Object.keys(company())).toEqual(['company_id', 'runs']);
   });
 
-  it('asks for the same day on every tick of the window', () => {
-    const first = dueOccurrence(company(), berlin('2026-10-15T06:00:00', '+02:00'));
-    const last = dueOccurrence(company(), berlin('2026-10-15T17:59:00', '+02:00'));
-    expect(first).toEqual(last);
-  });
-
-  it('is missed once the grace window has gone by', () => {
-    expect(dueOccurrence(company(), berlin('2026-10-15T18:01:00', '+02:00')))
-      .toEqual({ due: null, reason: 'missed' });
-  });
-
-  it('with a run time before 04:00 still pulls a day that has completed', () => {
-    // 03:00 on the 15th: the running day is the 14th, so the 13th is the one to pull.
-    const due = dueOccurrence(company({ run_time: '03:00' }), berlin('2026-10-15T03:10:00', '+02:00'));
-    expect(due).toEqual({ due: { occurrenceDay: '2026-10-15', pullDay: '2026-10-13' } });
-  });
-
-  it('is correct on the DST days', () => {
-    // 06:00 on 29.03.2026 (summer time already): the 28th completed at 04:00.
-    expect(dueOccurrence(company({ armed_at: '2026-03-01T00:00:00Z' }), berlin('2026-03-29T06:20:00', '+02:00')))
-      .toEqual({ due: { occurrenceDay: '2026-03-29', pullDay: '2026-03-28' } });
-    // 06:00 on 25.10.2026 (winter time again): the 24th completed at 04:00.
-    expect(dueOccurrence(company({ armed_at: '2026-10-01T00:00:00Z' }), berlin('2026-10-25T06:20:00', '+01:00')))
-      .toEqual({ due: { occurrenceDay: '2026-10-25', pullDay: '2026-10-24' } });
-  });
-
-  it('never fires for a moment before the schedule was last changed', () => {
-    // Armed at 07:00 the same day: the 06:00 occurrence belongs to the old schedule.
-    const armed = berlin('2026-10-15T07:00:00', '+02:00').toISOString();
-    expect(dueOccurrence(company({ armed_at: armed }), berlin('2026-10-15T07:30:00', '+02:00')))
-      .toEqual({ due: null, reason: 'before_armed' });
-    // The next morning's occurrence is after it.
-    expect(dueOccurrence(company({ armed_at: armed }), berlin('2026-10-16T06:05:00', '+02:00')))
-      .toEqual({ due: { occurrenceDay: '2026-10-16', pullDay: '2026-10-15' } });
-  });
-
-  it('a time moved mid-day does not fire the old moment, only the new one', () => {
-    // Was 06:00, moved to 09:00 at 08:00: armed_at is 08:00.
-    const armed = berlin('2026-10-15T08:00:00', '+02:00').toISOString();
-    const moved = company({ run_time: '09:00', armed_at: armed });
-    expect(dueOccurrence(moved, berlin('2026-10-15T08:30:00', '+02:00')).due).toBeNull();
-    expect(dueOccurrence(moved, berlin('2026-10-15T09:05:00', '+02:00')).due)
-      .toEqual({ occurrenceDay: '2026-10-15', pullDay: '2026-10-14' });
-  });
-
-  it('refuses a schedule it cannot read', () => {
-    expect(dueOccurrence(company({ run_time: 'soon' }), new Date())).toEqual({ due: null, reason: 'invalid_schedule' });
-    expect(dueOccurrence(company({ armed_at: 'never' }), new Date())).toEqual({ due: null, reason: 'invalid_schedule' });
+  it('holds across both daylight-saving nights', () => {
+    expect(morningOf(berlin('2026-03-29T06:00:00', '+02:00'))).toBe('2026-03-29');
+    expect(morningOf(berlin('2026-03-29T05:30:00', '+02:00'))).toBe('2026-03-28');
+    expect(morningOf(berlin('2026-10-25T06:00:00', '+01:00'))).toBe('2026-10-25');
+    expect(morningOf(berlin('2026-10-25T05:30:00', '+01:00'))).toBe('2026-10-24');
   });
 });
 
-describe('what is claimed', () => {
+describe('what a morning claims', () => {
   const NOW = berlin('2026-10-15T06:10:00', '+02:00');
+  const week = ['2026-10-14', '2026-10-13', '2026-10-12', '2026-10-11', '2026-10-10', '2026-10-09', '2026-10-08'];
 
-  it('claims the completed day once', () => {
-    expect(planCompany(company(), NOW)?.tasks).toEqual([{ day: '2026-10-14', pass: 'first' }]);
+  it('the seven completed operating days before the morning, the day before first', () => {
+    const plan = planDaily(company(), NOW);
+    expect(plan?.morning).toBe('2026-10-15');
+    expect(plan?.tasks.map((t) => t.day)).toEqual(week);
+    expect(plan?.tasks.map((t) => t.offset)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(WINDOW_DAYS).toBe(7);
   });
 
-  it('a day already claimed is not claimed again, whatever became of it', () => {
-    for (const outcome of ['imported', 'partner_unavailable', 'blocked_unlinked', null]) {
-      const held = company({ runs: [{ day_key: '2026-10-14', pass: 'first', outcome }] });
-      expect(planCompany(held, NOW), String(outcome)).toBeNull();
+  it('never a day still running, and never one older than the window', () => {
+    for (const minute of ['06:00', '12:00', '23:59']) {
+      const plan = planDaily(company(), berlin(`2026-10-15T${minute}:00`, '+02:00'));
+      expect(plan?.tasks.every((t) => t.day < runningOperatingDay(NOW))).toBe(true);
+      expect(plan?.tasks.at(-1)?.day).toBe('2026-10-08');
     }
   });
 
-  it('claims no recheck unless the corrections switch is on', () => {
-    const runs = [{ day_key: '2026-10-13', pass: 'first', outcome: 'imported' }];
-    expect(planCompany(company({ runs }), NOW)?.tasks).toEqual([{ day: '2026-10-14', pass: 'first' }]);
+  it('before 06:00 it is still the previous morning, and asks for that morning\'s days', () => {
+    const plan = planDaily(company(), berlin('2026-10-15T05:00:00', '+02:00'));
+    expect(plan?.morning).toBe('2026-10-14');
+    expect(plan?.tasks[0].day).toBe('2026-10-13');
   });
 
-  it('rechecks the day before, only when its first pass was imported, and once', () => {
-    const imported = [{ day_key: '2026-10-13', pass: 'first', outcome: 'imported' }];
-    expect(planCompany(company({ replace_corrections: true, runs: imported }), NOW)?.tasks).toEqual([
-      { day: '2026-10-14', pass: 'first' },
-      { day: '2026-10-13', pass: 'recheck' },
-    ]);
-    const failed = [{ day_key: '2026-10-13', pass: 'first', outcome: 'partner_unavailable' }];
-    expect(planCompany(company({ replace_corrections: true, runs: failed }), NOW)?.tasks)
-      .toEqual([{ day: '2026-10-14', pass: 'first' }]);
-    const done = [...imported, { day_key: '2026-10-13', pass: 'recheck', outcome: 'imported' }];
-    expect(planCompany(company({ replace_corrections: true, runs: done }), NOW)?.tasks)
-      .toEqual([{ day: '2026-10-14', pass: 'first' }]);
+  it('skips a day claimed THIS morning, whatever its outcome, and only that', () => {
+    const runs = [
+      { day_key: '2026-10-14', occurrence_day: '2026-10-15', outcome: 'partner_unavailable' },
+      { day_key: '2026-10-12', occurrence_day: '2026-10-15', outcome: null },
+      // Yesterday morning's claim of the 13th does not hold it this morning.
+      { day_key: '2026-10-13', occurrence_day: '2026-10-14', outcome: 'imported' },
+      // An old first/recheck claim carries no morning and holds nothing.
+      { day_key: '2026-10-11', occurrence_day: null, outcome: 'imported' },
+    ];
+    expect(planDaily(company(runs), NOW)?.tasks.map((t) => t.day))
+      .toEqual(['2026-10-13', '2026-10-11', '2026-10-10', '2026-10-09', '2026-10-08']);
   });
 
-  it('rechecks a day that was imported with a gap too', () => {
-    const gapped = [{ day_key: '2026-10-13', pass: 'first', outcome: 'imported_with_gap' }];
-    expect(planCompany(company({ replace_corrections: true, runs: gapped }), NOW)?.tasks).toEqual([
-      { day: '2026-10-14', pass: 'first' },
-      { day: '2026-10-13', pass: 'recheck' },
-    ]);
+  it('a failed day of yesterday morning is pulled again this morning', () => {
+    const runs = week.map((day) => ({ day_key: day, occurrence_day: '2026-10-14', outcome: 'failed' }));
+    expect(planDaily(company(runs), NOW)?.tasks).toHaveLength(7);
   });
 
-  it('plans nothing when nothing is due', () => {
-    expect(planCompany(company(), berlin('2026-10-15T21:00:00', '+02:00'))).toBeNull();
+  it('is null once every day of the morning is held', () => {
+    const runs = week.map((day) => ({ day_key: day, occurrence_day: '2026-10-15', outcome: 'unchanged' }));
+    expect(planDaily(company(runs), NOW)).toBeNull();
+  });
+
+  it('a later tick of the same morning asks for the same days', () => {
+    expect(planDaily(company(), berlin('2026-10-15T15:40:00', '+02:00'))?.tasks)
+      .toEqual(planDaily(company(), NOW)?.tasks);
   });
 });
 
@@ -208,8 +172,9 @@ describe('the week number', () => {
 });
 
 describe('outcomes', () => {
-  it('only imported and nothing_to_import are not failures, and a claim with no outcome is one', () => {
+  it('only imported, unchanged and nothing_to_import are not failures, and a claim with no outcome is one', () => {
     expect(isFailure('imported')).toBe(false);
+    expect(isFailure('unchanged')).toBe(false);
     expect(isFailure('nothing_to_import')).toBe(false);
     expect(isFailure('already_imported')).toBe(true);
     expect(isFailure('partner_unavailable')).toBe(true);
@@ -226,6 +191,7 @@ describe('outcomes', () => {
   it('maps a writer refusal to the outcome a person reads', () => {
     expect(outcomeOfRefusal('already_imported')).toBe('already_imported');
     expect(outcomeOfRefusal('driver_not_linked')).toBe('blocked_unlinked');
+    expect(outcomeOfRefusal('wrong_pass')).toBe('refused');
     expect(outcomeOfRefusal('anything else')).toBe('refused');
   });
 });
@@ -254,6 +220,15 @@ describe('a day with an earner Reidey could not place', () => {
   it('records a day of only unmatched earners as a gap, and an empty day as nothing', () => {
     expect(planDay(day, [], [nobody], linked)).toMatchObject({ rows: [], emptyOutcome: 'imported_with_gap' });
     expect(planDay(day, [], [], linked)).toMatchObject({ rows: [], emptyOutcome: 'nothing_to_import' });
+  });
+
+  it('reports every driver Reidey sent once, a driver with nothing left included', () => {
+    // A day Uber corrected to zero has no rows for that driver; the writer must
+    // still see the driver to remove the rows stored for the day.
+    const plan = planDay(day, [sent('1', 1000), sent('2', 0), sent('1', 1000)], [nobody], linked);
+    expect(plan.reported).toEqual(['1', '2']);
+    expect(plan.rows.some((r) => r.external_driver_id === '2' && r.amount !== '0.00')).toBe(false);
+    expect(planDay(day, [], [nobody], linked).reported).toEqual([]);
   });
 
   it('keeps stopping the day for an earner who has money and no link', () => {

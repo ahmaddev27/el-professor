@@ -1,7 +1,7 @@
 /**
- * The Deno half of the scheduled Uber pull: load the schedules, decide with
- * uber-pull-core.ts, claim, ask Reidey, write through the database's system
- * writer, settle.
+ * The Deno half of the morning Uber pull: list the companies, decide with
+ * uber-pull-core.ts, claim, ask Reidey, sync through the database's writer,
+ * settle.
  *
  * The decision is not here. It is in uber-pull-core.ts, which imports nothing
  * from Deno, npm: or jsr: and is unit-tested in Node, the way
@@ -9,43 +9,65 @@
  * shares `notify-expiries` with the others because that function already is the
  * one door a cron line holding the service key may use.
  *
+ * ─── Every company, every morning (owner, 30.11.2026) ────────────────────────
+ *
+ * No switch: `uber_pull_daily_candidates` lists every approved, active company
+ * with a live subscription and a live Reidey connection that the platform has
+ * not paused. Each morning (06:00 Europe/Berlin) pulls the seven completed
+ * operating days before it, and `income_uber_day_sync` replaces a driver's day
+ * only when its figures changed, so Uber's later corrections are taken in and
+ * an unchanged day is left exactly as it is.
+ *
+ * ─── The order of the work, and the time it may take ─────────────────────────
+ *
+ * The day before the morning is pulled for EVERY company before the second day
+ * of any, and so on to the seventh. A run stops claiming after `BUDGET_MS`; the
+ * days it did not reach stay unclaimed and the next tick (ten minutes later)
+ * plans them again, because the plan is the morning's, not the tick's.
+ *
  * ─── The order of the steps is the dedupe rule ───────────────────────────────
  *
  *   1. claim    INSERT ... ON CONFLICT DO NOTHING. NULL means somebody holds this
- *               (company, operating day, pass): an earlier run, or one started
- *               meanwhile.
+ *               (company, operating day, morning): an earlier tick, or one
+ *               started meanwhile.
  *   2. act      open the sealed token, ask Reidey once, check, write.
- *   3. settle   the writer settles `imported` in the transaction that wrote the
- *               rows; every other outcome is recorded with uber_pull_settle.
+ *   3. settle   the writer settles in the transaction that wrote (or found
+ *               unchanged) the rows; every other outcome goes through
+ *               uber_pull_settle.
  *
- * Claim BEFORE acting, never retry: a crash between the two loses one pull
- * (visible as a row with no outcome) and never repeats one.
+ * Claim BEFORE acting, never retry within a morning: a crash between the two
+ * loses one pull (visible as a row with no outcome), and the next morning pulls
+ * that day again.
  *
  * ─── The token ───────────────────────────────────────────────────────────────
  *
  * Opened here exactly as uber-earnings-pull opens it: `partner_sealed_token` is
  * service_role's alone, the opened value goes to the one validated destination
  * and nowhere else, and it is never logged, never returned and never part of an
- * error. Failures here log the step and the company, not the thrown value.
+ * error. Failures here log the step and the company, not the thrown value. It
+ * is opened once per company per run. A connection that cannot be used (no
+ * token, an unreadable seal, a token Reidey rejects) settles that company's
+ * remaining days of the run with the same outcome and asks Reidey nothing more;
+ * Reidey not answering stops that company for the run and leaves its other days
+ * to the next tick, and three such answers stop the run.
  *
  * ─── The dry run ─────────────────────────────────────────────────────────────
  *
- * Reads the schedules, decides what is due and what is already claimed, and
+ * Lists the companies, decides what is due and what is already claimed, and
  * checks the connection (is a sealed token stored, how many drivers are linked).
- * It does NOT call Reidey: a ten-minute tick must not spend a call against a
- * company's Uber account to prove it could. It claims nothing and writes
- * nothing, and its report carries no name and no amount.
+ * It does NOT call Reidey, claims nothing and writes nothing, and its report
+ * carries no name and no amount.
  *
  * ─── Never a partial day ─────────────────────────────────────────────────────
  *
- * One operating day is one Reidey call and one `income_import_uber_system` call,
+ * One operating day is one Reidey call and one `income_uber_day_sync` call,
  * which is one transaction. Any failure before it writes nothing; a refusal in
- * it rolls the whole day back. The same all-or-nothing the button has.
+ * it rolls the whole day back.
  *
  * An earner Reidey could not place is not a reason to write nothing: Reidey sends
  * no money for them. The day is written for the rest, the earners are recorded on
  * the run first (`uber_pull_note_unmatched`) and the run settles
- * `imported_with_gap`. `blocked_unmatched` is no longer produced here.
+ * `imported_with_gap`.
  */
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { logFailure } from './otp-core.ts';
@@ -57,12 +79,13 @@ import {
   placementBlockReason,
   GAP_OUTCOME,
   outcomeOfRefusal,
-  planCompany,
+  planDaily,
   planDay,
+  WINDOW_DAYS,
   type EarnerToPlace,
   type PlacementBlockReason,
-  type UberPass,
-  type UberPullCompany,
+  type UberDailyCompany,
+  type UberDailyPlan,
   type UberPullOutcome,
 } from './uber-pull-core.ts';
 
@@ -73,6 +96,16 @@ const CALL_TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 100;
 /** A stop, not a limit: a run that walks past this many pages is a bug. */
 const MAX_PAGES = 200;
+/**
+ * A run claims nothing more after this long. The worker is stopped at 60 s and
+ * one Reidey call may take `CALL_TIMEOUT_MS`, so this leaves room for the last
+ * claim to finish and settle.
+ */
+const BUDGET_MS = 35_000;
+/** Reidey not answering this often in one run stops the run: it is down, not one company. */
+const MAX_UNAVAILABLE = 3;
+/** The connection problems that are the same for every day of a company. */
+const CONNECTION_OUTCOMES: ReadonlySet<UberPullOutcome> = new Set(['not_connected', 'seal_unreadable', 'token_rejected']);
 
 export type UberPullRunMode = 'dry_run' | 'send';
 
@@ -80,12 +113,14 @@ export type UberPullRunMode = 'dry_run' | 'send';
 export interface UberPullRunItem {
   company_id: string;
   day: string;
-  pass: UberPass;
+  morning: string;
   /** An outcome, `would_pull` (dry run), `already_claimed` or `claim_failed`. */
   result: string;
   rows?: number;
   deleted?: number;
   drivers?: number;
+  /** Drivers the writer left alone on purpose (hand-typed week, week imported). */
+  held_back?: number;
   /** Dry run only: a sealed token is stored for the company. */
   connected?: boolean;
   /** Dry run only: confirmed driver links. */
@@ -95,15 +130,21 @@ export interface UberPullRunItem {
 export interface UberPullRunReport {
   mode: UberPullRunMode;
   companies_scanned: number;
+  /** Companies with at least one day of this morning still unclaimed. */
   companies_due: number;
   claimed: number;
+  /** Days on which at least one row was written or removed. */
   imported: number;
-  /** Of `imported`, the rechecks: a day pulled again with replace semantics. */
-  replaced: number;
+  /** Days pulled again and found exactly as stored. */
+  unchanged: number;
   already_claimed: number;
-  /** Days written with an earner Reidey could not place; counted in neither imported nor failed unless rows were written. */
+  /** Days written with an earner Reidey could not place or a figure it could not store. */
   gaps: number;
   failed: number;
+  /** Driver-days left alone on purpose, summed over the run. */
+  held_back: number;
+  /** Days of this morning left for a later tick: the run ran out of time or Reidey was down. */
+  deferred: number;
   items: UberPullRunItem[];
 }
 
@@ -115,14 +156,24 @@ interface Context {
   report: UberPullRunReport;
 }
 
+/** What one company holds across the run: its opened token, or why it stopped. */
+interface CompanyState {
+  token: OpenedToken | null;
+  /** A connection outcome every later day of the run settles with, without a call. */
+  connection: UberPullOutcome | null;
+  /** Reidey did not answer: no more of this company's days in this run. */
+  paused: boolean;
+}
+
 export async function runUberPullJob(
   admin: SupabaseClient,
   mode: UberPullRunMode,
   now: Date = new Date(),
 ): Promise<UberPullRunReport> {
+  const startedAt = Date.now();
   const report: UberPullRunReport = {
-    mode, companies_scanned: 0, companies_due: 0, claimed: 0, imported: 0,
-    replaced: 0, already_claimed: 0, gaps: 0, failed: 0, items: [],
+    mode, companies_scanned: 0, companies_due: 0, claimed: 0, imported: 0, unchanged: 0,
+    already_claimed: 0, gaps: 0, failed: 0, held_back: 0, deferred: 0, items: [],
   };
 
   const endpoint = partnerEndpoint(Deno.env.get(PARTNER_ENDPOINT_VAR));
@@ -132,81 +183,116 @@ export async function runUberPullJob(
     sealKey: Deno.env.get('PARTNER_SEAL_KEY') ?? '',
   };
 
+  const plans: UberDailyPlan[] = [];
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
     const companies = await loadCandidates(admin, after);
     if (companies.length === 0) break;
     report.companies_scanned += companies.length;
     after = companies[companies.length - 1].company_id;
-
     for (const company of companies) {
-      const plan = planCompany(company, now);
-      if (!plan) continue;
-      report.companies_due += 1;
+      const plan = planDaily(company, now);
+      if (plan) plans.push(plan);
+    }
+    if (companies.length < PAGE_SIZE) break;
+  }
+  report.companies_due = plans.length;
+
+  if (mode === 'dry_run') {
+    for (const plan of plans) await dryRunCompany(ctx, plan);
+    return report;
+  }
+
+  // Yesterday for every company first, then the day before for every company,
+  // and so on: a run that runs out of time has still pulled the newest day.
+  const states = new Map<string, CompanyState>();
+  let unavailable = 0;
+  for (let offset = 1; offset <= WINDOW_DAYS; offset++) {
+    for (const plan of plans) {
+      const task = plan.tasks.find((t) => t.offset === offset);
+      if (!task) continue;
+      const state = states.get(plan.companyId) ?? { token: null, connection: null, paused: false };
+      states.set(plan.companyId, state);
+      if (state.paused || unavailable >= MAX_UNAVAILABLE || Date.now() - startedAt > BUDGET_MS) {
+        report.deferred += 1;
+        continue;
+      }
       // One company's failure is not the run's: the others still get their pull.
       try {
-        await runCompany(ctx, plan.companyId, plan.tasks);
+        const item = await runDay(ctx, plan, task.day, state);
+        if (item?.result === 'partner_unavailable') {
+          state.paused = true;
+          unavailable += 1;
+        }
       } catch (err) {
         report.failed += 1;
         logFailure(FN, 'company', { ...LOG_CONTEXT, company_id: plan.companyId }, err);
       }
     }
-    if (companies.length < PAGE_SIZE) break;
   }
   return report;
 }
 
-async function loadCandidates(admin: SupabaseClient, after: string | null): Promise<UberPullCompany[]> {
-  const { data, error } = await admin.rpc('uber_pull_candidates', { p_limit: PAGE_SIZE, p_after: after });
-  if (error) throw new Error('uber_pull_candidates failed');
-  return (data ?? []) as UberPullCompany[];
+async function loadCandidates(admin: SupabaseClient, after: string | null): Promise<UberDailyCompany[]> {
+  const { data, error } = await admin.rpc('uber_pull_daily_candidates', { p_limit: PAGE_SIZE, p_after: after });
+  if (error) throw new Error('uber_pull_daily_candidates failed');
+  return (data ?? []) as UberDailyCompany[];
 }
 
-async function runCompany(
-  ctx: Context, companyId: string, tasks: ReadonlyArray<{ day: string; pass: UberPass }>,
-): Promise<void> {
-  if (ctx.mode === 'dry_run') {
-    const connection = await readConnection(ctx.admin, companyId);
-    for (const task of tasks) {
-      ctx.report.items.push({
-        company_id: companyId, day: task.day, pass: task.pass, result: 'would_pull',
-        connected: connection.connected, linked_drivers: connection.linked,
-      });
-    }
-    return;
-  }
-
-  // The token is opened once per company and only after the first claim, so a
-  // company whose every task is already held never has its seal touched.
-  let token: OpenedToken | null = null;
-  for (const task of tasks) {
-    const runId = await claim(ctx, companyId, task.day, task.pass);
-    if (runId === 'held') {
-      ctx.report.already_claimed += 1;
-      ctx.report.items.push({ company_id: companyId, day: task.day, pass: task.pass, result: 'already_claimed' });
-      continue;
-    }
-    if (runId === 'failed') {
-      ctx.report.failed += 1;
-      ctx.report.items.push({ company_id: companyId, day: task.day, pass: task.pass, result: 'claim_failed' });
-      continue;
-    }
-    ctx.report.claimed += 1;
-    token ??= await openToken(ctx, companyId);
-    const item = await pullOneDay(ctx, companyId, runId, task.day, task.pass, token);
-    if (item.result === 'imported' || (item.result === GAP_OUTCOME && (item.rows ?? 0) > 0)) {
-      ctx.report.imported += 1;
-      if (task.pass === 'recheck') ctx.report.replaced += 1;
-    }
-    if (item.result === GAP_OUTCOME) ctx.report.gaps += 1;
-    if (item.result !== 'imported' && item.result !== GAP_OUTCOME) {
-      ctx.report.failed += SUCCESS_RESULTS.has(item.result) ? 0 : 1;
-    }
-    ctx.report.items.push(item);
+async function dryRunCompany(ctx: Context, plan: UberDailyPlan): Promise<void> {
+  const connection = await readConnection(ctx.admin, plan.companyId);
+  for (const task of plan.tasks) {
+    ctx.report.items.push({
+      company_id: plan.companyId, day: task.day, morning: plan.morning, result: 'would_pull',
+      connected: connection.connected, linked_drivers: connection.linked,
+    });
   }
 }
 
-const SUCCESS_RESULTS: ReadonlySet<string> = new Set(['imported', 'nothing_to_import']);
+/** Claims one day, pulls it and counts it. Null when nothing was claimed. */
+async function runDay(
+  ctx: Context, plan: UberDailyPlan, day: string, state: CompanyState,
+): Promise<UberPullRunItem | null> {
+  const { report } = ctx;
+  const companyId = plan.companyId;
+  const runId = await claim(ctx, companyId, day, plan.morning);
+  if (runId === 'held') {
+    report.already_claimed += 1;
+    report.items.push({ company_id: companyId, day, morning: plan.morning, result: 'already_claimed' });
+    return null;
+  }
+  if (runId === 'failed') {
+    report.failed += 1;
+    report.items.push({ company_id: companyId, day, morning: plan.morning, result: 'claim_failed' });
+    return null;
+  }
+  report.claimed += 1;
+
+  let item: UberPullRunItem;
+  if (state.connection !== null) {
+    // The same connection problem as an earlier day of this run: recorded, not re-asked.
+    await settle(ctx, runId, { outcome: state.connection });
+    item = { company_id: companyId, day, morning: plan.morning, result: state.connection };
+  } else {
+    // The token is opened once per company and only after its first claim, so a
+    // company whose every day is already held never has its seal touched.
+    state.token ??= await openToken(ctx, companyId);
+    item = await pullOneDay(ctx, companyId, runId, day, plan.morning, state.token);
+    if (CONNECTION_OUTCOMES.has(item.result as UberPullOutcome)) state.connection = item.result as UberPullOutcome;
+  }
+
+  if (item.result === 'imported' || (item.result === GAP_OUTCOME && ((item.rows ?? 0) + (item.deleted ?? 0)) > 0)) {
+    report.imported += 1;
+  }
+  if (item.result === 'unchanged') report.unchanged += 1;
+  if (item.result === GAP_OUTCOME) report.gaps += 1;
+  if (!SUCCESS_RESULTS.has(item.result) && item.result !== GAP_OUTCOME) report.failed += 1;
+  report.held_back += item.held_back ?? 0;
+  report.items.push(item);
+  return item;
+}
+
+const SUCCESS_RESULTS: ReadonlySet<string> = new Set(['imported', 'unchanged', 'nothing_to_import']);
 
 async function readConnection(
   admin: SupabaseClient, companyId: string,
@@ -225,10 +311,10 @@ async function loadLinks(admin: SupabaseClient, companyId: string): Promise<Set<
 }
 
 async function claim(
-  ctx: Context, companyId: string, day: string, pass: UberPass,
+  ctx: Context, companyId: string, day: string, morning: string,
 ): Promise<string | 'held' | 'failed'> {
-  const { data, error } = await ctx.admin.rpc('uber_pull_claim', {
-    p_company_id: companyId, p_day: day, p_pass: pass,
+  const { data, error } = await ctx.admin.rpc('uber_pull_claim_daily', {
+    p_company_id: companyId, p_day: day, p_occurrence: morning,
   });
   if (error) {
     logFailure(FN, 'claim', { ...LOG_CONTEXT, company_id: companyId }, error);
@@ -278,10 +364,10 @@ async function placeUnlinked(
 }
 
 async function pullOneDay(
-  ctx: Context, companyId: string, runId: string, day: string, pass: UberPass, token: OpenedToken,
+  ctx: Context, companyId: string, runId: string, day: string, morning: string, token: OpenedToken,
 ): Promise<UberPullRunItem> {
   const item = (result: string, extra: Partial<UberPullRunItem> = {}): UberPullRunItem =>
-    ({ company_id: companyId, day, pass, result, ...extra });
+    ({ company_id: companyId, day, morning, result, ...extra });
   const stop = async (s: Settled) => {
     await settle(ctx, runId, s);
     return item(s.outcome, { drivers: s.drivers });
@@ -320,18 +406,27 @@ async function pullOneDay(
     if (noted.error || noted.data !== true) return stop({ outcome: 'failed', detail: 'skipped_unrecorded' });
   }
 
-  const rows = plan.rows;
-  if (rows.length === 0) return stop({ outcome: plan.emptyOutcome });
+  // Reidey listed nobody: nothing to compare and nothing to correct. A driver
+  // it does not list is never touched, so an empty answer removes nothing.
+  if (plan.reported.length === 0) return stop({ outcome: plan.emptyOutcome });
 
-  const written = await ctx.admin.rpc('income_import_uber_system', { p_run_id: runId, p_rows: rows });
+  const written = await ctx.admin.rpc('income_uber_day_sync', {
+    p_run_id: runId, p_rows: plan.rows, p_reported: plan.reported,
+  });
   if (written.error) {
-    logFailure(FN, 'import', { ...LOG_CONTEXT, company_id: companyId }, written.error);
+    logFailure(FN, 'sync', { ...LOG_CONTEXT, company_id: companyId }, written.error);
     return stop({ outcome: 'failed', detail: 'import_error' });
   }
-  const answer = written.data as { ok?: boolean; reason?: string; inserted?: number; deleted?: number; drivers?: number };
-  if (answer?.ok === true) {
-    return item(plan.unmatched.length > 0 || plan.skipped.length > 0 ? GAP_OUTCOME : 'imported', {
-      rows: answer.inserted ?? 0, deleted: answer.deleted ?? 0, drivers: answer.drivers ?? 0,
+  const answer = written.data as {
+    ok?: boolean; reason?: string; outcome?: string; inserted?: number; deleted?: number;
+    changed_drivers?: number; unchanged_drivers?: number; held_back?: number;
+  };
+  if (answer?.ok === true && typeof answer.outcome === 'string') {
+    // Settled by the writer in the transaction that wrote the rows.
+    return item(answer.outcome, {
+      rows: answer.inserted ?? 0, deleted: answer.deleted ?? 0,
+      drivers: (answer.changed_drivers ?? 0) + (answer.unchanged_drivers ?? 0),
+      held_back: answer.held_back ?? 0,
     });
   }
   const reason = typeof answer?.reason === 'string' ? answer.reason : 'unknown';

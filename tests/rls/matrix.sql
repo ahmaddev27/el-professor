@@ -2350,14 +2350,17 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('abrechnung_deliveries',          'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('abrechnung_deliveries',          'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('abrechnung_deliveries',          'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
--- 20261015100000. The schedule is abrechnung_schedules' cells and the runs are
--- abrechnung_deliveries': an administrator writes the first, the job's
--- functions alone write the second, and anon's column is a missing GRANT.
+-- 20261015100000. The runs are abrechnung_deliveries' cells: the job's
+-- functions alone write them, and anon's column is a missing GRANT. The
+-- schedule was abrechnung_schedules' until 20261130100000, which pulls every
+-- connected company with no switch: its write policies are gone and its write
+-- GRANTs revoked from anon and authenticated, so a company reads its row and
+-- nobody but the platform writes one -- the runs' write shape.
 ('uber_pull_schedules',            'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
-('uber_pull_schedules',            'I', 'PP', 'RR', 'RR', 'RR', 'YR', 'RY', 'RR', NULL),
-('uber_pull_schedules',            'U', 'PP', '..', '..', '..', 'Y.', '.Y', '..', NULL),
-('uber_pull_schedules',            'D', 'PP', '..', '..', '..', 'Y.', '.Y', '..', NULL),
-('uber_pull_schedules',            'M', 'PP', '..', '..', '..', 'R.', '.R', '..', NULL),
+('uber_pull_schedules',            'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_pull_schedules',            'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_pull_schedules',            'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_pull_schedules',            'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 ('uber_pull_runs',                 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
@@ -4303,6 +4306,22 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     -- active drivers with no person looking. Behaviour: tests/rls/driver-defaults.sql.
     ('uber_pull_place_unlinked(no run)',
      $q$SELECT uber_pull_place_unlinked(gen_random_uuid(), '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    -- The morning pull for every company (20261130100000): the same three
+    -- roles as the four above, service_role's alone. The writer replaces a
+    -- driver's day of income, so a client that could call it would rewrite a
+    -- company's earnings with no person looking. Behaviour:
+    -- tests/rls/uber-daily-pull.sql sections 12-14.
+    ('uber_pull_daily_candidates(any company)',
+     $q$SELECT count(*)::text FROM uber_pull_daily_candidates(1, NULL)$q$,
+     'PPPPPPP', NULL),
+    ('uber_pull_claim_daily(company A, yesterday)',
+     $q$SELECT uber_pull_claim_daily({co},
+          ((now() AT TIME ZONE 'Europe/Berlin') - interval '6 hours')::date - 1,
+          ((now() AT TIME ZONE 'Europe/Berlin') - interval '6 hours')::date)::text$q$,
+     'PPPPPPP', NULL),
+    ('income_uber_day_sync(no run)',
+     $q$SELECT income_uber_day_sync(gen_random_uuid(), '[]'::jsonb, '["1"]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
     -- What the new-driver form pre-fills (20261126100000). The screen's, so every
     -- signed-in role may CALL it and the function answers NULL, not an error, to

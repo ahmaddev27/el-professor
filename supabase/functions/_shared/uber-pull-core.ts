@@ -16,27 +16,25 @@
  *    running day, never the running one: a half day would be imported as a whole
  *    one. `uber_pull_claim` refuses a day that is not complete as a second wall.
  *
- * 3. **A schedule is a Europe/Berlin time of day.** An occurrence is due from
- *    that moment until `GRACE_MINUTES` later and not at all after: the cron ticks
- *    every ten minutes, so the window is also what lets it run late. The day to
- *    pull is decided from the OCCURRENCE, not from the moment the job happens to
- *    run, so a tick at 06:40 and one at 11:50 ask for the same day.
+ * 3. **Every company is pulled at 06:00 Europe/Berlin, with no switch of its
+ *    own** (owner, 30.11.2026). A MORNING is the Berlin date of the latest
+ *    06:00: before 06:00 it is still yesterday's. Every tick of that morning
+ *    plans the same days, so a tick at 06:10 and one at 15:40 ask for the same
+ *    ones, and whatever the first ticks did not reach is claimed by a later one.
  *
- * 4. **A schedule never fires for the past.** The occurrence must fall after
- *    `armed_at`, the moment the administrator last changed the switch or the
- *    time, or switching it on at noon would pull for a 06:00 that never ran.
+ * 4. **A morning pulls the seven completed operating days before it**, the day
+ *    before first, so a figure Uber corrects later is taken in. Each day is
+ *    claimed once per morning; the database's writer replaces a driver's day
+ *    only when its figures changed. A day that failed is pulled again by the
+ *    next morning: nothing is retried within one.
  *
- * 5. **The first pass of a day is claimed once; the recheck exists only when the
- *    corrections switch is on and the day before was imported.** Replace is the
- *    claim's property in the database; this file only decides which claims to
- *    try.
+ * 5. **Never a week or a month.** One claim is one operating day; the screens
+ *    sum days into weeks and months.
  *
- * Comparisons are on Berlin WALL-CLOCK minutes, not instants. Across a
- * daylight-saving change that is off by at most an hour at the edge of the
- * grace window, which is why the window is hours wide and nothing is decided on
- * a boundary.
+ * Comparisons are on Berlin WALL-CLOCK minutes, not instants, the way the
+ * database's claim computes the morning (`now() AT TIME ZONE 'Europe/Berlin'`).
  */
-import { addDays, berlinParts, parseSendTime } from './abrechnung-schedule-core.ts';
+import { addDays, berlinParts } from './abrechnung-schedule-core.ts';
 import {
   centsToDecimal,
   mondayOf,
@@ -50,14 +48,11 @@ import {
 /** Uber's operating day starts here, in minutes after midnight Berlin time. */
 export const OPERATING_DAY_START_MINUTES = 4 * 60;
 
-/** How long after its moment an occurrence may still run. */
-export const GRACE_MINUTES = 12 * 60;
+/** Every company's morning pull, in minutes after midnight Berlin time. */
+export const DAILY_PULL_MINUTES = 6 * 60;
 
-const MINUTE = 60_000;
-
-function wall(day: string, minutes: number): number {
-  return Date.parse(`${day}T00:00:00Z`) / MINUTE + minutes;
-}
+/** How many completed operating days one morning pulls, the day before it first. */
+export const WINDOW_DAYS = 7;
 
 /** The operating day a Berlin wall-clock moment falls in. */
 export function operatingDayOf(day: string, minutes: number): string {
@@ -75,16 +70,18 @@ export function completedOperatingDay(instant: Date): string {
   return addDays(runningOperatingDay(instant), -1);
 }
 
-export type UberPass = 'first' | 'recheck';
-
 export type UberPullOutcome =
-  | 'imported' | 'imported_with_gap' | 'nothing_to_import' | 'blocked_unlinked' | 'blocked_unmatched'
+  | 'imported' | 'imported_with_gap' | 'unchanged' | 'nothing_to_import' | 'blocked_unlinked' | 'blocked_unmatched'
   | 'already_imported' | 'not_connected' | 'seal_unreadable' | 'token_rejected'
   | 'partner_refused' | 'partner_unavailable' | 'partner_malformed'
   | 'company_blocked' | 'refused' | 'failed';
 
-/** An outcome that wrote what was asked, or had nothing to write. */
-const SUCCESS_OUTCOMES: ReadonlySet<string> = new Set(['imported', 'nothing_to_import']);
+/**
+ * An outcome that wrote what was asked, had nothing to write, or found every
+ * figure already stored (`unchanged`, the normal answer for the six days before
+ * yesterday).
+ */
+const SUCCESS_OUTCOMES: ReadonlySet<string> = new Set(['imported', 'unchanged', 'nothing_to_import']);
 
 /** Anything but a success, and a claim with no outcome at all (a crash), is a failure a person must see. */
 export function isFailure(outcome: string | null): boolean {
@@ -103,97 +100,58 @@ export function isGap(outcome: string | null): boolean {
   return outcome === GAP_OUTCOME;
 }
 
-/** One company from `uber_pull_candidates`. */
-export interface UberPullCompany {
+/** One company from `uber_pull_daily_candidates`. */
+export interface UberDailyCompany {
   company_id: string;
-  /** `HH:MM`, Europe/Berlin. */
-  run_time: string;
-  replace_corrections: boolean;
-  armed_at: string;
-  runs: ReadonlyArray<{ day_key: string; pass: string; outcome: string | null }>;
-}
-
-export type NotDueReason = 'invalid_schedule' | 'missed' | 'before_armed';
-
-export interface DueOccurrence {
-  /** The Berlin day the schedule's moment fell on. */
-  occurrenceDay: string;
-  /** The completed operating day this occurrence pulls. */
-  pullDay: string;
+  /** The company's daily claims of the last mornings, whatever their outcome. */
+  runs: ReadonlyArray<{ day_key: string; occurrence_day: string | null; outcome: string | null }>;
 }
 
 /**
- * The occurrence that is due now, or the reason there is none.
- *
- * The latest moment at or before `now` that falls on the schedule's time is the
- * only candidate; an earlier one is never revived.
+ * The morning `now` belongs to: the Berlin date of the latest 06:00, so a
+ * moment before 06:00 is still the previous day's morning. The database's
+ * `uber_pull_claim_daily` computes the same date and accepts this one or the
+ * one before.
  */
-export function dueOccurrence(
-  schedule: Pick<UberPullCompany, 'run_time' | 'armed_at'>,
-  now: Date,
-): { due: DueOccurrence } | { due: null; reason: NotDueReason } {
-  const runMinutes = parseSendTime(schedule.run_time);
-  const armed = Date.parse(schedule.armed_at);
-  if (runMinutes === null || Number.isNaN(armed)) return { due: null, reason: 'invalid_schedule' };
-
-  const today = berlinParts(now);
-  const occurrenceDay = runMinutes > today.minutes ? addDays(today.day, -1) : today.day;
-
-  const occurrence = wall(occurrenceDay, runMinutes);
-  if (wall(today.day, today.minutes) - occurrence > GRACE_MINUTES) {
-    return { due: null, reason: 'missed' };
-  }
-
-  const armedParts = berlinParts(new Date(armed));
-  if (occurrence <= wall(armedParts.day, armedParts.minutes)) {
-    return { due: null, reason: 'before_armed' };
-  }
-
-  const running = operatingDayOf(occurrenceDay, runMinutes);
-  return { due: { occurrenceDay, pullDay: addDays(running, -1) } };
+export function morningOf(now: Date): string {
+  const parts = berlinParts(now);
+  return parts.minutes < DAILY_PULL_MINUTES ? addDays(parts.day, -1) : parts.day;
 }
 
-/** One claim the job should try, in the order to try them. */
-export interface UberPullTask {
+/** One claim the job should try: `offset` days before the morning (1 is the day before). */
+export interface UberDailyTask {
   day: string;
-  pass: UberPass;
+  offset: number;
 }
 
-/** What is to be claimed for one company right now. */
-export interface UberPullPlan {
+/** What is still to be claimed for one company this morning. */
+export interface UberDailyPlan {
   companyId: string;
-  occurrenceDay: string;
-  tasks: UberPullTask[];
+  morning: string;
+  /** In offset order: the day before the morning first. */
+  tasks: UberDailyTask[];
 }
 
 /**
- * The plan for one company, or null when nothing is due.
- *
- * `first` for the completed day unless a claim for it exists, whatever its
- * outcome: a failed day is not retried by the schedule (the button pulls it).
- * `recheck` for the day before it, only with the corrections switch on, only
- * when that day's first pass was IMPORTED (with a gap or without), and only once.
+ * The days of this morning still to claim for one company, or null when every
+ * one is held. A day claimed this morning is never claimed again this morning,
+ * whatever its outcome: a failure is pulled again by the next one. A day that
+ * has not completed (never the case after 06:00, but the rule is stated, not
+ * assumed) is not planned; the database refuses it as a second wall.
  */
-export function planCompany(company: UberPullCompany, now: Date): UberPullPlan | null {
-  const result = dueOccurrence(company, now);
-  if (result.due === null) return null;
-  const { pullDay, occurrenceDay } = result.due;
-
-  const held = (day: string, pass: UberPass) =>
-    company.runs.some((r) => r.day_key === day && r.pass === pass);
-
-  const tasks: UberPullTask[] = [];
-  if (!held(pullDay, 'first')) tasks.push({ day: pullDay, pass: 'first' });
-
-  const recheckDay = addDays(pullDay, -1);
-  const firstImported = company.runs.some(
-    (r) => r.day_key === recheckDay && r.pass === 'first' && (r.outcome === 'imported' || r.outcome === GAP_OUTCOME),
+export function planDaily(company: UberDailyCompany, now: Date): UberDailyPlan | null {
+  const morning = morningOf(now);
+  const running = runningOperatingDay(now);
+  const held = new Set(
+    company.runs.filter((r) => r.occurrence_day === morning).map((r) => r.day_key),
   );
-  if (company.replace_corrections && firstImported && !held(recheckDay, 'recheck')) {
-    tasks.push({ day: recheckDay, pass: 'recheck' });
+  const tasks: UberDailyTask[] = [];
+  for (let offset = 1; offset <= WINDOW_DAYS; offset++) {
+    const day = addDays(morning, -offset);
+    if (day >= running || held.has(day)) continue;
+    tasks.push({ day, offset });
   }
-
-  return tasks.length === 0 ? null : { companyId: company.company_id, occurrenceDay, tasks };
+  return tasks.length === 0 ? null : { companyId: company.company_id, morning, tasks };
 }
 
 /**
@@ -359,6 +317,12 @@ export interface DayPlan {
   unlinked: number;
   /** The rows of every earner Reidey sent. Unmatched earners have none. */
   rows: UberImportRow[];
+  /**
+   * Every driver Reidey sent for the day, once, rows or not. The writer judges
+   * exactly these: one listed with nothing left loses that day's rows (Uber
+   * corrected it to zero), one not listed is never touched.
+   */
+  reported: string[];
   /** Earners Reidey could not place: no earnings arrived for them. */
   unmatched: UnmatchedNote[];
   /**
@@ -387,6 +351,7 @@ export function planDay(
   return {
     unlinked: driversWithRows(drivers, day).filter((d) => !linked.has(d.externalDriverId)).length,
     rows: buildDayRows(day, drivers),
+    reported: [...new Set(drivers.map((d) => d.externalDriverId))],
     unmatched: notes,
     skipped,
     emptyOutcome: notes.length > 0 || skipped.length > 0 ? GAP_OUTCOME : 'nothing_to_import',

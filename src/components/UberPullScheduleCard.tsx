@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Save, Truck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Truck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
-import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { parsePlacedDrivers, placedNames } from '../lib/placedDrivers';
 import { germanDay } from '../../supabase/functions/_shared/abrechnung-schedule-core';
@@ -13,31 +12,19 @@ import {
   type PlacementBlockReason,
 } from '../../supabase/functions/_shared/uber-pull-core';
 import type { TranslationKey } from '../i18n';
-import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Field, Input, formatEuroCents } from './ui';
+import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, formatEuroCents } from './ui';
 
 /**
- * The daily Uber pull (owner request 15.10.2026, which reverses his decision of
- * 13.10.2026 that nothing would run by itself).
+ * The Uber pull is the platform's job, not a setting (owner, 30.11.2026): every
+ * connected, active company is pulled at 06:00 Europe/Berlin for the last seven
+ * completed days, so Uber's later corrections are taken in. This card therefore
+ * only reads: the schedule row (`enabled = false` means the platform paused it)
+ * and `uber_pull_runs`. It writes nothing, and the database refuses a client
+ * write to the schedule anyway.
  *
- * Two tables: `uber_pull_schedules` (one row per company, written by the
- * company's administrator, edited here) and `uber_pull_runs` (one row per
- * operating day the job claimed, written by the job only, read here). The
- * pulling itself is the edge function's job on the host's existing cron tick;
- * this card edits the row and shows what became of each day.
- *
- * A failed day is not retried by the schedule, so the card says so and where to
- * pull it by hand. A claim that never got an outcome is a failure too: it is a
- * crash, and showing it as "pending" would hide it.
+ * A claim that never got an outcome is a failure: it is a crash, and showing it
+ * as "pending" would hide it.
  */
-
-interface ScheduleForm {
-  enabled: boolean;
-  /** `HH:MM`, the value an `<input type="time">` holds. */
-  time: string;
-  replaceCorrections: boolean;
-}
-
-const DEFAULTS: ScheduleForm = { enabled: false, time: '06:00', replaceCorrections: false };
 
 /** What the screen says when the night could not place a new Uber driver, per reason. */
 const UNLINKED_REASON_KEY: Record<PlacementBlockReason, TranslationKey> = {
@@ -56,7 +43,10 @@ const UNLINKED_REASON_KEY: Record<PlacementBlockReason, TranslationKey> = {
 interface RunRow {
   id: string;
   day_key: string;
-  pass: 'first' | 'recheck';
+  /** The 06:00 morning a daily claim belongs to; null for the older first/recheck rows. */
+  occurrence_day: string | null;
+  /** Drivers skipped that day, with why. */
+  held_back: unknown;
   outcome: string | null;
   detail: string | null;
   rows_written: number;
@@ -70,10 +60,24 @@ interface RunRow {
   placed_drivers?: unknown;
 }
 
-/** How many of the latest claims the card lists. */
-const RUNS_SHOWN = 14;
+/** Three mornings of seven days each. */
+const RUNS_SHOWN = 21;
 
-const checkboxClass = 'mt-1 size-4 shrink-0 cursor-pointer accent-brand disabled:cursor-not-allowed';
+const HELD_KEYS = {
+  manual_rows: 'settings.uberPull.runs.heldManual',
+  week_imported: 'settings.uberPull.runs.heldWeek',
+} as const;
+
+interface HeldBack { name: string; reason: keyof typeof HELD_KEYS }
+
+/** Anything but the two reasons the job writes is dropped: a guessed sentence would be a claim. */
+function parseHeldBack(value: unknown): HeldBack[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is HeldBack => {
+    const h = item as Partial<HeldBack> | null;
+    return typeof h?.name === 'string' && typeof h.reason === 'string' && h.reason in HELD_KEYS;
+  });
+}
 
 /** Domain vocabulary: the four income types stay German in both languages. */
 const FIGURE_WORDS = { umsatz: 'Umsatz', aktionen: 'Aktionen', trinkgeld: 'Trinkgeld', bargeld: 'Bargeld' } as const;
@@ -84,6 +88,7 @@ const OUTCOME_KEYS = {
   nothing_to_import: 'settings.uberPull.outcome.nothing_to_import',
   blocked_unlinked: 'settings.uberPull.outcome.blocked_unlinked',
   blocked_unmatched: 'settings.uberPull.outcome.blocked_unmatched',
+  unchanged: 'settings.uberPull.outcome.unchanged',
   already_imported: 'settings.uberPull.outcome.already_imported',
   not_connected: 'settings.uberPull.outcome.not_connected',
   seal_unreadable: 'settings.uberPull.outcome.seal_unreadable',
@@ -96,14 +101,12 @@ const OUTCOME_KEYS = {
   failed: 'settings.uberPull.outcome.failed',
 } as const;
 
-const UberPullScheduleCard: React.FC<{ readOnly: boolean }> = ({ readOnly }) => {
+const UberPullScheduleCard: React.FC<{ readOnly?: boolean }> = () => {
   const { t } = useTranslation();
-  const { success, error: showError } = useToast();
   const { effectiveCompanyId: companyId } = useSuperAdmin();
-  const [form, setForm] = useState<ScheduleForm>(DEFAULTS);
+  const [paused, setPaused] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [runsFailed, setRunsFailed] = useState(false);
 
@@ -114,27 +117,19 @@ const UberPullScheduleCard: React.FC<{ readOnly: boolean }> = ({ readOnly }) => 
     setRunsFailed(false);
     const schedule = await supabase
       .from('uber_pull_schedules')
-      .select('enabled, run_time, replace_corrections')
+      .select('enabled')
       .eq('company_id', companyId)
       .maybeSingle();
-    if (schedule.error) {
-      setLoadFailed(true);
-    } else if (schedule.data) {
-      setForm({
-        enabled: schedule.data.enabled,
-        time: String(schedule.data.run_time).slice(0, 5),
-        replaceCorrections: schedule.data.replace_corrections,
-      });
-    } else {
-      setForm(DEFAULTS);
-    }
+    if (schedule.error) setLoadFailed(true);
+    setPaused(schedule.data?.enabled === false);
 
     const history = await supabase
       .from('uber_pull_runs')
-      .select('id, day_key, pass, outcome, detail, rows_written, rows_deleted, driver_count, unmatched, skipped, placed_drivers')
+      .select('id, day_key, occurrence_day, held_back, outcome, detail, rows_written, rows_deleted, driver_count, unmatched, skipped, placed_drivers')
       .eq('company_id', companyId)
+      .eq('pass', 'daily')
+      .order('occurrence_day', { ascending: false })
       .order('day_key', { ascending: false })
-      .order('claimed_at', { ascending: false })
       .limit(RUNS_SHOWN);
     if (history.error) {
       setRuns([]);
@@ -147,27 +142,6 @@ const UberPullScheduleCard: React.FC<{ readOnly: boolean }> = ({ readOnly }) => 
 
   useEffect(() => { load(); }, [load]);
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!companyId) return;
-    setSaving(true);
-    const { error } = await supabase
-      .from('uber_pull_schedules')
-      .upsert({
-        company_id: companyId,
-        enabled: form.enabled,
-        run_time: form.time,
-        replace_corrections: form.replaceCorrections,
-      }, { onConflict: 'company_id' });
-    setSaving(false);
-    if (error) {
-      showError(t('settings.uberPull.saveFailed'), t('settings.uberPull.saveFailedBody'));
-      return;
-    }
-    success(t('settings.uberPull.saved'), t('settings.uberPull.savedBody'));
-    await load();
-  };
-
   const failures = runs.filter((run) => isFailure(run.outcome));
 
   const body = loadFailed ? (
@@ -176,57 +150,12 @@ const UberPullScheduleCard: React.FC<{ readOnly: boolean }> = ({ readOnly }) => 
     </Alert>
   ) : (
     <div className="grid grid-cols-1 gap-4">
-      <form onSubmit={handleSave} className="grid grid-cols-1 gap-4">
-        <p className="text-sm text-fg-muted">{t('settings.uberPull.description')}</p>
-
-        <fieldset disabled={readOnly || loading || saving} className="m-0 grid min-w-0 grid-cols-1 gap-4 border-0 p-0">
-          <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
-            <input
-              type="checkbox"
-              className={checkboxClass}
-              checked={form.enabled}
-              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-            />
-            <span>
-              <span className="block font-medium">{t('settings.uberPull.enabled.label')}</span>
-              <span className="block text-fg-subtle">{t('settings.uberPull.enabled.hint')}</span>
-            </span>
-          </label>
-
-          <Field label={t('settings.uberPull.time')} hint={t('settings.uberPull.timeHint')} id="uber-pull-time">
-            <Input
-              id="uber-pull-time"
-              type="time"
-              required
-              value={form.time}
-              onChange={(e) => setForm({ ...form, time: e.target.value })}
-            />
-          </Field>
-
-          <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
-            <input
-              type="checkbox"
-              className={checkboxClass}
-              checked={form.replaceCorrections}
-              onChange={(e) => setForm({ ...form, replaceCorrections: e.target.checked })}
-            />
-            <span>
-              <span className="block font-medium">{t('settings.uberPull.replace.label')}</span>
-              <span className="block text-fg-subtle">{t('settings.uberPull.replace.hint')}</span>
-            </span>
-          </label>
-
-          <p className="text-xs text-fg-subtle">{t('settings.uberPull.changeNote')}</p>
-
-          <div className="flex justify-end">
-            <Button type="submit" disabled={readOnly || loading || saving || !form.time}>
-              <Save aria-hidden />
-              <span>{t('common.save')}</span>
-            </Button>
-          </div>
-        </fieldset>
-      </form>
-
+      <p className="text-sm text-fg-muted">{t('settings.uberPull.auto.body')}</p>
+      {paused && (
+        <Alert tone="caution" title={t('settings.uberPull.auto.pausedTitle')}>
+          {t('settings.uberPull.auto.paused')}
+        </Alert>
+      )}
       <RunHistory runs={runs} failures={failures.length} loading={loading} failed={runsFailed} onRetry={load} />
     </div>
   );
@@ -248,6 +177,17 @@ interface RunHistoryProps {
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
+}
+
+/** Runs grouped by the morning that pulled them, newest first; the list arrives sorted. */
+function mornings(runs: RunRow[]): Array<{ morning: string | null; rows: RunRow[] }> {
+  const groups: Array<{ morning: string | null; rows: RunRow[] }> = [];
+  for (const run of runs) {
+    const last = groups[groups.length - 1];
+    if (last && last.morning === run.occurrence_day) last.rows.push(run);
+    else groups.push({ morning: run.occurrence_day, rows: [run] });
+  }
+  return groups;
 }
 
 /** What became of each pulled day. An empty list and a failed read are different claims. */
@@ -276,7 +216,7 @@ const RunHistory: React.FC<RunHistoryProps> = ({ runs, failures, loading, failed
               other: 'settings.uberPull.runs.failedOther',
             }, failures)}
           >
-            {t('settings.uberPull.runs.failedBody')}
+            {t('settings.uberPull.runs.failedBodyDaily')}
           </Alert>
         )}
         {gaps > 0 && (
@@ -290,9 +230,18 @@ const RunHistory: React.FC<RunHistoryProps> = ({ runs, failures, loading, failed
             {t('settings.uberPull.runs.gapBody')}
           </Alert>
         )}
-        <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0">
-          {runs.map((run) => <RunLine key={run.id} run={run} />)}
-        </ul>
+        {mornings(runs).map(({ morning, rows }) => (
+          <div key={morning ?? 'older'} className="grid grid-cols-1 gap-2">
+            {morning && (
+              <h4 className="text-xs font-medium text-fg-muted">
+                {t('settings.uberPull.runs.morning', { date: germanDay(morning) })}
+              </h4>
+            )}
+            <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0">
+              {rows.map((run) => <RunLine key={run.id} run={run} />)}
+            </ul>
+          </div>
+        ))}
       </>
     );
   }
@@ -315,6 +264,7 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
   const outcomeKey = run.outcome && run.outcome in OUTCOME_KEYS
     ? OUTCOME_KEYS[run.outcome as keyof typeof OUTCOME_KEYS]
     : 'settings.uberPull.outcome.open';
+  const held = parseHeldBack(run.held_back);
   const counts = run.outcome === 'imported' || gap
     ? t('settings.uberPull.runs.counts', { rows: run.rows_written, drivers: run.driver_count })
     : null;
@@ -322,7 +272,6 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
   return (
     <li className="grid grid-cols-1 gap-1 sm:flex sm:items-center sm:gap-3">
       <span className="tabular-nums font-medium">{germanDay(run.day_key)}</span>
-      {run.pass === 'recheck' && <Badge tone="neutral">{t('settings.uberPull.runs.recheck')}</Badge>}
       <Badge tone={failure ? 'critical' : gap ? 'caution' : 'positive'}>
         {failure || gap ? <AlertTriangle aria-hidden /> : <CheckCircle2 aria-hidden />}
         {t(outcomeKey)}
@@ -331,6 +280,11 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
       {run.rows_deleted > 0 && (
         <span className="text-fg-subtle">{t('settings.uberPull.runs.replaced', { count: run.rows_deleted })}</span>
       )}
+      {held.map((h) => (
+        <span key={`${h.name}-${h.reason}`} className="min-w-0 break-words text-fg-subtle">
+          {t(HELD_KEYS[h.reason], { name: h.name })}
+        </span>
+      ))}
       {gap && run.unmatched.length > 0 && (
         <span className="min-w-0 break-words text-fg">
           {t('settings.uberPull.runs.gapNames', {
