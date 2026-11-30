@@ -105,10 +105,10 @@ import {
 const FN = 'notify-expiries';
 const LOG_CONTEXT = { purpose: 'uber_pull' };
 const PARTNER = 'reidey';
-const CALL_TIMEOUT_MS = 15_000;
-const PAGE_SIZE = 100;
+export const CALL_TIMEOUT_MS = 15_000;
+export const PAGE_SIZE = 100;
 /** A stop, not a limit: a run that walks past this many pages is a bug. */
-const MAX_PAGES = 200;
+export const MAX_PAGES = 200;
 /**
  * A run claims nothing more after this long. The worker is stopped at 60 s and
  * one Reidey call may take `CALL_TIMEOUT_MS`, so this leaves room for the last
@@ -250,7 +250,7 @@ export async function runUberPullJob(
   return report;
 }
 
-async function loadCandidates(admin: SupabaseClient, after: string | null): Promise<UberDailyCompany[]> {
+export async function loadCandidates(admin: SupabaseClient, after: string | null): Promise<UberDailyCompany[]> {
   const { data, error } = await admin.rpc('uber_pull_daily_candidates', { p_limit: PAGE_SIZE, p_after: after });
   if (error) throw new Error('uber_pull_daily_candidates failed');
   return (data ?? []) as UberDailyCompany[];
@@ -340,10 +340,27 @@ async function claim(
   return typeof data === 'string' ? data : 'held';
 }
 
-type OpenedToken = { value: string | null; problem?: UberPullOutcome };
+export type OpenedToken = { value: string | null; problem?: UberPullOutcome };
+
+/** What the partner calls need: the database, the one validated origin, the seal key. */
+export interface PartnerContext {
+  admin: SupabaseClient;
+  endpointOrigin: string;
+  sealKey: string;
+}
+
+/** The context the partner calls need, from this function's environment. */
+export function partnerContextOf(admin: SupabaseClient): PartnerContext {
+  const endpoint = partnerEndpoint(Deno.env.get(PARTNER_ENDPOINT_VAR));
+  return {
+    admin,
+    endpointOrigin: endpoint.ok ? endpoint.origin : '',
+    sealKey: Deno.env.get('PARTNER_SEAL_KEY') ?? '',
+  };
+}
 
 /** Opens the sealed token. The value never leaves this module's call to fetch. */
-async function openToken(ctx: Context, companyId: string): Promise<OpenedToken> {
+export async function openToken(ctx: PartnerContext, companyId: string): Promise<OpenedToken> {
   if (ctx.endpointOrigin === '' || ctx.sealKey === '') return { value: null, problem: 'failed' };
   const sealed = await ctx.admin.rpc('partner_sealed_token', { p_company_id: companyId, p_partner: PARTNER });
   if (sealed.error) return { value: null, problem: 'failed' };
@@ -551,9 +568,9 @@ async function pullOneDay(
   return stop({ outcome: outcomeOfRefusal(reason), detail: reason, drivers: new Set(plan.rows.map((r) => r.external_driver_id)).size });
 }
 
-type Fetched =
+export type Fetched =
   | { ok: true; drivers: UberDriverEarnings[]; unmatched: UnmatchedEarner[] }
-  | { ok: false; outcome: UberPullOutcome; detail?: string | null };
+  | { ok: false; outcome: UberPullOutcome; detail?: string | null; reason?: string };
 
 /**
  * Reidey's earnings for ONE operating day. The same request, status handling
@@ -561,9 +578,20 @@ type Fetched =
  * an outcome to record rather than a response to send.
  */
 async function fetchDay(ctx: Context, companyId: string, token: string, day: string): Promise<Fetched> {
+  return fetchEarnings(ctx, companyId, token, day, day);
+}
+
+/**
+ * The same request for any range Reidey accepts (the history's week probes).
+ * `reason` on a partner refusal is Reidey's stable code, which `detail` hides
+ * behind the sentence beside it.
+ */
+export async function fetchEarnings(
+  ctx: PartnerContext, companyId: string, token: string, from: string, to: string,
+): Promise<Fetched> {
   const url = new URL(`${ctx.endpointOrigin}/api/v1/elprofessor/earnings`);
-  url.searchParams.set('from', day);
-  url.searchParams.set('to', day);
+  url.searchParams.set('from', from);
+  url.searchParams.set('to', to);
 
   let answer: Response;
   const controller = new AbortController();
@@ -590,7 +618,7 @@ async function fetchDay(ctx: Context, companyId: string, token: string, day: str
   }
   if (!answer.ok) {
     const refusal = await refusalReason(answer);
-    if (refusal.reason) return { ok: false, outcome: 'partner_refused', detail: refusal.detail ?? refusal.reason };
+    if (refusal.reason) return { ok: false, outcome: 'partner_refused', detail: refusal.detail ?? refusal.reason, reason: refusal.reason };
     return { ok: false, outcome: 'partner_unavailable' };
   }
 
@@ -600,7 +628,7 @@ async function fetchDay(ctx: Context, companyId: string, token: string, day: str
   } catch {
     return { ok: false, outcome: 'partner_malformed', detail: 'malformed' };
   }
-  const read = parseEarningsBody(payload, day, day);
+  const read = parseEarningsBody(payload, from, to);
   if (!read.ok) return { ok: false, outcome: 'partner_malformed', detail: read.problem };
   return { ok: true, drivers: read.value.drivers, unmatched: read.value.unmatched };
 }

@@ -7567,17 +7567,5 @@ export const en: PartialDictionary = {
   'settings.uberPull.unlinkedReason.unlinked': 'unlinked by hand',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'import.earnings.split.changedBody':    'For these weeks the figures from Uber differ from the stored week. The new figure from Uber applies: {items}.',
-  'import.earnings.split.changedTitle':   'Uber corrected figures',
-  'import.earnings.split.convertedBody':  'Weeks that were stored as one row are now day rows: {count}.',
-  'import.earnings.split.convertedTitle': 'Weeks split into days',
-  'import.earnings.split.keptBody':       'These weeks are not split into days yet and their rows are unchanged: {items}. Another click tries again.',
-  'import.earnings.split.keptEntry':      '{range}: {reason}',
-  'import.earnings.split.keptTitle':      'Weeks left as they were',
-  'import.earnings.split.noDays':         'Uber sent no figures for these days.',
-  'import.earnings.split.notFinished':    'The week is not finished yet.',
-  'import.earnings.split.notOneWeek':     'The period is not inside one week (Monday to Sunday).',
-  'import.earnings.split.someDrivers':    'No daily figures came for {count} drivers; their week row was kept.',
-  'import.earnings.splitting':            'Earnings: splitting the week {from} to {to} into days … {done} of {total}',
   'inc.group.partWeekLevel':              '{from} – {to} (no day)',
 };

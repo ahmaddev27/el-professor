@@ -18,7 +18,6 @@
  * claim, and the screen must not make it on the strength of a missing field.
  */
 import { useRef, useState } from 'react';
-import { changedFiguresLabel, type SplitReport } from '../../lib/uberBackfillSplit';
 import { Download, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTranslation } from '../../contexts/LanguageContext';
@@ -138,12 +137,6 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 function progressText(progress: BackfillProgress | null, t: Translate): string {
   if (!progress) return t('import.running');
   if (progress.phase === 'looking') return t('import.earnings.looking', { weeks: String(progress.weeksChecked) });
-  if (progress.phase === 'splitting') {
-    return t('import.earnings.splitting', {
-      from: formatDate(progress.from), to: formatDate(progress.to),
-      done: String(progress.done + 1), total: String(progress.total),
-    });
-  }
   return t('import.earnings.importing', {
     from: formatDate(progress.day), to: formatDate(progress.last), rows: String(progress.rows),
   });
@@ -188,44 +181,12 @@ function EarningsView({ outcome }: { outcome: EarningsOutcome }) {
           {t('import.earnings.createdBody', { names: drivers.created.join(', ') })}
         </Alert>
       ) : null}
-      {drivers ? <SplitAlerts split={drivers.split} /> : null}
       {drivers && drivers.linked.length > 0 ? (
         <Alert tone="neutral" title={t('import.earnings.linkedTitle')}>
           {t('import.earnings.linkedBody', { names: drivers.linked.join(', ') })}
         </Alert>
       ) : null}
     </div>
-  );
-}
-
-const rangeLabel = (from: string, to: string) => `${formatDate(from)} – ${formatDate(to)}`;
-
-function SplitAlerts({ split }: { split: SplitReport }) {
-  const { t } = useTranslation();
-  return (
-    <>
-      {split.converted > 0 ? (
-        <Alert tone="positive" title={t('import.earnings.split.convertedTitle')}>
-          {t('import.earnings.split.convertedBody', { count: String(split.converted) })}
-        </Alert>
-      ) : null}
-      {split.changed.length > 0 ? (
-        <Alert tone="caution" title={t('import.earnings.split.changedTitle')}>
-          {t('import.earnings.split.changedBody', {
-            items: split.changed.map(c => `${rangeLabel(c.from, c.to)}: ${changedFiguresLabel(c, formatEuroCents)}`).join('; '),
-          })}
-        </Alert>
-      ) : null}
-      {split.kept.length > 0 ? (
-        <Alert tone="caution" title={t('import.earnings.split.keptTitle')}>
-          {t('import.earnings.split.keptBody', {
-            items: split.kept.map(k => t('import.earnings.split.keptEntry', {
-              range: rangeLabel(k.from, k.to), reason: t(k.reason, { count: k.detail ?? '' }),
-            })).join('; '),
-          })}
-        </Alert>
-      ) : null}
-    </>
   );
 }
 

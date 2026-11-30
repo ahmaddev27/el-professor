@@ -99,10 +99,6 @@ import {
   coveredDays, findHoles, oldestDay, splitByManual,
   type DayRange, type PeriodRow,
 } from './uberBackfillHoles';
-import {
-  driversWithoutDays, emptySplitReport, planSpans, rowsForSpan, sameCents,
-  type SplitReport, type SplitResult, type WeekSpan, type WeeklyRow,
-} from './uberBackfillSplit';
 
 /** Weeks in a row with no earnings that end the backward search. */
 export const PROBE_EMPTY_WEEKS = 8;
@@ -142,8 +138,6 @@ export interface UnmatchedGap {
 }
 
 export interface Findings {
-  /** Weekly rows swapped for day rows, kept as they were, or corrected by Uber since. */
-  split: SplitReport;
   /** Figures below zero that were not imported: `income.amount` cannot hold them. */
   skipped: SkippedFigure[];
   /** Earners for whom no earnings were imported. */
@@ -157,8 +151,6 @@ export interface BackfillState {
   uberPeriods: PeriodRow[];
   /** The `date` of every income row somebody typed (`source IS NULL`). */
   manualDates: string[];
-  /** The multi-day Uber rows, with the partner's driver id: the weeks still to be cut into days. */
-  weeklyRows: WeeklyRow[];
 }
 
 export interface BackfillDeps {
@@ -167,8 +159,6 @@ export interface BackfillDeps {
   readState(): Promise<BackfillState | null>;
   pull(from: string, to: string, granularity: 'week' | 'day'): Promise<PullResult>;
   write(rows: IncomeImportRow[]): Promise<WriteResult>;
-  /** Swaps one business-week stretch's multi-day rows for these day rows, all or nothing. */
-  splitWeek(from: string, to: string, rows: IncomeImportRow[]): Promise<SplitResult>;
   resolve(earners: UnlinkedDriver[]): Promise<ResolveResult>;
   sleep(ms: number): Promise<void>;
   shouldStop(): boolean;
@@ -176,8 +166,7 @@ export interface BackfillDeps {
 
 export type BackfillProgress =
   | { phase: 'looking'; weeksChecked: number }
-  | { phase: 'importing'; day: string; last: string; rows: number }
-  | { phase: 'splitting'; from: string; to: string; done: number; total: number };
+  | { phase: 'importing'; day: string; last: string; rows: number };
 
 /** Missing stretches left alone because hand-typed income sits in their weeks. */
 export interface ManualSkips {
@@ -198,8 +187,7 @@ export type EarningsOutcome =
     through: string | null; rows: number;
   } & Findings);
 
-const NONE: Findings = { created: [], linked: [], unmatched: [], skipped: [], split: emptySplitReport() };
-const freshFindings = (): Findings => ({ created: [], linked: [], unmatched: [], skipped: [], split: emptySplitReport() });
+const NONE: Findings = { created: [], linked: [], unmatched: [], skipped: [] };
 
 const sameEarner = (a: UnmatchedGap, b: UnmatchedEarner) =>
   a.uberDriverUuid !== null && b.uberDriverUuid !== null ? a.uberDriverUuid === b.uberDriverUuid : a.name === b.name;
@@ -225,19 +213,19 @@ type Found = { ok: true; start: string | null } | { ok: false; outcome: Earnings
 
 /** Probes whole weeks backwards from `from`, a day known to be inside the first week asked. */
 async function findStart(
-  deps: BackfillDeps, from: string, report: (p: BackfillProgress) => void, findings: Findings = NONE,
+  deps: BackfillDeps, from: string, report: (p: BackfillProgress) => void,
 ): Promise<Found> {
   const through = from;
   let monday = mondayOf(from);
   let earliest: string | null = null;
   let empty = 0;
   for (let checked = 0; empty < PROBE_EMPTY_WEEKS && checked < MAX_PROBE_WEEKS; checked++) {
-    if (deps.shouldStop()) return { ok: false, outcome: { status: 'stopped', through: null, rows: 0, ...findings } };
+    if (deps.shouldStop()) return { ok: false, outcome: { status: 'stopped', through: null, rows: 0, ...NONE } };
     report({ phase: 'looking', weeksChecked: checked });
     const sunday = addDaysIso(monday, 6);
     const pulled = await deps.pull(monday, sunday > through ? through : sunday, 'week');
     if (!pulled.ok) {
-      return { ok: false, outcome: { status: 'failed', reason: pulled.reason, detail: pulled.detail, through: null, rows: 0, ...findings } };
+      return { ok: false, outcome: { status: 'failed', reason: pulled.reason, detail: pulled.detail, through: null, rows: 0, ...NONE } };
     }
     if (hasEarnings(pulled.weeks, pulled.unmatched)) { earliest = monday; empty = 0; } else empty++;
     monday = addDaysIso(monday, -7);
@@ -255,16 +243,11 @@ export async function runEarningsBackfill(
   const covered = coveredDays(state.uberPeriods);
   const oldest = oldestDay(covered);
   if (oldest === null) return runFresh(deps, state, through, report);
-  const findings = freshFindings();
-  // Before the holes: a converted week is covered by its days, a kept one by its own row.
-  if (await splitWeeklyRows(deps, state.weeklyRows, through, findings, report)) {
-    return { status: 'stopped', through: null, rows: 0, ...findings };
-  }
-  const found = await findStart(deps, addDaysIso(oldest, -1), report, findings);
+  const found = await findStart(deps, addDaysIso(oldest, -1), report);
   if (!found.ok) return found.outcome;
   const holes = findHoles(covered, found.start ?? oldest, through);
   const { toImport, manualSkipped } = splitByManual(holes, state.manualDates);
-  return importHoles(deps, toImport, through, true, manualSkipped, report, findings);
+  return importHoles(deps, toImport, through, true, manualSkipped, report);
 }
 
 async function runFresh(
@@ -274,16 +257,17 @@ async function runFresh(
   const found = await findStart(deps, through, report);
   if (!found.ok) return found.outcome;
   if (found.start === null) return { status: 'nothing' };
-  return importHoles(deps, [{ from: found.start, to: through }], through, false, [], report, freshFindings());
+  return importHoles(deps, [{ from: found.start, to: through }], through, false, [], report);
 }
 
 async function importHoles(
   deps: BackfillDeps, holes: readonly DayRange[], through: string, resumed: boolean,
-  manualSkipped: DayRange[], report: (p: BackfillProgress) => void, drivers: Findings,
+  manualSkipped: DayRange[], report: (p: BackfillProgress) => void,
 ): Promise<EarningsOutcome> {
   let done: string | null = null;
   let rowCount = 0;
   let days = 0;
+  const drivers: Findings = { created: [], linked: [], unmatched: [], skipped: [] };
   for (const hole of holes) {
     for (let day = hole.from; day <= hole.to; day = addDaysIso(day, DAYS_PER_PIECE)) {
       if (deps.shouldStop()) return { status: 'stopped', through: done, rows: rowCount, ...drivers };
@@ -300,8 +284,7 @@ async function importHoles(
       await deps.sleep(PAUSE_MS);
     }
   }
-  const clean = drivers.unmatched.length === 0 && drivers.skipped.length === 0 && manualSkipped.length === 0
-    && drivers.split.kept.length === 0;
+  const clean = drivers.unmatched.length === 0 && drivers.skipped.length === 0 && manualSkipped.length === 0;
   const from = holes[0]?.from ?? through;
   return { status: clean ? 'done' : 'gap', from, to: through, days, rows: rowCount, resumed, ...drivers, manualSkipped };
 }
@@ -343,65 +326,4 @@ async function importPiece(
   if (rows.length === 0) return { ok: true, rows: 0, days };
   const written = await deps.write(rows);
   return written.ok ? { ok: true, rows: written.inserted, days } : written;
-}
-
-type SpanPull =
-  | { ok: true; rows: IncomeImportRow[]; skipped: SkippedFigure[] }
-  | { ok: false; reason: TranslationKey; detail?: string }
-  | 'stopped';
-
-/** The span's days, asked for in pieces of at most `DAYS_PER_PIECE`, the way the hole filler asks. */
-async function pullSpanRows(deps: BackfillDeps, span: WeekSpan): Promise<SpanPull> {
-  const rows: IncomeImportRow[] = [];
-  const skipped: SkippedFigure[] = [];
-  for (let day = span.from; day <= span.to; day = addDaysIso(day, DAYS_PER_PIECE)) {
-    if (deps.shouldStop()) return 'stopped';
-    const reach = addDaysIso(day, DAYS_PER_PIECE - 1);
-    const pulled = await deps.pull(day, reach > span.to ? span.to : reach, 'day');
-    if (!pulled.ok) return pulled;
-    rows.push(...buildImportRows(pulled.weeks));
-    skipped.push(...skippedFigures(pulled.weeks));
-  }
-  return { ok: true, rows, skipped };
-}
-
-/**
- * One stretch: pull its days, then one all-or-nothing call. A stretch that
- * cannot be converted is kept as it is and reported; the run goes on.
- */
-async function splitSpan(deps: BackfillDeps, span: WeekSpan, findings: Findings): Promise<'stopped' | 'next'> {
-  const { from, to } = span;
-  const keep = (reason: TranslationKey, detail?: string) => {
-    findings.split.kept.push({ from, to, reason, ...(detail ? { detail } : {}) });
-    return 'next' as const;
-  };
-  const pulled = await pullSpanRows(deps, span);
-  if (pulled === 'stopped') return 'stopped';
-  if (!pulled.ok) return keep(pulled.reason, pulled.detail);
-  const rows = rowsForSpan(pulled.rows, span);
-  if (rows.length === 0) return keep('import.earnings.split.noDays');
-  const result = await deps.splitWeek(from, to, rows);
-  if (!result.ok) return keep(result.reason, result.detail);
-  findings.split.converted++;
-  findings.skipped.push(...pulled.skipped);
-  if (!sameCents(result.before, result.after)) findings.split.changed.push({ from, to, before: result.before, after: result.after });
-  const left = driversWithoutDays(rows, span);
-  if (left > 0) keep('import.earnings.split.someDrivers', String(left));
-  return 'next';
-}
-
-/** True when the run was stopped. Oldest stretch first, so a stop leaves the newest as it was. */
-async function splitWeeklyRows(
-  deps: BackfillDeps, weekly: readonly WeeklyRow[], through: string,
-  findings: Findings, report: (p: BackfillProgress) => void,
-): Promise<boolean> {
-  const { spans, kept } = planSpans(weekly, through);
-  findings.split.kept.push(...kept);
-  for (const [done, span] of spans.entries()) {
-    if (deps.shouldStop()) return true;
-    report({ phase: 'splitting', from: span.from, to: span.to, done, total: spans.length });
-    if (await splitSpan(deps, span, findings) === 'stopped') return true;
-    await deps.sleep(PAUSE_MS);
-  }
-  return false;
 }
