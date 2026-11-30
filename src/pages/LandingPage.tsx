@@ -12,6 +12,7 @@ import { LEGAL_PATHS } from '../lib/legalPages';
 import { Button, Badge } from '../components/ui';
 import { cn } from '../components/ui/cn';
 import BrandLogo from '../components/BrandLogo';
+import LanguageSwitcher from '../components/LanguageSwitcher';
 
 // ── Presentation (phase 5) ───────────────────────────────────────────────────
 // The landing page follows the theme like every other signed-out screen: the
@@ -307,7 +308,7 @@ const AbrechnungPanel: React.FC = () => {
       { name: 'Stefan B.', umsatz: '1.960 €', lohn: '784 €', status: t('landing.mock.statusOpen'), color: 'text-caution' },
     ].map((r, i) => (
       <div key={i} className={cn('flex items-center py-2', i < 3 ? 'border-b border-line' : '')}>
-        <div className="me-2.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[10px] font-extrabold text-brand-fg">
+        <div className="me-2.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[10px] font-extrabold text-brand-gradient-fg">
           {r.name.charAt(0)}
         </div>
         <div className="flex-1">
@@ -495,7 +496,7 @@ const PricingSection: React.FC = () => {
               )}>
                 {p.badge && (
                   <div className="absolute -top-3.5 start-1/2 z-[2] -translate-x-1/2 rtl:translate-x-1/2">
-                    <span className="inline-flex items-center gap-[5px] whitespace-nowrap rounded-full bg-brand-gradient px-4 py-[5px] text-[11px] font-extrabold text-brand-fg shadow-brand">
+                    <span className="inline-flex items-center gap-[5px] whitespace-nowrap rounded-full bg-brand-gradient px-4 py-[5px] text-[11px] font-extrabold text-brand-gradient-fg shadow-brand">
                       <Star size={9} className="fill-current" /> {t(p.badge as TranslationKey)}
                     </span>
                   </div>
@@ -643,18 +644,24 @@ const LandingPage: React.FC = () => {
             ))}
           </nav>
 
-          <div className="hidden items-center gap-3 md:flex">
-            <Button asChild variant="ghost">
-              <Link to="/login">{t('auth.signIn')}</Link>
-            </Button>
-            <Button asChild>
-              <Link to="/signup">{t('landing.nav.tryFree')}</Link>
+          {/* The language picker shows at every width, beside the menu button
+              on a phone: a visitor chooses the language before anything else. */}
+          <div className="flex items-center gap-2 md:gap-3">
+            <LanguageSwitcher variant="ui" />
+
+            <div className="hidden items-center gap-3 md:flex">
+              <Button asChild variant="ghost">
+                <Link to="/login">{t('auth.signIn')}</Link>
+              </Button>
+              <Button asChild>
+                <Link to="/signup">{t('landing.nav.tryFree')}</Link>
+              </Button>
+            </div>
+
+            <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setMobileOpen(!mobileOpen)}>
+              {mobileOpen ? <X size={22} /> : <Menu size={22} />}
             </Button>
           </div>
-
-          <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setMobileOpen(!mobileOpen)}>
-            {mobileOpen ? <X size={22} /> : <Menu size={22} />}
-          </Button>
         </div>
 
         {mobileOpen && (
@@ -933,7 +940,7 @@ const LandingPage: React.FC = () => {
                 </div>
                 <p className="mb-[18px] text-[13px] italic leading-[1.7] text-fg-muted">"{testimonial.quote}"</p>
                 <div className="flex items-center gap-2.5">
-                  <div className="flex size-8 items-center justify-center rounded-full bg-brand-gradient text-xs font-extrabold text-brand-fg">
+                  <div className="flex size-8 items-center justify-center rounded-full bg-brand-gradient text-xs font-extrabold text-brand-gradient-fg">
                     {testimonial.name.charAt(0)}
                   </div>
                   <div>

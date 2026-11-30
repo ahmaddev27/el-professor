@@ -56,6 +56,7 @@ export default {
           DEFAULT: token('brand'),
           hover: token('brand-hover'),
           fg: token('brand-fg'),
+          'gradient-fg': token('brand-gradient-fg'),
           soft: token('brand-soft'),
           text: token('brand-text'),
         },
