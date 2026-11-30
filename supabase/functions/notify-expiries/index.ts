@@ -55,7 +55,7 @@
  * sends nothing, so a mistyped cron line cannot mail a customer.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { corsFor } from '../_shared/http.ts';
 import { logFailure } from '../_shared/otp-core.ts';
 import { runNotificationJob, type NotificationRunMode } from '../_shared/notification-delivery.ts';
@@ -108,9 +108,12 @@ async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode
   }
 }
 
-/** The history's counts for the log line and the answer: numbers only. */
+/**
+ * The history's counts for the log line and the answer: numbers only. The
+ * mode is left out because the caller's line already carries it once.
+ */
 function historyCounts(report: UberHistoryReport) {
-  const { items: _items, ...counts } = report;
+  const { items: _items, mode: _mode, ...counts } = report;
   return counts;
 }
 
@@ -118,7 +121,7 @@ function historyCounts(report: UberHistoryReport) {
  * The history step that follows the morning pull in send mode. Its failure is
  * logged and reported but never changes the pull's own answer.
  */
-async function historyAfterPull(admin: ReturnType<typeof createClient>, requestStart: number) {
+async function historyAfterPull(admin: SupabaseClient, requestStart: number) {
   try {
     return historyCounts(await runUberHistory(admin, 'send', requestStart + HISTORY_BUDGET_MS));
   } catch (err) {
@@ -166,8 +169,9 @@ Deno.serve(async (req: Request) => {
       console.log(JSON.stringify({
         level: 'info', fn: FN, step: 'run', job, mode,
         companies_scanned: report.companies_scanned, companies_due: report.companies_due,
-        claimed: report.claimed, imported: report.imported, replaced: report.replaced,
+        claimed: report.claimed, imported: report.imported, unchanged: report.unchanged,
         already_claimed: report.already_claimed, gaps: report.gaps, failed: report.failed,
+        held_back: report.held_back, deferred: report.deferred,
       }));
       if (history) console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job: 'uber_history', mode, ...history }));
       return respond({ ok: true, job, ...report, ...(history ? { history } : {}) });
