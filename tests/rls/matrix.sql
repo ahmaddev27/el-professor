@@ -4330,6 +4330,26 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('uber_pull_note_unlinked(no run)',
      $q$SELECT uber_pull_note_unlinked(gen_random_uuid(), '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
+    -- The history rebuilt by day (20261130120000): the job's alone, like the
+    -- morning writer. A client that could call any of the five would stage a
+    -- day Reidey never sent, or rebuild a company's income from it. The owner's
+    -- approval and the restart are app_private and reached by nobody the API
+    -- authenticates as. Behaviour: tests/rls/uber-history-by-day.sql.
+    ('uber_history_state(no company)',
+     $q$SELECT uber_history_state(gen_random_uuid())::text$q$,
+     'PPPPPPP', NULL),
+    ('uber_history_measure_save(no plan)',
+     $q$SELECT uber_history_measure_save(gen_random_uuid(), '{}'::jsonb, false, NULL)::text$q$,
+     'PPPPPPP', NULL),
+    ('uber_history_day_stage(no plan)',
+     $q$SELECT uber_history_day_stage(gen_random_uuid(), current_date, '[]'::jsonb, '[]'::jsonb, 0, true)::text$q$,
+     'PPPPPPP', NULL),
+    ('uber_history_apply_week(no plan)',
+     $q$SELECT uber_history_apply_week(gen_random_uuid())::text$q$,
+     'PPPPPPP', NULL),
+    ('uber_history_report(no plan)',
+     $q$SELECT uber_history_report(gen_random_uuid())::text$q$,
+     'PPPPPPP', NULL),
     -- What the new-driver form pre-fills (20261126100000). The screen's, so every
     -- signed-in role may CALL it and the function answers NULL, not an error, to
     -- a caller who may not edit drivers or has no company: Y everywhere but anon.

@@ -7565,4 +7565,7 @@ export const en: PartialDictionary = {
   'settings.uberPull.unlinkedReason.run_not_open': 'day already closed',
   'settings.uberPull.unlinkedReason.too_many': 'too many new drivers, follows automatically',
   'settings.uberPull.unlinkedReason.unlinked': 'unlinked by hand',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.group.partWeekLevel':              '{from} – {to} (no day)',
 };

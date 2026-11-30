@@ -55,14 +55,17 @@
  * sends nothing, so a mistyped cron line cannot mail a customer.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { corsFor } from '../_shared/http.ts';
 import { logFailure } from '../_shared/otp-core.ts';
 import { runNotificationJob, type NotificationRunMode } from '../_shared/notification-delivery.ts';
 import { runAbrechnungJob } from '../_shared/abrechnung-delivery.ts';
 import { runUberPullJob } from '../_shared/uber-pull-delivery.ts';
+import { runUberHistory, type UberHistoryReport } from '../_shared/uber-history-delivery.ts';
 
 const FN = 'notify-expiries';
+/** The tick's worker is stopped at 60 s; a Reidey call may run 15 s past this. */
+const HISTORY_BUDGET_MS = 40_000;
 
 /** Constant-time comparison, so a wrong key learns nothing from how long it took. */
 function secretEquals(a: string, b: string): boolean {
@@ -91,21 +94,44 @@ function bearer(req: Request): string | null {
  * notifications keeps working unchanged. `mode` is `dry_run` for anything that
  * is not exactly `send`, and an unreadable body is a dry run of the default job.
  */
-type JobName = 'expiries' | 'abrechnung' | 'uber_pull';
+type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history';
 async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode: NotificationRunMode }> {
   try {
     const body = await req.json();
     const fields = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const mode = fields.mode === 'send' ? 'send' : 'dry_run';
     if (fields.job === undefined) return { job: 'expiries', mode };
-    if (fields.job === 'expiries' || fields.job === 'abrechnung' || fields.job === 'uber_pull') return { job: fields.job, mode };
+    if (fields.job === 'expiries' || fields.job === 'abrechnung' || fields.job === 'uber_pull' || fields.job === 'uber_history') return { job: fields.job, mode };
     return { job: 'unknown', mode: 'dry_run' };
   } catch {
     return { job: 'expiries', mode: 'dry_run' };
   }
 }
 
+/**
+ * The history's counts for the log line and the answer: numbers only. The
+ * mode is left out because the caller's line already carries it once.
+ */
+function historyCounts(report: UberHistoryReport) {
+  const { items: _items, mode: _mode, ...counts } = report;
+  return counts;
+}
+
+/**
+ * The history step that follows the morning pull in send mode. Its failure is
+ * logged and reported but never changes the pull's own answer.
+ */
+async function historyAfterPull(admin: SupabaseClient, requestStart: number) {
+  try {
+    return historyCounts(await runUberHistory(admin, 'send', requestStart + HISTORY_BUDGET_MS));
+  } catch (err) {
+    logFailure(FN, 'history', { purpose: 'uber_history' }, err);
+    return { failed: true };
+  }
+}
+
 Deno.serve(async (req: Request) => {
+  const requestStart = Date.now();
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsFor(req) });
 
   const respond = (body: unknown, status = 200) =>
@@ -138,13 +164,22 @@ Deno.serve(async (req: Request) => {
 
     if (job === 'uber_pull') {
       const report = await runUberPullJob(admin, mode);
+      const history = mode === 'send' ? await historyAfterPull(admin, requestStart) : undefined;
       // The run's shape for the cron line's log. No name and no amount appears in it.
       console.log(JSON.stringify({
         level: 'info', fn: FN, step: 'run', job, mode,
         companies_scanned: report.companies_scanned, companies_due: report.companies_due,
-        claimed: report.claimed, imported: report.imported, replaced: report.replaced,
+        claimed: report.claimed, imported: report.imported, unchanged: report.unchanged,
         already_claimed: report.already_claimed, gaps: report.gaps, failed: report.failed,
+        held_back: report.held_back, deferred: report.deferred,
       }));
+      if (history) console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job: 'uber_history', mode, ...history }));
+      return respond({ ok: true, job, ...report, ...(history ? { history } : {}) });
+    }
+
+    if (job === 'uber_history') {
+      const report = await runUberHistory(admin, mode, requestStart + HISTORY_BUDGET_MS);
+      console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job, mode, ...historyCounts(report) }));
       return respond({ ok: true, job, ...report });
     }
 
