@@ -8,6 +8,11 @@ import {
   completedOperatingDay,
   earnersToPlace,
   placementBatch,
+  rosterDeadline,
+  rosterPageCount,
+  rosterRowsFor,
+  rosterSearchIds,
+  ROSTER_MAX_PAGES,
   unlinkedNotes,
   MAX_PLACED_PER_DAY,
   isFailure,
@@ -363,5 +368,66 @@ describe('unlinkedNotes', () => {
   it('records at most 200', () => {
     const many = Array.from({ length: 250 }, (_, i) => e(String(i + 1)));
     expect(unlinkedNotes(many, [], null)).toHaveLength(200);
+  });
+});
+
+describe('roster lookup helpers', () => {
+  const e = (id: string) => ({ external_driver_id: id, name: `N${id}` });
+
+  describe('rosterSearchIds', () => {
+    it('excludes held and searched ids, dedupes and keeps batch order', () => {
+      const batch = [e('9'), e('3'), e('5'), e('3'), e('7')];
+      expect(rosterSearchIds(batch, new Set(['5']), new Set(['7']))).toEqual(['9', '3']);
+    });
+  });
+
+  describe('rosterRowsFor', () => {
+    const wanted = new Set(['12', '34']);
+    it('keeps numeric and padded string ids as the same objects', () => {
+      const a = { id: 12, email: 'x' };
+      const b = { id: ' 34 ', phone: 'y' };
+      const out = rosterRowsFor({ data: [a, b, { id: 99 }] }, wanted);
+      expect(out.rows[0]).toBe(a);
+      expect(out.rows[1]).toBe(b);
+      expect(out.found).toEqual(['12', '34']);
+      expect(out.pageSize).toBe(3);
+    });
+    it('skips rows with no usable id', () => {
+      const data = [{ name: 'a' }, null, { id: {} }, { id: NaN }, 5];
+      const out = rosterRowsFor({ data }, wanted);
+      expect(out.rows).toEqual([]);
+      expect(out.pageSize).toBe(5);
+    });
+    it('lists a found id once', () => {
+      const out = rosterRowsFor({ data: [{ id: 12 }, { id: '12' }] }, wanted);
+      expect(out.rows).toHaveLength(2);
+      expect(out.found).toEqual(['12']);
+    });
+    it('reports page size 0 for anything that is not a page', () => {
+      for (const p of [null, 'x', 4, {}, { data: {} }]) expect(rosterRowsFor(p, wanted).pageSize).toBe(0);
+    });
+  });
+
+  describe('rosterPageCount', () => {
+    it('follows the roster button', () => {
+      expect(rosterPageCount({ meta: { total: 250 } })).toBe(3);
+      expect(rosterPageCount({})).toBe(1);
+      expect(rosterPageCount(null)).toBe(1);
+      expect(rosterPageCount({ meta: { total: 0 } })).toBe(1);
+      expect(rosterPageCount({ meta: { total: 250, per_page: 50 } })).toBe(5);
+      expect(rosterPageCount({ meta: { total: 100000 } })).toBe(ROSTER_MAX_PAGES);
+    });
+  });
+
+  describe('rosterDeadline', () => {
+    it('is now plus the budget early in the run', () => {
+      expect(rosterDeadline(1_000, 2_000)).toBe(10_000);
+    });
+    it('is the run cutoff when that comes first', () => {
+      expect(rosterDeadline(0, 40_000)).toBe(45_000);
+    });
+    it('is null when too little time is left', () => {
+      expect(rosterDeadline(0, 44_500)).toBeNull();
+    });
   });
 });

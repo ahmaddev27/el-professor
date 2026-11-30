@@ -278,6 +278,81 @@ export function placementBatch(
   return [...fresh, ...waiting].slice(0, MAX_PLACED_PER_DAY);
 }
 
+/** The longest one roster lookup may take, and the page size and count it reads. */
+export const ROSTER_BUDGET_MS = 8_000;
+/**
+ * The worker is stopped at 60 s, the run stops claiming at 35 s and one earnings
+ * call may take 15 s more, so a lookup must end by 45 s into the run.
+ */
+export const ROSTER_RUN_CUTOFF_MS = 45_000;
+/** Less time than this is not worth a request. */
+export const ROSTER_MIN_MS = 1_000;
+export const ROSTER_MAX_PAGES = 20;
+export const ROSTER_PER_PAGE = 100;
+
+/**
+ * The Reidey ids worth looking up in the roster before a placement: the batch's
+ * earners that no person has to decide on (a held one is never refreshed by the
+ * job) and that this run has not searched yet. Once each, in batch order.
+ */
+export function rosterSearchIds(
+  batch: readonly EarnerToPlace[], held: ReadonlySet<string>, searched: ReadonlySet<string>,
+): string[] {
+  const out: string[] = [];
+  for (const e of batch) {
+    const id = e.external_driver_id;
+    if (held.has(id) || searched.has(id) || out.includes(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
+/**
+ * The roster rows of one page that belong to the wanted ids. The rows are passed
+ * on exactly as they arrived: the database decides what a roster row means, and
+ * only the id is read here. `pageSize` is how many rows the page held, so the
+ * caller can tell an empty page from a page with no wanted driver on it.
+ */
+export function rosterRowsFor(
+  payload: unknown, wanted: ReadonlySet<string>,
+): { rows: unknown[]; found: string[]; pageSize: number } {
+  const data = (payload as { data?: unknown } | null)?.data;
+  if (typeof payload !== 'object' || payload === null || !Array.isArray(data)) {
+    return { rows: [], found: [], pageSize: 0 };
+  }
+  const rows: unknown[] = [];
+  const found: string[] = [];
+  for (const row of data) {
+    if (typeof row !== 'object' || row === null) continue;
+    const id = (row as { id?: unknown }).id;
+    const isId = typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id));
+    if (!isId || !wanted.has(String(id).trim())) continue;
+    rows.push(row);
+    if (!found.includes(String(id).trim())) found.push(String(id).trim());
+  }
+  return { rows, found, pageSize: data.length };
+}
+
+/** How many pages Reidey's roster has, read from page 1 the way the roster button reads it. */
+export function rosterPageCount(payload: unknown): number {
+  const meta = (payload as { meta?: { total?: unknown; per_page?: unknown } } | null)?.meta;
+  const total = Number(meta?.total);
+  const perPage = Number(meta?.per_page ?? ROSTER_PER_PAGE) || ROSTER_PER_PAGE;
+  const pages = Number.isFinite(total) && total > 0 ? Math.ceil(total / perPage) : 1;
+  return Math.min(pages, ROSTER_MAX_PAGES);
+}
+
+/**
+ * The instant a roster lookup must be finished by, or null when too little time
+ * is left. The worker is stopped at 60 s, the run stops claiming at 35 s with
+ * one earnings call of up to 15 s still to come, so a lookup must end by 45 s
+ * into the run; past that the earner is still placed, by name only.
+ */
+export function rosterDeadline(startedAt: number, now: number): number | null {
+  const deadline = Math.min(startedAt + ROSTER_RUN_CUTOFF_MS, now + ROSTER_BUDGET_MS);
+  return deadline - now < ROSTER_MIN_MS ? null : deadline;
+}
+
 /** Why a placement left an earner unplaced, as the run's detail and the screen's hint read it. */
 export const PLACEMENT_BLOCK_REASONS = [
   'too_many', 'name_taken', 'name_ambiguous', 'name_inactive', 'name_missing', 'rejected', 'unlinked', 'limit_reached',

@@ -14,6 +14,13 @@
  * function with no `auth.uid()` — `notify-expiries`' shape — and that is a
  * separate decision if it is ever wanted.
  *
+ * Since 30.11.2026 (owner) the morning Uber pull reads this same endpoint for
+ * ONLY the drivers it is about to create or link (`lookUpRoster` in
+ * `_shared/uber-pull-delivery.ts`) and writes only their rows through
+ * `partner_roster_apply`, so a driver it creates carries the address and phone
+ * Reidey holds. The roster as a whole is still read only by this button, and
+ * nothing else changed here.
+ *
  * ## What it may do with the token
  *
  * Open it, send it to the one validated destination, and let it go. It is never
