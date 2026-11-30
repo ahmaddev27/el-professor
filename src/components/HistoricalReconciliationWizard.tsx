@@ -1562,7 +1562,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
             <button
               onClick={handleAdvanceToStep1}
               disabled={!selectedImportId || loadingImports || loadingDrivers}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
             >
               {t('rec2.next')} <ArrowRight size={15} className="rtl:-scale-x-100" />
@@ -1874,7 +1874,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                 setStep(2);
               }}
               disabled={!step1Valid}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
             >
               {t('rec2.nextToCalculation')} <ArrowRight size={15} className="rtl:-scale-x-100" />
@@ -1950,7 +1950,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
             <button
               onClick={handleCompute}
               disabled={computing}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
             >
               {computing ? <RefreshCw size={14} className="animate-spin" /> : <Calculator size={14} />}
@@ -2179,7 +2179,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
             <button
               onClick={() => setStep(4)}
               disabled={exportableResults.length === 0}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
             >
               {t('rec2.nextToDocuments')} <ArrowRight size={15} className="rtl:-scale-x-100" />
@@ -2241,7 +2241,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                 <button
                   onClick={handleExportAllItems}
                   disabled={exportingAll || exportingFahrtenbuch || exportingAllPdfs || exportableResults.length === 0 || !tripAssignments}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
                 >
                   {exportingAll
@@ -2324,7 +2324,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                     <button
                       onClick={() => handleExport(r)}
                       disabled={!canExport || exporting}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control text-xs font-semibold transition-all hover:opacity-80 disabled:opacity-40 bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control text-xs font-semibold transition-all hover:opacity-80 disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
                     >
                       <Download size={12} /> PDF

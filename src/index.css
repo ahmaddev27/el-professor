@@ -88,7 +88,7 @@ td select, th select { max-width: none; }
  * and centres on #0060FF, which is step 500 exactly. Every brand token in both
  * blocks below is one of these steps (tokens.contrast.test.ts checks that), so
  * a light theme takes the dark half and a dark theme the light half of the same
- * blue. Nothing paints from the scale directly; it is the source the tokens are
+ * blue, except the primary button's fill, which is 500 itself in both. Nothing paints from the scale directly; it is the source the tokens are
  * read off, and the place to look when a new brand tone is needed.
  */
 :root {
@@ -138,6 +138,7 @@ td select, th select { max-width: none; }
   --brand:          0 96 255;     /* #0060FF blue-500, the logo's blue: primary actions, active marks (5.1:1 under white) */
   --brand-hover:    0 81 218;     /* #0051DA blue-600 */
   --brand-fg:       255 255 255;  /* #FFFFFF text on brand */
+  --brand-gradient-fg: 255 255 255; /* #FFFFFF the label on --brand-gradient, the primary button */
   --brand-soft:     227 237 255;  /* #E3EDFF blue-100: selected and info fills */
   --brand-text:     0 81 218;     /* #0051DA blue-600: links, active navigation (#0060FF is 4.4:1 on the canvas) */
   --signal:         11 98 89;     /* #0B6259 teal, the second brand colour */
@@ -240,6 +241,7 @@ td select, th select { max-width: none; }
   --brand:          112 163 255;  /* #70A3FF blue-400 */
   --brand-hover:    164 197 255;  /* #A4C5FF blue-300 */
   --brand-fg:       0 18 68;      /* #001244 blue-950 on the light blue */
+  --brand-gradient-fg: 255 255 255; /* #FFFFFF on the logo's blue: the button is the light theme's (owner, 30.11.2026) */
   --brand-soft:     14 31 61;     /* #0E1F3D */
   --brand-text:     164 197 255;  /* #A4C5FF blue-300 */
   --signal:         132 217 207;  /* #84D9CF */
@@ -291,9 +293,13 @@ td select, th select { max-width: none; }
   --elev-xs:        0 1px 2px rgb(0 0 0 / 0.4);
   --elev-md:        0 12px 30px -12px rgb(0 0 0 / 0.6);
   --elev-lg:        0 30px 70px -20px rgb(0 0 0 / 0.75);
-  --brand-gradient:       linear-gradient(180deg, #99beff 0%, #70a3ff 100%);
-  --brand-gradient-hover: linear-gradient(180deg, #b8d2ff 0%, #85b1ff 100%);
-  --brand-glow:     inset 0 1px 0 rgb(255 255 255 / 0.4), 0 8px 24px -10px rgb(112 163 255 / 0.55);
+  /* The primary fill is the logo's own blue in both themes (owner, 30.11.2026):
+     the pale #70A3FF button read as off-brand on the dark landing page. Only
+     the fill moves; a thin mark stays --brand above, because #0060FF on the
+     dark surfaces is 2.0 to 2.8:1. */
+  --brand-gradient:       linear-gradient(180deg, #196aff 0%, #0060ff 100%);
+  --brand-gradient-hover: linear-gradient(180deg, #0058ec 0%, #0051da 100%);
+  --brand-glow:     inset 0 1px 0 rgb(255 255 255 / 0.24), 0 1px 2px rgb(0 96 255 / 0.3), 0 8px 20px -10px rgb(0 96 255 / 0.55);
 }
 
 /* ── Base: the canvas, the ambient field and the grain ────────────────────── */

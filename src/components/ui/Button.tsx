@@ -14,7 +14,7 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: 'bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover',
+        primary: 'bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover',
         secondary: 'border border-edge bg-raised text-fg shadow-raised hover:bg-raised/[1.4]',
         ghost: 'text-fg-muted hover:bg-raised hover:text-fg',
         danger: 'bg-critical-solid text-critical-fg hover:brightness-95',
