@@ -113,10 +113,27 @@ ALTER TABLE public.uber_pull_runs
     (pass = 'daily') = (occurrence_day IS NOT NULL)
     AND (occurrence_day IS NULL OR (occurrence_day - day_key) BETWEEN 1 AND 7));
 
+-- `held_back` names a driver and never holds an id, which is why the driver
+-- delete guard does not search it (section 2b). That has to stay true, so the
+-- shape is closed here rather than left to the one function that writes it:
+-- an array of at most 500 objects, each with exactly a string `name` and a
+-- `reason` of `week_imported` or `manual_rows`. A CHECK whose expression is
+-- NULL lets the row through, so the tests run in a CASE, in an order where
+-- each one only sees what the ones before it let pass, and every branch is a
+-- plain true or false.
 ALTER TABLE public.uber_pull_runs DROP CONSTRAINT IF EXISTS uber_pull_runs_held_back_check;
 ALTER TABLE public.uber_pull_runs
   ADD CONSTRAINT uber_pull_runs_held_back_check CHECK (
-    CASE WHEN jsonb_typeof(held_back) = 'array' THEN jsonb_array_length(held_back) <= 500 ELSE false END);
+    CASE
+      WHEN jsonb_typeof(held_back) <> 'array' THEN false
+      WHEN jsonb_array_length(held_back) > 500 THEN false
+      WHEN jsonb_path_exists(held_back, 'strict $[*] ? (@.type() != "object")') THEN false
+      WHEN jsonb_path_exists(held_back, 'lax $[*].keyvalue() ? (@.key != "name" && @.key != "reason")') THEN false
+      WHEN jsonb_path_exists(held_back, 'lax $[*] ? (!exists(@.name) || !exists(@.reason))') THEN false
+      WHEN jsonb_path_exists(held_back, 'lax $[*] ? (@.name.type() != "string" || @.reason.type() != "string")') THEN false
+      WHEN jsonb_path_exists(held_back, 'lax $[*] ? (@.reason != "week_imported" && @.reason != "manual_rows")') THEN false
+      ELSE true
+    END);
 
 ALTER TABLE public.uber_pull_runs DROP CONSTRAINT IF EXISTS uber_pull_runs_outcome_check;
 ALTER TABLE public.uber_pull_runs
@@ -137,7 +154,80 @@ ALTER TABLE public.uber_pull_runs
 COMMENT ON COLUMN public.uber_pull_runs.occurrence_day IS
   'The Europe/Berlin morning (06:00) a daily claim belongs to; its day is one of the seven completed operating days before it. NULL for the first/recheck claims of 20261015130000.';
 COMMENT ON COLUMN public.uber_pull_runs.held_back IS
-  'Drivers the daily sync left untouched on purpose: [{name, reason}], reason week_imported (the day lies inside an Uber row covering several days) or manual_rows (hand-typed income in that business week). Our drivers row''s name; never an amount.';
+  'Drivers the daily sync left untouched on purpose: [{name, reason}], reason week_imported (the day lies inside an Uber row covering several days) or manual_rows (hand-typed income in that business week). Our drivers row''s name; never an amount and never an id, which uber_pull_runs_held_back_check enforces and the driver delete guard relies on.';
+
+-- --- 2b. `held_back` is a record of names, not a driver reference -----------
+
+/*
+  The driver delete guard (20261127130000) searches every json column in
+  `public` for a driver's id unless `app_private.driver_reference_json_exclusions()`
+  names it with a reason, so a column added later is covered until somebody says
+  otherwise there. `held_back` is said otherwise here, for the reason
+  `placed_drivers` was: it holds the name of our drivers row and the reason the
+  driver was left untouched, never an id, so the search could never find
+  anything in it and would only cost one pass over every run of the company on
+  every delete (seven claims per company per morning). Its CHECK above makes
+  "never an id" a property of the table rather than of the writer.
+
+  A run is a log. A driver named in one is not thereby in use, as with
+  `placed_drivers`; the income the sync wrote carries the driver's name in its
+  own `driver_name` column, which the guard searches.
+
+  The function is restated with every row of 20261127130000 character for
+  character and one row added; self-check 7 compares the two sets. Grants are
+  kept by CREATE OR REPLACE and stated again.
+*/
+-- Not ON COMMIT DROP: the RLS kit applies a migration statement by statement,
+-- each in its own transaction, so such a table would be gone before the
+-- self-check reads it. The self-check drops it.
+DO $$
+BEGIN
+  CREATE TEMP TABLE _ud_exclusions_before AS
+    SELECT e.tbl::text AS tbl, e.col::text AS col, e.reason
+      FROM app_private.driver_reference_json_exclusions() e;
+END $$;
+
+CREATE OR REPLACE FUNCTION app_private.driver_reference_json_exclusions()
+RETURNS TABLE (tbl name, col name, reason text)
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  RETURN QUERY SELECT * FROM (VALUES
+    ('fahrtenbuch_trips'::name, 'raw_data_json'::name,
+     'the imported file''s own content; the trip names its drivers in columns, which are searched'),
+    ('fahrtenbuch_imports', 'source_columns_json',
+     'the file''s header names'),
+    ('import_column_mappings', 'field_map',
+     'a mapping of header names to fields'),
+    ('documents', 'content',
+     'authored document text; holds no driver id'),
+    ('document_blocks', 'content',
+     'authored document text; holds no driver id'),
+    ('subscription_plans', 'features_json',
+     'the platform''s plan catalogue; no company, no driver'),
+    ('partner_note_submissions', 'raw_payload',
+     'the partner''s own payload; the submission names our driver in its driver_id column'),
+    ('partner_receipt_submissions', 'raw_payload',
+     'the partner''s own payload; the submission names our driver in its driver_id column'),
+    ('uber_pull_runs', 'placed_drivers',
+     'the names and the action taken, never an id (20261126110000)'),
+    ('uber_pull_runs', 'held_back',
+     'the names of the drivers a daily sync left untouched and why, never an id; a CHECK closes its shape (20261130100000)'),
+    ('vehicle_day_plans', 'summary',
+     'a closed object of fourteen numeric keys (20261022140000); it cannot name a driver'),
+    ('historical_reconciliation_results', 'rows_json',
+     'no company column and large; the row owns its driver in driver_id, which is a foreign key'),
+    ('historical_reconciliation_results', 'corrections_json',
+     'as rows_json'),
+    ('historical_reconciliation_results', 'totals_json',
+     'as rows_json')
+  ) AS v(tbl, col, reason);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION app_private.driver_reference_json_exclusions() FROM PUBLIC, anon, authenticated, service_role;
 
 -- --- 3. The candidates -------------------------------------------------------
 
@@ -691,6 +781,59 @@ BEGIN
       RAISE EXCEPTION 'uber pull for everyone self-check 6: % must be a service-role-only definer with a pinned path', v_sig;
     END IF;
   END LOOP;
+
+  -- 7. The exclusions are 20261127130000's, character for character, and one
+  --    row more; the guard's catalogue stops naming held_back and still names
+  --    the run's two other json columns, which can carry what Reidey sent.
+  SELECT string_agg(b.tbl || '.' || b.col, ', ') INTO v_frag
+    FROM _ud_exclusions_before b
+   WHERE NOT EXISTS (SELECT 1 FROM app_private.driver_reference_json_exclusions() e
+                      WHERE e.tbl::text = b.tbl AND e.col::text = b.col AND e.reason = b.reason);
+  IF v_frag IS NOT NULL OR NOT EXISTS (SELECT 1 FROM _ud_exclusions_before) THEN
+    RAISE EXCEPTION 'uber pull for everyone self-check 7: an exclusion was lost or reworded: %', coalesce(v_frag, 'no rows before');
+  END IF;
+  SELECT string_agg(e.tbl || '.' || e.col, ', ') INTO v_frag
+    FROM app_private.driver_reference_json_exclusions() e
+   WHERE NOT EXISTS (SELECT 1 FROM _ud_exclusions_before b
+                      WHERE b.tbl = e.tbl::text AND b.col = e.col::text AND b.reason = e.reason);
+  IF v_frag IS DISTINCT FROM 'uber_pull_runs.held_back' THEN
+    RAISE EXCEPTION 'uber pull for everyone self-check 7b: the exclusions added %, not exactly uber_pull_runs.held_back', coalesce(v_frag, 'nothing');
+  END IF;
+  SELECT string_agg(s.col::text || '|' || s.kind, ',' ORDER BY s.col) INTO v_frag
+    FROM app_private.driver_reference_columns() s WHERE s.tbl = 'uber_pull_runs';
+  IF v_frag IS DISTINCT FROM 'skipped|json,unmatched|json' THEN
+    RAISE EXCEPTION 'uber pull for everyone self-check 7c: the guard reads uber_pull_runs as %', coalesce(v_frag, 'nothing');
+  END IF;
+  DROP TABLE _ud_exclusions_before;
+
+  -- 8. held_back can hold no id: probed on a copy of the table's CHECKs, so no
+  --    company row is needed and no probe can pass for want of one.
+  CREATE TEMP TABLE _ud_held_back_probe (LIKE public.uber_pull_runs INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+  BEGIN
+    INSERT INTO _ud_held_back_probe (company_id, day_key, pass, held_back)
+    VALUES (gen_random_uuid(), current_date - 1, 'first',
+            '[{"name": "A  b", "reason": "manual_rows"}, {"name": "C", "reason": "week_imported"}]');
+  EXCEPTION WHEN check_violation THEN
+    RAISE EXCEPTION 'uber pull for everyone self-check 8: the writer''s own shape is refused';
+  END;
+  FOREACH v_frag IN ARRAY ARRAY[
+    '{}',
+    '["2f000000-0000-4000-8000-0000000000c1"]',
+    '[{"name": "A", "reason": "manual_rows", "driver_id": "2f000000-0000-4000-8000-0000000000c1"}]',
+    '[{"name": "A"}]',
+    '[{"name": {"id": "2f000000-0000-4000-8000-0000000000c1"}, "reason": "manual_rows"}]',
+    '[{"name": null, "reason": "manual_rows"}]',
+    '[{"name": "A", "reason": "other"}]',
+    '[{"name": "A", "reason": "manual_rows"}, null]'
+  ] LOOP
+    BEGIN
+      INSERT INTO _ud_held_back_probe (company_id, day_key, pass, held_back)
+      VALUES (gen_random_uuid(), current_date - 1, 'first', v_frag::jsonb);
+      RAISE EXCEPTION 'uber pull for everyone self-check 8b: held_back stored %', v_frag;
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+  END LOOP;
+  DROP TABLE _ud_held_back_probe;
 
   RAISE NOTICE 'uber pull for everyone self-check: passed';
 END

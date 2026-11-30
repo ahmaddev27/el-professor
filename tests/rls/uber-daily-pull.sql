@@ -45,6 +45,10 @@
 --        one is never touched, a hand-typed week and a week imported by the
 --        button hold the driver back with a reason, and a refusal writes
 --        nothing. A control removes the hand-typed row and the driver is written.
+--   §15  `held_back` is a record of names: the driver delete guard excludes it
+--        with a reason and still searches the run's two other json columns, and
+--        the table refuses any shape that could carry an id. A control stores
+--        a well-formed value, so the refusals are the CHECK and nothing else.
 --
 --  A refusal of the writer is a returned value ({ok:false, reason}); a refusal
 --  of a privilege is an error. They are read apart on purpose.
@@ -108,9 +112,9 @@ BEGIN
   v_ok := CASE WHEN p_like THEN p_actual LIKE p_expected ELSE p_actual = p_expected END;
   INSERT INTO _ud_out VALUES (p_n, p_label, p_actual, p_expected, v_ok);
   IF v_ok THEN
-    RAISE NOTICE 'ok  %  %', lpad(p_n::text, 2), p_label;
+    RAISE NOTICE 'ok  %  %', lpad(p_n::text, 4), p_label;
   ELSE
-    RAISE WARNING 'XX  %  %', lpad(p_n::text, 2), p_label;
+    RAISE WARNING 'XX  %  %', lpad(p_n::text, 4), p_label;
     RAISE WARNING '        expected: %', p_expected;
     RAISE WARNING '        actual:   %', p_actual;
   END IF;
@@ -1069,6 +1073,40 @@ BEGIN
                                                  _ud_row('3002', 'umsatz', '50.00',  d1, 2)),
                         '["3001", "3002"]'::jsonb)),
     'imported +1 -0 c1 u1 h0');
+END $$;
+
+-- ─── 15. held_back names a driver, never an id ─────────────────────────────
+
+DO $$
+DECLARE
+  co_c  constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  v_run uuid := (SELECT r.id FROM uber_pull_runs r
+                  WHERE r.company_id = co_c AND r.pass = 'daily' ORDER BY r.claimed_at, r.id LIMIT 1);
+  v_upd text := 'UPDATE uber_pull_runs SET held_back = %L::jsonb WHERE id = %L RETURNING ''stored''';
+BEGIN
+  PERFORM _ud_rec(1501, 'the driver delete guard excludes held_back, with a reason',
+    (SELECT count(*)::text FROM app_private.driver_reference_json_exclusions() e
+      WHERE e.tbl = 'uber_pull_runs' AND e.col = 'held_back' AND btrim(e.reason) <> ''), '1');
+  PERFORM _ud_rec(1502, 'and still searches the run''s two other json columns',
+    (SELECT string_agg(s.col::text || '|' || s.kind, ',' ORDER BY s.col)
+       FROM app_private.driver_reference_columns() s WHERE s.tbl = 'uber_pull_runs'),
+    'skipped|json,unmatched|json');
+
+  PERFORM _ud_rec(1503, 'an entry that carries a driver id beside the name is refused',
+    _ud_call('owner', format(v_upd,
+      '[{"name": "Lena  Weiß", "reason": "manual_rows", "driver_id": "2f000000-0000-4000-8000-0000000000c1"}]', v_run)),
+    'ERR 23514 uber_pull_runs_held_back_check');
+  PERFORM _ud_rec(1504, 'so is a bare id, an id in the name, and a reason nobody writes',
+    _ud_call('owner', format(v_upd, '["2f000000-0000-4000-8000-0000000000c1"]', v_run))
+    || ' | ' ||
+    _ud_call('owner', format(v_upd, '[{"name": {"id": "2f000000-0000-4000-8000-0000000000c1"}, "reason": "manual_rows"}]', v_run))
+    || ' | ' ||
+    _ud_call('owner', format(v_upd, '[{"name": "Lena  Weiß", "reason": "deleted"}]', v_run)),
+    'ERR 23514 uber_pull_runs_held_back_check | ERR 23514 uber_pull_runs_held_back_check | ERR 23514 uber_pull_runs_held_back_check');
+  PERFORM _ud_rec(1505, 'CONTROL: the same row takes a well-formed value, so the refusals are the CHECK',
+    coalesce(v_run::text, 'no daily run') || ' ' ||
+    _ud_call('owner', format(v_upd, '[{"name": "Lena  Weiß", "reason": "week_imported"}]', v_run)),
+    v_run::text || ' stored');
 END $$;
 
 -- ─── result ────────────────────────────────────────────────────────────────
