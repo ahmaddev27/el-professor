@@ -68,22 +68,35 @@
  * no money for them. The day is written for the rest, the earners are recorded on
  * the run first (`uber_pull_note_unmatched`) and the run settles
  * `imported_with_gap`.
+ *
+ * Nor, since 30.11.2026, is an earner with money and no confirmed link. The job
+ * first lets the database place up to five of them (the one certain namesake is
+ * linked, a driver we do not have is created from Uber's data); whoever is still
+ * unlinked is recorded on the run by name and reason (`uber_pull_note_unlinked`)
+ * BEFORE the linked drivers' rows are written, and the day settles
+ * `imported_with_gap`. A later morning inside the window writes it again.
  */
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { logFailure } from './otp-core.ts';
 import { PARTNER_ENDPOINT_VAR, partnerEndpoint } from './partner-endpoint.ts';
 import { openPartnerToken } from './partner-token-seal.ts';
 import { parseEarningsBody, type UberDriverEarnings, type UnmatchedEarner } from './uber-earnings-core.ts';
+import { pullScopeSpec } from './partner-pull-scope.ts';
 import {
-  earnersToPlace,
-  placementBlockReason,
+  placementBatch,
+  rosterDeadline,
+  rosterPageCount,
+  rosterRowsFor,
+  rosterSearchIds,
+  ROSTER_MAX_PAGES,
+  ROSTER_PER_PAGE,
+  unlinkedNotes,
   GAP_OUTCOME,
   outcomeOfRefusal,
   planDaily,
   planDay,
   WINDOW_DAYS,
   type EarnerToPlace,
-  type PlacementBlockReason,
   type UberDailyCompany,
   type UberDailyPlan,
   type UberPullOutcome,
@@ -154,6 +167,8 @@ interface Context {
   endpointOrigin: string;
   sealKey: string;
   report: UberPullRunReport;
+  /** When the run began, for the roster lookup's own deadline. */
+  startedAt: number;
 }
 
 /** What one company holds across the run: its opened token, or why it stopped. */
@@ -163,6 +178,8 @@ interface CompanyState {
   connection: UberPullOutcome | null;
   /** Reidey did not answer: no more of this company's days in this run. */
   paused: boolean;
+  /** Reidey ids already looked up in the roster in this run, found or not. */
+  rosterSearched: Set<string>;
 }
 
 export async function runUberPullJob(
@@ -178,7 +195,7 @@ export async function runUberPullJob(
 
   const endpoint = partnerEndpoint(Deno.env.get(PARTNER_ENDPOINT_VAR));
   const ctx: Context = {
-    admin, mode, report,
+    admin, mode, report, startedAt,
     endpointOrigin: endpoint.ok ? endpoint.origin : '',
     sealKey: Deno.env.get('PARTNER_SEAL_KEY') ?? '',
   };
@@ -211,7 +228,7 @@ export async function runUberPullJob(
     for (const plan of plans) {
       const task = plan.tasks.find((t) => t.offset === offset);
       if (!task) continue;
-      const state = states.get(plan.companyId) ?? { token: null, connection: null, paused: false };
+      const state = states.get(plan.companyId) ?? { token: null, connection: null, paused: false, rosterSearched: new Set<string>() };
       states.set(plan.companyId, state);
       if (state.paused || unavailable >= MAX_UNAVAILABLE || Date.now() - startedAt > BUDGET_MS) {
         report.deferred += 1;
@@ -277,7 +294,7 @@ async function runDay(
     // The token is opened once per company and only after its first claim, so a
     // company whose every day is already held never has its seal touched.
     state.token ??= await openToken(ctx, companyId);
-    item = await pullOneDay(ctx, companyId, runId, day, plan.morning, state.token);
+    item = await pullOneDay(ctx, companyId, runId, day, plan.morning, state.token, state.rosterSearched);
     if (CONNECTION_OUTCOMES.has(item.result as UberPullOutcome)) state.connection = item.result as UberPullOutcome;
   }
 
@@ -353,18 +370,104 @@ async function settle(ctx: Context, runId: string, s: Settled): Promise<boolean>
   return !error;
 }
 
+/**
+ * The earners a person has to decide on: a row they rejected or unlinked, or
+ * one the certain-match rule held back with a reason. Only the order of a
+ * placement call depends on it, so a failed read orders nobody first.
+ */
+async function loadHeld(admin: SupabaseClient, companyId: string): Promise<Set<string>> {
+  const { data, error } = await admin.from('partner_driver_links')
+    .select('external_driver_id')
+    .eq('company_id', companyId).eq('partner', PARTNER).neq('status', 'linked')
+    .or('status.eq.rejected,decision_reason.not.is.null');
+  if (error) return new Set();
+  return new Set((data ?? []).map((r: { external_driver_id: string }) => r.external_driver_id));
+}
+
 async function placeUnlinked(
   ctx: Context, companyId: string, runId: string, earners: readonly EarnerToPlace[],
-): Promise<{ failed: true } | { failed: false; reason: PlacementBlockReason | null }> {
+): Promise<{ failed: true } | { failed: false; answer: unknown }> {
   // Names go to the database and nowhere else: never into a log line.
   const { data, error } = await ctx.admin.rpc('uber_pull_place_unlinked', { p_run_id: runId, p_earners: earners });
-  if (!error) return { failed: false, reason: placementBlockReason(data) };
+  if (!error) return { failed: false, answer: data };
   logFailure(FN, 'place_unlinked', { ...LOG_CONTEXT, company_id: companyId }, error);
   return { failed: true };
 }
 
+/**
+ * Reads Reidey's roster for ONLY the earners about to be placed and writes just
+ * their rows through the roster RPC, so a driver the placement creates carries
+ * the address and phone Reidey holds (owner, 30.11.2026: a driver we do not have
+ * is fetched from Reidey, added and linked at the moment of the earnings pull).
+ * It never fails or stops the day: when it cannot run, the earner is still
+ * placed, by name only. It does not stamp `partner_pull_record`, which belongs
+ * to the roster button and to the earnings call's token check.
+ */
+async function lookUpRoster(ctx: Context, companyId: string, token: string, ids: readonly string[]): Promise<void> {
+  const where = { ...LOG_CONTEXT, company_id: companyId };
+  try {
+    const deadline = rosterDeadline(ctx.startedAt, Date.now());
+    if (deadline === null) return;
+    const spec = pullScopeSpec({ scope: 'drivers' });
+    const remaining = new Set(ids);
+    let pages = 1;
+    for (let page = 1; page <= Math.min(pages, ROSTER_MAX_PAGES); page++) {
+      const left = deadline - Date.now();
+      if (left <= 0) return;
+      const payload = await fetchRosterPage(ctx, token, spec.path, page, left, where);
+      if (payload === null) return;
+      if (page === 1) pages = rosterPageCount(payload);
+      const { rows, found, pageSize } = rosterRowsFor(payload, remaining);
+      if (rows.length > 0) {
+        const applied = await ctx.admin.rpc(spec.rpc, {
+          p_company_id: companyId, p_partner: PARTNER, [spec.rpcArgument]: rows,
+        });
+        if (applied.error) return logFailure(FN, 'roster_apply', where, applied.error);
+      }
+      for (const id of found) remaining.delete(id);
+      if (remaining.size === 0 || pageSize === 0) return;
+    }
+  } catch {
+    // A fixed word, never the thrown value: a network error names the destination.
+    logFailure(FN, 'roster_lookup', where, 'unexpected');
+  }
+}
+
+/** One roster page, or null (already logged) when it could not be read. */
+async function fetchRosterPage(
+  ctx: Context, token: string, path: string, page: number, timeoutMs: number,
+  where: typeof LOG_CONTEXT & { company_id: string },
+): Promise<unknown | null> {
+  const url = new URL(`${ctx.endpointOrigin}${path}`);
+  url.searchParams.set('per_page', String(ROSTER_PER_PAGE));
+  url.searchParams.set('page', String(page));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const answer = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    // A fixed string, never the URL or the body.
+    if (!answer.ok) {
+      await answer.body?.cancel();
+      logFailure(FN, 'roster_lookup', where, `HTTP ${answer.status}`);
+      return null;
+    }
+    return await answer.json();
+  } catch {
+    // Not the thrown value, as in fetchDay: it could name the destination.
+    logFailure(FN, 'roster_lookup', where, controller.signal.aborted ? 'timeout' : 'unreachable');
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function pullOneDay(
   ctx: Context, companyId: string, runId: string, day: string, morning: string, token: OpenedToken,
+  searched: Set<string>,
 ): Promise<UberPullRunItem> {
   const item = (result: string, extra: Partial<UberPullRunItem> = {}): UberPullRunItem =>
     ({ company_id: companyId, day, morning, result, ...extra });
@@ -380,16 +483,31 @@ async function pullOneDay(
   const links = await loadLinks(ctx.admin, companyId);
   if (links === null) return stop({ outcome: 'failed', detail: 'links_unreadable' });
   let plan = planDay(day, earnings.drivers, earnings.unmatched, links);
-  if (plan.unlinked > 0) {
-    // A new hire must not cost the company the day: the database links or
-    // creates them first (a few at once only; more is the full import's job).
-    const placed = await placeUnlinked(ctx, companyId, runId, earnersToPlace(earnings.drivers, day, links));
+  if (plan.unlinked.length > 0) {
+    // A new hire must not cost the company the day: the database links the one
+    // certain namesake or creates the driver from Uber's data, five per call
+    // (it refuses a larger call as a whole); the rest wait for a later claim.
+    const held = await loadHeld(ctx.admin, companyId);
+    const batch = placementBatch(plan.unlinked, held);
+    const ids = rosterSearchIds(batch, held, searched);
+    if (ids.length > 0 && typeof token.value === 'string') {
+      // Marked before the call so a lookup that failed is not repeated by the next day of this run.
+      for (const id of ids) searched.add(id);
+      await lookUpRoster(ctx, companyId, token.value, ids);
+    }
+    const placed = await placeUnlinked(ctx, companyId, runId, batch);
     if (placed.failed) return stop({ outcome: 'failed', detail: 'placement_failed' });
     const relinked = await loadLinks(ctx.admin, companyId);
     if (relinked === null) return stop({ outcome: 'failed', detail: 'links_unreadable' });
     plan = planDay(day, earnings.drivers, earnings.unmatched, relinked);
-    if (plan.unlinked > 0) {
-      return stop({ outcome: 'blocked_unlinked', drivers: plan.unlinked, detail: placed.reason });
+    // Whoever is still unlinked is a gap, not a reason to write nothing: their
+    // names go on the run BEFORE the linked drivers' rows, so the day settles
+    // imported_with_gap and is never written with the gap forgotten.
+    if (plan.unlinked.length > 0) {
+      const noted = await ctx.admin.rpc('uber_pull_note_unlinked', {
+        p_run_id: runId, p_unlinked: unlinkedNotes(plan.unlinked, batch, placed.answer),
+      });
+      if (noted.error || noted.data !== true) return stop({ outcome: 'failed', detail: 'unlinked_unrecorded' });
     }
   }
 

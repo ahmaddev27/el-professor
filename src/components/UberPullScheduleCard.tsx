@@ -58,6 +58,8 @@ interface RunRow {
   skipped: Array<{ name: string; type: 'umsatz' | 'aktionen' | 'trinkgeld' | 'bargeld'; cents: number }>;
   /** Drivers the pull created or linked itself that day; read through `parsePlacedDrivers`. */
   placed_drivers?: unknown;
+  /** Uber earners the day was written without; read through `parseUnlinked`. */
+  unlinked?: unknown;
 }
 
 /** Three mornings of seven days each. */
@@ -76,6 +78,35 @@ function parseHeldBack(value: unknown): HeldBack[] {
   return value.filter((item): item is HeldBack => {
     const h = item as Partial<HeldBack> | null;
     return typeof h?.name === 'string' && typeof h.reason === 'string' && h.reason in HELD_KEYS;
+  });
+}
+
+const UNLINKED_WORD_KEYS = {
+  name_ambiguous: 'settings.uberPull.unlinkedReason.name_ambiguous',
+  name_inactive: 'settings.uberPull.unlinkedReason.name_inactive',
+  name_taken: 'settings.uberPull.unlinkedReason.name_taken',
+  name_missing: 'settings.uberPull.unlinkedReason.name_missing',
+  rejected: 'settings.uberPull.unlinkedReason.rejected',
+  unlinked: 'settings.uberPull.unlinkedReason.unlinked',
+  too_many: 'settings.uberPull.unlinkedReason.too_many',
+  limit_reached: 'settings.uberPull.unlinkedReason.limit_reached',
+  company_blocked: 'settings.uberPull.unlinkedReason.company_blocked',
+  run_not_open: 'settings.uberPull.unlinkedReason.run_not_open',
+  not_linked: 'settings.uberPull.unlinkedReason.not_linked',
+} as const;
+
+interface UnlinkedEarner { name: string; reason: keyof typeof UNLINKED_WORD_KEYS }
+
+/** A reason this build does not know reads as `not_linked`: the name still matters, a guessed cause would be a claim. */
+function parseUnlinked(value: unknown): UnlinkedEarner[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const u = item as { name?: unknown; reason?: unknown } | null;
+    if (typeof u?.name !== 'string' || u.name === '') return [];
+    const reason = typeof u.reason === 'string' && u.reason in UNLINKED_WORD_KEYS
+      ? (u.reason as UnlinkedEarner['reason'])
+      : 'not_linked';
+    return [{ name: u.name, reason }];
   });
 }
 
@@ -125,7 +156,7 @@ const UberPullScheduleCard: React.FC<{ readOnly?: boolean }> = () => {
 
     const history = await supabase
       .from('uber_pull_runs')
-      .select('id, day_key, occurrence_day, held_back, outcome, detail, rows_written, rows_deleted, driver_count, unmatched, skipped, placed_drivers')
+      .select('id, day_key, occurrence_day, held_back, outcome, detail, rows_written, rows_deleted, driver_count, unmatched, skipped, placed_drivers, unlinked')
       .eq('company_id', companyId)
       .eq('pass', 'daily')
       .order('occurrence_day', { ascending: false })
@@ -265,6 +296,7 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
     ? OUTCOME_KEYS[run.outcome as keyof typeof OUTCOME_KEYS]
     : 'settings.uberPull.outcome.open';
   const held = parseHeldBack(run.held_back);
+  const unlinked = parseUnlinked(run.unlinked);
   const counts = run.outcome === 'imported' || gap
     ? t('settings.uberPull.runs.counts', { rows: run.rows_written, drivers: run.driver_count })
     : null;
@@ -298,6 +330,16 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
             items: run.skipped.map((f) => `${f.name}: ${FIGURE_WORDS[f.type]} ${formatEuroCents(f.cents)}`).join('; '),
           })}
         </span>
+      )}
+      {gap && unlinked.length > 0 && (
+        <>
+          <span className="min-w-0 break-words text-fg">
+            {t('settings.uberPull.runs.unlinkedNames', {
+              items: unlinked.map((u) => `${u.name} (${t(UNLINKED_WORD_KEYS[u.reason])})`).join('; '),
+            })}
+          </span>
+          <span className="min-w-0 break-words text-fg-subtle">{t('settings.uberPull.runs.unlinkedFix')}</span>
+        </>
       )}
       {created.length > 0 && (
         <span className="min-w-0 break-words text-fg">

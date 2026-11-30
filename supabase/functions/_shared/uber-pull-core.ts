@@ -230,10 +230,19 @@ export interface EarnerToPlace { external_driver_id: string; name: string }
 /** Most earners one call may place; the database refuses more (`too_many`). */
 export const MAX_PLACED_PER_DAY = 5;
 
+/** Reidey's ids are digits only (the writer's own check), so this is numeric order. */
+function byExternalId(a: EarnerToPlace, b: EarnerToPlace): number {
+  const ia = a.external_driver_id;
+  const ib = b.external_driver_id;
+  if (ia.length !== ib.length) return ia.length - ib.length;
+  return ia < ib ? -1 : ia > ib ? 1 : 0;
+}
+
 /**
- * The earners with money on the day and no confirmed link, once each. They are
- * the ones the database may place (link to a same-named driver, or create one)
- * before the day is written, so a new hire does not lose the company a day.
+ * The earners with money on the day and no confirmed link, once each, in the
+ * order of Reidey's id. They are the ones the database may place (link to the
+ * one certain namesake, or create the driver) before the day is written, so a
+ * new hire does not lose the company a day.
  */
 export function earnersToPlace(
   drivers: readonly UberDriverEarnings[], day: string, linked: ReadonlySet<string>,
@@ -245,7 +254,103 @@ export function earnersToPlace(
     seen.add(d.externalDriverId);
     out.push({ external_driver_id: d.externalDriverId, name: d.name });
   }
+  return out.sort(byExternalId);
+}
+
+/**
+ * The earners one placement call is given: at most MAX_PLACED_PER_DAY, because
+ * the database refuses a larger call as a whole and would then create nobody
+ * (owner, 30.11.2026: a driver we do not have is created from Uber's data).
+ * The rest are placed by a later claim that sees them, at the latest the next
+ * morning, which pulls the day again.
+ *
+ * `held` are the earners a person must decide on (a row they rejected or
+ * unlinked, or one the certain-match rule already held back). They go last, so
+ * five of them can never take every place and keep a new hire from being
+ * created; they are still tried when there is room, because a person may have
+ * changed what made them doubtful.
+ */
+export function placementBatch(
+  unlinked: readonly EarnerToPlace[], held: ReadonlySet<string>,
+): EarnerToPlace[] {
+  const fresh = unlinked.filter((e) => !held.has(e.external_driver_id)).sort(byExternalId);
+  const waiting = unlinked.filter((e) => held.has(e.external_driver_id)).sort(byExternalId);
+  return [...fresh, ...waiting].slice(0, MAX_PLACED_PER_DAY);
+}
+
+/** The longest one roster lookup may take, and the page size and count it reads. */
+export const ROSTER_BUDGET_MS = 8_000;
+/**
+ * The worker is stopped at 60 s, the run stops claiming at 35 s and one earnings
+ * call may take 15 s more, so a lookup must end by 45 s into the run.
+ */
+export const ROSTER_RUN_CUTOFF_MS = 45_000;
+/** Less time than this is not worth a request. */
+export const ROSTER_MIN_MS = 1_000;
+export const ROSTER_MAX_PAGES = 20;
+export const ROSTER_PER_PAGE = 100;
+
+/**
+ * The Reidey ids worth looking up in the roster before a placement: the batch's
+ * earners that no person has to decide on (a held one is never refreshed by the
+ * job) and that this run has not searched yet. Once each, in batch order.
+ */
+export function rosterSearchIds(
+  batch: readonly EarnerToPlace[], held: ReadonlySet<string>, searched: ReadonlySet<string>,
+): string[] {
+  const out: string[] = [];
+  for (const e of batch) {
+    const id = e.external_driver_id;
+    if (held.has(id) || searched.has(id) || out.includes(id)) continue;
+    out.push(id);
+  }
   return out;
+}
+
+/**
+ * The roster rows of one page that belong to the wanted ids. The rows are passed
+ * on exactly as they arrived: the database decides what a roster row means, and
+ * only the id is read here. `pageSize` is how many rows the page held, so the
+ * caller can tell an empty page from a page with no wanted driver on it.
+ */
+export function rosterRowsFor(
+  payload: unknown, wanted: ReadonlySet<string>,
+): { rows: unknown[]; found: string[]; pageSize: number } {
+  const data = (payload as { data?: unknown } | null)?.data;
+  if (typeof payload !== 'object' || payload === null || !Array.isArray(data)) {
+    return { rows: [], found: [], pageSize: 0 };
+  }
+  const rows: unknown[] = [];
+  const found: string[] = [];
+  for (const row of data) {
+    if (typeof row !== 'object' || row === null) continue;
+    const id = (row as { id?: unknown }).id;
+    const isId = typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id));
+    if (!isId || !wanted.has(String(id).trim())) continue;
+    rows.push(row);
+    if (!found.includes(String(id).trim())) found.push(String(id).trim());
+  }
+  return { rows, found, pageSize: data.length };
+}
+
+/** How many pages Reidey's roster has, read from page 1 the way the roster button reads it. */
+export function rosterPageCount(payload: unknown): number {
+  const meta = (payload as { meta?: { total?: unknown; per_page?: unknown } } | null)?.meta;
+  const total = Number(meta?.total);
+  const perPage = Number(meta?.per_page ?? ROSTER_PER_PAGE) || ROSTER_PER_PAGE;
+  const pages = Number.isFinite(total) && total > 0 ? Math.ceil(total / perPage) : 1;
+  return Math.min(pages, ROSTER_MAX_PAGES);
+}
+
+/**
+ * The instant a roster lookup must be finished by, or null when too little time
+ * is left. The worker is stopped at 60 s, the run stops claiming at 35 s with
+ * one earnings call of up to 15 s still to come, so a lookup must end by 45 s
+ * into the run; past that the earner is still placed, by name only.
+ */
+export function rosterDeadline(startedAt: number, now: number): number | null {
+  const deadline = Math.min(startedAt + ROSTER_RUN_CUTOFF_MS, now + ROSTER_BUDGET_MS);
+  return deadline - now < ROSTER_MIN_MS ? null : deadline;
 }
 
 /** Why a placement left an earner unplaced, as the run's detail and the screen's hint read it. */
@@ -253,27 +358,13 @@ export const PLACEMENT_BLOCK_REASONS = [
   'too_many', 'name_taken', 'name_ambiguous', 'name_inactive', 'name_missing', 'rejected', 'unlinked', 'limit_reached',
   'company_blocked', 'run_not_open',
 ] as const;
+/** What `uber_pull_runs.unlinked` may say: a placement's reason, or none given. */
+export const UNLINKED_REASONS = [...PLACEMENT_BLOCK_REASONS, 'not_linked'] as const;
+export type UnlinkedReason = typeof UNLINKED_REASONS[number];
 export type PlacementBlockReason = typeof PLACEMENT_BLOCK_REASONS[number];
 
 export function isPlacementBlockReason(value: unknown): value is PlacementBlockReason {
   return typeof value === 'string' && (PLACEMENT_BLOCK_REASONS as readonly string[]).includes(value);
-}
-
-/**
- * The reason `uber_pull_place_unlinked` gave for not placing everyone: its own
- * refusal (`{ok: false, reason}`), else the first refused earner's. Only a
- * reason on the list is kept, so the run's detail never carries a name.
- */
-export function placementBlockReason(answer: unknown): PlacementBlockReason | null {
-  if (answer === null || typeof answer !== 'object') return null;
-  const a = answer as { ok?: unknown; reason?: unknown; refused?: unknown };
-  if (a.ok === false) return isPlacementBlockReason(a.reason) ? a.reason : null;
-  if (!Array.isArray(a.refused)) return null;
-  for (const r of a.refused) {
-    const reason = r !== null && typeof r === 'object' ? (r as { reason?: unknown }).reason : undefined;
-    if (isPlacementBlockReason(reason)) return reason;
-  }
-  return null;
 }
 
 /**
@@ -287,6 +378,51 @@ export function outcomeOfRefusal(reason: string): UberPullOutcome {
     case 'company_blocked': return 'company_blocked';
     default: return 'refused';
   }
+}
+
+/** One earner with money and no confirmed link, as the run records it: a name, never an id. */
+export interface UnlinkedNote { name: string; reason: UnlinkedReason }
+
+/** The longest name `uber_pull_note_unlinked` stores. */
+export const MAX_UNLINKED_NAME = 100;
+
+/** Trimmed and cut to the database's limit by character, never inside one. */
+function noteName(name: string): string {
+  const clipped = Array.from(name.trim()).slice(0, MAX_UNLINKED_NAME).join('').trim();
+  return clipped === '' ? '—' : clipped;
+}
+
+/**
+ * Why each earner still unlinked after the placement was not placed. A refused
+ * earner carries the database's reason (matched by the name it answered with,
+ * the only thing it answers with); a call the database refused as a whole gives
+ * its reason to everyone it was given; an earner left out of the call waits for
+ * the next one (`too_many`); anything else is `not_linked`.
+ */
+export function unlinkedNotes(
+  unlinked: readonly EarnerToPlace[], batch: readonly EarnerToPlace[], answer: unknown,
+): UnlinkedNote[] {
+  const sent = new Set(batch.map((e) => e.external_driver_id));
+  const a = answer !== null && typeof answer === 'object'
+    ? answer as { ok?: unknown; reason?: unknown; refused?: unknown } : {};
+  const callReason = a.ok === false && isPlacementBlockReason(a.reason) ? a.reason : null;
+  const refused = new Map<string, PlacementBlockReason>();
+  if (Array.isArray(a.refused)) {
+    for (const r of a.refused) {
+      if (r === null || typeof r !== 'object') continue;
+      const { name, reason } = r as { name?: unknown; reason?: unknown };
+      if (typeof name === 'string' && isPlacementBlockReason(reason) && !refused.has(name.trim())) {
+        refused.set(name.trim(), reason);
+      }
+    }
+  }
+  return unlinked.slice(0, MAX_UNMATCHED_NOTES).map((e): UnlinkedNote => {
+    let reason: UnlinkedReason;
+    if (!sent.has(e.external_driver_id)) reason = 'too_many';
+    else if (callReason !== null) reason = callReason;
+    else reason = refused.get(e.name.trim()) ?? 'not_linked';
+    return { name: noteName(e.name), reason };
+  });
 }
 
 /** One earner Reidey could not place, as the run records it. */
@@ -313,9 +449,13 @@ export function unmatchedNotes(unmatched: readonly UnmatchedEarner[]): Unmatched
 
 /** What one pulled day comes to. The job acts on this and decides nothing itself. */
 export interface DayPlan {
-  /** Earners with money and no confirmed link: these still stop the day. */
-  unlinked: number;
-  /** The rows of every earner Reidey sent. Unmatched earners have none. */
+  /**
+   * Earners with money and no confirmed link. Their rows are not written; they
+   * are recorded on the run first and the day settles `imported_with_gap`, so
+   * the linked drivers do not lose the day for them (owner, 30.11.2026).
+   */
+  unlinked: EarnerToPlace[];
+  /** The rows of every LINKED earner. Unmatched and unlinked earners have none. */
   rows: UberImportRow[];
   /**
    * Every driver Reidey sent for the day, once, rows or not. The writer judges
@@ -339,6 +479,12 @@ export interface DayPlan {
  * the matched drivers' rows. They sent no money for that earner, so nothing was
  * protected by it: the day is written for the earners that were sent and the
  * others are carried to the run's record (owner, 16.10.2026).
+ *
+ * The same now holds for an earner with money and no confirmed link (owner,
+ * 30.11.2026, decision 1(b)): the linked drivers are written, the unlinked
+ * earner is a recorded gap, and a later morning inside the window writes the
+ * day again once the earner is linked. Before, one such earner stopped the day
+ * for every driver of the company.
  */
 export function planDay(
   day: string,
@@ -348,12 +494,13 @@ export function planDay(
 ): DayPlan {
   const notes = unmatchedNotes(unmatched);
   const skipped = negativeFigures(drivers).slice(0, MAX_UNMATCHED_NOTES);
+  const unlinked = earnersToPlace(drivers, day, linked);
   return {
-    unlinked: driversWithRows(drivers, day).filter((d) => !linked.has(d.externalDriverId)).length,
-    rows: buildDayRows(day, drivers),
+    unlinked,
+    rows: buildDayRows(day, drivers.filter((d) => linked.has(d.externalDriverId))),
     reported: [...new Set(drivers.map((d) => d.externalDriverId))],
     unmatched: notes,
     skipped,
-    emptyOutcome: notes.length > 0 || skipped.length > 0 ? GAP_OUTCOME : 'nothing_to_import',
+    emptyOutcome: notes.length > 0 || skipped.length > 0 || unlinked.length > 0 ? GAP_OUTCOME : 'nothing_to_import',
   };
 }

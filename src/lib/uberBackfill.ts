@@ -11,14 +11,24 @@
  * writes them with `income_import_uber` in the caller's own session, exactly as
  * the Umsätze dialog does. Pieces are sequential, with a pause between them.
  *
- * ## Resume without a progress table
+ * ## Resume without a progress table: the days Uber rows cover, holes included
  *
  * Every piece is one all-or-nothing transaction, so the income table itself is
- * the progress record: the newest `source_period_end` of an `uber` row is the
- * last day done, and the next click starts the day after it. Nothing is stored
- * that could disagree with the rows. A day with no earnings writes no row, so a
- * stretch of such days at the very end is asked about again; that costs a call
- * and never a duplicate row.
+ * the progress record. It is read as the SET OF DAYS the `uber` rows cover
+ * (a weekly row covers seven, a daily one a single day), never as "the newest
+ * row". Since 30.11.2026 a morning job writes the last seven completed days for
+ * every connected company, so the newest row says nothing about what lies
+ * before it: a company that never ran this import has a week of rows and
+ * years of nothing, and one that ran it once has a hole between its last
+ * import and the job's first day. The run therefore imports every day, from the
+ * found beginning to the last completed one, that no row covers, and nothing
+ * else. A day with no earnings writes no row, so it stays a hole and is asked
+ * about again on the next click; that costs a call and never a duplicate row.
+ *
+ * The business weeks of a hole that hold hand-typed income are not imported,
+ * for the reason below, and are reported (`manualSkipped`) so the operator
+ * sees the stretch instead of a false "up to date"; the rest of the hole is.
+ * Judged week by week, so one typed row does not keep years out.
  *
  * ## Where "the beginning" comes from
  *
@@ -31,8 +41,10 @@
  *
  * It never replaces (`p_replace` is not sent), so the unique index and the
  * overlap check stay the only judges of a duplicate. It does not start when the
- * company already has hand-typed income, because the import does not refuse
- * those and both sets would then stand, doubling the salary basis.
+ * company has no Uber row yet and already has hand-typed income, because the
+ * import does not refuse those and both sets would then stand, doubling the
+ * salary basis; once Uber rows exist, the same rule is applied per business
+ * week of each hole.
  *
  * ## An earner nobody linked gets a named home; an earner Reidey cannot place does not
  *
@@ -83,6 +95,10 @@ import {
   type UnlinkedDriver,
   type WeekEarnings,
 } from '../utils/uberEarningsImport';
+import {
+  coveredDays, findHoles, oldestDay, splitByManual,
+  type DayRange, type PeriodRow,
+} from './uberBackfillHoles';
 
 /** Weeks in a row with no earnings that end the backward search. */
 export const PROBE_EMPTY_WEEKS = 8;
@@ -131,10 +147,10 @@ export interface Findings {
 }
 
 export interface BackfillState {
-  /** Newest `source_period_end` of an Uber row, or null for none. */
-  latestEnd: string | null;
-  /** Income rows somebody typed (`source IS NULL`). */
-  manualRows: number;
+  /** The period of every Uber income row; empty when the company has none. */
+  uberPeriods: PeriodRow[];
+  /** The `date` of every income row somebody typed (`source IS NULL`). */
+  manualDates: string[];
 }
 
 export interface BackfillDeps {
@@ -152,17 +168,22 @@ export type BackfillProgress =
   | { phase: 'looking'; weeksChecked: number }
   | { phase: 'importing'; day: string; last: string; rows: number };
 
+/** Missing stretches left alone because hand-typed income sits in their weeks. */
+export interface ManualSkips {
+  manualSkipped: DayRange[];
+}
+
 export type EarningsOutcome =
-  | ({ status: 'done'; from: string; to: string; days: number; rows: number; resumed: boolean } & Findings)
+  | ({ status: 'done'; from: string; to: string; days: number; rows: number; resumed: boolean } & Findings & ManualSkips)
   /** Everything Reidey sent is imported, and at least one earner had nothing to import: not a clean success. */
-  | ({ status: 'gap'; from: string; to: string; days: number; rows: number; resumed: boolean } & Findings)
+  | ({ status: 'gap'; from: string; to: string; days: number; rows: number; resumed: boolean } & Findings & ManualSkips)
   | { status: 'nothing' }
   /** Not started, on purpose: the company has income of its own. */
   | { status: 'unavailable'; reason: TranslationKey }
   | ({ status: 'stopped'; through: string | null; rows: number } & Findings)
   | ({
     status: 'failed'; reason: TranslationKey; detail?: string;
-    /** Last day that is safely in the table, or null when nothing was written. */
+    /** Last day this run imported, or null when nothing was written. */
     through: string | null; rows: number;
   } & Findings);
 
@@ -190,10 +211,12 @@ const hasEarnings = (weeks: readonly WeekEarnings[], unmatched: readonly Unmatch
 
 type Found = { ok: true; start: string | null } | { ok: false; outcome: EarningsOutcome };
 
+/** Probes whole weeks backwards from `from`, a day known to be inside the first week asked. */
 async function findStart(
-  deps: BackfillDeps, through: string, report: (p: BackfillProgress) => void,
+  deps: BackfillDeps, from: string, report: (p: BackfillProgress) => void,
 ): Promise<Found> {
-  let monday = mondayOf(through);
+  const through = from;
+  let monday = mondayOf(from);
   let earliest: string | null = null;
   let empty = 0;
   for (let checked = 0; empty < PROBE_EMPTY_WEEKS && checked < MAX_PROBE_WEEKS; checked++) {
@@ -217,45 +240,53 @@ export async function runEarningsBackfill(
   const state = await deps.readState();
   if (!state) return { status: 'failed', reason: 'import.earnings.stateUnreadable', through: null, rows: 0, ...NONE };
   const through = completedOperatingDay(deps.now());
-  const resumed = state.latestEnd !== null;
-  let start: string | null;
-  if (resumed) {
-    start = addDaysIso(state.latestEnd as string, 1);
-  } else {
-    if (state.manualRows > 0) return { status: 'unavailable', reason: 'import.earnings.manualExists' };
-    const found = await findStart(deps, through, report);
-    if (!found.ok) return found.outcome;
-    start = found.start;
-    if (start === null) return { status: 'nothing' };
-  }
-  if (start > through) return { status: 'done', from: through, to: through, days: 0, rows: 0, resumed, ...NONE };
-  return importDays(deps, start, through, resumed, report);
+  const covered = coveredDays(state.uberPeriods);
+  const oldest = oldestDay(covered);
+  if (oldest === null) return runFresh(deps, state, through, report);
+  const found = await findStart(deps, addDaysIso(oldest, -1), report);
+  if (!found.ok) return found.outcome;
+  const holes = findHoles(covered, found.start ?? oldest, through);
+  const { toImport, manualSkipped } = splitByManual(holes, state.manualDates);
+  return importHoles(deps, toImport, through, true, manualSkipped, report);
 }
 
-async function importDays(
-  deps: BackfillDeps, start: string, through: string, resumed: boolean,
-  report: (p: BackfillProgress) => void,
+async function runFresh(
+  deps: BackfillDeps, state: BackfillState, through: string, report: (p: BackfillProgress) => void,
+): Promise<EarningsOutcome> {
+  if (state.manualDates.length > 0) return { status: 'unavailable', reason: 'import.earnings.manualExists' };
+  const found = await findStart(deps, through, report);
+  if (!found.ok) return found.outcome;
+  if (found.start === null) return { status: 'nothing' };
+  return importHoles(deps, [{ from: found.start, to: through }], through, false, [], report);
+}
+
+async function importHoles(
+  deps: BackfillDeps, holes: readonly DayRange[], through: string, resumed: boolean,
+  manualSkipped: DayRange[], report: (p: BackfillProgress) => void,
 ): Promise<EarningsOutcome> {
   let done: string | null = null;
   let rowCount = 0;
   let days = 0;
   const drivers: Findings = { created: [], linked: [], unmatched: [], skipped: [] };
-  for (let day = start; day <= through; day = addDaysIso(day, DAYS_PER_PIECE)) {
-    if (deps.shouldStop()) return { status: 'stopped', through: done, rows: rowCount, ...drivers };
-    const reach = addDaysIso(day, DAYS_PER_PIECE - 1);
-    const last = reach > through ? through : reach;
-    report({ phase: 'importing', day, last, rows: rowCount });
-    const piece = await importPiece(deps, day, last, drivers);
-    if (!piece.ok) {
-      return { status: 'failed', reason: piece.reason, detail: piece.detail, through: done, rows: rowCount, ...drivers };
+  for (const hole of holes) {
+    for (let day = hole.from; day <= hole.to; day = addDaysIso(day, DAYS_PER_PIECE)) {
+      if (deps.shouldStop()) return { status: 'stopped', through: done, rows: rowCount, ...drivers };
+      const reach = addDaysIso(day, DAYS_PER_PIECE - 1);
+      const last = reach > hole.to ? hole.to : reach;
+      report({ phase: 'importing', day, last, rows: rowCount });
+      const piece = await importPiece(deps, day, last, drivers);
+      if (!piece.ok) {
+        return { status: 'failed', reason: piece.reason, detail: piece.detail, through: done, rows: rowCount, ...drivers };
+      }
+      rowCount += piece.rows;
+      days += piece.days;
+      done = last;
+      await deps.sleep(PAUSE_MS);
     }
-    rowCount += piece.rows;
-    days += piece.days;
-    done = last;
-    await deps.sleep(PAUSE_MS);
   }
-  const status = drivers.unmatched.length > 0 || drivers.skipped.length > 0 ? 'gap' : 'done';
-  return { status, from: start, to: through, days, rows: rowCount, resumed, ...drivers };
+  const clean = drivers.unmatched.length === 0 && drivers.skipped.length === 0 && manualSkipped.length === 0;
+  const from = holes[0]?.from ?? through;
+  return { status: clean ? 'done' : 'gap', from, to: through, days, rows: rowCount, resumed, ...drivers, manualSkipped };
 }
 
 type Piece =

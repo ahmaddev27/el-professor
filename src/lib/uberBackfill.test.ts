@@ -14,7 +14,7 @@ interface World {
   pulls: Array<{ from: string; to: string; gran: string }>;
   failWriteAt: { value: string | null };
   stop: { value: boolean };
-  manual: { value: number };
+  manual: { value: string[] };
   stateReadable: { value: boolean };
   unlinked: { value: boolean };
   /** Once the database has linked the earner, the next pull carries the link. */
@@ -33,7 +33,7 @@ function world(dataStart: string | null = DATA_START): World {
   const w = {
     failWriteAt: { value: null as string | null },
     stop: { value: false },
-    manual: { value: 0 },
+    manual: { value: [] as string[] },
     stateReadable: { value: true },
     unlinked: { value: false },
     linkMade: { value: false },
@@ -51,7 +51,7 @@ function world(dataStart: string | null = DATA_START): World {
   const deps: BackfillDeps = {
     now: () => NOW,
     readState: async () => w.stateReadable.value
-      ? { latestEnd: income.reduce<string | null>((m, r) => (m === null || r.end > m ? r.end : m), null), manualRows: w.manual.value }
+      ? { uberPeriods: income.map(r => ({ start: r.start, end: r.end })), manualDates: [...w.manual.value] }
       : null,
     pull: async (from, to, gran): Promise<PullResult> => {
       pulls.push({ from, to, gran });
@@ -124,8 +124,8 @@ describe('runEarningsBackfill', () => {
     x.pulls.length = 0;
     const second = await runEarningsBackfill(x.deps);
     expect(second).toMatchObject({ status: 'done', resumed: true });
-    expect(x.pulls.every(p => p.gran === 'day')).toBe(true); // no new search for the start
-    expect(x.pulls[0].from).toBe(addDaysIso(lastDone, 1)); // and nothing already imported is asked again
+    const dayPulls = x.pulls.filter(p => p.gran === 'day');
+    expect(dayPulls[0].from).toBe(addDaysIso(lastDone, 1)); // nothing already imported is asked again
     const keys = x.income.map(r => r.start);
     expect(new Set(keys).size).toBe(keys.length); // no day twice
     expect(keys.length).toBe(diffDaysIso(DATA_START, THROUGH) + 1);
@@ -136,13 +136,14 @@ describe('runEarningsBackfill', () => {
     await runEarningsBackfill(x.deps);
     x.pulls.length = 0;
     const again = await runEarningsBackfill(x.deps);
-    expect(again).toMatchObject({ status: 'done', days: 0, resumed: true });
-    expect(x.pulls).toHaveLength(0);
+    expect(again).toMatchObject({ status: 'done', days: 0, resumed: true, manualSkipped: [] });
+    // Only the backward probe for older data runs; no day piece is asked.
+    expect(x.pulls.filter(p => p.gran === 'day')).toHaveLength(0);
   });
 
   it('does not start on a company that already has hand-typed income', async () => {
     const x = world();
-    x.manual.value = 3;
+    x.manual.value = ['2026-05-04', '2026-05-05', '2026-05-06'];
     const out = await runEarningsBackfill(x.deps);
     expect(out).toEqual({ status: 'unavailable', reason: 'import.earnings.manualExists' });
     expect(x.pulls).toHaveLength(0);
@@ -260,6 +261,72 @@ describe('runEarningsBackfill', () => {
     expect(out).toMatchObject({ status: 'stopped' });
     x.stop.value = false;
     expect(await runEarningsBackfill(x.deps)).toMatchObject({ status: 'done', resumed: true });
+  });
+});
+
+const seedDays = (x: World, from: string, to: string) => {
+  for (let d = from; d <= to; d = addDaysIso(d, 1)) x.income.push({ start: d, end: d });
+};
+const dayPulls = (x: World) => x.pulls.filter(p => p.gran === 'day');
+const storedDays = (x: World) => x.income.map(r => r.start).sort();
+
+describe('runEarningsBackfill with rows from the daily job', () => {
+  it('imports the whole older history when only the last seven days are stored', async () => {
+    const x = world();
+    seedDays(x, '2026-10-08', THROUGH);
+    const out = await runEarningsBackfill(x.deps);
+    expect(out).toMatchObject({ status: 'done', resumed: true, from: '2026-04-06', to: THROUGH });
+    expect(out.status === 'done' && out.days).toBeGreaterThan(0);
+    // Nothing after the oldest stored day is asked, and nothing is stored twice.
+    expect(dayPulls(x).every(p => p.to <= '2026-10-07')).toBe(true);
+    const days = storedDays(x);
+    expect(new Set(days).size).toBe(days.length);
+    expect(days).toHaveLength(diffDaysIso(DATA_START, THROUGH) + 1);
+  });
+
+  it('fills a hole in the middle and asks about nothing else', async () => {
+    const x = world();
+    await runEarningsBackfill(x.deps);
+    const kept = x.income.filter(r => r.start < '2026-06-01' || r.start > '2026-06-10');
+    x.income.splice(0, x.income.length, ...kept);
+    x.pulls.length = 0;
+    const out = await runEarningsBackfill(x.deps);
+    expect(out).toMatchObject({ status: 'done', days: 10, rows: 10 });
+    expect(dayPulls(x).every(p => p.from >= '2026-06-01' && p.to <= '2026-06-10')).toBe(true);
+    expect(storedDays(x)).toHaveLength(diffDaysIso(DATA_START, THROUGH) + 1);
+  });
+
+  it('does not import again what a weekly row already covers', async () => {
+    const x = world();
+    x.income.push({ start: '2026-10-05', end: '2026-10-11' });
+    seedDays(x, '2026-10-12', THROUGH);
+    await runEarningsBackfill(x.deps);
+    expect(dayPulls(x).every(p => p.to < '2026-10-05')).toBe(true);
+    expect(x.income.filter(r => r.start >= '2026-10-05' && r.start !== r.end)).toHaveLength(1);
+  });
+
+  it('leaves a hole alone when a hand-typed row sits in its week, and imports the others', async () => {
+    const x = world();
+    await runEarningsBackfill(x.deps);
+    const gone = (r: { start: string }) =>
+      (r.start >= '2026-06-01' && r.start <= '2026-06-03') || (r.start >= '2026-08-10' && r.start <= '2026-08-12');
+    x.income.splice(0, x.income.length, ...x.income.filter(r => !gone(r)));
+    x.manual.value = ['2026-06-05']; // the Friday of the first hole's business week
+    x.pulls.length = 0;
+    const out = await runEarningsBackfill(x.deps);
+    expect(out).toMatchObject({ status: 'gap', manualSkipped: [{ from: '2026-06-01', to: '2026-06-03' }], days: 3, rows: 3 });
+    expect(storedDays(x).filter(d => d >= '2026-06-01' && d <= '2026-06-03')).toHaveLength(0);
+    expect(storedDays(x).filter(d => d >= '2026-08-10' && d <= '2026-08-12')).toHaveLength(3);
+    expect(dayPulls(x).every(p => p.from >= '2026-08-10')).toBe(true);
+    expect(overallStatus([{ scope: 'earnings', earnings: out }])).toBe('partial');
+  });
+
+  it('fails the run when the coverage cannot be read', async () => {
+    const x = world();
+    seedDays(x, '2026-10-08', THROUGH);
+    x.stateReadable.value = false;
+    expect(await runEarningsBackfill(x.deps)).toMatchObject({ status: 'failed', reason: 'import.earnings.stateUnreadable' });
+    expect(x.pulls).toHaveLength(0);
   });
 });
 

@@ -351,15 +351,23 @@ BEGIN
     (SELECT d.name || ' ' || coalesce(d.personalnummer, 'null') || ' ' || l.status
        FROM drivers d JOIN partner_driver_links l ON l.driver_id = d.id AND l.external_driver_id = '6002'
       WHERE d.id = v_other), 'Omar Khalil 00005 linked');
-  PERFORM _dd_rec(69, 'the refused ones got no link and no driver',
-    (SELECT count(*)::text FROM partner_driver_links WHERE company_id = co_a AND external_driver_id = '6003')
+  -- Since 20261130110000 a held name waits as a pending proposal that says
+  -- why, so the Fahrer page shows it; it still gets no driver.
+  PERFORM _dd_rec(69, 'the held name got no driver, only a pending proposal with its reason',
+    (SELECT status || ' ' || coalesce(driver_id::text, 'none') || ' ' || coalesce(decision_reason, 'null')
+       FROM partner_driver_links WHERE company_id = co_a AND external_driver_id = '6003')
     || '/' || (SELECT count(*)::text FROM drivers WHERE company_id = co_a AND lower(name) IN ('held name'))
-    , '0/1');
-  PERFORM _dd_rec(75, 'the departed driver was neither linked nor touched, and no namesake was created',
-    (SELECT count(*)::text FROM partner_driver_links WHERE company_id = co_a AND external_driver_id = '6004')
+    , 'pending none name_taken/1');
+  PERFORM _dd_rec(75, 'the departed driver was neither linked nor touched, no namesake was created, and the earner waits',
+    (SELECT status || ' ' || coalesce(driver_id::text, 'none') || ' ' || coalesce(decision_reason, 'null')
+       FROM partner_driver_links WHERE company_id = co_a AND external_driver_id = '6004')
     || '/' || (SELECT status || ' ' || coalesce(personalnummer, 'null') FROM drivers WHERE id = v_gone)
     || '/' || (SELECT count(*)::text FROM drivers WHERE company_id = co_a AND lower(name) = 'lena weg'),
-    '0/inactive null/1');
+    'pending none name_inactive/inactive null/1');
+  PERFORM _dd_rec(76, 'the earner a person rejected stays rejected and is given no reason',
+    (SELECT status || ' ' || coalesce(decision_reason, 'null')
+       FROM partner_driver_links WHERE company_id = co_a AND external_driver_id = '6005'),
+    'rejected null');
   PERFORM _dd_rec(70, 'the run records what was placed, for the screen',
     (SELECT placed_drivers::text FROM uber_pull_runs WHERE id = v_run::uuid),
     '[{"name": "Neu Fahrer", "action": "created"}, {"name": "Omar Khalil", "action": "linked"}]');
