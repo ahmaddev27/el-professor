@@ -68,6 +68,13 @@
  * no money for them. The day is written for the rest, the earners are recorded on
  * the run first (`uber_pull_note_unmatched`) and the run settles
  * `imported_with_gap`.
+ *
+ * Nor, since 30.11.2026, is an earner with money and no confirmed link. The job
+ * first lets the database place up to five of them (the one certain namesake is
+ * linked, a driver we do not have is created from Uber's data); whoever is still
+ * unlinked is recorded on the run by name and reason (`uber_pull_note_unlinked`)
+ * BEFORE the linked drivers' rows are written, and the day settles
+ * `imported_with_gap`. A later morning inside the window writes it again.
  */
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { logFailure } from './otp-core.ts';
@@ -75,15 +82,14 @@ import { PARTNER_ENDPOINT_VAR, partnerEndpoint } from './partner-endpoint.ts';
 import { openPartnerToken } from './partner-token-seal.ts';
 import { parseEarningsBody, type UberDriverEarnings, type UnmatchedEarner } from './uber-earnings-core.ts';
 import {
-  earnersToPlace,
-  placementBlockReason,
+  placementBatch,
+  unlinkedNotes,
   GAP_OUTCOME,
   outcomeOfRefusal,
   planDaily,
   planDay,
   WINDOW_DAYS,
   type EarnerToPlace,
-  type PlacementBlockReason,
   type UberDailyCompany,
   type UberDailyPlan,
   type UberPullOutcome,
@@ -353,12 +359,26 @@ async function settle(ctx: Context, runId: string, s: Settled): Promise<boolean>
   return !error;
 }
 
+/**
+ * The earners a person has to decide on: a row they rejected or unlinked, or
+ * one the certain-match rule held back with a reason. Only the order of a
+ * placement call depends on it, so a failed read orders nobody first.
+ */
+async function loadHeld(admin: SupabaseClient, companyId: string): Promise<Set<string>> {
+  const { data, error } = await admin.from('partner_driver_links')
+    .select('external_driver_id')
+    .eq('company_id', companyId).eq('partner', PARTNER).neq('status', 'linked')
+    .or('status.eq.rejected,decision_reason.not.is.null');
+  if (error) return new Set();
+  return new Set((data ?? []).map((r: { external_driver_id: string }) => r.external_driver_id));
+}
+
 async function placeUnlinked(
   ctx: Context, companyId: string, runId: string, earners: readonly EarnerToPlace[],
-): Promise<{ failed: true } | { failed: false; reason: PlacementBlockReason | null }> {
+): Promise<{ failed: true } | { failed: false; answer: unknown }> {
   // Names go to the database and nowhere else: never into a log line.
   const { data, error } = await ctx.admin.rpc('uber_pull_place_unlinked', { p_run_id: runId, p_earners: earners });
-  if (!error) return { failed: false, reason: placementBlockReason(data) };
+  if (!error) return { failed: false, answer: data };
   logFailure(FN, 'place_unlinked', { ...LOG_CONTEXT, company_id: companyId }, error);
   return { failed: true };
 }
@@ -380,16 +400,24 @@ async function pullOneDay(
   const links = await loadLinks(ctx.admin, companyId);
   if (links === null) return stop({ outcome: 'failed', detail: 'links_unreadable' });
   let plan = planDay(day, earnings.drivers, earnings.unmatched, links);
-  if (plan.unlinked > 0) {
-    // A new hire must not cost the company the day: the database links or
-    // creates them first (a few at once only; more is the full import's job).
-    const placed = await placeUnlinked(ctx, companyId, runId, earnersToPlace(earnings.drivers, day, links));
+  if (plan.unlinked.length > 0) {
+    // A new hire must not cost the company the day: the database links the one
+    // certain namesake or creates the driver from Uber's data, five per call
+    // (it refuses a larger call as a whole); the rest wait for a later claim.
+    const batch = placementBatch(plan.unlinked, await loadHeld(ctx.admin, companyId));
+    const placed = await placeUnlinked(ctx, companyId, runId, batch);
     if (placed.failed) return stop({ outcome: 'failed', detail: 'placement_failed' });
     const relinked = await loadLinks(ctx.admin, companyId);
     if (relinked === null) return stop({ outcome: 'failed', detail: 'links_unreadable' });
     plan = planDay(day, earnings.drivers, earnings.unmatched, relinked);
-    if (plan.unlinked > 0) {
-      return stop({ outcome: 'blocked_unlinked', drivers: plan.unlinked, detail: placed.reason });
+    // Whoever is still unlinked is a gap, not a reason to write nothing: their
+    // names go on the run BEFORE the linked drivers' rows, so the day settles
+    // imported_with_gap and is never written with the gap forgotten.
+    if (plan.unlinked.length > 0) {
+      const noted = await ctx.admin.rpc('uber_pull_note_unlinked', {
+        p_run_id: runId, p_unlinked: unlinkedNotes(plan.unlinked, batch, placed.answer),
+      });
+      if (noted.error || noted.data !== true) return stop({ outcome: 'failed', detail: 'unlinked_unrecorded' });
     }
   }
 

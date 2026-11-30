@@ -4323,6 +4323,13 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('income_uber_day_sync(no run)',
      $q$SELECT income_uber_day_sync(gen_random_uuid(), '[]'::jsonb, '["1"]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
+    -- Recording the unlinked earners of a day (20261130110000): the job's alone,
+    -- like the writer it precedes. A client that could call it would mark a
+    -- company's day as a gap, or clear the record of one. Behaviour:
+    -- tests/rls/uber-daily-pull.sql section 16.
+    ('uber_pull_note_unlinked(no run)',
+     $q$SELECT uber_pull_note_unlinked(gen_random_uuid(), '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
     -- What the new-driver form pre-fills (20261126100000). The screen's, so every
     -- signed-in role may CALL it and the function answers NULL, not an error, to
     -- a caller who may not edit drivers or has no company: Y everywhere but anon.

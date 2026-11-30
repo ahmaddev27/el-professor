@@ -1109,6 +1109,94 @@ BEGIN
     v_run::text || ' stored');
 END $$;
 
+-- ─── 16. an unlinked earner is a recorded gap, not a lost day (20261130110000) ─
+--
+--  Until 20261130110000 one earner with money and no confirmed link stopped the
+--  company's whole day. Now the job records the earner on the claim first
+--  (uber_pull_note_unlinked) and the writer writes the linked drivers and
+--  settles imported_with_gap. 3009 is C's pending, never-linked earner.
+
+DO $$
+DECLARE
+  co_c    constant uuid := 'c0000000-0000-4000-8000-00000000002c';
+  admin_a constant text := 'a0000000-0000-4000-8000-000000000001';
+  -- A day no other section touches; its mornings are the two after it (a
+  -- morning is 1 to 7 days after its day, uber_pull_runs_occurrence_check).
+  d6      constant date := _ud_morning() - 30;
+  v_run   text;
+  v_next  text;
+  v_upd   text := 'UPDATE uber_pull_runs SET unlinked = %L::jsonb WHERE id = %L RETURNING ''stored''';
+BEGIN
+  v_run := _ud_open_daily(co_c, d6, d6 + 1);
+  PERFORM _ud_rec(1601, 'the job records the unlinked earner on its open claim',
+    _ud_call('service', format($q$SELECT uber_pull_note_unlinked(%L::uuid,
+      '[{"name": "  Nobody  Linked ", "reason": "name_ambiguous", "external_driver_id": "3009"}]'::jsonb)::text$q$, v_run)),
+    'true');
+  PERFORM _ud_rec(1602, 'stored as a name and a reason only: trimmed, the id the job sent dropped',
+    (SELECT unlinked::text FROM uber_pull_runs WHERE id = v_run::uuid),
+    '[{"name": "Nobody  Linked", "reason": "name_ambiguous"}]');
+  PERFORM _ud_rec(1603, 'the writer writes the linked driver and calls the day a gap',
+    _ud_brief(_ud_dsync(v_run, jsonb_build_array(_ud_row('3001', 'umsatz', '80.00', d6, 4)),
+                        '["3001", "3009"]'::jsonb)),
+    'imported_with_gap +1 -0 c1 u0 h0');
+  PERFORM _ud_rec(1604, 'the claim is settled as that gap, with the linked driver''s row',
+    (SELECT outcome || ' ' || rows_written || ' ' || (settled_at IS NOT NULL)::text FROM uber_pull_runs WHERE id = v_run::uuid),
+    'imported_with_gap 1 true');
+  PERFORM _ud_rec(1605, 'a row in the unlinked earner''s name was never written',
+    (SELECT count(*)::text FROM income WHERE company_id = co_c AND source_driver_key = '3009'),
+    '0');
+
+  -- CONTROL: the same day the next morning, nothing recorded: no gap, so the
+  -- gap of 1603 came from the record and from nothing else.
+  v_next := _ud_open_daily(co_c, d6, d6 + 2);
+  PERFORM _ud_rec(1606, 'CONTROL: the same day without the record is no gap',
+    _ud_brief(_ud_dsync(v_next, jsonb_build_array(_ud_row('3001', 'umsatz', '80.00', d6, 4)),
+                        '["3001", "3009"]'::jsonb)),
+    'unchanged +0 -0 c0 u1 h0');
+
+  PERFORM _ud_rec(1607, 'nothing can be recorded on a settled claim',
+    _ud_call('service', format($q$SELECT uber_pull_note_unlinked(%L::uuid, '[]'::jsonb)::text$q$, v_run)),
+    'false');
+  PERFORM _ud_rec(1608, 'a reason nobody gives, an empty name, a non-array and more than 200 are refused',
+    _ud_call('service', format($q$SELECT uber_pull_note_unlinked(gen_random_uuid(),
+      '[{"name": "A", "reason": "manual_rows"}]'::jsonb)::text$q$))
+    || ' | ' ||
+    _ud_call('service', $q$SELECT uber_pull_note_unlinked(gen_random_uuid(), '[{"name": "  ", "reason": "too_many"}]'::jsonb)::text$q$)
+    || ' | ' ||
+    _ud_call('service', $q$SELECT uber_pull_note_unlinked(gen_random_uuid(), '{"name": "A", "reason": "too_many"}'::jsonb)::text$q$)
+    || ' | ' ||
+    _ud_call('service', $q$SELECT uber_pull_note_unlinked(gen_random_uuid(),
+       (SELECT jsonb_agg(jsonb_build_object('name', 'p' || g, 'reason', 'too_many')) FROM generate_series(1, 201) g))::text$q$),
+    'ERR 22023 (no hint) | ERR 22023 (no hint) | ERR 22023 (no hint) | ERR 22023 (no hint)');
+  PERFORM _ud_rec(1609, 'anon and an administrator cannot record',
+    _ud_call('anon', format($q$SELECT uber_pull_note_unlinked(%L::uuid, '[]'::jsonb)::text$q$, v_next))
+    || ' | ' ||
+    _ud_call(admin_a, format($q$SELECT uber_pull_note_unlinked(%L::uuid, '[]'::jsonb)::text$q$, v_next)),
+    'ERR 42501% | ERR 42501%', true);
+
+  PERFORM _ud_rec(1610, 'the driver delete guard excludes unlinked, with a reason, and still reads the other two',
+    (SELECT count(*)::text FROM app_private.driver_reference_json_exclusions() e
+      WHERE e.tbl = 'uber_pull_runs' AND e.col = 'unlinked' AND btrim(e.reason) <> '')
+    || ' ' ||
+    (SELECT string_agg(c.col::text || '|' || c.kind, ',' ORDER BY c.col)
+       FROM app_private.driver_reference_columns() c WHERE c.tbl = 'uber_pull_runs'),
+    '1 skipped|json,unmatched|json');
+  PERFORM _ud_rec(1611, 'unlinked takes no id: beside the name, alone, or as the name',
+    _ud_call('owner', format(v_upd,
+      '[{"name": "Nobody Linked", "reason": "too_many", "driver_id": "2f000000-0000-4000-8000-0000000000c1"}]', v_next))
+    || ' | ' ||
+    _ud_call('owner', format(v_upd, '["2f000000-0000-4000-8000-0000000000c1"]', v_next))
+    || ' | ' ||
+    _ud_call('owner', format(v_upd, '[{"name": {"id": "2f000000-0000-4000-8000-0000000000c1"}, "reason": "too_many"}]', v_next)),
+    'ERR 23514 uber_pull_runs_unlinked_check | ERR 23514 uber_pull_runs_unlinked_check | ERR 23514 uber_pull_runs_unlinked_check');
+  PERFORM _ud_rec(1612, 'nor a reason outside the job''s list',
+    _ud_call('owner', format(v_upd, '[{"name": "Nobody Linked", "reason": "week_imported"}]', v_next)),
+    'ERR 23514 uber_pull_runs_unlinked_check');
+  PERFORM _ud_rec(1613, 'CONTROL: the same row takes a well-formed value, so the refusals are the CHECK',
+    _ud_call('owner', format(v_upd, '[{"name": "Nobody Linked", "reason": "not_linked"}]', v_next)),
+    'stored');
+END $$;
+
 -- ─── result ────────────────────────────────────────────────────────────────
 
 DO $$

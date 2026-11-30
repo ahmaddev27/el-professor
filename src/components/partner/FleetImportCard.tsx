@@ -151,6 +151,7 @@ function EarningsView({ outcome }: { outcome: EarningsOutcome }) {
     : outcome.status === 'stopped' || outcome.status === 'gap' ? 'caution' : 'critical';
   const drivers = outcome.status === 'done' || outcome.status === 'stopped' || outcome.status === 'failed'
     || outcome.status === 'gap' ? outcome : null;
+  const manual = outcome.status === 'done' || outcome.status === 'gap' ? outcome.manualSkipped : [];
   return (
     <div className="space-y-3">
       <Alert tone={tone} title={title}>{body}</Alert>
@@ -163,6 +164,15 @@ function EarningsView({ outcome }: { outcome: EarningsOutcome }) {
         <Alert tone="critical" title={t('import.earnings.skippedTitle')}>
           {t('import.earnings.skippedBody', {
             items: drivers.skipped.map(f => skippedFigureLabel(f, formatEuroCents)).join('; '),
+          })}
+        </Alert>
+      ) : null}
+      {manual.length > 0 ? (
+        <Alert tone="caution" title={t('import.earnings.manualSkippedTitle')}>
+          {t('import.earnings.manualSkippedBody', {
+            ranges: manual.map(r => r.from === r.to
+              ? formatDate(r.from)
+              : t('import.earnings.manualRange', { from: formatDate(r.from), to: formatDate(r.to) })).join('; '),
           })}
         </Alert>
       ) : null}
@@ -185,18 +195,23 @@ function gapEntry(gap: UnmatchedGap, t: Translate): string {
   return gap.trips === null ? gap.name : t('import.earnings.gapEntry', { name: gap.name, trips: String(gap.trips) });
 }
 
+function doneBody(o: Extract<EarningsOutcome, { status: 'done' | 'gap' }>, t: Translate): string {
+  return o.resumed && o.days === 0 && o.manualSkipped.length === 0
+    ? t('import.earnings.upToDate', { to: formatDate(o.to) })
+    : t('import.earnings.done', {
+      from: formatDate(o.from), to: formatDate(o.to), days: String(o.days), rows: String(o.rows),
+    });
+}
+
 function earningsBody(o: EarningsOutcome, t: Translate): string {
   switch (o.status) {
     case 'gap':
+      // A stretch skipped for hand-typed income is a gap of its own, with its own alert.
+      if (o.unmatched.length === 0 && o.skipped.length === 0) return doneBody(o, t);
       return t('import.earnings.gap', {
         from: formatDate(o.from), to: formatDate(o.to), days: String(o.days), rows: String(o.rows),
       });
-    case 'done':
-      return o.resumed && o.days === 0
-        ? t('import.earnings.upToDate', { to: formatDate(o.to) })
-        : t('import.earnings.done', {
-          from: formatDate(o.from), to: formatDate(o.to), days: String(o.days), rows: String(o.rows),
-        });
+    case 'done': return doneBody(o, t);
     case 'nothing': return t('import.earnings.nothing');
     case 'unavailable': return t(o.reason);
     case 'stopped':

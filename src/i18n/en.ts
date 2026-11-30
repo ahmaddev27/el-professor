@@ -7545,4 +7545,24 @@ export const en: PartialDictionary = {
   'settings.uberPull.runs.heldManual':     '{name} skipped: hand-entered income in this week',
   'settings.uberPull.runs.heldWeek':       '{name} skipped: week already imported',
   'settings.uberPull.runs.morning':        'Pull of {date}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'import.earnings.manualRange':        '{from} to {to}',
+  'import.earnings.manualSkippedBody':  'Uber earnings are missing for these periods, but earnings entered by hand exist in the same weeks. The import would double them, so it left them out: {ranges}. Please import these periods on the Earnings page.',
+  'import.earnings.manualSkippedTitle': 'Periods not imported',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'settings.uberPull.runs.unlinkedFix':    'Link them on the Drivers page: the day is filled in on one of the next mornings, within seven days.',
+  'settings.uberPull.runs.unlinkedNames':  'Not linked, earnings not imported: {items}',
+  'settings.uberPull.unlinkedReason.company_blocked': 'company blocked',
+  'settings.uberPull.unlinkedReason.limit_reached': 'plan\'s driver limit reached',
+  'settings.uberPull.unlinkedReason.name_ambiguous': 'name shared by several drivers',
+  'settings.uberPull.unlinkedReason.name_inactive': 'name of a driver who has left',
+  'settings.uberPull.unlinkedReason.name_missing': 'no name',
+  'settings.uberPull.unlinkedReason.name_taken': 'driver already linked to another Uber account',
+  'settings.uberPull.unlinkedReason.not_linked': 'not linked',
+  'settings.uberPull.unlinkedReason.rejected': 'rejected earlier',
+  'settings.uberPull.unlinkedReason.run_not_open': 'day already closed',
+  'settings.uberPull.unlinkedReason.too_many': 'too many new drivers, follows automatically',
+  'settings.uberPull.unlinkedReason.unlinked': 'unlinked by hand',
 };

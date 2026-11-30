@@ -7,7 +7,9 @@ import {
   businessWeekNumber,
   completedOperatingDay,
   earnersToPlace,
-  placementBlockReason,
+  placementBatch,
+  unlinkedNotes,
+  MAX_PLACED_PER_DAY,
   isFailure,
   isGap,
   planDay,
@@ -208,7 +210,7 @@ describe('a day with an earner Reidey could not place', () => {
 
   it('still has the matched earners\' rows to write', () => {
     const plan = planDay(day, [sent('1', 1000), sent('2', 2000)], [nobody], linked);
-    expect(plan.unlinked).toBe(0);
+    expect(plan.unlinked).toEqual([]);
     expect(plan.rows.map((r) => r.external_driver_id)).toEqual(['1', '2']);
   });
 
@@ -231,8 +233,23 @@ describe('a day with an earner Reidey could not place', () => {
     expect(planDay(day, [], [nobody], linked).reported).toEqual([]);
   });
 
-  it('keeps stopping the day for an earner who has money and no link', () => {
-    expect(planDay(day, [sent('1', 1000), sent('9', 500)], [nobody], linked).unlinked).toBe(1);
+  it('writes the linked drivers and lists an earner with money and no link (owner, 30.11.2026)', () => {
+    const plan = planDay(day, [sent('1', 1000), sent('9', 500)], [], linked);
+    expect(plan.unlinked).toEqual([{ external_driver_id: '9', name: 'N9' }]);
+    expect(plan.rows.map((r) => r.external_driver_id)).toEqual(['1']);
+    // Still reported, so the writer sees the whole answer; it judges only linked drivers.
+    expect(plan.reported).toEqual(['1', '9']);
+  });
+
+  it('a day of only unlinked earners writes nothing and is a gap, never nothing_to_import', () => {
+    const plan = planDay(day, [sent('9', 500)], [], linked);
+    expect(plan.rows).toEqual([]);
+    expect(plan.emptyOutcome).toBe('imported_with_gap');
+  });
+
+  it('an unlinked earner with nothing on the day (no money, no trip) is no gap', () => {
+    expect(planDay(day, [{ ...sent('9', 0), trips: 0 }], [], linked))
+      .toMatchObject({ unlinked: [], emptyOutcome: 'nothing_to_import' });
   });
 
   it('writes a negative promotion as a row, with its sign, and lists nothing', () => {
@@ -281,29 +298,70 @@ describe('earnersToPlace', () => {
   it('is empty when every earner is linked', () => {
     expect(earnersToPlace([earner('1', 'Anna Beispiel', 1000)], day, new Set(['1']))).toEqual([]);
   });
+
+  it("is in the numeric order of Reidey's id, whatever order Reidey sent", () => {
+    const drivers = [earner('10', 'C', 100), earner('9', 'B', 100), earner('2', 'A', 100)];
+    expect(earnersToPlace(drivers, day, new Set()).map((e) => e.external_driver_id)).toEqual(['2', '9', '10']);
+  });
 });
 
-describe('placementBlockReason', () => {
-  it("takes the database's own refusal", () => {
-    expect(placementBlockReason({ ok: false, reason: 'too_many' })).toBe('too_many');
-    expect(placementBlockReason({ ok: false, reason: 'company_blocked' })).toBe('company_blocked');
+describe('placementBatch', () => {
+  const e = (id: string) => ({ external_driver_id: id, name: 'N' + id });
+
+  it('gives one call at most five, so a sixth new hire never makes the database create nobody', () => {
+    const seven = ['7', '3', '1', '6', '2', '5', '4'].map(e);
+    expect(MAX_PLACED_PER_DAY).toBe(5);
+    expect(placementBatch(seven, new Set()).map((x) => x.external_driver_id)).toEqual(['1', '2', '3', '4', '5']);
   });
 
-  it("takes the first refused earner's reason, never the name", () => {
-    expect(placementBlockReason({
-      ok: true, created: [], linked: [],
-      refused: [{ name: 'Anna Beispiel', reason: 'name_inactive' }, { name: 'Ben Muster', reason: 'name_taken' }],
-    })).toBe('name_inactive');
+  it('puts the earners a person must decide on last, so five of them never take every place', () => {
+    const batch = placementBatch(['1', '2', '3', '4', '5', '6'].map(e), new Set(['1', '2', '3', '4', '5']));
+    expect(batch.map((x) => x.external_driver_id)).toEqual(['6', '1', '2', '3', '4']);
   });
 
-  it('is null when everyone was placed', () => {
-    expect(placementBlockReason({ ok: true, created: [{ name: 'Anna Beispiel' }], linked: [], refused: [] })).toBeNull();
+  it('still tries a held earner when there is room', () => {
+    expect(placementBatch([e('1'), e('2')], new Set(['1'])).map((x) => x.external_driver_id)).toEqual(['2', '1']);
+  });
+});
+
+describe('unlinkedNotes', () => {
+  const e = (id: string, name = 'N' + id) => ({ external_driver_id: id, name });
+
+  it("takes each refused earner's reason from the database, matched by the name it answered with", () => {
+    const batch = [e('1', ' Anna Beispiel '), e('2', 'Ben Muster')];
+    const answer = { ok: true, created: [], linked: [], refused: [
+      { name: 'Anna Beispiel', reason: 'name_ambiguous' }, { name: 'Ben Muster', reason: 'name_inactive' },
+    ] };
+    expect(unlinkedNotes(batch, batch, answer)).toEqual([
+      { name: 'Anna Beispiel', reason: 'name_ambiguous' }, { name: 'Ben Muster', reason: 'name_inactive' },
+    ]);
   });
 
-  it('keeps nothing it does not know, so no free text reaches the run', () => {
-    expect(placementBlockReason({ ok: false, reason: 'Anna Beispiel' })).toBeNull();
-    expect(placementBlockReason({ ok: true, refused: [{ name: 'x', reason: 'something_new' }] })).toBeNull();
-    expect(placementBlockReason(null)).toBeNull();
-    expect(placementBlockReason('too_many')).toBeNull();
+  it("gives a call refused as a whole its reason, and an earner left out of the call too_many", () => {
+    const unlinked = [e('1'), e('2'), e('3')];
+    expect(unlinkedNotes(unlinked, [e('1'), e('2')], { ok: false, reason: 'company_blocked' }).map((n) => n.reason))
+      .toEqual(['company_blocked', 'company_blocked', 'too_many']);
+  });
+
+  it('says not_linked when the database gave no reason it knows, and never stores free text as a reason', () => {
+    const batch = [e('1'), e('2')];
+    const answer = { ok: true, refused: [{ name: 'N1', reason: 'Anna Beispiel' }] };
+    expect(unlinkedNotes(batch, batch, answer).map((n) => n.reason)).toEqual(['not_linked', 'not_linked']);
+    expect(unlinkedNotes(batch, batch, null).map((n) => n.reason)).toEqual(['not_linked', 'not_linked']);
+    expect(unlinkedNotes(batch, batch, { ok: false, reason: 'x' }).map((n) => n.reason)).toEqual(['not_linked', 'not_linked']);
+  });
+
+  it('carries a name only: no id, cut to 100 characters without splitting one, never empty', () => {
+    const long = '😀'.repeat(150);
+    const [note] = unlinkedNotes([e('4711', long)], [], null);
+    expect(Object.keys(note).sort()).toEqual(['name', 'reason']);
+    expect(Array.from(note.name)).toHaveLength(100);
+    expect(note.name).toBe('😀'.repeat(100));
+    expect(unlinkedNotes([e('1', '   ')], [], null)[0].name).toBe('—');
+  });
+
+  it('records at most 200', () => {
+    const many = Array.from({ length: 250 }, (_, i) => e(String(i + 1)));
+    expect(unlinkedNotes(many, [], null)).toHaveLength(200);
   });
 });
