@@ -7639,4 +7639,7 @@ export const de = {
   'settings.uberPull.unlinkedReason.run_not_open': 'Tag schon abgeschlossen',
   'settings.uberPull.unlinkedReason.too_many': 'zu viele neue Fahrer, folgt automatisch',
   'settings.uberPull.unlinkedReason.unlinked': 'von Hand getrennt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.group.partWeekLevel':              '{from} – {to} (ohne Tag)',
 } as const;

@@ -7252,4 +7252,5 @@ export const ar: PartialDictionary = {
   'settings.uberPull.unlinkedReason.run_not_open': 'اليوم مغلق بالفعل',
   'settings.uberPull.unlinkedReason.too_many': 'عدد السائقين الجدد كبير، يتبع تلقائيًا',
   'settings.uberPull.unlinkedReason.unlinked': 'فُكّ ربطه يدويًا',
+  'inc.group.partWeekLevel': '{from} – {to} (بلا يوم)',
 };

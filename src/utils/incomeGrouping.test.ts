@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  coversWholeWeek,
   groupIncome,
   driversOfMonth,
   driversOfWeek,
@@ -79,6 +80,23 @@ describe('groupIncome: structure', () => {
       row({ date: '2026-10-07', driver_name: 'A', amount: 1 }),
     ]);
     expect(mixed[0]!.weeks[0]!.days.map(d => d.date)).toEqual(['2026-10-07', null]);
+  });
+
+  it('names the days a no-day bucket covers, and calls it a whole week only from Monday to Sunday', () => {
+    const whole = groupIncome([uber('2026-10-05', '2026-10-11', { date: '2026-10-05', driver_name: 'A', amount: 5 })]);
+    const short = groupIncome([uber('2026-10-05', '2026-10-07', { date: '2026-10-05', driver_name: 'A', amount: 5 })]);
+    const [wholeDay, shortDay] = [whole[0]!.weeks[0]!.days[0]!, short[0]!.weeks[0]!.days[0]!];
+    expect(wholeDay.span).toEqual({ from: '2026-10-05', to: '2026-10-11' });
+    expect(coversWholeWeek(wholeDay.span!, '2026-10-05')).toBe(true);
+    expect(shortDay.span).toEqual({ from: '2026-10-05', to: '2026-10-07' });
+    expect(coversWholeWeek(shortDay.span!, '2026-10-05')).toBe(false);
+    // A real day has no span, and two shorter rows that together reach Sunday are a whole week.
+    expect(months[0]!.weeks[0]!.days.find(d => d.date === '2026-10-13')!.span).toBeNull();
+    const two = groupIncome([
+      uber('2026-10-05', '2026-10-08', { date: '2026-10-05', driver_name: 'A', amount: 5 }),
+      uber('2026-10-09', '2026-10-11', { date: '2026-10-09', driver_name: 'B', amount: 5 }),
+    ]);
+    expect(coversWholeWeek(two[0]!.weeks[0]!.days[0]!.span!, '2026-10-05')).toBe(true);
   });
 
   it('knows what a week-level row is', () => {
