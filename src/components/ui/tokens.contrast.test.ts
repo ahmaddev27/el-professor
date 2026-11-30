@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -301,8 +301,8 @@ describe.each<Theme>(['light', 'dark'])('%s theme tokens', theme => {
  * under white): any lighter and the white label drops below AA.
  */
 describe.each<Theme>(['light', 'dark'])('%s primary button gradient', theme => {
-  const label = parseTokens(theme)['brand-fg'] as Rgb;
-  it.each(['brand-gradient', 'brand-gradient-hover'])('brand-fg reads on both stops of --%s', name => {
+  const label = parseTokens(theme)['brand-gradient-fg'] as Rgb;
+  it.each(['brand-gradient', 'brand-gradient-hover'])('brand-gradient-fg reads on both stops of --%s', name => {
     const stops = gradientStops(theme, name);
     expect(stops).toHaveLength(2);
     for (const stop of stops) expect(contrast(label, stop)).toBeGreaterThanOrEqual(TEXT);
@@ -446,5 +446,31 @@ describe('the greys are the logo\'s greys', () => {
         expect(hueDistance(hue(colour), hue(LOGO_BLUE)), name).toBeLessThanOrEqual(10);
       }
     }
+  });
+});
+
+/**
+ * The primary button is the logo's own blue in both themes (owner, 30.11.2026,
+ * after a customer found the dark theme's pale #70A3FF buttons off-brand). Only
+ * the fill moved: in dark, --brand stays the scale's light half, because a thin
+ * mark of #0060FF on the dark surfaces is 2.0 to 2.8:1. So a gradient fill has a
+ * label token of its own, and a gradient labelled with brand-fg (navy in dark,
+ * 3.6:1 on the logo's blue) is the regression this block refuses.
+ */
+describe('the primary fill is the logo\'s blue in both themes', () => {
+  it.each<Theme>(['light', 'dark'])('ends --brand-gradient on #0060FF in %s', theme => {
+    expect(gradientStops(theme, 'brand-gradient')[1]).toEqual(LOGO_BLUE);
+  });
+
+  it('labels every gradient fill with brand-gradient-fg, never brand-fg', () => {
+    const root = new URL('../../', import.meta.url);
+    const offenders: string[] = [];
+    for (const file of readdirSync(root, { recursive: true }) as string[]) {
+      if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue;
+      readFileSync(new URL(file, root), 'utf8').split('\n').forEach((line, i) => {
+        if (/\bbg-brand-gradient\b/.test(line) && /\btext-brand-fg\b/.test(line)) offenders.push(`${file}:${i + 1}`);
+      });
+    }
+    expect(offenders).toEqual([]);
   });
 });
