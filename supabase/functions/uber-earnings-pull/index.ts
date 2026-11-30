@@ -11,9 +11,12 @@
  * - **This function is the button; the schedule is another door.** The owner
  *   decided on 13.10.2026 that nothing would run by itself, and REVERSED that on
  *   15.10.2026: Uber's completed operating day (04:00 to 04:00 Europe/Berlin) is
- *   now also pulled daily by `{"job":"uber_pull"}` on `notify-expiries`
- *   (`_shared/uber-pull-delivery.ts`, `income_import_uber_system`). That job has
- *   no session, so it reads the company from its own claim and not from here.
+ *   now also pulled by `{"job":"uber_pull"}` on `notify-expiries`
+ *   (`_shared/uber-pull-delivery.ts`), since 30.11.2026 for every connected
+ *   company each morning, the seven completed days before it, through
+ *   `income_uber_day_sync`. That job has no session, so it reads the company
+ *   from its own claim and not from here. Since 30.11.2026 the screen asks this
+ *   function for days only.
  *   THIS function is unchanged and still needs a session: the session decides
  *   the company, a body field never does, and it still writes nothing.
  *

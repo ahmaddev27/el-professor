@@ -6463,16 +6463,7 @@ export const de = {
   'inc.uber.tabsLabel':          'Ansicht der Vorschau',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'inc.uber.period.monthHint':      'Ein Monat wird mit allen seinen Wochen gewählt, die schon begonnen haben.',
-  'inc.uber.period.monthListLabel': 'Monate, neueste zuerst',
-  'inc.uber.period.monthProgress':  '{done} von {total} Wochen abgeschlossen',
-  'inc.uber.period.noMonth':        'Bitte einen Monat wählen.',
-  'inc.uber.period.noWeek':         'Bitte mindestens eine Woche wählen.',
   'inc.uber.period.running':        'läuft',
-  'inc.uber.period.tabsLabel':      'Zeitraum wählen',
-  'inc.uber.period.tooMany':        'Höchstens {max} Wochen auf einmal; gewählt sind {count}. Bitte weniger Wochen wählen.',
-  'inc.uber.period.weekHint':       'Die gewählten Wochen bilden immer einen zusammenhängenden Zeitraum; eine übersprungene Woche wird mit abgerufen.',
-  'inc.uber.period.weekListLabel':  'Uber-Wochen, neueste zuerst',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
@@ -6642,10 +6633,6 @@ export const de = {
   'settings.notifyAddress.savedBody':      'Die Benachrichtigungen des Unternehmens gehen ab jetzt an diese Einstellung.',
   'settings.notifyAddress.title':          'E-Mail-Adresse für Benachrichtigungen',
   'settings.notifyAddress.unsaved':        'Noch nicht gespeichert.',
-  'settings.uberPull.changeNote':          'Eine Änderung gilt ab dem nächsten Termin. Es wird nie rückwirkend geholt.',
-  'settings.uberPull.description':         'Holt jeden Tag automatisch die Umsätze des abgeschlossenen Uber-Tages (04:00 bis 04:00 Uhr) von Reidey und trägt sie unter Umsätze ein. Der Knopf auf der Umsätze-Seite bleibt daneben bestehen.',
-  'settings.uberPull.enabled.hint':        'Geholt wird nie der laufende Tag, immer der zuletzt abgeschlossene.',
-  'settings.uberPull.enabled.label':       'Täglich automatisch holen',
   'settings.uberPull.loadFailed':          'Der Zeitplan konnte nicht geladen werden.',
   'settings.uberPull.outcome.already_imported': 'Bereits eingetragen, nichts geändert',
   'settings.uberPull.outcome.blocked_unlinked': 'Neuer Fahrer nicht angelegt',
@@ -6662,24 +6649,14 @@ export const de = {
   'settings.uberPull.outcome.refused':     'Von der Datenbank abgelehnt',
   'settings.uberPull.outcome.seal_unreadable': 'Gespeicherter Schlüssel nicht lesbar',
   'settings.uberPull.outcome.token_rejected': 'Reidey hat den Schlüssel abgelehnt',
-  'settings.uberPull.replace.hint':        'Holt den Vortag einmal erneut und ersetzt seine Werte, falls Uber nachkorrigiert hat. Aus: ein bereits eingetragener Tag wird nie überschrieben, sondern abgelehnt.',
-  'settings.uberPull.replace.label':       'Korrekturen übernehmen',
   'settings.uberPull.retry':               'Erneut laden',
   'settings.uberPull.runs.counts':         '{rows} Zeilen, {drivers} Fahrer',
   'settings.uberPull.runs.empty':          'Noch kein Abruf.',
-  'settings.uberPull.runs.failedBody':     'Fehlgeschlagene Tage werden nicht automatisch wiederholt. Holen Sie den Tag über den Knopf auf der Umsätze-Seite nach.',
   'settings.uberPull.runs.failedOne':      'Ein Abruf ist fehlgeschlagen',
   'settings.uberPull.runs.failedOther':    '{count} Abrufe sind fehlgeschlagen',
   'settings.uberPull.runs.loadFailed':     'Die letzten Abrufe konnten nicht geladen werden.',
-  'settings.uberPull.runs.recheck':        'Korrektur',
   'settings.uberPull.runs.replaced':       '{count} Zeilen ersetzt',
   'settings.uberPull.runs.title':          'Letzte Abrufe',
-  'settings.uberPull.saveFailed':          'Zeitplan nicht gespeichert',
-  'settings.uberPull.saveFailedBody':      'Bitte versuchen Sie es erneut.',
-  'settings.uberPull.saved':               'Zeitplan gespeichert',
-  'settings.uberPull.savedBody':           'Die Uber-Umsätze werden nach diesem Zeitplan geholt.',
-  'settings.uberPull.time':                'Uhrzeit',
-  'settings.uberPull.timeHint':            'Deutsche Zeit (Europe/Berlin). Der Uber-Tag endet um 04:00 Uhr.',
   'settings.uberPull.title':               'Uber-Umsätze täglich holen',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
@@ -7632,4 +7609,14 @@ export const de = {
   'partner.links.unlink.relinkByHand':     'Er steht danach unter „Entscheiden“. Dort können Sie ihn jederzeit von Hand wieder zuordnen oder ablehnen.',
   'partner.links.unlink.title':            'Reidey-Verknüpfung von {name} trennen?',
   'settings.uberPull.runs.unlinkedReason.unlinked': 'Dieser Uber-Fahrer wurde von Hand von seinem Fahrer getrennt, deshalb wird er nachts nicht wieder verknüpft. Auf der Fahrer-Seite unter „Entscheiden“ zuordnen, dann den Tag über die Umsätze-Seite nachholen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'settings.uberPull.auto.body':           'Die Uber-Umsätze werden jeden Morgen um 06:00 Uhr (deutsche Zeit) automatisch von Reidey geholt: die letzten 7 abgeschlossenen Tage, gestern zuerst. So werden spätere Korrekturen von Uber übernommen. Ein geänderter Betrag wird ersetzt, ein unveränderter bleibt unberührt. Der Abruf lässt sich hier nicht abschalten. Der Knopf auf der Umsätze-Seite bleibt daneben bestehen.',
+  'settings.uberPull.auto.paused':         'Der automatische Abruf ist von der Plattform pausiert. Bitte wenden Sie sich an den Support.',
+  'settings.uberPull.auto.pausedTitle':    'Abruf pausiert',
+  'settings.uberPull.outcome.unchanged':   'Unverändert',
+  'settings.uberPull.runs.failedBodyDaily': 'Ein fehlgeschlagener Tag wird am nächsten Morgen erneut geholt, solange er in den letzten 7 Tagen liegt. Danach über den Knopf auf der Umsätze-Seite nachholen.',
+  'settings.uberPull.runs.heldManual':     '{name} übersprungen: manuell erfasste Einnahmen in dieser Woche',
+  'settings.uberPull.runs.heldWeek':       '{name} übersprungen: Woche bereits importiert',
+  'settings.uberPull.runs.morning':        'Abruf vom {date}',
 } as const;

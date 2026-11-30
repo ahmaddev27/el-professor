@@ -6389,16 +6389,7 @@ export const en: PartialDictionary = {
   'inc.uber.tabsLabel':          'Preview view',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'inc.uber.period.monthHint':      'A month is chosen with all of its weeks that have started.',
-  'inc.uber.period.monthListLabel': 'Months, newest first',
-  'inc.uber.period.monthProgress':  '{done} of {total} weeks complete',
-  'inc.uber.period.noMonth':        'Please choose a month.',
-  'inc.uber.period.noWeek':         'Please choose at least one week.',
   'inc.uber.period.running':        'running',
-  'inc.uber.period.tabsLabel':      'Choose period',
-  'inc.uber.period.tooMany':        'At most {max} weeks at once; {count} are chosen. Please choose fewer weeks.',
-  'inc.uber.period.weekHint':       'The chosen weeks always form one continuous period; a skipped week is fetched too.',
-  'inc.uber.period.weekListLabel':  'Uber weeks, newest first',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
@@ -6568,10 +6559,6 @@ export const en: PartialDictionary = {
   'settings.notifyAddress.savedBody':      'The company\'s notifications now follow this setting.',
   'settings.notifyAddress.title':          'Notification email address',
   'settings.notifyAddress.unsaved':        'Not saved yet.',
-  'settings.uberPull.changeNote':          'A change applies from the next scheduled time. Nothing is ever pulled retroactively.',
-  'settings.uberPull.description':         'Automatically pulls the earnings of the completed Uber day (04:00 to 04:00) from Reidey every day and enters them under Income. The button on the Income page stays alongside.',
-  'settings.uberPull.enabled.hint':        'The running day is never pulled, only the most recently completed one.',
-  'settings.uberPull.enabled.label':       'Pull automatically every day',
   'settings.uberPull.loadFailed':          'The schedule could not be loaded.',
   'settings.uberPull.outcome.already_imported': 'Already entered, nothing changed',
   'settings.uberPull.outcome.blocked_unlinked': 'New driver not added',
@@ -6588,24 +6575,14 @@ export const en: PartialDictionary = {
   'settings.uberPull.outcome.refused':     'Refused by the database',
   'settings.uberPull.outcome.seal_unreadable': 'Stored key unreadable',
   'settings.uberPull.outcome.token_rejected': 'Reidey rejected the key',
-  'settings.uberPull.replace.hint':        'Pulls the day before once more and replaces its figures if Uber corrected them. Off: a day that is already entered is never overwritten, it is refused.',
-  'settings.uberPull.replace.label':       'Pick up corrections',
   'settings.uberPull.retry':               'Reload',
   'settings.uberPull.runs.counts':         '{rows} rows, {drivers} drivers',
   'settings.uberPull.runs.empty':          'No pull yet.',
-  'settings.uberPull.runs.failedBody':     'Failed days are not retried automatically. Pull the day with the button on the Income page.',
   'settings.uberPull.runs.failedOne':      'One pull failed',
   'settings.uberPull.runs.failedOther':    '{count} pulls failed',
   'settings.uberPull.runs.loadFailed':     'The latest pulls could not be loaded.',
-  'settings.uberPull.runs.recheck':        'Correction',
   'settings.uberPull.runs.replaced':       '{count} rows replaced',
   'settings.uberPull.runs.title':          'Latest pulls',
-  'settings.uberPull.saveFailed':          'Schedule not saved',
-  'settings.uberPull.saveFailedBody':      'Please try again.',
-  'settings.uberPull.saved':               'Schedule saved',
-  'settings.uberPull.savedBody':           'Uber earnings are pulled on this schedule.',
-  'settings.uberPull.time':                'Time of day',
-  'settings.uberPull.timeHint':            'German time (Europe/Berlin). The Uber day ends at 04:00.',
   'settings.uberPull.title':               'Pull Uber earnings daily',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
@@ -7558,4 +7535,14 @@ export const en: PartialDictionary = {
   'partner.links.unlink.relinkByHand':     'Afterwards they are listed under “Decide”, where you can assign them again by hand at any time, or reject them.',
   'partner.links.unlink.title':            'Unlink {name} from Reidey?',
   'settings.uberPull.runs.unlinkedReason.unlinked': 'This Uber driver was unlinked from their driver by hand, so they are not linked again at night. Assign them under “Decide” on the Drivers page, then catch up the day on the Earnings page.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'settings.uberPull.auto.body':           'Uber earnings are pulled from Reidey automatically every morning at 06:00 (German time): the last 7 completed days, yesterday first. This way later corrections from Uber are taken in. A changed figure is replaced, an unchanged one is left alone. The pull cannot be switched off here. The button on the Income page stays alongside.',
+  'settings.uberPull.auto.paused':         'The automatic pull is paused by the platform. Please contact support.',
+  'settings.uberPull.auto.pausedTitle':    'Pull paused',
+  'settings.uberPull.outcome.unchanged':   'Unchanged',
+  'settings.uberPull.runs.failedBodyDaily': 'A failed day is pulled again the next morning as long as it lies within the last 7 days. After that, pull it with the button on the Income page.',
+  'settings.uberPull.runs.heldManual':     '{name} skipped: hand-entered income in this week',
+  'settings.uberPull.runs.heldWeek':       '{name} skipped: week already imported',
+  'settings.uberPull.runs.morning':        'Pull of {date}',
 };
