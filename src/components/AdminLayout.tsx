@@ -76,7 +76,7 @@ const AdminLayout: React.FC = () => {
             {failed && (
               <button
                 onClick={reloadPlatformAccess}
-                className="rounded-control bg-brand-gradient px-4 py-2 text-sm font-semibold text-brand-fg shadow-brand transition-colors hover:bg-brand-gradient-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                className="rounded-control bg-brand-gradient px-4 py-2 text-sm font-semibold text-brand-gradient-fg shadow-brand transition-colors hover:bg-brand-gradient-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
               >
                 {t('admin.access.retry')}
               </button>

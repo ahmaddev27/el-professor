@@ -462,7 +462,7 @@ const ProfileUnavailableScreen: React.FC<{ onRetry: () => void; onSignOut: () =>
         <div className="flex flex-col gap-2">
           <button
             onClick={onRetry}
-            className="w-full bg-brand-gradient text-brand-fg shadow-brand hover:bg-brand-gradient-hover py-3 px-4 rounded-tile font-semibold text-sm"
+            className="w-full bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover py-3 px-4 rounded-tile font-semibold text-sm"
           >
             {t('profile.unavailable.retry')}
           </button>

@@ -53,7 +53,7 @@ const LanguageSwitcher: React.FC<{ variant?: 'ui' }> = ({ variant = 'ui' }) => {
 
       {isOpen && (
         <div
-          className="absolute end-0 z-50 mt-1.5 w-40 overflow-hidden rounded-control border border-line bg-overlay p-1 shadow-overlay"
+          className="absolute end-0 z-50 mt-1.5 w-40 overflow-hidden rounded-control border border-line bg-solid p-1 shadow-overlay"
           role="listbox"
         >
           {LANGUAGES.map(option => {
