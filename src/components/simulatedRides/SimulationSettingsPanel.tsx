@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, NativeSelect } from '../ui';
+import { Alert, Button, Field, Input, NativeSelect } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { CompanySimulationSettings } from '../../lib/simulationSettingsClient';
 import {
@@ -72,12 +72,11 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
   };
 
   return (
-    <Card className="font-ui">
-      <CardHeader>
-        <CardTitle>{t('simrides.settings.title')}</CardTitle>
-        <CardDescription>{t('simrides.settings.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="grid grid-cols-1 gap-4">
+    <section aria-labelledby="simsettings-heading" className="grid min-w-0 grid-cols-1 gap-4 font-ui">
+      <div className="grid grid-cols-1 gap-1">
+        <h3 id="simsettings-heading" className="text-base font-semibold text-fg">{t('simrides.settings.title')}</h3>
+        <p className="text-sm text-fg-muted">{t('simrides.settings.description')}</p>
+      </div>
         {loadFailed ? <Alert tone="critical" title={t('simrides.settings.loadFailed')} /> : null}
         {!canEdit ? <p className="text-sm text-fg-muted">{t('simrides.settings.adminOnly')}</p> : null}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
@@ -106,14 +105,21 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
                   <option value="day">{t('simrides.settings.scope.day')}</option>
                 </NativeSelect>
               </Field>
-              <Field label={t('simrides.settings.seed')} id="simsettings-seed"
+            </>
+          ) : null}
+        </div>
+        {draft.mode === 'random' ? (
+          <details className="text-sm text-fg-muted" open={problem === 'seed_invalid' || undefined}>
+            <summary className="cursor-pointer">{t('simrides.field.advanced')}</summary>
+            <div className="mt-3 max-w-xs">
+              <Field label={t('simrides.settings.seed')} id="simsettings-seed" hint={t('simrides.settings.seedHint')}
                 error={problem === 'seed_invalid' ? t('simrides.settings.seedInvalid', { max: MAX_SETTINGS_SEED }) : undefined}>
                 <Input id="simsettings-seed" inputMode="numeric" value={draft.seed} disabled={disabled}
                   onChange={e => set({ seed: e.target.value })} />
               </Field>
-            </>
-          ) : null}
-        </div>
+            </div>
+          </details>
+        ) : null}
         <p className="text-sm text-fg">{preview ?? t('simrides.settings.preview.none')}</p>
         <p className="text-xs text-fg-subtle">{t('simrides.settings.meaning')}</p>
         <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
@@ -131,7 +137,6 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
             </Button>
           </div>
         ) : null}
-      </CardContent>
-    </Card>
+    </section>
   );
 }

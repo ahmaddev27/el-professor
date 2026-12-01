@@ -353,6 +353,10 @@ export default function SimulatedRidesPage() {
           <CardDescription>{t('simrides.cal.description')}</CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4">
+          <SimulationSettingsPanel settings={simulationSettings} loadFailed={simulationSettingsFailed}
+            canEdit={canEditSimulationSettings} saving={savingSimulationSettings} period={period}
+            suggestedSeed={seed} onSave={values => { void saveSettings(values); }} />
+          <hr className="m-0 border-0 border-t border-line" />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('simrides.field.month')} hint={t('simrides.field.monthHint')}>
               <Input type="month" value={monthKey} onChange={e => setMonthKey(e.target.value)} disabled={busy} />
@@ -399,10 +403,6 @@ export default function SimulatedRidesPage() {
           {error ? <Alert tone="critical">{error}</Alert> : null}
         </CardContent>
       </Card>
-
-      <SimulationSettingsPanel settings={simulationSettings} loadFailed={simulationSettingsFailed}
-        canEdit={canEditSimulationSettings} saving={savingSimulationSettings} period={period}
-        suggestedSeed={seed} onSave={values => { void saveSettings(values); }} />
 
       {calendarResult ? (
         <CalendarResult result={calendarResult} onDownload={() => downloadReport(buildMonthReport)}

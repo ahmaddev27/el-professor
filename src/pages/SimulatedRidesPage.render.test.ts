@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeSupabase } from '../test-utils/fakeSupabase';
+import { Card } from '../components/ui';
 
 /**
  * The calendar mode of "Fahrten simulieren", rendered (external audit round 4).
@@ -503,5 +504,81 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(collect(renderer.root)).toContain('ganzen Cent');
     expect(fake.calls.length).toBe(before);
     expect(world.generateCalls).toBe(0);
+  });
+
+  describe('one block (01.12.2026)', () => {
+    const index = (text: string, needle: string) => {
+      const at = text.indexOf(needle);
+      if (at < 0) throw new Error(`"${needle}" is not on the screen`);
+      return at;
+    };
+    const select = (root: ReactTestInstance, id: string) => root.findAll(node => node.type === 'select' && node.props.id === id)[0];
+    const seedInput = (root: ReactTestInstance) => root.findAll(node => node.type === 'input' && node.props.id === 'simsettings-seed')[0];
+    const hasDetailsAncestor = (node: ReactTestInstance) => {
+      for (let p = node.parent; p; p = p.parent) if (p.type === 'details') return p;
+      return null;
+    };
+    const settingsWritten = () => fake.calls.some(c => c.table === 'company_simulation_settings' && c.filters.some(f => f.startsWith('upsert:')));
+    const chooseRandom = async (renderer: ReactTestRenderer) => {
+      await act(async () => { select(renderer.root, 'simsettings-mode').props.onChange({ target: { value: 'random' } }); });
+    };
+
+    it('draws one card for the form, with the company settings before the month and both buttons in it', async () => {
+      const renderer = await mount();
+      expect(renderer.root.findAllByType(Card)).toHaveLength(1);
+      const text = collect(renderer.root);
+      const heading = renderer.root.findAll(node => node.type === 'h3' && node.props.id === 'simsettings-heading')[0];
+      expect(collect(heading)).toBe('Simulationseinstellungen des Unternehmens');
+      const section = renderer.root.findAll(node => node.type === 'section' && node.props['aria-labelledby'] === 'simsettings-heading');
+      expect(section).toHaveLength(1);
+      // The settings sit above the month field in document order, in the same card.
+      const nodes = renderer.root.findAll(node => node.type === 'section' || node.type === 'input');
+      // Order of the settings against the month field, in the one document.
+      const sectionAt = nodes.indexOf(section[0]);
+      const monthAt = nodes.findIndex(node => node.type === 'input' && node.props.type === 'month');
+      expect(sectionAt).toBeGreaterThanOrEqual(0);
+      expect(sectionAt).toBeLessThan(monthAt);
+      expect(index(text, 'Einstellungen speichern')).toBeLessThan(index(text, 'Fahrten erzeugen'));
+    });
+
+    it('Save settings writes the stored settings and Generate rides still runs the month', async () => {
+      const writesBefore = fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length;
+      const renderer = await mount();
+      await chooseFebruary(renderer);
+      await act(async () => { button(renderer.root, 'Einstellungen speichern').props.onClick(); });
+      await settle(settingsWritten);
+      expect(fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length).toBe(writesBefore + 1);
+      expect(world.generateCalls).toBe(0);
+      await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+      await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+      expect(world.generateCalls).toBe(1);
+    });
+
+    it('the company seed sits in a disclosure, only in the random mode', async () => {
+      const renderer = await mount();
+      expect(seedInput(renderer.root)).toBeUndefined();
+      await act(async () => { select(renderer.root, 'simsettings-mode').props.onChange({ target: { value: 'fixed' } }); });
+      expect(seedInput(renderer.root)).toBeUndefined();
+      expect(select(renderer.root, 'simsettings-scope')).toBeUndefined();
+      await chooseRandom(renderer);
+      const seed = seedInput(renderer.root);
+      expect(hasDetailsAncestor(seed)).not.toBeNull();
+      // The scope select stays visible beside the mode, outside the disclosure.
+      expect(hasDetailsAncestor(select(renderer.root, 'simsettings-scope'))).toBeNull();
+      expect(collect(hasDetailsAncestor(seed)!)).toContain('Dieselbe Zahl ergibt jedes Mal dieselben Prozentsätze');
+    });
+
+    it('a seed that fails the check opens the disclosure on a failed save', async () => {
+      const renderer = await mount();
+      await chooseRandom(renderer);
+      expect(hasDetailsAncestor(seedInput(renderer.root))!.props.open).toBeUndefined();
+      await act(async () => { seedInput(renderer.root).props.onChange({ target: { value: 'abc' } }); });
+      const writesBefore = fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length;
+      await act(async () => { button(renderer.root, 'Einstellungen speichern').props.onClick(); });
+      const details = hasDetailsAncestor(seedInput(renderer.root))!;
+      expect(details.props.open).toBe(true);
+      expect(collect(details)).toContain('Der Startwert muss eine ganze Zahl');
+      expect(fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length).toBe(writesBefore);
+    });
   });
 });
