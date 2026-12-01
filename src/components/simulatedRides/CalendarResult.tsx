@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { Download } from 'lucide-react';
-import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, KpiCard, formatEuroCents, formatNumber } from '../ui';
+import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, KpiCard, formatDate, formatEuroCents, formatNumber } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
+import type { FareTariffRecord, StandardTariffReason } from '../../utils/simulatedRides/fareTariff';
 import type { FullMonthResult } from '../../utils/simulatedRides/fullMonth';
 import { verifyMonth, type CheckOutcome, type ExportVerdict, type VerificationCheck } from '../../utils/simulatedRides/monthVerification';
 import type { FinancialReason, FinancialStatus } from '../../utils/simulatedRides/reconciliation';
@@ -28,6 +29,24 @@ interface Props {
   onDownloadOperational: () => void;
   /** Round 8: the month's closing, real trips beside the simulated ones. */
   onDownloadClosing: () => void;
+}
+
+/** The fallback reason of the fare tariff, as the screen says it (the engine carries the code). */
+const TARIFF_STANDARD_KEY: Record<StandardTariffReason, TranslationKey> = {
+  too_few_trips: 'simrides.cal.result.tariffTooFew',
+  not_read: 'simrides.cal.result.tariffNotRead',
+  implausible_fit: 'simrides.cal.result.tariffImplausible',
+};
+
+/** One line: which tariff priced the simulated fares (01.12.2026). The figures are in the reports. */
+export function TariffLine({ record }: { record: FareTariffRecord }) {
+  const { t } = useTranslation();
+  const text = record.source === 'measured'
+    ? t('simrides.cal.result.tariffMeasured', {
+      count: formatNumber(record.trips, 0), from: formatDate(record.window.firstDay), to: formatDate(record.window.lastDay),
+    })
+    : t(TARIFF_STANDARD_KEY[record.reason], { count: formatNumber(record.trips ?? 0, 0) });
+  return <p className="text-sm text-fg-muted" data-testid="simrides-tariff-line">{text}</p>;
 }
 
 const VERDICT_TONE: Record<ExportVerdict, 'positive' | 'caution' | 'critical'> = {
@@ -200,6 +219,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.tips')} value={formatEuroCents(result.revenue.tipCents)} />
           <KpiCard label={t('simrides.cal.result.km')} value={formatNumber(km, 1)} />
         </div>
+        <TariffLine record={result.provenance.fareTariff} />
         <RoutingSummary measured={result.provenance.travel.measured} source={result.provenance.travel.source}
           routing={result.provenance.routing} summary={result.routeSummary} />
         <RepositioningBlock result={result} />

@@ -3,6 +3,7 @@ import { PICKUP_HANDLING_SECONDS, interpolate, roadKm } from './geo';
 import { isUniqueWallTime, localHour } from './time';
 import { emptyDriveSeconds, isPreferredLeg, pickupDriveSeconds, type MarginOptions } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, pointKey, type TravelLeg, type TravelModel } from './travelModel';
+import { STANDARD_FARE_TARIFF, type FareTariff } from './fareTariff';
 import type { GeneratedMonth, GeneratorOptions, GeoPoint, PoolAddress, SimDriver, SimRide, SimShift, SimVehicle } from './types';
 
 /**
@@ -106,6 +107,15 @@ export interface Context {
    * draw consumes the same randomness either way; only its ceiling moves.
    */
   maxWaitSeconds?: number;
+  /**
+   * The fare tariff (`fareTariff.ts`). Absent: `STANDARD_FARE_TARIFF`, today's
+   * constants unchanged. The calendar month sets the tariff measured from the
+   * company's real trips, or the standard one with the reason it fell back.
+   * Only the four numbers move; the noise draw is the same one per fare either
+   * way, so a ride's times, places and kilometres never depend on the tariff.
+   * The weeks generator never sets it.
+   */
+  fareTariff?: FareTariff;
 }
 
 export const travelOf = (ctx: Context): TravelModel => ctx.travel ?? ESTIMATE_TRAVEL_MODEL;
@@ -253,9 +263,9 @@ function positionDuring(ride: PrevRide, ms: number): GeoPoint {
   return interpolate(ride.pickup, ride.dropoff, span <= 0 ? 1 : (ms - ride.startMs) / span);
 }
 
-function fareFor(rng: Rng, km: number, seconds: number): number {
+function fareFor(rng: Rng, km: number, seconds: number, t: FareTariff = STANDARD_FARE_TARIFF): number {
   const noise = 0.9 + rng.next() * 0.22;
-  return round2(Math.max(7, (4 + 1.15 * km + 0.25 * (seconds / 60)) * noise));
+  return round2(Math.max(t.minFare, (t.base + t.perKm * km + t.perMin * (seconds / 60)) * noise));
 }
 
 /** The order time is the key of a ride in the file, so two rides never share one. */
@@ -477,7 +487,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
       vehiclePosition: orderPos,
       pickup,
       dropoff,
-      fare: fareFor(rng, km, (endMs - startMs) / 1000),
+      fare: fareFor(rng, km, (endMs - startMs) / 1000, ctx.fareTariff),
       tip: rng.chance(opts.tipShare) ? rng.pick(TIP_AMOUNTS) : 0,
       km: round2(km),
       payment: rng.chance(opts.appPaymentShare) ? 'App' : 'Bar',

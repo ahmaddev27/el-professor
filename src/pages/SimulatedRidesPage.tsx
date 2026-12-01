@@ -30,6 +30,7 @@ import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm, type Calen
 import { generateFullMonth, type FullMonthFailure, type FullMonthResult } from '../utils/simulatedRides/fullMonth';
 import { loadUberMonth } from '../utils/simulatedRides/uberImportLoader';
 import { loadRealTripRows } from '../utils/simulatedRides/realTripsLoader';
+import { loadTariffTripRows } from '../utils/simulatedRides/fareTariffLoader';
 import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAvailability';
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
 import { buildMonthReport } from '../utils/simulatedRides/monthWorkbook';
@@ -244,20 +245,22 @@ export default function SimulatedRidesPage() {
     if (!companyId) throw new Error(t('simrides.error.generic'));
     const { first, last } = monthBounds(year, month);
     try {
-      const [notes, facts, checks, unavailability, uber, realTrips, simulation] = await Promise.all([
+      const [notes, facts, checks, unavailability, uber, realTrips, tariffTrips, simulation] = await Promise.all([
         loadDriverNotes(companyId, addDays(first, -7)),
         loadDriverPlanningFacts(companyId),
         calendar ? loadWerkstattChecks(companyId, first, last) : Promise.resolve([] as WerkstattCheckRow[]),
         calendar ? loadVehicleUnavailability(companyId, addDays(first, -1), addDays(last, 2)) : Promise.resolve([] as VehicleUnavailabilityRow[]),
         calendar ? loadUberMonth(companyId, year, month, supabase) : Promise.resolve(null),
         calendar ? loadRealTripRows(companyId, year, month, supabase) : Promise.resolve(null),
+        // The fare tariff's own read: the month and the five before it.
+        calendar ? loadTariffTripRows(companyId, year, month, supabase) : Promise.resolve(null),
         // Read again for the run rather than taken from the panel: a month runs
         // on what is stored now, never on an unsaved draft or a stale copy.
         calendar ? loadSimulationSettings(companyId, supabase) : Promise.resolve(null),
       ]);
-      return { notes, facts, checks, unavailability, uber, realTrips, simulation };
+      return { notes, facts, checks, unavailability, uber, realTrips, tariffTrips, simulation };
     } catch (err) {
-      console.error('Fahrten simulieren: reading notes, vehicle facts, Uber figures, real trips or the simulation settings failed', err);
+      console.error('Fahrten simulieren: reading notes, vehicle facts, Uber figures, real trips, the tariff trips or the simulation settings failed', err);
       throw new Error(t('simrides.error.events'));
     }
   };

@@ -1,5 +1,6 @@
 import { CONTRACT_LIMITS, CONTRACT_VERSION, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { ConstraintDecision } from '../constraintDecisionLog';
+import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from './fareTariff';
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
@@ -462,6 +463,50 @@ export function routingLines(result: FullMonthResult): Row[] {
   ];
 }
 
+/** The fallback line of each reason; `too_few_trips` names the count (the owner's wording, 01.12.2026). */
+function tariffStandardText(reason: StandardTariffReason, trips: number | null): string {
+  if (reason === 'too_few_trips') return `Standard (zu wenige echte Fahrten: ${trips ?? 0})`;
+  return reason === 'not_read' ? 'Standard (echte Fahrten nicht gelesen)' : 'Standard (Messung nicht plausibel)';
+}
+
+export const TARIFF_MEASURED_TEXT = 'gemessen aus echten Fahrten der Firma';
+
+const TARIFF_METHOD_TEXT = {
+  measured: 'kleinste absolute Abweichungen (LAD, IRLS): Grundpreis + EUR/km x km + EUR/Minute x Minuten; '
+    + 'Mindestfahrpreis = 5. Perzentil der echten Fahrpreise; Streuung je Fahrt 0,90 bis 1,12 wie bisher (nicht gemessen)',
+  standard: 'feste Standardwerte (Rueckfall), nicht gemessen',
+} as const;
+
+/** What the tariff never reads, said on both sheets that print it. */
+export const TARIFF_NEVER_READS = 'Uber-Umsatz, Unternehmensanteil, Trinkgeld, Bargeld, Einnahmen; der Tarif wird nie an einen Betrag angepasst';
+
+const exclusionsText = (e: TariffExclusions): string =>
+  `simuliert ${e.simulated}, nicht abgeschlossen ${e.notCompleted}, ohne Zeiten ${e.noTimes}, ausserhalb ${e.outsideWindow}, `
+  + `Fahrpreis unlesbar ${e.fareUnreadable}, km unlesbar ${e.kmUnreadable}, ueber Grenze ${e.overCap}`;
+
+/**
+ * The fare tariff the month used (`fareTariff.ts`): measured, or the standard
+ * one with the reason, and the values that were applied either way. German
+ * report text; the screen says the same in one line through its own keys.
+ */
+export function fareTariffLines(record: FareTariffRecord): Row[] {
+  const t = record.tariff;
+  const read = record.trips !== null;
+  return [
+    ['Tarif', record.source === 'measured' ? TARIFF_MEASURED_TEXT : tariffStandardText(record.reason, record.trips)],
+    ['Tarif Grundpreis (EUR)', t.base],
+    ['Tarif je km (EUR)', t.perKm],
+    ['Tarif je Minute (EUR)', t.perMin],
+    ['Tarif Mindestfahrpreis (EUR)', t.minFare],
+    ['Tarif Zeitraum', read ? `${record.window.firstDay} bis ${record.window.lastDay} (Fahrtbeginn, ${record.window.timeZone})` : 'nicht gelesen'],
+    ['Tarif Fahrten gemessen', read ? record.trips : 'nicht gelesen'],
+    ['Tarif Methode', TARIFF_METHOD_TEXT[record.source]],
+    ['Tarif ausgeschlossen', read ? exclusionsText(record.excluded) : 'nicht gelesen'],
+    ['Tarif Kilometerquelle', read ? 'Spalte Kilometer der importierten Fahrt, nur fuer den Tarif gelesen' : 'nicht gelesen'],
+    ['Tarif liest nie', TARIFF_NEVER_READS],
+  ];
+}
+
 export const BASE_SOURCE_TEXT: Record<NonNullable<FullMonthResult['provenance']['base']['source']> | 'none', string> = {
   saved_point: 'gespeicherter Punkt (Fahrtenanalyse)',
   company_address: 'aus der Firmenadresse abgeleitet, auf Hausnummer genau geocodiert',
@@ -510,6 +555,8 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Fahrertage mit echten Fahrten (nicht simuliert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
     ['Echte Fahrten ohne eindeutigen Fahrer', p.realTrips ? p.realTrips.unattributed : 'nicht gelesen'],
     ['Echte Fahrten mit unlesbarem Betrag', p.realTrips ? p.realTrips.unreadableAmounts : 'nicht gelesen'],
+    // The fare tariff, measured from the company's real trips or the standard one with its reason (01.12.2026).
+    ...fareTariffLines(p.fareTariff),
     // Section 5 and 6: the money against Uber, a status of its own beside the export status (D10).
     ...financialLines(result),
     ...settingLines('Einstellung ', p.settings),

@@ -64,6 +64,10 @@ const INVENTORY: Record<string, Disposition> = {
   // Round 8 S6: reads the month's REAL trips only (`is_simulated = false`), and
   // readRealTrips drops any simulated row that still reaches it.
   'utils/simulatedRides/realTripsLoader.ts': 'marks',
+  // 01.12.2026: the fare tariff's read. REAL trips only (`is_simulated =
+  // false`), and readTariffTrips drops any simulated row that still reaches it,
+  // so a simulated fare is never measured from a simulated one.
+  'utils/simulatedRides/fareTariffLoader.ts': 'marks',
   // Round 8 S9: the Monatsabschluss queries nothing. It names the table as the
   // source of its IMPORTIERT rows, and its file name, labels and notice sheet
   // all say SIMULIERT.

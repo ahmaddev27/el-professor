@@ -9,6 +9,7 @@ import {
   WEEKDAYS,
   contractProblem,
   dayOfRide,
+  fareTariffLines,
   financialLines,
   financialStatus,
   payloadCost,
@@ -684,6 +685,10 @@ function distinct(values: readonly string[]): string {
 
 export const FARE_GAP_TOTAL_LABEL = 'Differenz Umsatz - Fahrpreise (EUR, Summe der Tage mit Uber-Wert)';
 
+/** Sheet 7's rule for the simulated fares: the tariff is measured, never fitted to a figure (01.12.2026). */
+export const TARIFF_RULE_LABEL = 'Fahrpreis';
+export const TARIFF_RULE_TEXT = 'Tarif aus den echten Fahrten der Firma gemessen (Abschnitt Tarif); nie aus Uber-Umsatz, Anteil, Trinkgeld oder Bargeld, nie an einen Betrag angepasst';
+
 /** The month's gap: the sum of the days that have one, and how many days have none. */
 function fareGapTotalText(result: FullMonthResult): string {
   if (!result.financial.uberRead) return UBER_NOT_READ;
@@ -745,6 +750,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Anteil', 'Umsatz (importiert) x Satz, je Fahrer und Betriebstag; berechnet und angezeigt, nicht gebucht'],
       ['Anteil: Bedeutung', `${SHARE_MEANING_TEXT[f.share.meaning]} (D1, Entscheidung des Inhabers vom 27.11.2026); ein Prozentsatz des Umsatzes, kein Faktor auf die Fahrpreise`],
       ['Differenz Umsatz - Fahrpreise', 'Umsatz (importiert) minus simulierte und echte Fahrpreise, je Fahrer und Betriebstag; angezeigt, nicht ausgeglichen: kein Fahrpreis wird an den Uber-Wert angepasst (D1, 27.11.2026)'],
+      [TARIFF_RULE_LABEL, TARIFF_RULE_TEXT],
       ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein simulierter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die simulierten Dienste dieses Monats: eine Woche ueber die Monatsgrenze nur mit ihren Tagen im Monat, Stunden aus importierten Fahrten nicht eingerechnet`],
       ['Stundenrahmen', `Mindest- und Hoechstgehalt / Stundenlohn (D5), ohne Zuschlaege: ${NO_PREMIUM}`],
       ['Lohnberechnung nach Regel', '(Umsatz + Aktionen) x Provisionssatz + Trinkgeld, je Uber-Zeile auf Cent gerundet; keine Gehaltsbuchung'],
@@ -754,6 +760,8 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Leerfahrten', 'nie im Fahrtenbuch; eigenes Blatt'],
       ['Wartezeit auf den naechsten Auftrag', `hoechstens ${CALENDAR_MAX_WAIT_SECONDS / 60} Minuten nach einer Fahrt (Entscheidung des Inhabers vom 27.11.2026)`],
     ]),
+    // The tariff every simulated fare was priced with (01.12.2026).
+    ...section('Tarif', fareTariffLines(p.fareTariff)),
     ...section('Satz', [
       ['Einstellung', shareSettingText(f.share.setting)],
       ['Einstellung Problem', f.share.settingProblem ?? ''],

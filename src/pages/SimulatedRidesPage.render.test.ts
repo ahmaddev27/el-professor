@@ -22,6 +22,11 @@ const world = vi.hoisted(() => ({
   /** Round 8 S6: the month's real (imported) trips, and whether reading them fails. */
   realTrips: [] as unknown[],
   tripsError: false,
+  /** 01.12.2026: the real completed trips the fare tariff is measured from, and whether reading them fails. */
+  tariffTrips: [] as unknown[],
+  tariffError: false,
+  /** The tariff record each run handed the generator. */
+  fareTariffs: [] as unknown[],
   routerDown: false,
   injectViolation: false,
   generateCalls: 0,
@@ -60,6 +65,10 @@ const FULL_ADDRESS = { street: 'Musterweg', house_number: '7', postal_code: '402
 
 const fake = createFakeSupabase(call => {
   if (call.table === 'driver_notes' && world.noteError) return { data: null, error: { message: 'boom' } };
+  // The tariff's read is the one that asks for completed trips; the month's real trips are read without that filter.
+  if (call.table === 'fahrtenbuch_trips' && call.filters.includes('eq:trip_status')) {
+    return world.tariffError ? { data: null, error: { message: 'boom' } } : { data: world.tariffTrips, error: null };
+  }
   if (call.table === 'fahrtenbuch_trips' && world.tripsError) return { data: null, error: { message: 'boom' } };
   if (call.table === 'company_simulation_settings' && world.simulationError) return { data: null, error: { message: 'boom' } };
   const rows: Record<string, unknown[]> = {
@@ -159,6 +168,7 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
       world.bases.push({ base: input.base, source: input.baseSource, label: input.baseLabel });
       world.generatorSettings.push({ shareSetting: input.shareSetting, returnToBase: input.returnToBase });
       world.runSeeds.push(input.seed);
+      world.fareTariffs.push(input.fareTariff);
       const out = actual.generateFullMonth(input);
       if (out.ok && world.injectViolation) out.result.violations = ['Teststreit: eine Regel gebrochen'];
       return out;
@@ -182,6 +192,21 @@ vi.mock('../utils/serviceWorkbookDownload', () => ({
 }));
 
 const { default: SimulatedRidesPage } = await import('./SimulatedRidesPage');
+const { TariffLine } = await import('../components/simulatedRides/CalendarResult');
+const { measureFareTariff, notReadFareTariff } = await import('../utils/simulatedRides/fareTariff');
+
+/** `n` invented completed trips inside February 2026's tariff window (1 September 2025 to 28 February 2026). */
+const tariffTrips = (n: number) => Array.from({ length: n }, (_, i) => {
+  const start = Date.UTC(2025, 9, 1, 8) + i * 7_200_000;
+  const km = 2 + (i % 17);
+  const minutes = 6 + (i % 13);
+  return {
+    id: `tariff-${String(i).padStart(4, '0')}`, trip_date: new Date(start).toISOString().slice(0, 10),
+    start_at: new Date(start).toISOString(), end_at: new Date(start + minutes * 60_000).toISOString(),
+    price_amount: (3 + 1.4 * km + 0.3 * minutes).toFixed(2), km: String(km),
+    trip_status: 'completed', is_canceled: false, is_simulated: false,
+  };
+});
 
 const collect = (node: ReactTestInstance | string): string => (typeof node === 'string' ? node : node.children.map(collect).join(''));
 
@@ -218,6 +243,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.noteError = false;
     world.realTrips = [];
     world.tripsError = false;
+    world.tariffTrips = [];
+    world.tariffError = false;
+    world.fareTariffs.length = 0;
     world.routerDown = false;
     world.injectViolation = false;
     world.generateCalls = 0;
@@ -438,7 +466,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht simuliert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht simuliert');
     // Read only, real rows only, around the month; the reader drops a simulated row that still arrives.
-    const trips = fake.calls.slice(before).filter(c => c.table === 'fahrtenbuch_trips');
+    const trips = fake.calls.slice(before).filter(c => c.table === 'fahrtenbuch_trips' && !c.filters.includes('eq:trip_status'));
     expect(trips.map(c => c.op)).toEqual(['select']);
     expect(trips[0].filters).toEqual(expect.arrayContaining(['eq:is_simulated', 'gte:trip_date', 'lte:trip_date']));
     expect(world.generateCalls).toBe(1);
@@ -452,6 +480,92 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await settle(() => collect(renderer.root).includes('konnten nicht gelesen werden'));
     expect(collect(renderer.root)).toContain('die echten Fahrten des Monats oder die Simulationseinstellungen des Unternehmens konnten nicht gelesen werden');
     expect(world.generateCalls).toBe(0);
+  });
+
+  it('the fare tariff is measured from the company\'s real completed trips and named in one line', async () => {
+    world.tariffTrips = tariffTrips(250);
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    const before = fake.calls.length;
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(collect(renderer.root)).toContain('Tarif aus 250 echten Fahrten, 01.09.2025 bis 28.02.2026');
+    expect(world.fareTariffs).toEqual([measureFareTariff({ rows: world.tariffTrips as never, year: 2026, month: 2 })]);
+    expect(world.fareTariffs[0]).toMatchObject({ source: 'measured', trips: 250 });
+    // Read only, the company's real completed trips, around the window, never an earnings column.
+    const reads = fake.calls.slice(before).filter(c => c.table === 'fahrtenbuch_trips' && c.filters.includes('eq:trip_status'));
+    expect(reads.map(c => c.op)).toEqual(['select']);
+    expect(reads[0].filters).toEqual(expect.arrayContaining([
+      'eq:company_id', 'eq:is_simulated', 'eq:is_canceled', 'eq:trip_status', 'gte:trip_date', 'lte:trip_date',
+    ]));
+  });
+
+  it('control: with too few real trips the same screen says the standard tariff, with the count', async () => {
+    world.tariffTrips = tariffTrips(3);
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(collect(renderer.root)).toContain('Tarif: Standard (zu wenige echte Fahrten: 3)');
+    expect(collect(renderer.root)).not.toContain('Tarif aus');
+  });
+
+  it('a tariff that cannot be read stops the run: unread trips are not "too few"', async () => {
+    world.tariffError = true;
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('konnten nicht gelesen werden'));
+    expect(collect(renderer.root)).toContain('konnten nicht gelesen werden');
+    expect(world.generateCalls).toBe(0);
+  });
+
+  it('control: the same run with the tariff readable generates', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(world.generateCalls).toBe(1);
+  });
+
+  it('every tariff record has its own line, in German, English and Arabic, with Latin digits', async () => {
+    const records = {
+      measured: measureFareTariff({ rows: tariffTrips(250) as never, year: 2026, month: 2 }),
+      tooFew: measureFareTariff({ rows: tariffTrips(3) as never, year: 2026, month: 2 }),
+      notRead: notReadFareTariff(),
+      implausible: { ...notReadFareTariff(), reason: 'implausible_fit' as const, trips: 250, window: { firstDay: '2025-09-01', lastDay: '2026-02-28', timeZone: 'Europe/Berlin' }, excluded: { simulated: 0, notCompleted: 0, noTimes: 0, outsideWindow: 0, fareUnreadable: 0, kmUnreadable: 0, overCap: 0 } },
+    };
+    const lineOf = async (record: unknown, language: 'de' | 'en' | 'ar') => {
+      world.language = language;
+      let r!: ReactTestRenderer;
+      await act(async () => { r = create(createElement(TariffLine, { record: record as never })); });
+      return collect(r.root);
+    };
+    expect(await lineOf(records.measured, 'de')).toBe('Tarif aus 250 echten Fahrten, 01.09.2025 bis 28.02.2026');
+    expect(await lineOf(records.tooFew, 'de')).toBe('Tarif: Standard (zu wenige echte Fahrten: 3)');
+    expect(await lineOf(records.notRead, 'de')).toBe('Tarif: Standard (echte Fahrten nicht gelesen)');
+    expect(await lineOf(records.implausible, 'de')).toBe('Tarif: Standard (Messung nicht plausibel)');
+    expect(await lineOf(records.measured, 'en')).toBe('Tariff from 250 real trips, 01.09.2025 to 28.02.2026');
+    const arabic = await Promise.all(Object.values(records).map(r => lineOf(r, 'ar')));
+    for (const line of arabic) expect(line).toContain('(Tarif)');
+    expect(arabic[0]).toContain('250');
+    expect(arabic.join('')).not.toMatch(/[\u0660-\u0669\u06F0-\u06F9]/);
+  });
+
+  it('control: the four records give four different lines, so a reason mapped to the wrong key would show', async () => {
+    world.language = 'de';
+    const records = [
+      measureFareTariff({ rows: tariffTrips(250) as never, year: 2026, month: 2 }),
+      measureFareTariff({ rows: tariffTrips(3) as never, year: 2026, month: 2 }),
+      notReadFareTariff(),
+      { ...notReadFareTariff(), reason: 'implausible_fit' as const },
+    ];
+    const lines = await Promise.all(records.map(async record => {
+      let r!: ReactTestRenderer;
+      await act(async () => { r = create(createElement(TariffLine, { record: record as never })); });
+      return collect(r.root);
+    }));
+    expect(new Set(lines).size).toBe(4);
   });
 
   it('the company\'s stored settings reach the generator: its rate, and the return to the base', async () => {

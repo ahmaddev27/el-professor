@@ -89,7 +89,7 @@ describe('the screen\'s default form draws the same completed and cancelled ride
       cars: [{ id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TA1', tuev: null }],
       carIds: ['11111111-1111-4111-8111-111111111111'],
       drivers: [{ id: ID_A, name: 'Fahrer Alpha' }, { id: ID_B, name: 'Fahrer Beta' }],
-      events: { notes: new Map(), facts: new Map([[ID_A, facts(ID_A)], [ID_B, facts(ID_B)]]), checks: [], unavailability: [], uber: null, realTrips: null, simulation: null },
+      events: { notes: new Map(), facts: new Map([[ID_A, facts(ID_A)], [ID_B, facts(ID_B)]]), checks: [], unavailability: [], uber: null, realTrips: null, tariffTrips: null, simulation: null },
       sourcing: { points: POOL, travel: undefined, provenance: null, estimate: true }, form,
     }));
     if (!out.ok) throw new Error(`generation refused: ${JSON.stringify(out.failure)}`);

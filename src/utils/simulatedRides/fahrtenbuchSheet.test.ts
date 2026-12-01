@@ -8,8 +8,10 @@ import {
   SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, findSimulationMarker,
 } from './marker';
 import {
-  FAHRTENBUCH_NO_VALUE, assembleBookPayload, bookRows, buildMonthReport, contractProblem, payloadCost,
+  FAHRTENBUCH_NO_VALUE, assembleBookPayload, bookRows, buildMonthReport, contractProblem, fareTariffLines, payloadCost,
 } from './monthWorkbook';
+import { notReadFareTariff } from './fareTariff';
+import type { FullMonthResult } from './fullMonth';
 import { OPERATIONAL_SHEET_ORDER, buildOperationalReport } from './operationalReport';
 
 /**
@@ -171,14 +173,55 @@ const PIN: Record<string, [number, string]> = {
   'I Quelle und Einstellungen': [80, 'c54434a81fc814c0ce68a0840d343e3a957a40490e0b75df238225affa82a22d'],
 };
 
+/**
+ * 01.12.2026 (full-month/4.4.0): sheet I gained the fare tariff's lines, and
+ * its run id and generator version moved with them, because both name what
+ * built the month. Nothing else on any sheet moved: the pin above is still
+ * 1bd45e8's, checked after the tariff's rows are taken out of sheet I and the
+ * two identifiers are put back as that commit wrote them for this fixture.
+ */
+const PIN_SOURCE_SHEET = 'I Quelle und Einstellungen';
+const PIN_RUN_ID = 'SIM-2026-10-4711-0c07d3c2';
+const PIN_GENERATOR_VERSION = 'full-month/4.3.0';
+// Column A is the SIMULIERT label of every row; the Angabe is column B.
+const isTariffRow = (row: readonly PayloadCell[]) => typeof row[1] === 'string' && row[1].startsWith('Tarif');
+
+function as1bd45e8Wrote(name: string, rows: PayloadCell[][], result: FullMonthResult): PayloadCell[][] {
+  if (name !== PIN_SOURCE_SHEET) return rows;
+  const { runId, generatorVersion } = result.provenance;
+  return rows.filter(row => !isTariffRow(row))
+    .map(row => row.map(c => (c === runId ? PIN_RUN_ID : c === generatorVersion ? PIN_GENERATOR_VERSION : c)));
+}
+
+const pinOf = (rows: unknown) => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+
 describe('the sheets that moved to the operational report are unchanged', () => {
   it('has the same rows as in the Fahrtenbuch report of 1bd45e8 (count and hash per sheet)', async () => {
-    const payload = buildOperationalReport(await month()).payload;
+    const result = await month();
+    const payload = buildOperationalReport(result).payload;
     for (const [name, [count, hash]] of Object.entries(PIN)) {
-      const rows = payload.sheets.find(s => s.name === name)!.rows;
+      const rows = as1bd45e8Wrote(name, payload.sheets.find(s => s.name === name)!.rows, result);
       expect(rows.length, name).toBe(count);
-      expect(createHash('sha256').update(JSON.stringify(rows)).digest('hex'), name).toBe(hash);
+      expect(pinOf(rows), name).toBe(hash);
     }
+  });
+
+  it('sheet I carries the tariff the month used, here the standard one because no real trip was read', async () => {
+    const result = await month();
+    const rows = buildOperationalReport(result).payload.sheets.find(s => s.name === PIN_SOURCE_SHEET)!.rows;
+    expect(rows.filter(isTariffRow).map(row => row.slice(1))).toEqual(fareTariffLines(notReadFareTariff()));
+    expect(rows.map(row => row.slice(1))).toContainEqual(['Tarif', 'Standard (echte Fahrten nicht gelesen)']);
+  });
+
+  it('control: sheet I as written today is not 1bd45e8\'s, so the pin above bites only through the declared normalisation', async () => {
+    const result = await month();
+    const rows = buildOperationalReport(result).payload.sheets.find(s => s.name === PIN_SOURCE_SHEET)!.rows;
+    expect(pinOf(rows)).not.toBe(PIN[PIN_SOURCE_SHEET][1]);
+    // Leaving one tariff row in, or one identifier as it is now, also misses the pin.
+    const oneRowLeft = [...as1bd45e8Wrote(PIN_SOURCE_SHEET, rows, result), rows.find(isTariffRow)!];
+    expect(pinOf(oneRowLeft)).not.toBe(PIN[PIN_SOURCE_SHEET][1]);
+    const idsKept = rows.filter(row => !isTariffRow(row));
+    expect(pinOf(idsKept)).not.toBe(PIN[PIN_SOURCE_SHEET][1]);
   });
 
   it('lists A to H2 first, then its own sheets, the source sheet and the notice', async () => {

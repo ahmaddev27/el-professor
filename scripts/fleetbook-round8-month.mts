@@ -40,6 +40,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CALENDAR_FORM } from '../src/utils/simulatedRides/calendarForm.ts';
 import type { MonthReport } from '../src/utils/simulatedRides/monthWorkbook.ts';
+import type { FareTariffRecord } from '../src/utils/simulatedRides/fareTariff.ts';
 import {
   DEMO_COMPANY_NAME, OFFLINE_DEPS, SNAPSHOT_VERSION, decideSettings, defaultSeed, parseArgs, runMonth, serializeEvents,
   type MonthSnapshot, type RunDeps, type RunOutcome, type SettingsRead,
@@ -138,12 +139,13 @@ async function fetchSnapshot(supabase: AppClient): Promise<{ snapshot: MonthSnap
   const settings = decideSettings(settingsRead, { sharePercent: args.sharePercent, returnToBase: args.returnToBase });
   if (!settings.ok) fail(2, settings.reason);
 
-  const [{ loadCompanyDrivers, loadSettings }, { selectableDrivers }, inputs, { loadUberMonth }, { loadRealTripRows }, { resolveBase }, { savedBasePoint }, { addDays }, { createGeocodeClient }, { createTravelRouteClient }] = await Promise.all([
+  const [{ loadCompanyDrivers, loadSettings }, { selectableDrivers }, inputs, { loadUberMonth }, { loadRealTripRows }, { loadTariffTripRows }, { resolveBase }, { savedBasePoint }, { addDays }, { createGeocodeClient }, { createTravelRouteClient }] = await Promise.all([
     import('../src/lib/tripAnalysisClient.ts'),
     import('../src/utils/driverStatus.ts'),
     import('../src/lib/simulationInputsClient.ts'),
     import('../src/utils/simulatedRides/uberImportLoader.ts'),
     import('../src/utils/simulatedRides/realTripsLoader.ts'),
+    import('../src/utils/simulatedRides/fareTariffLoader.ts'),
     import('../src/utils/simulatedRides/baseSelection.ts'),
     import('../src/utils/simulatedRides/calendarRun.ts'),
     import('../src/utils/simulatedRides/figures.ts'),
@@ -169,13 +171,21 @@ async function fetchSnapshot(supabase: AppClient): Promise<{ snapshot: MonthSnap
   // … and what it reads when the month is run.
   const first = `${year}-${String(month).padStart(2, '0')}-01`;
   const last = addDays(`${month === 12 ? year + 1 : year}-${String(month === 12 ? 1 : month + 1).padStart(2, '0')}-01`, -1);
-  const [notes, facts, checks, unavailability, uber, realTrips] = await Promise.all([
+  // The fare tariff's read is timed on its own: six months of narrow rows, paged.
+  const timedTariffRows = async () => {
+    const started = performance.now();
+    const rows = await loadTariffTripRows(company.id, year, month, supabase);
+    console.log(`tariff rows ${rows.length} loaded in ${Math.round(performance.now() - started)} ms`);
+    return rows;
+  };
+  const [notes, facts, checks, unavailability, uber, realTrips, tariffTrips] = await Promise.all([
     inputs.loadDriverNotes(company.id, addDays(first, -7)),
     inputs.loadDriverPlanningFacts(company.id),
     inputs.loadWerkstattChecks(company.id, first, last),
     inputs.loadVehicleUnavailability(company.id, addDays(first, -1), addDays(last, 2)),
     loadUberMonth(company.id, year, month, supabase),
     loadRealTripRows(company.id, year, month, supabase),
+    timedTariffRows(),
   ]);
 
   const snapshot: MonthSnapshot = {
@@ -186,7 +196,7 @@ async function fetchSnapshot(supabase: AppClient): Promise<{ snapshot: MonthSnap
     cars: carList, carIds: carList.map(c => c.id),
     drivers: selectableDrivers(drivers).map(d => ({ id: d.id, name: d.name })),
     base,
-    events: serializeEvents({ notes, facts, checks, unavailability, uber, realTrips, simulation: settings.simulation }),
+    events: serializeEvents({ notes, facts, checks, unavailability, uber, realTrips, tariffTrips, simulation: settings.simulation }),
     settingsSource: settings.source,
     allowEstimate: args.allowEstimate,
     storage: {},
@@ -222,8 +232,18 @@ function summarize(snapshot: MonthSnapshot, outcome: Extract<RunOutcome, { ok: t
     `routing ${verification.routing}${sourcing.routingFailure ? ` (${sourcing.routingFailure}; estimate asked for)` : ''}  pool ${sourcing.poolFromCache ? 'from snapshot' : 'built'}`,
     `rides ${result.month.rides.length}  shifts ${result.month.shifts.length}  dropped shifts ${result.month.droppedShifts}`,
     `financial ${result.financial.status}  settings from ${snapshot.settingsSource}`,
+    tariffSummary(result.provenance.fareTariff),
     `checks not passed: ${notPassed.length ? notPassed.join(', ') : 'none'}`,
   ].join('\n'));
+}
+
+function tariffSummary(record: FareTariffRecord): string {
+  const t = record.tariff;
+  const values = `base ${t.base}  per km ${t.perKm}  per min ${t.perMin}  min fare ${t.minFare}`;
+  const head = record.source === 'measured' ? 'tariff measured (lad_irls)' : `tariff standard (${record.reason})`;
+  if (record.trips === null) return `${head}  ${values}`;
+  const window = `${record.window.firstDay}..${record.window.lastDay} ${record.window.timeZone}`;
+  return `${head}  usable trips ${record.trips}  window ${window}\n  ${values}\n  excluded ${JSON.stringify(record.excluded)}`;
 }
 
 function writeFigures(snapshot: MonthSnapshot, outcome: Extract<RunOutcome, { ok: true }>): void {

@@ -6,7 +6,7 @@ const form = parseCalendarForm(DEFAULT_CALENDAR_FORM);
 if (!form.ok) throw new Error('the default calendar form must parse');
 
 const events = (over: Partial<CalendarEvents> = {}): CalendarEvents => ({
-  notes: new Map(), facts: new Map(), checks: [], unavailability: [], uber: null, realTrips: null, simulation: null, ...over,
+  notes: new Map(), facts: new Map(), checks: [], unavailability: [], uber: null, realTrips: null, tariffTrips: null, simulation: null, ...over,
 });
 
 const args = (over: Partial<CalendarRunArgs> = {}): CalendarRunArgs => ({
