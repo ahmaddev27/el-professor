@@ -176,20 +176,23 @@ export function classifyProbe(answer: EarningsAnswer): ProbeClass {
  * `uber_error` also carries Uber's rate limit (429), so even the allow-list
  * above can come back the same for every day of a batch.
  *
- * A day refused before the breaker opens is staged incomplete, and in this
- * release it stays incomplete: the database's `next_stage_days` offers only
- * days not yet staged, so it is never asked again, and every week holding it
- * stays held (an incomplete day moves nothing). The days after the breaker
- * opened are not staged and are asked on the next run. Re-asking incomplete
- * days is the next change, and it is the one that ends this.
+ * A day refused before the breaker opens is staged incomplete. Since
+ * 20261201120000 it is asked again in a later run, once its `pulled_at` is
+ * `REASK_DELAY_MS` old (`planStageBatch`), and a re-ask counts here like any
+ * other day. The days after the breaker opened are not staged and are asked
+ * on the next run.
  */
 export const REFUSED_DAYS_IN_A_ROW_LIMIT = 3;
 
 /** One company's count within one run. A day with data or an empty day resets it. */
 export interface StageBreaker { refusedInARow: number }
 
-/** What staging one day ended in: stored complete, stored incomplete (refused), or the run stops. */
-export type StagedDay = 'complete' | 'incomplete' | 'stop';
+/**
+ * What staging one day ended in: stored complete, stored incomplete (refused),
+ * not stored because the database refused it (`skipped`: a day of a week
+ * already applied, counted and passed over), or the run stops.
+ */
+export type StagedDay = 'complete' | 'incomplete' | 'skipped' | 'stop';
 
 /**
  * Stages `days` in order through `stageDay`. `tripped` means the breaker
@@ -202,6 +205,8 @@ export async function stageInOrder(
   for (const day of days) {
     const got = await stageDay(day);
     if (got === 'stop') return 'stop';
+    // Reidey answered nothing new about the day: the count neither grows nor resets.
+    if (got === 'skipped') continue;
     breaker.refusedInARow = got === 'incomplete' ? breaker.refusedInARow + 1 : 0;
     if (breaker.refusedInARow >= REFUSED_DAYS_IN_A_ROW_LIMIT) return 'tripped';
   }
@@ -218,7 +223,6 @@ export function canStartCall(nowMs: number, deadlineMs: number): boolean {
 // ─── What to do with a company ───────────────────────────────────────────────
 
 export type HistoryPhase = 'measure' | 'stage' | 'wait_approval' | 'apply' | 'done';
-export type HistoryAction = 'measure' | 'stage' | 'apply' | 'nothing' | 'skip';
 
 export interface HistoryState {
   phase: HistoryPhase;
@@ -226,7 +230,12 @@ export interface HistoryState {
   oldestStoredMonday: string | null;
   measureState: unknown;
   nextStageDays: string[];
+  /** The incomplete days the database offers again, with when each was last staged. */
+  reaskDays: ReaskDay[];
 }
+
+/** An incomplete day and when it was last staged (the database's `pulled_at`). */
+export interface ReaskDay { day: string; pulledAt: string }
 
 const PHASES: ReadonlySet<unknown> = new Set(['measure', 'stage', 'wait_approval', 'apply', 'done']);
 
@@ -241,23 +250,21 @@ export function parseHistoryState(raw: unknown): HistoryState | null {
   const stageEndNow = dateOrNull(a.stage_end_now);
   if (stageEndNow === null) return null;
   const days = Array.isArray(a.next_stage_days) ? a.next_stage_days.filter(isIsoDate) : [];
+  const reaskDays = Array.isArray(a.reask_days) ? a.reask_days.flatMap(readReaskDay) : [];
   return {
     phase: a.phase as HistoryPhase,
     stageEndNow,
     oldestStoredMonday: dateOrNull(a.oldest_stored_monday),
     measureState: a.measure_state ?? null,
     nextStageDays: days,
+    reaskDays,
   };
 }
 
-/** wait_approval and done are the owner's and root's to move, never this job's. */
-export function actionFor(phase: HistoryPhase): HistoryAction {
-  switch (phase) {
-    case 'measure': return 'measure';
-    case 'stage': return 'stage';
-    case 'apply': return 'apply';
-    default: return 'nothing';
-  }
+function readReaskDay(raw: unknown): ReaskDay[] {
+  const r = raw as Record<string, unknown> | null;
+  if (typeof r !== 'object' || r === null || !isIsoDate(r.day) || typeof r.pulled_at !== 'string') return [];
+  return [{ day: r.day, pulledAt: r.pulled_at }];
 }
 
 /** The state a measure resumes from: the stored one, or a fresh walk when there is none or it is unreadable. */
@@ -270,4 +277,67 @@ export function applyProbeAnswer(state: MeasureState, monday: string, answer: Ea
   const c = classifyProbe(answer);
   if (c.kind === 'abort') return null;
   return recordProbe(state, monday, c.kind, c.kind === 'data' ? c.drivers : 0);
+}
+
+// ─── Asking an incomplete day again ──────────────────────────────────────────
+
+/**
+ * How old a refused day's `pulled_at` must be before it is asked again: a
+ * later run, never the one that staged it (a run lasts seconds). The
+ * database's `app_private.uber_history_reask_delay()` holds the same hour and
+ * a test compares the two.
+ */
+export const REASK_DELAY_MS = 3_600_000;
+
+/** The most days one pass stages, new and re-asked together: `app_private.uber_history_stage_batch()`. */
+export const STAGE_BATCH_DAYS = 30;
+
+export interface StageBatch {
+  days: string[];
+  /** How many of `days` are re-asks of an incomplete day. */
+  reasks: number;
+}
+
+/**
+ * The days to stage now, in order: the days never staged, oldest first; then
+ * the incomplete days staged at least `REASK_DELAY_MS` before `nowMs`, oldest
+ * day first, none already asked in this run; `STAGE_BATCH_DAYS` at most. A
+ * `pulledAt` that does not read as a time is not due: the day waits rather
+ * than being asked in a loop.
+ */
+export function planStageBatch(state: HistoryState, nowMs: number, askedThisRun: ReadonlySet<string>): StageBatch {
+  const reaskSet = new Set(state.reaskDays.map((r) => r.day));
+  const fresh = [...new Set(state.nextStageDays)]
+    .filter((d) => !reaskSet.has(d) && !askedThisRun.has(d))
+    .sort();
+  const due = state.reaskDays
+    .filter((r) => !askedThisRun.has(r.day) && isDue(r.pulledAt, nowMs))
+    .map((r) => r.day)
+    .sort();
+  const days = [...fresh, ...[...new Set(due)]].slice(0, STAGE_BATCH_DAYS);
+  return { days, reasks: days.filter((d) => reaskSet.has(d)).length };
+}
+
+function isDue(pulledAt: string, nowMs: number): boolean {
+  const at = Date.parse(pulledAt);
+  return Number.isFinite(at) && at <= nowMs - REASK_DELAY_MS;
+}
+
+export type HistoryStep = 'measure' | 'stage' | 'apply' | 'wait' | 'done';
+
+/**
+ * What one pass over a company does. Measure and stage follow the phase.
+ * While the plan waits for the yes, and while it applies, the due re-asks are
+ * staged first, unless staging closed for this company in this run (the
+ * breaker opened, Reidey could not be reached, no token): a closed staging
+ * never blocks the apply, which needs no Reidey call.
+ */
+export function nextStep(phase: HistoryPhase, batch: StageBatch, stagingOpen: boolean): HistoryStep {
+  switch (phase) {
+    case 'measure': return 'measure';
+    case 'stage': return 'stage';
+    case 'wait_approval': return stagingOpen && batch.days.length > 0 ? 'stage' : 'wait';
+    case 'apply': return stagingOpen && batch.days.length > 0 ? 'stage' : 'apply';
+    default: return 'done';
+  }
 }

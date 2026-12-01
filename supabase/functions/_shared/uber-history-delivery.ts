@@ -13,6 +13,11 @@
  * hits a connection problem stops for this run with nothing recorded and is
  * tried again next tick.
  *
+ * A day Reidey refused is staged incomplete and asked again in a later run,
+ * once it is an hour old (20261201120000): while the plan stages, while it
+ * waits for the yes and while it applies, before the apply, and never in a way
+ * that blocks the apply.
+ *
  * History never creates or links a driver. The morning job runs first in every
  * tick and places today's earners; a person who left two years ago must not
  * become an active numbered driver. A key with no confirmed link is left alone
@@ -28,9 +33,9 @@ import {
 } from './uber-pull-delivery.ts';
 import { planDay } from './uber-pull-core.ts';
 import {
-  actionFor, applyProbeAnswer, canStartCall, classifyProbe, isMeasureDone, measureOutcome,
-  measureStateFor, nextProbe, parseHistoryState, stageInOrder, type HistoryState, type MeasureState,
-  type StageBreaker, type StagedDay,
+  applyProbeAnswer, canStartCall, classifyProbe, isMeasureDone, measureOutcome,
+  measureStateFor, nextProbe, nextStep, parseHistoryState, planStageBatch, stageInOrder, type HistoryState,
+  type MeasureState, type StageBatch, type StageBreaker, type StagedDay,
 } from './uber-history-core.ts';
 
 const FN = 'notify-expiries';
@@ -49,8 +54,19 @@ export interface UberHistoryReport {
   probes: number;
   measures_finished: number;
   days_staged: number;
+  /** Days staged incomplete in this run (refused twice), re-asks included. */
   days_incomplete: number;
+  /** Incomplete days asked again in this run, whatever they came back as. */
+  days_reasked: number;
+  /** Days the database would not stage because their week was already applied (counted there too). */
+  restaged_in_applied_week: number;
   weeks_applied: number;
+  /** Weeks examined that move nothing: nothing written. */
+  weeks_nothing_to_apply: number;
+  /** Weeks that moved but not as approved: rolled back, held as changed_since_approval. */
+  weeks_held_changed: number;
+  /** Plans sent back to wait_approval because a week was held. */
+  approvals_reopened: number;
   waiting_approval: number;
   finished: number;
   /** A company stopped for this run by a connection problem, nothing recorded. */
@@ -67,7 +83,8 @@ export interface UberHistoryReport {
 function emptyReport(mode: UberHistoryMode): UberHistoryReport {
   return {
     mode, companies_scanned: 0, companies_planned: 0, probes: 0, measures_finished: 0, days_staged: 0,
-    days_incomplete: 0, weeks_applied: 0, waiting_approval: 0, finished: 0, stopped: 0, breaker_tripped: 0,
+    days_incomplete: 0, days_reasked: 0, restaged_in_applied_week: 0, weeks_applied: 0, weeks_nothing_to_apply: 0,
+    weeks_held_changed: 0, approvals_reopened: 0, waiting_approval: 0, finished: 0, stopped: 0, breaker_tripped: 0,
     failed: 0, deferred: 0, items: [],
   };
 }
@@ -116,6 +133,15 @@ const REPORT_NUMBERS = [
   'driver_days_kept_reported_empty',
   'driver_days_kept_type_missing',
 ] as const;
+/**
+ * 20261201120000, kept apart from the list above (whose last block a test pins
+ * key by key): the re-asks due now, the weeks applied and held, the re-stages
+ * refused in an applied week, the earlier approvals.
+ */
+const REASK_REPORT_NUMBERS = [
+  'days_reask_due', 'weeks_applied', 'weeks_changed_since_approval', 'days_restaged_in_applied_week',
+  'approvals_before',
+] as const;
 const PREVIEW_NUMBERS = ['rows_deleted', 'rows_inserted', 'multi_day_converted'] as const;
 
 function numbersOf(source: unknown, keys: readonly string[]): Record<string, number> {
@@ -134,7 +160,8 @@ async function reportCompany(admin: SupabaseClient, companyId: string, report: U
   report.items.push({
     company_id: companyId, phase: a.phase, had_uber_rows: a.had_uber_rows, approved: a.approved,
     oldest_day: a.oldest_day, stage_end: a.stage_end,
-    ...numbersOf(a, REPORT_NUMBERS), preview: numbersOf(a.preview, PREVIEW_NUMBERS),
+    ...numbersOf(a, REPORT_NUMBERS), ...numbersOf(a, REASK_REPORT_NUMBERS),
+    preview: numbersOf(a.preview, PREVIEW_NUMBERS),
   });
 }
 
@@ -148,6 +175,10 @@ interface Run {
   token: string | null;
   /** Refused days in a row for this company in this run; it lives as long as the run. */
   breaker: StageBreaker;
+  /** Days asked in this run: a day is asked at most once a run, re-asks included. */
+  asked: Set<string>;
+  /** False once staging stopped for this company in this run; the apply goes on without it. */
+  stagingOpen: boolean;
 }
 
 /** What one step tells the loop: carry on with a fresh state, or leave the company. */
@@ -156,7 +187,9 @@ type Step = 'continue' | 'stop';
 async function advanceCompany(
   ctx: PartnerContext, companyId: string, deadlineMs: number, report: UberHistoryReport,
 ): Promise<void> {
-  const run: Run = { ctx, companyId, deadlineMs, report, token: null, breaker: { refusedInARow: 0 } };
+  const run: Run = {
+    ctx, companyId, deadlineMs, report, token: null, breaker: { refusedInARow: 0 }, asked: new Set(), stagingOpen: true,
+  };
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const state = await readState(run);
     if (state === null) return;
@@ -173,16 +206,24 @@ async function readState(run: Run): Promise<HistoryState | null> {
 }
 
 async function stepFor(run: Run, state: HistoryState): Promise<Step> {
-  const action = actionFor(state.phase);
-  if (action === 'nothing') {
-    if (state.phase === 'wait_approval') run.report.waiting_approval += 1;
-    else run.report.finished += 1;
-    return 'stop';
-  }
+  const batch = planStageBatch(state, Date.now(), run.asked);
+  const step = nextStep(state.phase, batch, run.stagingOpen);
+  if (step === 'wait') { run.report.waiting_approval += 1; return 'stop'; }
+  if (step === 'done') { run.report.finished += 1; return 'stop'; }
   if (!canStartCall(Date.now(), run.deadlineMs)) { run.report.deferred += 1; return 'stop'; }
-  if (action === 'apply') return applyWeeks(run);
-  if (!(await ensureToken(run))) { run.report.stopped += 1; return 'stop'; }
-  return action === 'measure' ? measure(run, state) : stage(run, state);
+  if (step === 'apply') return applyWeeks(run);
+  if (!(await ensureToken(run))) { run.report.stopped += 1; return closeStaging(run, state); }
+  return step === 'measure' ? measure(run, state) : stage(run, state, batch);
+}
+
+/**
+ * Staging is over for this company in this run. A plan that is still staging
+ * has nothing else to do; one that waits or applies goes on to that, because a
+ * refused re-ask must never hold up an apply.
+ */
+function closeStaging(run: Run, state: HistoryState): Step {
+  run.stagingOpen = false;
+  return state.phase === 'wait_approval' || state.phase === 'apply' ? 'continue' : 'stop';
 }
 
 async function ensureToken(run: Run): Promise<boolean> {
@@ -253,49 +294,70 @@ function stagedPayload(day: string, fetched: Extract<Fetched, { ok: true }>) {
   };
 }
 
+/** The database's answer to a staged day: stored, or the reason it was not. */
 async function sendDay(
   run: Run, day: string, payload: { rows: unknown[]; reported: string[]; unmatched: number }, complete: boolean,
-): Promise<boolean> {
+): Promise<{ ok: boolean; reason: string | null }> {
   const { data, error } = await run.ctx.admin.rpc('uber_history_day_stage', {
     p_company: run.companyId, p_day: day, p_rows: payload.rows, p_reported: payload.reported,
     p_unmatched: payload.unmatched, p_complete: complete,
   });
   if (error) throw new Error('uber_history_day_stage failed');
-  return (data as { ok?: boolean } | null)?.ok === true;
+  const a = data as { ok?: boolean; reason?: unknown } | null;
+  return { ok: a?.ok === true, reason: typeof a?.reason === 'string' ? a.reason : null };
 }
 
-async function stageOneDay(run: Run, day: string): Promise<StagedDay> {
+/** Why a company's staging ended for this run, apart from the deadline. */
+type StageStop = 'deadline' | 'abort' | 'refused';
+
+async function stageOneDay(run: Run, day: string, reask: boolean, why: { stop: StageStop | null }): Promise<StagedDay> {
   const got = await fetchStageDay(run, day);
-  if (got.kind === 'deadline') { run.report.deferred += 1; return 'stop'; }
-  if (got.kind === 'abort') { run.report.stopped += 1; return 'stop'; }
+  if (got.kind === 'deadline') { run.report.deferred += 1; why.stop = 'deadline'; return 'stop'; }
+  if (got.kind === 'abort') { run.report.stopped += 1; why.stop = 'abort'; return 'stop'; }
+  run.asked.add(day);
+  if (reask) run.report.days_reasked += 1;
   const incomplete = got.kind === 'incomplete';
   const payload = incomplete ? { rows: [], reported: [], unmatched: 0 } : stagedPayload(day, got.fetched);
-  if (!(await sendDay(run, day, payload, !incomplete))) return 'stop';
+  const sent = await sendDay(run, day, payload, !incomplete);
+  if (!sent.ok && sent.reason === 'already_applied') { run.report.restaged_in_applied_week += 1; return 'skipped'; }
+  if (!sent.ok) { why.stop = 'refused'; return 'stop'; }
   run.report.days_staged += 1;
   if (incomplete) run.report.days_incomplete += 1;
   return incomplete ? 'incomplete' : 'complete';
 }
 
-async function stage(run: Run, state: HistoryState): Promise<Step> {
-  if (state.nextStageDays.length === 0) return 'stop';
-  const end = await stageInOrder(state.nextStageDays, run.breaker, async (day) => {
-    if (!canStartCall(Date.now(), run.deadlineMs)) { run.report.deferred += 1; return 'stop'; }
-    return stageOneDay(run, day);
+async function stage(run: Run, state: HistoryState, batch: StageBatch): Promise<Step> {
+  if (batch.days.length === 0) return 'stop';
+  const reasks = new Set(state.reaskDays.map((r) => r.day));
+  const why: { stop: StageStop | null } = { stop: null };
+  const end = await stageInOrder(batch.days, run.breaker, async (day) => {
+    if (!canStartCall(Date.now(), run.deadlineMs)) { run.report.deferred += 1; why.stop = 'deadline'; return 'stop'; }
+    return stageOneDay(run, day, reasks.has(day), why);
   });
-  if (end === 'tripped') { run.report.breaker_tripped += 1; return 'stop'; }
-  return end;
+  if (end === 'tripped') { run.report.breaker_tripped += 1; return closeStaging(run, state); }
+  if (end === 'stop') return why.stop === 'deadline' ? 'stop' : closeStaging(run, state);
+  return 'continue';
 }
 
 // ─── Apply ───────────────────────────────────────────────────────────────────
 
+/**
+ * One week per call, as the database chooses it: applied only as approved,
+ * held otherwise (nothing written), or examined and moving nothing. The call
+ * that leaves no week to examine finishes the plan, or sends it back to
+ * wait_approval when a week was held; the loop then reads the state again.
+ */
 async function applyWeeks(run: Run): Promise<Step> {
   while (canStartCall(Date.now(), run.deadlineMs)) {
     const { data, error } = await run.ctx.admin.rpc('uber_history_apply_week', { p_company: run.companyId });
     if (error) throw new Error('uber_history_apply_week failed');
-    const a = data as { ok?: boolean; finished?: boolean } | null;
+    const a = data as { ok?: boolean; outcome?: unknown; finished?: boolean; reopened?: boolean } | null;
     if (a?.ok !== true) return 'stop';
-    run.report.weeks_applied += 1;
+    if (a.outcome === 'applied') run.report.weeks_applied += 1;
+    else if (a.outcome === 'held') run.report.weeks_held_changed += 1;
+    else if (a.outcome === 'nothing') run.report.weeks_nothing_to_apply += 1;
     if (a.finished === true) { run.report.finished += 1; return 'stop'; }
+    if (a.reopened === true) { run.report.approvals_reopened += 1; return 'continue'; }
   }
   run.report.deferred += 1;
   return 'stop';
