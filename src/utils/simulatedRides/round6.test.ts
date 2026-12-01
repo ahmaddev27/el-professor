@@ -435,9 +435,13 @@ describe('the two files of a month', () => {
     const built = month({ pool, travel: model });
     const report = buildMonthReport(built);
     const operational = buildOperationalReport(built);
-    const rides = report.payload.sheets.find(s => s.name === SHEET_RIDES)!.rows;
-    expect(rides).toHaveLength(built.revenue.counts.completed + built.revenue.counts.cancelled + 1);
-    for (const sheet of report.payload.sheets) {
+    const rides = operational.payload.sheets.find(s => s.name === SHEET_RIDES)!.rows;
+    const passengerRides = built.revenue.counts.completed + built.revenue.counts.cancelled;
+    expect(rides).toHaveLength(passengerRides + 1);
+    // The Fahrtenbuch report is one sheet: the header, the rides, one empty row and the notice.
+    expect(report.payload.sheets).toHaveLength(1);
+    expect(report.payload.sheets[0].rows).toHaveLength(passengerRides + 3);
+    for (const sheet of [...report.payload.sheets, operational.payload.sheets.find(s => s.name === SHEET_RIDES)!]) {
       for (const row of sheet.rows) expect(row.some(c => c === 'LEERFAHRT' || c === 'REPOSITIONING'), sheet.name).toBe(false);
     }
     const legs = operational.payload.sheets.find(s => s.name === SHEET_LEGS)!.rows;

@@ -7180,7 +7180,6 @@ export const en: PartialDictionary = {
   'simrides.cal.result.cancelled':         'Cancelled',
   'simrides.cal.result.completed':         'Completed',
   'simrides.cal.result.days':              'Days in the month',
-  'simrides.cal.result.download':          'Download Fahrtenbuch report (SIMULIERT)',
   'simrides.cal.result.excluded':          'Excluded',
   'simrides.cal.result.fares':             'Fares',
   'simrides.cal.result.km':                'Kilometres',
@@ -7243,7 +7242,6 @@ export const en: PartialDictionary = {
   'simrides.cal.marginSeconds':            'Safety margin per empty drive (seconds)',
   'simrides.cal.marginSecondsHint':        'Fixed part, default 60.',
   'simrides.cal.result.cancellationFees':  'Cancellation fees: {amount}',
-  'simrides.cal.result.downloadOperational': 'Download operational report (internal, SIMULIERT)',
   'simrides.cal.result.rides':             'Rides in the report',
   'simrides.cal.verdict.generated':        'Generation: succeeded, no rule broken. That is not the same as being verified for export.',
   'simrides.cal.verdict.incomplete':       'Verification is incomplete: not every mandatory check could be made.',
@@ -7588,4 +7586,9 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.preview.monthRandom': 'Each run draws a new rate from 30–33 % for the month; the report names it.',
   'simrides.settings.seedRefused':         'The settings were not saved: the stored random value is not valid. Choose the share again and save once more.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadBook':     'Download Fahrtenbuch (1 sheet, SIMULIERT)',
+  'simrides.cal.result.downloadBookHint': 'One sheet in the 18 columns of the Uber export. It stays marked SIMULIERT (sheet name, label column, notice under the data) and the Fahrtenbuch import refuses it.',
+  'simrides.cal.result.downloadSupport':  'Download operational report (check sheets, internal, SIMULIERT)',
 };

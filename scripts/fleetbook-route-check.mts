@@ -300,7 +300,8 @@ function ridesFromWorkbook(file: string): AuditRide[] {
   const headAt = rows.findIndex((r) => r.includes('Abholort'));
   if (headAt < 0) throw new Error(`no header row with "Abholort" in sheet ${sheetName}`);
   const head = (rows[headAt] as unknown[]).map((h) => String(h ?? ''));
-  // The Uber export's names first, then the report's sheet A (`A Fahrten`).
+  // The Uber export's names first: the Fahrtenbuch report is one sheet in them since 01.12.2026 (its notice
+  // row has no Abholort and is filtered out below). The names after them are the moved sheet A (`A Fahrten`).
   const columns: Record<string, readonly string[]> = {
     start: ['Uhrzeit des Fahrtbeginns', 'Fahrtbeginn'],
     end: ['Uhrzeit des Fahrtendes', 'Fahrtende'],

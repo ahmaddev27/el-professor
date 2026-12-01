@@ -2,8 +2,10 @@ import type { WorkbookPayload } from '../../lib/workbookContract';
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import {
   REASON_TEXT,
+  CHECK_SHEET_ORDER,
   SHEET_SOURCE,
   assemblePayload,
+  checkTables,
   reportFileName,
   sourceSheetRows,
   yesNo,
@@ -27,13 +29,20 @@ import { formatStamp } from './time';
  * It is a second file on purpose. A sheet inside the Fahrtenbuch report could
  * be read as part of it; a file of its own, named as what it is and carrying
  * the SIMULIERT label on every row like the first, cannot.
+ *
+ * Since 01.12.2026 it also holds sheets A to H2, the ones that were the
+ * Fahrtenbuch report until the owner asked for that report to be one sheet in
+ * Uber's 18 columns. They are unchanged: the audit's checks read sheet A's
+ * Fahrt-ID, shift, driver id, fee and financial status, and the route sheet G
+ * and the empty drives L name the Fahrt-ID.
  */
 
 export const SHEET_LEGS = 'L Leerfahrten';
 export const SHEET_SCHEDULING = 'O Schichtplanung';
 
+/** A to H2 (moved here unchanged from the Fahrtenbuch report on 01.12.2026), then this report's own, then the source. */
 export const OPERATIONAL_SHEET_ORDER: readonly string[] = [
-  SHEET_LEGS, SHEET_SCHEDULING, SHEET_SOURCE,
+  ...CHECK_SHEET_ORDER, SHEET_LEGS, SHEET_SCHEDULING, SHEET_SOURCE,
 ];
 
 export interface OperationalReport {
@@ -105,6 +114,7 @@ export function schedulingSheetRows(result: FullMonthResult): Row[] {
 
 export function buildOperationalReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): OperationalReport {
   const payload = assemblePayload([
+    ...checkTables(result, verification),
     [SHEET_LEGS, legsSheetRows(result)],
     [SHEET_SCHEDULING, schedulingSheetRows(result)],
     [SHEET_SOURCE, sourceSheetRows(result, verification)],
