@@ -95,6 +95,20 @@ describe('a remembered session', () => {
   });
 });
 
+describe('a clock that stepped back', () => {
+  it('falls to the idle rule when the browser clock is set back past the sign-in: fail-safe, not tolerated', () => {
+    // Signed in 40 days "ago" by the stepped clock's reading: the stored end is
+    // now + 70 days, further than a sign-in made now could write, so it is not
+    // honoured and the 60-minute rule applies.
+    const signedIn = NOW;
+    const steppedBack = NOW - 40 * 24 * 60 * 60 * 1000;
+    const clock = { now: steppedBack, lastActivity: steppedBack - 2 * 60 * 60 * 1000, rememberUntil: signedIn + REMEMBER_ME_MS, signedInAt: signedIn };
+    expect(decideSession(clock)).toEqual({ decision: 'end', reason: 'idle' });
+    // control: the same session on the clock it was signed in on is kept.
+    expect(decideSession({ ...clock, now: signedIn + 1000, lastActivity: signedIn - 2 * 60 * 60 * 1000 }).decision).toBe('keep');
+  });
+});
+
 describe('a session that is not remembered', () => {
   it('ends after 61 idle minutes', () => {
     expect(decideSession(clock({ lastActivity: NOW - 61 * MIN }))).toEqual({ decision: 'end', reason: 'idle' });

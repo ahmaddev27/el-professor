@@ -4,6 +4,8 @@ import {
   ACTIVITY_EVENTS,
   clearSessionClock,
   createSessionWatch,
+  discardStaleRememberChoice,
+  sessionIdOf,
   readLastActivity,
   readRememberUntil,
   recordRememberChoice,
@@ -20,6 +22,7 @@ const MIN = 60 * SEC;
 const HOUR = 60 * MIN;
 const START = Date.UTC(2026, 11, 1, 9, 0, 0);
 const USER = 'user-a';
+const SESSION = 'session-1';
 
 function memoryStore(): ClockStore & { writes: string[] } {
   const values = new Map<string, string>();
@@ -50,7 +53,7 @@ function openTab(
   const live = (): SessionClock => ({
     now: Date.now(),
     lastActivity: readLastActivity(store),
-    rememberUntil: readRememberUntil(store, USER),
+    rememberUntil: readRememberUntil(store, USER, SESSION),
     signedInAt,
   });
   let snapshot: SessionClock | null = null;
@@ -176,7 +179,7 @@ describe('activity', () => {
 
   it('is recorded on a remembered session idle for hours, which the idle rule would have ended', () => {
     const store = memoryStore();
-    recordRememberChoice(store, USER, true, START - 2 * HOUR);
+    recordRememberChoice(store, USER, SESSION, true, START - 2 * HOUR);
     store.setItem(LAST_ACTIVITY_KEY, String(START - 2 * HOUR));
     const tab = openTab(store);
     tab.watch.activity();
@@ -201,7 +204,7 @@ describe('activity', () => {
 describe('a remembered session', () => {
   it('survives hours of nobody using it, and ends at 30 days whatever happens', () => {
     const store = memoryStore();
-    recordRememberChoice(store, USER, true, START);
+    recordRememberChoice(store, USER, SESSION, true, START);
     const tab = openTab(store);
     tab.watch.signedIn();
 
@@ -218,7 +221,7 @@ describe('a remembered session', () => {
 
   it('control: the same day without the choice ends after 60 idle minutes, and not before', () => {
     const store = memoryStore();
-    recordRememberChoice(store, USER, false, START);
+    recordRememberChoice(store, USER, SESSION, false, START);
     const tab = openTab(store);
     tab.watch.signedIn();
     vi.advanceTimersByTime(59 * MIN);
@@ -231,19 +234,19 @@ describe('a remembered session', () => {
 describe('the stored choice', () => {
   it('belongs to the account it was made for', () => {
     const store = memoryStore();
-    recordRememberChoice(store, USER, true, START);
-    expect(readRememberUntil(store, USER)).toBe(START + REMEMBER_ME_MS);
+    recordRememberChoice(store, USER, SESSION, true, START);
+    expect(readRememberUntil(store, USER, SESSION)).toBe(START + REMEMBER_ME_MS);
     // control: another account installed in the same browser does not inherit it.
-    expect(readRememberUntil(store, 'user-b')).toBeNull();
+    expect(readRememberUntil(store, 'user-b', SESSION)).toBeNull();
   });
 
   it('is removed by an unticked sign-in and by a sign-out', () => {
     const store = memoryStore();
-    recordRememberChoice(store, USER, true, START);
-    recordRememberChoice(store, USER, false, START);
+    recordRememberChoice(store, USER, SESSION, true, START);
+    recordRememberChoice(store, USER, SESSION, false, START);
     expect(store.getItem(REMEMBER_UNTIL_KEY)).toBeNull();
 
-    recordRememberChoice(store, USER, true, START);
+    recordRememberChoice(store, USER, SESSION, true, START);
     store.setItem(LAST_ACTIVITY_KEY, String(START));
     clearSessionClock(store);
     expect(store.getItem(REMEMBER_UNTIL_KEY)).toBeNull();
@@ -252,13 +255,13 @@ describe('the stored choice', () => {
 
   it('reads a malformed value as not remembered', () => {
     const store = memoryStore();
-    for (const raw of ['{', 'null', '42', '{"until":"soon","user":"user-a"}', '{"until":1,"user":""}']) {
+    for (const raw of ['{', 'null', '42', '{"until":"soon","user":"user-a","session":"session-1"}', '{"until":1,"user":"","session":"session-1"}', '{"until":1,"user":"user-a","session":""}']) {
       store.setItem(REMEMBER_UNTIL_KEY, raw);
-      expect(readRememberUntil(store, USER)).toBeNull();
+      expect(readRememberUntil(store, USER, SESSION)).toBeNull();
     }
     // control: the shape the sign-in writes is read.
-    store.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until: START, user: USER }));
-    expect(readRememberUntil(store, USER)).toBe(START);
+    store.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until: START, user: USER, session: SESSION }));
+    expect(readRememberUntil(store, USER, SESSION)).toBe(START);
   });
 
   it('survives a store that refuses every call', () => {
@@ -267,8 +270,8 @@ describe('the stored choice', () => {
       setItem: () => { throw new Error('blocked'); },
       removeItem: () => { throw new Error('blocked'); },
     };
-    expect(() => recordRememberChoice(refusing, USER, true, START)).not.toThrow();
-    expect(readRememberUntil(refusing, USER)).toBeNull();
+    expect(() => recordRememberChoice(refusing, USER, SESSION, true, START)).not.toThrow();
+    expect(readRememberUntil(refusing, USER, SESSION)).toBeNull();
     expect(readLastActivity(refusing)).toBeNull();
     expect(() => clearSessionClock(refusing)).not.toThrow();
   });
@@ -282,5 +285,72 @@ describe('stop', () => {
     tab.watch.stop();
     vi.advanceTimersByTime(HOUR);
     expect(tab.ended).toEqual([]);
+  });
+});
+
+
+function jwt(payload: unknown): string {
+  const b64url = (text: string) => Buffer.from(text).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${b64url('{"alg":"HS256"}')}.${b64url(JSON.stringify(payload))}.sig`;
+}
+
+describe('sessionIdOf', () => {
+  it('reads session_id from a token payload', () => {
+    expect(sessionIdOf(jwt({ sub: USER, session_id: 'abc-123' }))).toBe('abc-123');
+  });
+
+  it('reads base64url with - and _ and no padding', () => {
+    // "???>>>" encodes with '/' and '+' in plain base64, so '_' and '-' here.
+    const id = '???>>>~~~';
+    const token = jwt({ session_id: id });
+    expect(token.split('.')[1]).toMatch(/[-_]/);
+    expect(sessionIdOf(token)).toBe(id);
+  });
+
+  it('is null for a malformed token, no claim, an empty or non-string claim, and no token', () => {
+    for (const bad of ['', 'x', 'a.b.c', 'a.!!!.c', jwt({ sub: USER }), jwt({ session_id: '' }), jwt({ session_id: 7 }), jwt(null), null, undefined]) {
+      expect(sessionIdOf(bad as string | null | undefined)).toBeNull();
+    }
+  });
+});
+
+describe('the remembered end is bound to the GoTrue session', () => {
+  it('is honoured for the same account and session', () => {
+    const store = memoryStore();
+    recordRememberChoice(store, USER, 'S1', true, START);
+    expect(readRememberUntil(store, USER, 'S1')).toBe(START + REMEMBER_ME_MS);
+  });
+
+  it('is not honoured for another session of the same account (a code, a link, /einladung)', () => {
+    const store = memoryStore();
+    recordRememberChoice(store, USER, 'S1', true, START);
+    expect(readRememberUntil(store, USER, 'S2')).toBeNull();
+  });
+
+  it('is not honoured for another account, for the old format, or for a null session', () => {
+    const store = memoryStore();
+    recordRememberChoice(store, 'user-b', 'S1', true, START);
+    expect(readRememberUntil(store, USER, 'S1')).toBeNull();
+    store.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until: START, user: USER }));
+    expect(readRememberUntil(store, USER, 'S1')).toBeNull();
+    recordRememberChoice(store, USER, 'S1', true, START);
+    expect(readRememberUntil(store, USER, null)).toBeNull();
+  });
+
+  it('control: a ticked box with no session id stores nothing, never an unbound value', () => {
+    const store = memoryStore();
+    recordRememberChoice(store, USER, 'S1', true, START);
+    recordRememberChoice(store, USER, null, true, START);
+    expect(store.getItem(REMEMBER_UNTIL_KEY)).toBeNull();
+  });
+
+  it('discard removes a value no session can use and keeps this session\'s', () => {
+    const store = memoryStore();
+    recordRememberChoice(store, USER, 'S1', true, START);
+    discardStaleRememberChoice(store, USER, 'S1');
+    expect(readRememberUntil(store, USER, 'S1')).not.toBeNull();
+    discardStaleRememberChoice(store, USER, 'S2');
+    expect(store.getItem(REMEMBER_UNTIL_KEY)).toBeNull();
+    expect(() => discardStaleRememberChoice(null, USER, 'S1')).not.toThrow();
   });
 });
