@@ -9,7 +9,7 @@ import { collectCompanyCounts, UNKNOWN_COMPANY_COUNTS, type CompanyCounts } from
 import {
   Building2, Users, Car, FileText, TrendingUp, AlertTriangle,
   CheckCircle, XCircle, PauseCircle, Plus, ExternalLink,
-  RefreshCw, BarChart3, AlertCircle, ChevronRight,
+  RefreshCw, BarChart3, AlertCircle, ChevronRight, ArrowRight,
   Shield, Activity, Tag, ClipboardCheck, Gift, KeyRound, PencilLine,
 } from 'lucide-react';
 import { callPlatformRpc } from '../lib/platformRpc';
@@ -378,7 +378,7 @@ export default function SuperAdminDashboard() {
     try {
       await callPlatformRpc('platform_company_set_status', { p_company_id: company.id, p_status: status });
       const statusKey = STATUS_CFG[status]?.label;
-      showToast('success', `${company.name} → ${statusKey ? t(statusKey) : status}`);
+      showToast('success', t('common.transition', { from: company.name, to: statusKey ? t(statusKey) : status }));
       load(true);
     } catch (err: any) {
       showToast('error', err.message || t('common.error'));
@@ -398,7 +398,7 @@ export default function SuperAdminDashboard() {
   const handleBillingCycleChange = async (company: CompanyRow, billing_cycle: 'monthly' | 'yearly') => {
     try {
       await callPlatformRpc('platform_company_set_plan', { p_company_id: company.id, p_billing_cycle: billing_cycle });
-      showToast('success', `${company.name} → ${t(billing_cycle === 'yearly' ? 'sa.dash.cycle.yearly' : 'sa.dash.cycle.monthly')}`);
+      showToast('success', t('common.transition', { from: company.name, to: t(billing_cycle === 'yearly' ? 'sa.dash.cycle.yearly' : 'sa.dash.cycle.monthly') }));
       load(true);
     } catch (err: any) {
       showToast('error', err.message || t('common.error'));
@@ -817,7 +817,7 @@ export default function SuperAdminDashboard() {
                             aria-label={t('sa.dash.openCompany')}
                             hidden={!canOpenCompany} onClick={() => { void enterCompany(c as any); }}
                           >
-                            <ExternalLink aria-hidden />
+                            <ExternalLink aria-hidden className="rtl:-scale-x-100" />
                           </Button>
                         </td>
                       </tr>
@@ -936,7 +936,7 @@ export default function SuperAdminDashboard() {
                     title={t('sa.dash.openCompany')}
                     aria-label={t('sa.dash.openCompany')}
                   >
-                    <ExternalLink aria-hidden />
+                    <ExternalLink aria-hidden className="rtl:-scale-x-100" />
                   </Button>
                 }
               >
@@ -1192,7 +1192,7 @@ export default function SuperAdminDashboard() {
                         title={t('sa.dash.openAsCompany')}
                         aria-label={t('sa.dash.openAsCompany')}
                       >
-                        <ExternalLink aria-hidden />
+                        <ExternalLink aria-hidden className="rtl:-scale-x-100" />
                       </Button>
                     </div>
                   </td>
@@ -1203,8 +1203,9 @@ export default function SuperAdminDashboard() {
         </div>
         {companies.length > 8 && (
           <div className="border-t border-line px-5 py-3 text-center">
-            <Link to={`${ADMIN_BASE}/companies`} className="text-xs font-semibold text-brand-text hover:underline">
+            <Link to={`${ADMIN_BASE}/companies`} className="inline-flex items-center gap-1 text-xs font-semibold text-brand-text hover:underline">
               {t('sa.dash.showAllCompanies', { count: companies.length })}
+              <ArrowRight aria-hidden size={13} className="rtl:-scale-x-100" />
             </Link>
           </div>
         )}
@@ -1241,7 +1242,7 @@ export default function SuperAdminDashboard() {
                 hidden={!canOpenCompany} onClick={() => { void enterCompany(c as any); }}
                 aria-label={t('sa.dash.openCompany')}
               >
-                <ExternalLink aria-hidden />
+                <ExternalLink aria-hidden className="rtl:-scale-x-100" />
               </Button>
             </div>
           </div>

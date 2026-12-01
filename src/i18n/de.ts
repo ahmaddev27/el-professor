@@ -1811,7 +1811,7 @@ export const de = {
   'landing.mock.abrechnungTag':            'PDF bereit',
   'landing.mock.abrechnungTitle':          'Fahrerabrechnung',
   'landing.mock.alert':                    '2 offene Gehaltsabrechnungen · 1.840 € offen',
-  'landing.mock.alertAction':              'Verwalten →',
+  'landing.mock.alertAction':              'Verwalten',
   'landing.mock.cashDelta':                '+6.2% vs. Vormonat',
   'landing.mock.cashLabel':                'Bargeld',
   'landing.mock.currentBalance':           'Aktueller Bestand',
@@ -2211,7 +2211,7 @@ export const de = {
   'sa.dash.rejectModal.reasonPlaceholder': 'z.B. Unvollständige Angaben, kein Taxiunternehmen...',
   'sa.dash.rejectModal.title':             'Registrierung ablehnen',
   'sa.dash.rejecting':                     'Wird abgelehnt…',
-  'sa.dash.showAllCompanies':              'Alle {count} Unternehmen anzeigen →',
+  'sa.dash.showAllCompanies':              'Alle {count} Unternehmen anzeigen',
   'sa.dash.statusDistribution':            'Status-Verteilung',
   'sa.dash.subtitle':                      'Echtzeit-Überblick über alle Unternehmen und Pläne',
   'sa.dash.suspend':                       'Sperren',
@@ -6038,7 +6038,7 @@ export const de = {
   'mplanType.leaveConfirm':                'Verlassen',
   'mplanType.leaveTitle':                  'Standard-Monatsplan verlassen?',
   'mplanType.subtitle':                    'Wie möchten Sie den Monat planen?',
-  'mplanType.switch':                      '← Planungsart wechseln',
+  'mplanType.switch':                      'Planungsart wechseln',
   'mplanType.title':                       'Planungsart wählen',
   'mplanType.type1.b1':                    'Bewährter Ablauf in acht Schritten',
   'mplanType.type1.b2':                    'Fahrer nach Gehaltsrahmen verteilt',
@@ -6960,7 +6960,7 @@ export const de = {
   'settings.abrSchedule.reminder.leadOptionHours': '{hours} Stunden vorher',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.back.fahrtenbuch': '← Zurück zum Fahrtenbuch',
+  'simrides.back.fahrtenbuch': 'Zurück zum Fahrtenbuch',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'common.writeAlreadyGone': 'Der Eintrag existiert nicht mehr. Die Liste wurde neu geladen.',
@@ -7684,4 +7684,5 @@ export const de = {
   'shell.role.editor':                     'Bearbeiter',
   'shell.role.supervisor':                 'Supervisor',
   'shell.role.viewer':                     'Betrachter',
+  'common.transition': '{from} → {to}',
 } as const;

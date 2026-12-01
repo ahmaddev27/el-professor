@@ -3988,7 +3988,7 @@ function GehaltsabweichungSection({
                   <div className="rounded-lg px-3 py-2.5 text-xs bg-positive-soft border border-positive/20">
                     <span className="font-semibold me-2 text-positive">{t('stn.suggest.bestDirection')}</span>
                     <span className="text-fg-muted">
-                      {bestActionable.source_driver_name} → {bestActionable.target_driver_name}
+                      {t('common.transition', { from: bestActionable.source_driver_name, to: bestActionable.target_driver_name })}
                       {' '}({t('stn.suggest.impactLabel')} <span className="font-mono">{bestActionable.impact_score.toFixed(0)} €</span>)
                       {' '}· {t(bestActionable.candidate.labelKey, bestActionable.candidate.labelVars)}
                     </span>
@@ -4038,7 +4038,7 @@ function GehaltsabweichungSection({
                 <CheckCircle2 size={13} className="text-positive shrink-0 mt-px" />
                 <div className="text-fg-muted">
                   <div className="font-semibold mb-0.5 text-positive">{t('stn.applied.banner')}</div>
-                  <div>{lastApplied.source} → {lastApplied.target}</div>
+                  <div>{t('common.transition', { from: lastApplied.source, to: lastApplied.target })}</div>
                   <div className="text-fg-subtle">{lastApplied.date} · {t('stn.applied.tripsUpdated', { count: lastApplied.tripCount })}</div>
                 </div>
               </div>
