@@ -157,16 +157,44 @@ export function readLastActivity(store: ClockStore | null): number | null {
 }
 
 /**
- * A remembered session's end, stored with the account it was chosen for.
+ * The GoTrue session a token belongs to: the `session_id` claim of its payload,
+ * or null. GoTrue mints a new session for every sign-in (password, one-time
+ * code, magic link, passkey, OAuth) and keeps it through token refreshes, so it
+ * is the one identifier that says "this sign-in" without comparing the
+ * browser's clock with the server's. Never throws.
+ */
+export function sessionIdOf(accessToken: string | null | undefined): string | null {
+  if (typeof accessToken !== 'string') return null;
+  const payload = accessToken.split('.')[1];
+  if (!payload) return null;
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).session_id : null;
+    return typeof id === 'string' && id !== '' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A remembered session's end, stored with the account and the GoTrue session
+ * it was chosen for.
  *
- * Bound to the account so that a session installed later in the same browser
- * for someone else — a reset or invitation link opened while another account
- * was remembered — never inherits that account's 30 days. The value is
- * written once, by the screen the sign-in started on, and never extended.
+ * Bound to the session, not to a moment: a session installed any other way — a
+ * one-time code, a reset or invitation link, `/einladung` — has another
+ * `session_id` and so never inherits the 30 days of an earlier sign-in, the
+ * restore path included. A time comparison would set the browser's clock
+ * against the server's. The value is written once, by the screen the sign-in
+ * started on, and never extended. A value without `session` (the first format,
+ * staging only, 01.12.2026) is not honoured.
  */
 interface StoredRemember {
   until: number;
   user: string;
+  session: string;
 }
 
 function parseStoredRemember(raw: string | null): StoredRemember | null {
@@ -174,39 +202,57 @@ function parseStoredRemember(raw: string | null): StoredRemember | null {
   try {
     const body: unknown = JSON.parse(raw);
     if (typeof body !== 'object' || body === null) return null;
-    const { until, user } = body as Record<string, unknown>;
+    const { until, user, session } = body as Record<string, unknown>;
     if (typeof until !== 'number' || !Number.isFinite(until)) return null;
     if (typeof user !== 'string' || user === '') return null;
-    return { until, user };
+    if (typeof session !== 'string' || session === '') return null;
+    return { until, user, session };
   } catch {
     return null;
   }
 }
 
-/** The remembered end for this account, or null: not remembered, or chosen for another account. */
-export function readRememberUntil(store: ClockStore | null, userId: string | null): number | null {
-  if (!store || !userId) return null;
+/** The remembered end for this account and session, or null for any other combination. */
+export function readRememberUntil(store: ClockStore | null, userId: string | null, sessionId: string | null): number | null {
+  if (!store || !userId || !sessionId) return null;
   const stored = attempt(() => parseStoredRemember(store.getItem(REMEMBER_UNTIL_KEY)), null);
-  return stored && stored.user === userId ? stored.until : null;
+  return stored && stored.user === userId && stored.session === sessionId ? stored.until : null;
 }
 
 /**
  * What the sign-in chose: remembered until `now + REMEMBER_ME_MS`, or not
  * remembered. Called once per sign-in by whoever started it (password, Google,
  * passkey), never by the session listener, which also sees sessions other tabs
- * started and would overwrite their choice.
+ * started and would overwrite their choice. A ticked box with no session id to
+ * bind to removes the value instead of storing an unbound one (fail-safe).
  *
  * `now` is the browser's clock, never `last_sign_in_at`: the policy measures
  * the cap against the browser's clock, and a server clock a second ahead
  * would make a value it could not honour.
  */
-export function recordRememberChoice(store: ClockStore | null, userId: string, remember: boolean, now: number): void {
+export function recordRememberChoice(
+  store: ClockStore | null,
+  userId: string,
+  sessionId: string | null,
+  remember: boolean,
+  now: number,
+): void {
   if (!store) return;
   attempt(() => {
-    if (!remember) return store.removeItem(REMEMBER_UNTIL_KEY);
-    const value: StoredRemember = { until: now + REMEMBER_ME_MS, user: userId };
+    if (!remember || !sessionId) return store.removeItem(REMEMBER_UNTIL_KEY);
+    const value: StoredRemember = { until: now + REMEMBER_ME_MS, user: userId, session: sessionId };
     return store.setItem(REMEMBER_UNTIL_KEY, JSON.stringify(value));
   }, undefined);
+}
+
+/**
+ * Removes a stored remembered end that is not this account's, this session's:
+ * hygiene, so storage never keeps a value no session can use. The reader is
+ * the rule; this only keeps the store honest.
+ */
+export function discardStaleRememberChoice(store: ClockStore | null, userId: string, sessionId: string | null): void {
+  if (!store) return;
+  if (readRememberUntil(store, userId, sessionId) === null) attempt(() => store.removeItem(REMEMBER_UNTIL_KEY), undefined);
 }
 
 export function writeLastActivity(store: ClockStore | null, at: number): void {

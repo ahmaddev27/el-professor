@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,11 +37,15 @@ const fake = createFakeSupabase(call => {
 });
 
 let storedSession: unknown = null;
+let authListener: ((event: string, session: unknown) => void) | null = null;
 const supabaseMock = {
   ...fake.client,
   auth: {
     getSession: async () => ({ data: { session: storedSession }, error: null }),
-    onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+    onAuthStateChange: (callback: (event: string, session: unknown) => void) => {
+      authListener = callback;
+      return { data: { subscription: { unsubscribe: () => {} } } };
+    },
     signOut,
   },
 };
@@ -75,9 +80,15 @@ function memoryStorage() {
 let storage = memoryStorage();
 let renderer: ReactTestRenderer | null = null;
 
-function aSession(signedInAgo: number) {
+/** A GoTrue-shaped access token: only the payload matters, and only `session_id` in it. */
+function tokenFor(sessionId: string, tag = ''): string {
+  const b64url = (text: string) => Buffer.from(text).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${b64url('{"alg":"HS256"}')}.${b64url(JSON.stringify({ sub: USER_ID, session_id: sessionId, tag }))}.sig`;
+}
+
+function aSession(signedInAgo: number, sessionId = 'S1') {
   return {
-    access_token: 'not-a-token',
+    access_token: tokenFor(sessionId),
     refresh_token: 'not-a-token',
     user: { id: USER_ID, app_metadata: { provider: 'email' }, last_sign_in_at: new Date(Date.now() - signedInAgo).toISOString() },
   };
@@ -123,6 +134,7 @@ beforeEach(() => {
   fake.calls.length = 0;
   seen.length = 0;
   isPlatform = false;
+  authListener = null;
   storedSession = aSession(3 * HOUR);
 });
 
@@ -134,7 +146,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const remember = (until: number) => storage.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until, user: USER_ID }));
+const rememberFor = (until: number, session: string, user = USER_ID) => storage.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until, user, session }));
+const remember = (until: number) => rememberFor(until, 'S1');
 const lastActive = (ago: number) => storage.setItem(LAST_ACTIVITY_KEY, String(Date.now() - ago));
 
 describe('reopening the browser', () => {
@@ -235,7 +248,7 @@ describe('reopening the browser', () => {
   });
 
   it('does not inherit a remembered end chosen for another account', async () => {
-    storage.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until: Date.now() + 20 * 24 * HOUR, user: 'user-b' }));
+    storage.setItem(REMEMBER_UNTIL_KEY, JSON.stringify({ until: Date.now() + 20 * 24 * HOUR, user: 'user-b', session: 'S1' }));
     lastActive(2 * HOUR);
     await reopenBrowser();
     expect(scopes()).toEqual(['local']);
@@ -245,5 +258,88 @@ describe('reopening the browser', () => {
     storedSession = aSession(MIN);
     await reopenBrowser();
     expect(scopes()).toEqual([]);
+  });
+});
+
+/**
+ * A remembered end belongs to one GoTrue session (`session_id`). A session
+ * installed any other way (a one-time code, a reset or invitation link) has
+ * another id and is never remembered, whichever path installed it.
+ */
+describe('a sign-in that records no choice', () => {
+  const fire = async (event: string, session: unknown) => {
+    await act(async () => { authListener?.(event, session); });
+    await settle(8);
+  };
+  const stored = () => storage.getItem(REMEMBER_UNTIL_KEY);
+
+  it('link case: a page restored with session S2 does not inherit the end recorded for S1', async () => {
+    rememberFor(Date.now() + 20 * 24 * HOUR, 'S1');
+    storedSession = aSession(1000, 'S2');
+    lastActive(61 * MIN);
+    await reopenBrowser();
+    // Fresh sign-in allowance keeps it now; the old value is gone, so the idle rule decides after it.
+    expect(stored()).toBeNull();
+    expect(scopes()).toEqual([]);
+    await comeBackAfter(61 * MIN);
+    expect(scopes()).toEqual(['local']);
+  });
+
+  it('control: session S1 restored with its own value is kept through hours', async () => {
+    rememberFor(Date.now() + 20 * 24 * HOUR, 'S1');
+    storedSession = aSession(3 * HOUR, 'S1');
+    lastActive(5 * HOUR);
+    await reopenBrowser();
+    expect(scopes()).toEqual([]);
+    expect(stored()).not.toBeNull();
+  });
+
+  it('listener: a SIGNED_IN for a new session of a signed-out browser clears an old end', async () => {
+    storedSession = null;
+    rememberFor(Date.now() + 20 * 24 * HOUR, 'S1');
+    await reopenBrowser();
+    await fire('SIGNED_IN', aSession(1000, 'S2'));
+    expect(stored()).toBeNull();
+    await comeBackAfter(61 * MIN);
+    expect(scopes()).toEqual(['local']);
+  });
+
+  it('control: the same sign-in keeps the end recorded for its own session, before the listener looks', async () => {
+    storedSession = null;
+    await reopenBrowser();
+    rememberFor(Date.now() + REMEMBER_ME_MS, 'S2');
+    await fire('SIGNED_IN', aSession(1000, 'S2'));
+    expect(stored()).not.toBeNull();
+    await comeBackAfter(3 * HOUR);
+    expect(scopes()).toEqual([]);
+  });
+
+  it('a token refresh (same session_id, new access token) and a repeated SIGNED_IN keep it', async () => {
+    storedSession = null;
+    await reopenBrowser();
+    const first = aSession(1000, 'S2');
+    await fire('SIGNED_IN', first);
+    rememberFor(Date.now() + REMEMBER_ME_MS, 'S2');
+    await fire('TOKEN_REFRESHED', { ...first, access_token: tokenFor('S2', 'refreshed') });
+    await fire('SIGNED_IN', first);
+    expect(stored()).not.toBeNull();
+    await comeBackAfter(3 * HOUR);
+    expect(scopes()).toEqual([]);
+  });
+
+  it('never honours, and drops, a value written for another account', async () => {
+    storedSession = null;
+    rememberFor(Date.now() + REMEMBER_ME_MS, 'S2', 'user-b');
+    await reopenBrowser();
+    await fire('SIGNED_IN', aSession(1000, 'S2'));
+    expect(stored()).toBeNull();
+  });
+
+  it('the Google settle and the passkey button bind their record to the session they installed', () => {
+    const context = readFileSync('src/contexts/AuthContext.tsx', 'utf8');
+    expect(context).toContain('recordRememberChoice(browserClockStore(), user.id, sessionIdOf(session.access_token)');
+    expect(context).toContain('recordRememberChoice(browserClockStore(), data.user.id, sessionIdOf(data.session?.access_token)');
+    const passkey = readFileSync('src/components/auth/PasskeyButton.tsx', 'utf8');
+    expect(passkey).toContain('sessionIdOf(result.value.accessToken)');
   });
 });

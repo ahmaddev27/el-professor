@@ -66,7 +66,10 @@ function aged(state: StorageState, age: Age): StorageState {
     items.set(SESSION_KEY, JSON.stringify(session));
     items.set(ACTIVITY_KEY, String(now - age.idle));
     if (age.remembered) {
-      items.set(REMEMBER_KEY, JSON.stringify({ until: now - age.signedIn + REMEMBER_ME_MS, user: session.user.id }));
+      // Read the stored value and change only `until`: it also names the GoTrue
+      // session the choice was made for, and a value without it is not honoured.
+      const stored = JSON.parse(items.get(REMEMBER_KEY)!) as { until: number; user: string; session: string };
+      items.set(REMEMBER_KEY, JSON.stringify({ ...stored, until: now - age.signedIn + REMEMBER_ME_MS }));
     } else {
       items.delete(REMEMBER_KEY);
     }
@@ -102,7 +105,7 @@ test('unticked: 59 idle minutes kept, 61 ended; ticked: hours idle kept, past 30
   const signedIn = await page.context().storageState();
   const stored = signedIn.origins.flatMap(origin => origin.localStorage).find(item => item.name === REMEMBER_KEY);
   expect(stored, 'the ticked box stores a remembered end').toBeTruthy();
-  const remembered = JSON.parse(stored!.value) as { until: number; user: string };
+  const remembered = JSON.parse(stored!.value) as { until: number; user: string; session: string };
   // Thirty days from the sign-in, and not a moment more.
   expect(remembered.until - startedAt).toBeGreaterThanOrEqual(REMEMBER_ME_MS);
   expect(remembered.until - Date.now()).toBeLessThanOrEqual(REMEMBER_ME_MS);
