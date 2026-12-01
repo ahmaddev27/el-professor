@@ -69,9 +69,9 @@ const { Badge } = await import('./ui');
 
 /** The words the owner's Arabic screen should have shown, from the dictionaries themselves. */
 const EXPECTED: Record<Language, string> = {
-  de: 'Umgeplant (Monatsplanung)',
-  en: 'Reassigned (Monatsplanung)',
-  ar: 'أُعيد تخطيطها (Monatsplanung)',
+  de: 'Zugewiesen (Monatsplanung)',
+  en: 'Assigned (Monatsplanung)',
+  ar: 'مُسندة بالتخطيط الشهري (Monatsplanung)',
 };
 
 const reassignedTrip = (): FahrtenbuchTrip => ({

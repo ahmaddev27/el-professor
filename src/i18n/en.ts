@@ -7601,7 +7601,7 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'admin.dir.status.deactivated':          'Deactivated',
   'admin.dir.status.suspended':            'Suspended',
-  'imp.trips.status.planned_reassignment': 'Reassigned (Monatsplanung)',
+  'imp.trips.status.planned_reassignment': 'Assigned (Monatsplanung)',
   'overview.status.archived':              'Archived',
   'overview.status.deleted':               'Deleted',
   'sa.subs.subscriptionStatus.active':     'Active',

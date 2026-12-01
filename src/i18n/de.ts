@@ -7675,7 +7675,7 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'admin.dir.status.deactivated':          'Deaktiviert',
   'admin.dir.status.suspended':            'Gesperrt',
-  'imp.trips.status.planned_reassignment': 'Umgeplant (Monatsplanung)',
+  'imp.trips.status.planned_reassignment': 'Zugewiesen (Monatsplanung)',
   'overview.status.archived':              'Archiviert',
   'overview.status.deleted':               'Gelöscht',
   'sa.subs.subscriptionStatus.active':     'Aktiv',

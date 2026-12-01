@@ -7270,7 +7270,6 @@ export const ar: PartialDictionary = {
   'simrides.cal.result.tariffTooFew': 'التعرفة (Tarif): القيم المعيارية (عدد الرحلات الحقيقية غير كافٍ: {count})',
   'admin.dir.status.deactivated': 'معطّل',
   'admin.dir.status.suspended': 'موقوف',
-  'imp.trips.status.planned_reassignment': 'أُعيد تخطيطها (Monatsplanung)',
   'overview.status.archived': 'مؤرشف',
   'overview.status.deleted': 'محذوف',
   'sa.subs.subscriptionStatus.active': 'نشط',
@@ -7279,4 +7278,5 @@ export const ar: PartialDictionary = {
   'shell.role.editor': 'محرر',
   'shell.role.supervisor': 'مشرف',
   'shell.role.viewer': 'مشاهد',
+  'imp.trips.status.planned_reassignment': 'مُسندة بالتخطيط الشهري (Monatsplanung)',
 };
