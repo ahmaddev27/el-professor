@@ -282,7 +282,10 @@ const PlanSelection: React.FC<PlanSelectionProps> = ({
   return (
     <>
       {/* Plan cards */}
-      <div className="grid grid-cols-1 gap-3 font-ui sm:grid-cols-3">
+      {/* pt-3 and gap-y-5 leave room for the "popular" badge that straddles the
+          card's top edge: it sticks out 9px, so nothing above or between the
+          cards touches it. */}
+      <div className="grid grid-cols-1 gap-x-3 gap-y-5 pt-3 font-ui sm:grid-cols-3">
         {PLANS.map(entry => (
           <button
             key={entry.id}
@@ -295,8 +298,10 @@ const PlanSelection: React.FC<PlanSelectionProps> = ({
               plan === entry.id ? 'border-brand bg-brand-soft' : 'border-line bg-raised hover:bg-sunken',
             )}
           >
+            {/* bg-solid, not bg-raised: raised is a translucent glass fill (62 % in
+                light, 4 % in dark), so the card's border ran through the badge. */}
             {entry.highlight && (
-              <Badge tone="brand" className="absolute -top-2.5 left-1/2 -translate-x-1/2 border border-brand/30 bg-raised">
+              <Badge tone="brand" className="absolute -top-2.5 left-1/2 -translate-x-1/2 border border-brand bg-solid">
                 {t('signup.plan.badgePopular')}
               </Badge>
             )}
