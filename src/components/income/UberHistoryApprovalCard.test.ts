@@ -80,6 +80,16 @@ describe('the Uber history approval card', () => {
     expect(text).toContain('inc.uberHistory.approval.hand.held.no_uber');
     expect(text).not.toContain('inc.uberHistory.approval.hand.held.differs');
     expect(text).not.toContain('inc.uberHistory.approval.held.typeMissing');
+    expect(text).not.toContain('inc.uberHistory.approval.changedSinceApproval');
+  });
+
+  it('says how many weeks changed since the last approval, for a new yes', async () => {
+    const report = validReport();
+    report.view.weeks_changed_since_approval = 2;
+    world.report = report;
+    const text = textOf(await mount());
+    expect(text).toContain('inc.uberHistory.approval.changedSinceApproval');
+    expect(text).toContain('"count":"2"');
   });
 
   it('names the driver-days kept because Uber no longer reports a stored figure', async () => {

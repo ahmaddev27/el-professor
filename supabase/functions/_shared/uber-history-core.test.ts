@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_PROBES_KEPT, MEASURE_EMPTY_WEEKS, MEASURE_FLOOR_WEEKS, REFUSED_DAYS_IN_A_ROW_LIMIT,
-  actionFor, applyProbeAnswer, canStartCall, classifyProbe, isMeasureDone, measureOutcome, measureStateFor, nextProbe,
-  parseHistoryState, parseMeasureState, recordProbe, stageInOrder, startMeasure,
-  type EarningsAnswer, type MeasureState, type ProbeResult, type StagedDay,
+  MAX_PROBES_KEPT, MEASURE_EMPTY_WEEKS, MEASURE_FLOOR_WEEKS, REASK_DELAY_MS, REFUSED_DAYS_IN_A_ROW_LIMIT,
+  STAGE_BATCH_DAYS,
+  applyProbeAnswer, canStartCall, classifyProbe, isMeasureDone, measureOutcome, measureStateFor, nextProbe, nextStep,
+  parseHistoryState, parseMeasureState, planStageBatch, recordProbe, stageInOrder, startMeasure,
+  type EarningsAnswer, type HistoryState, type MeasureState, type ProbeResult, type StagedDay,
 } from './uber-history-core.ts';
 import { addDaysIso } from './uber-earnings-core.ts';
 
@@ -224,13 +227,27 @@ describe('the run clock', () => {
   });
 });
 
-describe('phase to action', () => {
-  it('moves only measure, stage and apply', () => {
-    expect(actionFor('measure')).toBe('measure');
-    expect(actionFor('stage')).toBe('stage');
-    expect(actionFor('apply')).toBe('apply');
-    expect(actionFor('wait_approval')).toBe('nothing');
-    expect(actionFor('done')).toBe('nothing');
+describe('phase to step', () => {
+  const none = { days: [], reasks: 0 };
+  const some = { days: ['2026-11-02'], reasks: 1 };
+
+  it('measures and stages as the phase says, and never moves a finished plan', () => {
+    expect(nextStep('measure', some, true)).toBe('measure');
+    expect(nextStep('stage', none, true)).toBe('stage');
+    expect(nextStep('stage', some, false)).toBe('stage');
+    expect(nextStep('done', some, true)).toBe('done');
+  });
+
+  it('stages due re-asks while the plan waits for the yes, and otherwise waits', () => {
+    expect(nextStep('wait_approval', some, true)).toBe('stage');
+    expect(nextStep('wait_approval', none, true)).toBe('wait');
+    expect(nextStep('wait_approval', some, false)).toBe('wait');
+  });
+
+  it('stages due re-asks before the apply, and a closed staging never blocks the apply', () => {
+    expect(nextStep('apply', some, true)).toBe('stage');
+    expect(nextStep('apply', none, true)).toBe('apply');
+    expect(nextStep('apply', some, false)).toBe('apply');
   });
 
   it('reads the state answer, and refuses what it cannot read', () => {
@@ -238,10 +255,82 @@ describe('phase to action', () => {
       ok: true, phase: 'stage', stage_end_now: STAGE_END, oldest_stored_monday: '2026-01-05',
       measure_state: null, next_stage_days: ['2026-11-01', 'garbage', '2026-11-02'],
     });
-    expect(s).toMatchObject({ phase: 'stage', oldestStoredMonday: '2026-01-05', nextStageDays: ['2026-11-01', '2026-11-02'] });
+    expect(s).toMatchObject({
+      phase: 'stage', oldestStoredMonday: '2026-01-05', nextStageDays: ['2026-11-01', '2026-11-02'], reaskDays: [],
+    });
     expect(parseHistoryState({ ok: false, reason: 'company_not_eligible' })).toBeNull();
     expect(parseHistoryState({ ok: true, phase: 'bogus', stage_end_now: STAGE_END })).toBeNull();
     expect(parseHistoryState({ ok: true, phase: 'done' })).toBeNull();
+  });
+
+  it('reads the re-ask days and drops a malformed one', () => {
+    const s = parseHistoryState({
+      ok: true, phase: 'wait_approval', stage_end_now: STAGE_END,
+      next_stage_days: ['2026-11-03'],
+      reask_days: [{ day: '2026-11-03', pulled_at: '2026-11-30T05:00:00+00:00' }, { day: 'x', pulled_at: 'y' },
+        { day: '2026-11-04' }, null],
+    })!;
+    expect(s.reaskDays).toEqual([{ day: '2026-11-03', pulledAt: '2026-11-30T05:00:00+00:00' }]);
+  });
+});
+
+describe('planStageBatch: what is asked, in which order', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00Z');
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const state = (next: string[], reask: Array<[string, string]>): HistoryState => ({
+    phase: 'stage', stageEndNow: STAGE_END, oldestStoredMonday: null, measureState: null,
+    nextStageDays: next, reaskDays: reask.map(([day, pulledAt]) => ({ day, pulledAt })),
+  });
+
+  it('the delay is one hour and the batch thirty days, as the database holds them', () => {
+    expect(REASK_DELAY_MS).toBe(60 * 60 * 1000);
+    expect(STAGE_BATCH_DAYS).toBe(30);
+    const sql = readFileSync(path.resolve(__dirname, '../../migrations/20261201120000_uber_history_reask.sql'), 'utf8');
+    expect(sql).toMatch(/uber_history_reask_delay\(\)[\s\S]*?RETURN interval '1 hour';/);
+    expect(sql).toMatch(/uber_history_stage_batch\(\)[\s\S]*?RETURN 30;/);
+  });
+
+  it('days never staged come first, then the oldest incomplete days', () => {
+    const b = planStageBatch(state(
+      ['2026-11-20', '2026-11-03', '2026-11-12', '2026-11-05'],
+      [['2026-11-12', ago(2 * REASK_DELAY_MS)], ['2026-11-05', ago(3 * REASK_DELAY_MS)]],
+    ), NOW, new Set());
+    expect(b.days).toEqual(['2026-11-03', '2026-11-20', '2026-11-05', '2026-11-12']);
+    expect(b.reasks).toBe(2);
+  });
+
+  it('an incomplete day is asked again after the hour, and not a moment before', () => {
+    const at = (age: number) => planStageBatch(state([], [['2026-11-05', ago(age)]]), NOW, new Set()).days;
+    expect(at(REASK_DELAY_MS - 1000)).toEqual([]);
+    expect(at(REASK_DELAY_MS - 1)).toEqual([]);
+    expect(at(REASK_DELAY_MS)).toEqual(['2026-11-05']);
+    expect(at(REASK_DELAY_MS + 60_000)).toEqual(['2026-11-05']);
+  });
+
+  it('a day refused in this run is not asked again in it, whatever the clock says', () => {
+    const b = planStageBatch(state([], [['2026-11-05', ago(5 * REASK_DELAY_MS)], ['2026-11-06', ago(5 * REASK_DELAY_MS)]]),
+      NOW, new Set(['2026-11-05']));
+    expect(b.days).toEqual(['2026-11-06']);
+  });
+
+  it('a time that does not read is not due', () => {
+    expect(planStageBatch(state([], [['2026-11-05', 'not a time']]), NOW, new Set()).days).toEqual([]);
+  });
+
+  it('new and re-asked days share one batch of thirty', () => {
+    const fresh = Array.from({ length: 25 }, (_, i) => addDaysIso('2026-10-01', i));
+    const reask = Array.from({ length: 10 }, (_, i): [string, string] => [addDaysIso('2026-09-01', i), ago(2 * REASK_DELAY_MS)]);
+    const b = planStageBatch(state(fresh, reask), NOW, new Set());
+    expect(b.days).toHaveLength(STAGE_BATCH_DAYS);
+    expect(b.days.slice(0, 25)).toEqual(fresh);
+    expect(b.days.slice(25)).toEqual(reask.slice(0, 5).map(([d]) => d));
+    expect(b.reasks).toBe(5);
+  });
+
+  it('a day the database lists both as new and as a re-ask is a re-ask, asked once', () => {
+    const b = planStageBatch(state(['2026-11-05', '2026-11-05'], [['2026-11-05', ago(2 * REASK_DELAY_MS)]]), NOW, new Set());
+    expect(b.days).toEqual(['2026-11-05']);
+    expect(b.reasks).toBe(1);
   });
 });
 
@@ -297,6 +386,19 @@ describe('stageInOrder: the breaker', () => {
     const breaker = { refusedInARow: 2 };
     const r = await run(['incomplete', 'complete'], breaker);
     expect(r.staged).toEqual(days.slice(0, 1));
+    expect(r.end).toBe('tripped');
+  });
+
+  it('re-asks count like any other day: three refused re-asks open the breaker', async () => {
+    // planStageBatch puts re-asks after the new days; the breaker does not tell them apart.
+    const r = await run(['complete', 'incomplete', 'incomplete', 'incomplete', 'complete']);
+    expect(r.staged).toEqual(days.slice(0, 4));
+    expect(r.end).toBe('tripped');
+  });
+
+  it('a day the database would not stage (an applied week) neither counts nor resets', async () => {
+    const r = await run(['incomplete', 'incomplete', 'skipped', 'incomplete', 'complete']);
+    expect(r.staged).toEqual(days.slice(0, 4));
     expect(r.end).toBe('tripped');
   });
 
