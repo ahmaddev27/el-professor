@@ -49,6 +49,8 @@ export interface UberHistoryView {
   to: string;
   daysTotal: number;
   daysIncomplete: number;
+  /** Weeks that moved but not as the last approval saw them: not applied, shown again for a new yes. */
+  weeksChangedSinceApproval: number;
   replaced: { weeklyRows: number; rowsDeleted: number; rowsInserted: number; centsDeleted: number; centsInserted: number };
   heldWeeklyRows: Record<HeldWeeklyKey, number>;
   sumDiffers: { storedCents: number; uberCents: number };
@@ -131,7 +133,9 @@ export function parseUberHistoryView(source: unknown): UberHistoryView | null {
   if (!isObj(source)) return null;
   const from = isoDay(source.from);
   const to = isoDay(source.to);
-  const days = readInts(source, ['days_total', 'days_incomplete', 'kept_reported_empty', 'kept_type_missing'] as const);
+  const days = readInts(source, [
+    'days_total', 'days_incomplete', 'kept_reported_empty', 'kept_type_missing', 'weeks_changed_since_approval',
+  ] as const);
   const replaced = readInts(source.replaced, ['weekly_rows', 'rows_deleted', 'rows_inserted', 'cents_deleted', 'cents_inserted'] as const);
   const held = readInts(source.held_weekly_rows, HELD_WEEKLY_KEYS);
   const sums = readInts(source.sum_differs, ['stored_cents', 'uber_cents'] as const);
@@ -144,6 +148,7 @@ export function parseUberHistoryView(source: unknown): UberHistoryView | null {
     from, to,
     daysTotal: days.days_total,
     daysIncomplete: days.days_incomplete,
+    weeksChangedSinceApproval: days.weeks_changed_since_approval,
     replaced: {
       weeklyRows: replaced.weekly_rows, rowsDeleted: replaced.rows_deleted, rowsInserted: replaced.rows_inserted,
       centsDeleted: replaced.cents_deleted, centsInserted: replaced.cents_inserted,

@@ -113,6 +113,11 @@ function Report({ view, sending, showWeeks, onToggleWeeks, onApprove }: ReportPr
       action={<Button size="sm" disabled={sending} loading={sending} onClick={onApprove}>{t('inc.uberHistory.approval.approve')}</Button>}
     >
       <div className="grid grid-cols-1 gap-3 tabular-nums">
+        {view.weeksChangedSinceApproval > 0 && (
+          <p className="font-semibold text-fg">
+            {t('inc.uberHistory.approval.changedSinceApproval', { count: count(view.weeksChangedSinceApproval) })}
+          </p>
+        )}
         <p>
           {t('inc.uberHistory.approval.intro', {
             from: formatDate(view.from), to: formatDate(view.to), days: count(view.daysTotal),

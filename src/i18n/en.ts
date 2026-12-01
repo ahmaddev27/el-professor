@@ -7624,4 +7624,7 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.uberHistory.approval.held.typeMissing': 'driver-days with a stored figure Uber no longer reports for that day (kept): {count}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.uberHistory.approval.changedSinceApproval': 'Weeks that changed since the last approval and were therefore not applied: {count}. Please review the new state and approve it again.',
 };

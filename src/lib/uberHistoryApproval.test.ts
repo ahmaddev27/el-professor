@@ -41,6 +41,9 @@ describe('parseUberHistoryReport', () => {
     const noTypeCount = validReport();
     delete (noTypeCount.view as Record<string, unknown>).kept_type_missing;
     expect(parseUberHistoryReport(noTypeCount).kind).toBe('failed');
+    const noChangedCount = validReport();
+    delete (noChangedCount.view as Record<string, unknown>).weeks_changed_since_approval;
+    expect(parseUberHistoryReport(noChangedCount).kind).toBe('failed');
     const badKey = validReport();
     delete (badKey.view.hand_held as Record<string, unknown>).differs;
     expect(parseUberHistoryReport(badKey).kind).toBe('failed');

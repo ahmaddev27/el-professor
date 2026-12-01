@@ -19,6 +19,7 @@ export function validReport() {
       changed_days: { count: 5, cents_before: 20000, cents_after: 22000, largest_drop_cents: 1500 },
       kept_reported_empty: 6,
       kept_type_missing: 0,
+      weeks_changed_since_approval: 0,
       hand_copies: pair(7, 70000),
       hand_held: {
         week_not_whole: pair(0, 0), no_uber: pair(2, 20000), not_linked: pair(0, 0), name_shared: pair(0, 0),
