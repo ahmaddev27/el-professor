@@ -6,7 +6,7 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   CreditCard, Receipt, CheckCircle, AlertTriangle, Clock,
-  XCircle, Download, Eye, Trash2,
+  XCircle, PauseCircle, Download, Eye, Trash2,
   Plus, RefreshCw, Banknote, CalendarDays, ChevronLeft, ChevronRight,
   TrendingUp, FileText, Search, MoreHorizontal, ShieldAlert,
 } from 'lucide-react';
@@ -81,6 +81,38 @@ const MONTH_KEYS: readonly TranslationKey[] = [
 const DELETE_REFUSAL_KEYS: Record<string, TranslationKey> = {
   invoice_paid: 'sa.subs.deleteRefused.paid',
   invoice_was_paid: 'sa.subs.deleteRefused.wasPaid',
+};
+
+/**
+ * The word for every stored billing status. One badge draws an invoice's status
+ * (`subscription_invoices_status_check`: open, paid, overdue, canceled) and a
+ * subscription's (`company_subscriptions_status_check`: active, paused,
+ * canceled, overdue), and one list names both in the exports, so the keys cover
+ * both CHECKs; `src/i18n/storedCodeLabels.test.ts` fails when either gains a
+ * value this map lacks. Until 01.12.2026 `active` and `paused` were missing, so
+ * every active subscription's badge read "Offen" and its export cell the code.
+ */
+export const BILLING_STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
+  open:     'sa.subs.invoiceStatus.open',
+  paid:     'sa.subs.invoiceStatus.paid',
+  overdue:  'sa.subs.invoiceStatus.overdue',
+  canceled: 'sa.subs.invoiceStatus.canceled',
+  active:   'sa.subs.subscriptionStatus.active',
+  paused:   'sa.subs.subscriptionStatus.paused',
+};
+
+/**
+ * How each status is drawn: open is informational, overdue critical, paid and
+ * an active subscription positive, cancelled neutral, and a paused subscription
+ * neutral too, because pausing is a decision someone took, not a problem to fix.
+ */
+export const BILLING_STATUS_BADGE: Record<string, { tone: NonNullable<BadgeProps['tone']>; icon: React.ElementType }> = {
+  open:     { tone: 'info',     icon: Clock },
+  paid:     { tone: 'positive', icon: CheckCircle },
+  overdue:  { tone: 'critical', icon: AlertTriangle },
+  canceled: { tone: 'neutral',  icon: XCircle },
+  active:   { tone: 'positive', icon: CheckCircle },
+  paused:   { tone: 'neutral',  icon: PauseCircle },
 };
 
 /** The words of the confirmation dialog, per action. */
@@ -334,12 +366,9 @@ export default function SubscriptionBillingPage() {
   // component returns the refusal Alert above before this renders — and the
   // database refuses each read regardless.
 
-  const statusNames: Readonly<Record<string, string>> = {
-    open: t('sa.subs.invoiceStatus.open'),
-    paid: t('sa.subs.invoiceStatus.paid'),
-    overdue: t('sa.subs.invoiceStatus.overdue'),
-    canceled: t('sa.subs.invoiceStatus.canceled'),
-  };
+  const statusNames: Readonly<Record<string, string>> = Object.fromEntries(
+    Object.entries(BILLING_STATUS_LABEL_KEYS).map(([status, labelKey]): [string, string] => [status, t(labelKey)]),
+  );
 
   /** What the operator filtered the invoice list by, for the band. */
   const invoiceFilterEntries = (): FilterEntry[] => [
@@ -540,13 +569,10 @@ export default function SubscriptionBillingPage() {
     const isOverdue = status === 'open' && dueDate && new Date(dueDate) < now;
     const displayStatus = isOverdue ? 'overdue' : status;
 
-    // Open is informational, overdue critical, paid positive, cancelled neutral.
-    const config: Record<string, { tone: NonNullable<BadgeProps['tone']>; label: string; icon: React.ElementType }> = {
-      open:     { tone: 'info',     label: t('sa.subs.invoiceStatus.open'),     icon: Clock },
-      paid:     { tone: 'positive', label: t('sa.subs.invoiceStatus.paid'),     icon: CheckCircle },
-      overdue:  { tone: 'critical', label: t('sa.subs.invoiceStatus.overdue'),  icon: AlertTriangle },
-      canceled: { tone: 'neutral',  label: t('sa.subs.invoiceStatus.canceled'), icon: XCircle },
-    };
+    // The tones and icons are BILLING_STATUS_BADGE's, the words BILLING_STATUS_LABEL_KEYS'.
+    const config: Record<string, { tone: NonNullable<BadgeProps['tone']>; label: string; icon: React.ElementType }> = Object.fromEntries(
+      Object.entries(BILLING_STATUS_BADGE).map(([key, badge]) => [key, { ...badge, label: t(BILLING_STATUS_LABEL_KEYS[key]) }]),
+    );
     const c = config[displayStatus] || config.open;
     const Icon = c.icon;
 

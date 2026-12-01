@@ -44,11 +44,20 @@ import type { TranslationKey } from '../i18n';
  *   the database would refuse.
  */
 
-/** The label key of the sidebar entry that carries a feature, first match wins. */
-const FEATURE_LABEL_KEY = new Map<string, TranslationKey>();
+/**
+ * The label key of the sidebar entry that carries a feature, first match wins.
+ * Two features gate a document rather than a screen, so no sidebar entry
+ * carries them, and they take the word the locked page prints for them
+ * (App.tsx's FEATURE_LABEL_KEYS). The keys cover `app_private.plan_feature_keys()`
+ * and `src/i18n/storedCodeLabels.test.ts` fails when that list gains one this
+ * map lacks: until 01.12.2026 those two printed as their codes.
+ */
+export const FEATURE_LABEL_KEY = new Map<string, TranslationKey>();
 for (const definition of MODULE_DEFINITIONS) {
   if (!FEATURE_LABEL_KEY.has(definition.feature)) FEATURE_LABEL_KEY.set(definition.feature, definition.labelKey);
 }
+FEATURE_LABEL_KEY.set('trinkgeld_quittung', 'locked.feature.trinkgeld');
+FEATURE_LABEL_KEY.set('stundennachweis', 'locked.feature.stundennachweis');
 
 const NAME_MAX = 60;
 

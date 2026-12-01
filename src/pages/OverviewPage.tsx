@@ -1397,10 +1397,15 @@ const PLAN_TONE: Record<Plan, { box: string; chip: string; text: string }> = {
   premium:  { box: 'border-positive/20 bg-positive-soft', chip: 'bg-raised', text: 'text-positive' },
 };
 // Keys, not text: this map lives outside any component, and t() is a hook value.
-const STATUS_LABEL: Record<string, TranslationKey> = {
+// `planState.status` passes `companies.status` through, so the keys cover
+// `companies_status_check`; `src/i18n/storedCodeLabels.test.ts` fails when it
+// gains a value this map lacks (until 01.12.2026 `archived` and `deleted` did).
+export const STATUS_LABEL: Record<string, TranslationKey> = {
   active:        'overview.status.active',
   suspended:     'overview.status.suspended',
   inactive:      'overview.status.inactive',
+  archived:      'overview.status.archived',
+  deleted:       'overview.status.deleted',
 };
 
 const PlanStatusCard: React.FC<{ planState: PlanState; effectivePlan: Plan }> = ({ planState, effectivePlan }) => {

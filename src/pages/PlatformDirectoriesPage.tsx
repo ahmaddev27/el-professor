@@ -80,8 +80,13 @@ const SORT_LABELS: Record<string, TranslationKey> = {
 
 // Statuses the product actually stores. A value no row carries simply finds
 // nothing — platform_read_token accepts any lower-case token — so the lists
-// stay short rather than inventing states.
-const STATUS_OPTIONS: Record<Tab, { value: string; labelKey: TranslationKey }[]> = {
+// stay short rather than inventing states. Each tab's list covers its table's
+// CHECK (`cars_status_check`, `drivers_status_check`,
+// `user_profiles_status_check`), because the same words name a row on the
+// screen and in the file; `src/i18n/storedCodeLabels.test.ts` fails when one
+// gains a value its list lacks. Until 01.12.2026 the users' list missed
+// `suspended` and `deactivated`, and `StatusPill` printed every status as its code.
+export const STATUS_OPTIONS: Record<Tab, { value: string; labelKey: TranslationKey }[]> = {
   vehicles: [
     { value: 'active',   labelKey: 'admin.dir.status.active' },
     { value: 'inactive', labelKey: 'admin.dir.status.inactive' },
@@ -94,8 +99,18 @@ const STATUS_OPTIONS: Record<Tab, { value: string; labelKey: TranslationKey }[]>
     { value: 'active',         labelKey: 'admin.dir.status.active' },
     { value: 'pending_invite', labelKey: 'admin.dir.status.pendingInvite' },
     { value: 'inactive',       labelKey: 'admin.dir.status.inactive' },
+    { value: 'suspended',      labelKey: 'admin.dir.status.suspended' },
+    { value: 'deactivated',    labelKey: 'admin.dir.status.deactivated' },
   ],
 };
+
+/** Every status any tab offers, by value: the word `StatusPill` draws. */
+const STATUS_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = Object.fromEntries(
+  Object.values(STATUS_OPTIONS).flat().map((option): [string, TranslationKey] => [option.value, option.labelKey]),
+);
+
+/** A status drawn as blocked (grey, a ban sign) rather than as in use. */
+const BLOCKED_STATUSES: ReadonlySet<string> = new Set(['inactive', 'blocked', 'suspended', 'deactivated']);
 
 const DEFAULT_SORT: Record<Tab, string> = {
   vehicles: 'kennzeichen_asc',
@@ -460,13 +475,17 @@ const PlatformDirectoriesPage: React.FC = () => {
 
 // ─── The three tables ───────────────────────────────────────────────────────
 
+// A stored value no list names (one the database learns later) is printed as
+// it is, exactly as the export's builder writes it.
 const StatusPill: React.FC<{ status: string | null }> = ({ status }) => {
+  const { t } = useTranslation();
   if (!status) return <span className="text-fg-subtle">{EMPTY_CELL}</span>;
-  const inactive = status === 'inactive' || status === 'blocked';
+  const inactive = BLOCKED_STATUSES.has(status);
+  const labelKey = STATUS_LABEL_KEYS[status];
   return (
     <Badge tone={inactive ? 'neutral' : 'positive'}>
       {inactive ? <Ban aria-hidden /> : <CheckCircle2 aria-hidden />}
-      {status}
+      {labelKey ? t(labelKey) : status}
     </Badge>
   );
 };

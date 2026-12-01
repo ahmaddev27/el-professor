@@ -21,7 +21,7 @@ const CompanySuspendedPage: React.FC = () => {
       contactLead={t('status.contact')}
       action={
         <Button variant="secondary" className="w-full" onClick={signOut}>
-          <LogOut aria-hidden />
+          <LogOut aria-hidden className="rtl:-scale-x-100" />
           {t('common.logout')}
         </Button>
       }

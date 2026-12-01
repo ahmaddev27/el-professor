@@ -224,7 +224,7 @@ const CompleteRegistrationPage: React.FC = () => {
               size="sm"
               onClick={() => { void leaveToLogin(); }}
             >
-              <LogOut aria-hidden />
+              <LogOut aria-hidden className="rtl:-scale-x-100" />
               {t('common.logout')}
             </Button>
           )}
@@ -240,7 +240,7 @@ const CompleteRegistrationPage: React.FC = () => {
 
         {dead ? (
           <Button type="button" variant="secondary" className="w-full" onClick={() => { void leaveToLogin(); }}>
-            <LogOut aria-hidden />
+            <LogOut aria-hidden className="rtl:-scale-x-100" />
             {t('common.logout')}
           </Button>
         ) : (

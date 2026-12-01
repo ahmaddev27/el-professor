@@ -385,7 +385,7 @@ export default function GehaltsquittungList({ refreshKey, focusReceiptId, onCrea
               disabled={busy !== null}
               onClick={() => void viewCopy(row)}
             >
-              {running === 'view' ? null : <ExternalLink aria-hidden />}
+              {running === 'view' ? null : <ExternalLink aria-hidden className="rtl:-scale-x-100" />}
             </Button>
           </Tooltip>
         ) : null}

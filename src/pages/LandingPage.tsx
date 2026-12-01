@@ -181,7 +181,10 @@ const HeroDashboard: React.FC = () => {
         <div className="flex items-center gap-2 rounded-control border border-caution-dot/30 bg-caution-soft px-3 py-2">
           <AlertTriangle size={11} className="shrink-0 text-caution" />
           <span className="text-[10px] text-caution">{t('landing.mock.alert')}</span>
-          <span className="ms-auto text-[10px] font-bold text-caution">{t('landing.mock.alertAction')}</span>
+          <span className="ms-auto inline-flex items-center gap-0.5 text-[10px] font-bold text-caution">
+            {t('landing.mock.alertAction')}
+            <ArrowRight aria-hidden size={10} className="rtl:-scale-x-100" />
+          </span>
         </div>
       </div>
     </div>

@@ -9,7 +9,7 @@ import { usePasskeysEnabled } from '../hooks/usePasskeysEnabled';
 import { LegalLinks } from './legal/LegalLinks';
 import AuthShell from './auth/AuthShell';
 import { authFieldIconClass, authFieldWithIconClass, authLinkClass } from './auth/authStyles';
-import { Alert, Button, Field, Input, cn } from './ui';
+import { Alert, Button, Checkbox, Field, Input, cn } from './ui';
 import type { TranslationKey } from '../i18n';
 
 /**
@@ -48,6 +48,8 @@ const LoginForm: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  // "Angemeldet bleiben", unticked by default (src/lib/sessionPolicy.ts).
+  const [remember, setRemember] = useState(false);
   const { t } = useTranslation();
   const navigate = useNavigate();
   // Only so the "or" rule is drawn once when both alternatives are on. With
@@ -75,7 +77,7 @@ const LoginForm: React.FC = () => {
     setNeedsVerification(false);
     setLoading(true);
 
-    const { error, blockReason } = await signIn(email, password);
+    const { error, blockReason } = await signIn(email, password, { remember });
 
     if (blockReason) {
       // Our own reason, and it carries a key — never run it through the
@@ -93,7 +95,8 @@ const LoginForm: React.FC = () => {
 
   // ── Presentation (phase 5) ────────────────────────────────────────────────
   // Everything above is the sign-in and is unchanged: every refusal branch,
-  // the notice a Google refusal leaves, and the one call to signIn(). Below it
+  // the notice a Google refusal leaves, and the one call to signIn(), which
+  // since 01.12.2026 also passes "Angemeldet bleiben". Below it
   // is drawn with the design system. What the e2e suite finds here stays as it
   // was: one email and one password field, one submit button inside the form,
   // a button named exactly "Anmelden", one heading naming "Anmelden" (the page's
@@ -183,8 +186,17 @@ const LoginForm: React.FC = () => {
           </div>
         </div>
 
+        {/* The box applies to every way in on this screen: the password,
+            and the passkey and Google buttons below, which carry it too. */}
+        <Checkbox
+          checked={remember}
+          onChange={(e) => setRemember(e.target.checked)}
+          label={t('auth.rememberMe')}
+          hint={t('auth.rememberMeHint')}
+        />
+
         <Button type="submit" size="lg" disabled={loading} loading={loading} className="mt-1 w-full">
-          {!loading && <LogIn aria-hidden />}
+          {!loading && <LogIn aria-hidden className="rtl:-scale-x-100" />}
           {t('auth.signIn')}
         </Button>
       </form>
@@ -198,10 +210,11 @@ const LoginForm: React.FC = () => {
           refused Google: the owner's decision of 27.10.2026 is that a passkey
           counts as a password does, and 20261027140000 admits it in the
           database's own allow-list. */}
-      <PasskeyButton divider onError={key => setError(t(key))} />
+      <PasskeyButton divider remember={remember} onError={key => setError(t(key))} />
       <GoogleButton
         from="login"
         labelKey="auth.google.signIn"
+        remember={remember}
         divider={!passkeysOn}
         onError={key => setError(t(key))}
       />

@@ -50,23 +50,35 @@ const MONTH_KEYS: readonly TranslationKey[] = [
 
 // The record keys are `plausibility_status` values stored on the trip — data, so
 // they stay as they are. Only the labels follow the UI language; they hold
-// TranslationKeys resolved with t() at the call site.
-const STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
+// TranslationKeys resolved with t() at the call site. The keys cover the whole
+// CHECK on the column (named in `src/i18n/storedCodeLabels.test.ts`, not here,
+// because `readers.test.ts` counts every file naming the table as a reader),
+// and that test fails when they stop doing so: until
+// 01.12.2026 `planned_reassignment` was missing. Applying a month plan writes
+// it on every trip of the run that is not cancelled, whether or not the driver
+// changed, so every such trip showed the raw code in every language and the
+// filter below could not select one.
+export const STATUS_LABEL_KEYS: Record<string, TranslationKey> = {
   pending:   'imp.trips.status.pending',
   ok:        'imp.trips.status.ok',
   uncovered: 'imp.trips.status.uncovered',
   overlap:   'imp.trips.status.overlap',
   canceled:  'imp.trips.status.canceled',
+  planned_reassignment: 'imp.trips.status.planned_reassignment',
 };
 // How each status is drawn (phase 5). A status always carries its word, from
 // STATUS_LABEL_KEYS above; the tone only adds colour. A status the map does not
 // know is drawn neutral, as the old map fell back to its 'pending' colours.
-const STATUS_TONE: Record<string, 'neutral' | 'positive' | 'caution' | 'critical'> = {
+// `planned_reassignment` is neutral: the trip's driver was set on purpose by an
+// applied month plan, so it is neither a problem to fix (caution, critical) nor
+// the plausibility check's own OK (positive).
+export const STATUS_TONE: Record<string, 'neutral' | 'positive' | 'caution' | 'critical'> = {
   pending:   'neutral',
   ok:        'positive',
   uncovered: 'caution',
   overlap:   'critical',
   canceled:  'critical',
+  planned_reassignment: 'neutral',
 };
 
 const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
@@ -591,8 +603,11 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
             {pageTrips.map(trip => {
               return (
                 <li key={trip.id} className={cn('grid gap-3 rounded-surface border border-line bg-raised p-4 shadow-raised', trip.is_canceled && 'opacity-70')}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                  {/* A badge never wraps, and the month plan's status is the longest: when it
+                      and the date do not fit side by side it moves below the date, rather
+                      than squeezing the date under it or pushing the card off the screen. */}
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 basis-28">
                       <p className="font-semibold tabular-nums text-fg">
                         {format(new Date(trip.trip_date), 'dd.MM.yyyy')}
                         {trip.start_time && trip.end_time ? ` · ${trip.start_time.slice(0,5)}–${trip.end_time.slice(0,5)}` : ''}
@@ -601,7 +616,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
                         <User aria-hidden className="size-3 shrink-0" /> {trip.original_driver_name}
                       </p>
                     </div>
-                    <div className="flex flex-col items-end gap-1">
+                    <div className="ms-auto flex flex-col items-end gap-1">
                       <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{statusLabel(trip.plausibility_status)}</Badge>
                       {trip.is_simulated ? <SimulatedBadge /> : null}
                     </div>

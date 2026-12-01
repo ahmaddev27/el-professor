@@ -116,7 +116,7 @@ const ForgotPasswordPage: React.FC = () => {
           </Field>
 
           <Button type="submit" size="lg" disabled={sending || !email.trim()} loading={sending} className="mt-1 w-full">
-            {!sending && <Send aria-hidden />}
+            {!sending && <Send aria-hidden className="rtl:-scale-x-100" />}
             <span>{t('forgot.sendCode')}</span>
           </Button>
         </form>

@@ -1787,7 +1787,7 @@ export const en: PartialDictionary = {
   'landing.mock.abrechnungTag':            'PDF ready',
   'landing.mock.abrechnungTitle':          'Fahrerabrechnung',
   'landing.mock.alert':                    '2 open payroll runs · 1.840 € outstanding',
-  'landing.mock.alertAction':              'Manage →',
+  'landing.mock.alertAction':              'Manage',
   'landing.mock.cashDelta':                '+6.2% vs. last month',
   'landing.mock.cashLabel':                'Cash',
   'landing.mock.currentBalance':           'Current balance',
@@ -2169,7 +2169,7 @@ export const en: PartialDictionary = {
   'sa.dash.rejectModal.reasonPlaceholder': 'e.g. incomplete details, not a taxi operator...',
   'sa.dash.rejectModal.title':             'Reject registration',
   'sa.dash.rejecting':                     'Rejecting…',
-  'sa.dash.showAllCompanies':              'Show all {count} companies →',
+  'sa.dash.showAllCompanies':              'Show all {count} companies',
   'sa.dash.statusDistribution':            'Status distribution',
   'sa.dash.subtitle':                      'Real-time overview of every company and plan',
   'sa.dash.suspend':                       'Suspend',
@@ -5964,7 +5964,7 @@ export const en: PartialDictionary = {
   'mplanType.leaveConfirm':                'Leave',
   'mplanType.leaveTitle':                  'Leave the standard monthly plan?',
   'mplanType.subtitle':                    'How would you like to plan the month?',
-  'mplanType.switch':                      '← Change planning type',
+  'mplanType.switch':                      'Change planning type',
   'mplanType.title':                       'Choose a planning type',
   'mplanType.type1.b1':                    'Proven process in eight steps',
   'mplanType.type1.b2':                    'Drivers distributed by salary range',
@@ -6886,7 +6886,7 @@ export const en: PartialDictionary = {
   'settings.abrSchedule.reminder.leadOptionHours': '{hours} hours before',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.back.fahrtenbuch': '← Back to the ride log',
+  'simrides.back.fahrtenbuch': 'Back to the ride log',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'common.writeAlreadyGone': 'This entry no longer exists. The list has been reloaded.',
@@ -7597,4 +7597,20 @@ export const en: PartialDictionary = {
   'simrides.cal.result.tariffMeasured':    'Tariff from {count} real trips, {from} to {to}',
   'simrides.cal.result.tariffNotRead':     'Tariff: standard (real trips not read)',
   'simrides.cal.result.tariffTooFew':      'Tariff: standard (too few real trips: {count})',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'auth.rememberMe':     'Stay signed in',
+  'auth.rememberMeHint': 'Only on your own device: up to 30 days, until you sign out.',
+  'admin.dir.status.deactivated':          'Deactivated',
+  'admin.dir.status.suspended':            'Suspended',
+  'imp.trips.status.planned_reassignment': 'Assigned (Monatsplanung)',
+  'overview.status.archived':              'Archived',
+  'overview.status.deleted':               'Deleted',
+  'sa.subs.subscriptionStatus.active':     'Active',
+  'sa.subs.subscriptionStatus.paused':     'Paused',
+  'shell.role.admin':                      'Administrator',
+  'shell.role.editor':                     'Editor',
+  'shell.role.supervisor':                 'Supervisor',
+  'shell.role.viewer':                     'Viewer',
+  'common.transition': '{from} → {to}',
 };
