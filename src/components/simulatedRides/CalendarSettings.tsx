@@ -47,33 +47,35 @@ export function CalendarSettings({ form, onChange, disabled, errorField }: Props
     <div className="grid grid-cols-1 gap-4">
       <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0" disabled={disabled}>
         <legend className="mb-1 text-[13px] font-medium text-fg-muted">{t('simrides.cal.cancellation.title')}</legend>
-        <Check checked={form.cancellationFeeEnabled} disabled={disabled} label={t('simrides.cal.cancellation.enabled')}
-          hint={t('simrides.cal.cancellation.hint')}
-          onChange={cancellationFeeEnabled => onChange({ cancellationFeeEnabled })} />
-        <div className="max-w-xs">
-          <Field label={t('simrides.cal.cancellation.fee')} hint={t('simrides.cal.cancellation.feeHint')} error={error('cancellationFee')}>
-            <Input inputMode="decimal" value={form.cancellationFee} onChange={e => onChange({ cancellationFee: e.target.value })}
-              disabled={disabled || !form.cancellationFeeEnabled} />
-          </Field>
+        <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+          <Check checked={form.cancellationFeeEnabled} disabled={disabled} label={t('simrides.cal.cancellation.enabled')}
+            hint={t('simrides.cal.cancellation.hint')}
+            onChange={cancellationFeeEnabled => onChange({ cancellationFeeEnabled })} />
+          <div className="min-w-0 max-w-xs">
+            <Field label={t('simrides.cal.cancellation.fee')} hint={t('simrides.cal.cancellation.feeHint')} error={error('cancellationFee')}>
+              <Input inputMode="decimal" value={form.cancellationFee} onChange={e => onChange({ cancellationFee: e.target.value })}
+                disabled={disabled || !form.cancellationFeeEnabled} />
+            </Field>
+          </div>
         </div>
       </fieldset>
 
       <details className="text-sm text-fg-muted">
         <summary className="cursor-pointer">{t('simrides.cal.advanced')}</summary>
-        <div className="mt-3 grid max-w-xs grid-cols-1 gap-3">
-          <Field label={t('simrides.cal.timeZone')} hint={t('simrides.cal.timeZoneHint')} error={error('timeZone')}>
+        <div className="mt-3 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Field className="min-w-0" label={t('simrides.cal.timeZone')} hint={t('simrides.cal.timeZoneHint')} error={error('timeZone')}>
             <Input value={form.timeZone} onChange={e => onChange({ timeZone: e.target.value })} disabled={disabled} />
           </Field>
-          <Field label={t('simrides.cal.dayStart')} hint={t('simrides.cal.dayStartHint')} error={error('operatingDayStartHour')}>
+          <Field className="min-w-0" label={t('simrides.cal.dayStart')} hint={t('simrides.cal.dayStartHint')} error={error('operatingDayStartHour')}>
             <Input type="number" min={0} max={23} value={form.operatingDayStartHour} onChange={e => onChange({ operatingDayStartHour: e.target.value })} disabled={disabled} />
           </Field>
-          <Field label={t('simrides.cal.shifts')} hint={t('simrides.cal.shiftsHint')} error={error('shiftsPerVehicleDay')}>
+          <Field className="min-w-0 sm:col-span-2 lg:col-span-1" label={t('simrides.cal.shifts')} hint={t('simrides.cal.shiftsHint')} error={error('shiftsPerVehicleDay')}>
             <Input type="number" min={1} max={3} value={form.shiftsPerVehicleDay} onChange={e => onChange({ shiftsPerVehicleDay: e.target.value })} disabled={disabled} />
           </Field>
-          <Field label={t('simrides.cal.marginSeconds')} hint={t('simrides.cal.marginSecondsHint')} error={error('marginSeconds')}>
+          <Field className="min-w-0" label={t('simrides.cal.marginSeconds')} hint={t('simrides.cal.marginSecondsHint')} error={error('marginSeconds')}>
             <Input type="number" min={0} max={900} value={form.marginSeconds} onChange={e => onChange({ marginSeconds: e.target.value })} disabled={disabled} />
           </Field>
-          <Field label={t('simrides.cal.marginPercent')} hint={t('simrides.cal.marginPercentHint')} error={error('marginPercent')}>
+          <Field className="min-w-0" label={t('simrides.cal.marginPercent')} hint={t('simrides.cal.marginPercentHint')} error={error('marginPercent')}>
             <Input type="number" min={0} max={100} value={form.marginPercent} onChange={e => onChange({ marginPercent: e.target.value })} disabled={disabled} />
           </Field>
         </div>

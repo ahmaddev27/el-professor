@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Field, Input, NativeSelect } from '../ui';
+import { Alert, Button, Field, NativeSelect } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { CompanySimulationSettings } from '../../lib/simulationSettingsClient';
 import {
   SHARE_PERCENT_CHOICES,
-  resolveShareRate,
   type SharePercent,
   type ShareScope,
   type ShareSetting,
 } from '../../utils/simulatedRides/monthlyRate';
 import {
-  MAX_SETTINGS_SEED,
   draftFromSettings,
   settingFromDraft,
   type SettingsDraft,
@@ -34,14 +32,12 @@ export interface SimulationSettingsPanelProps {
   loadFailed: boolean;
   canEdit: boolean;
   saving: boolean;
-  /** The month chosen on the page, for the rate preview. */
-  period: { year: number; month: number } | null;
   /** A fresh seed to offer for a random draw. */
   suggestedSeed: number;
   onSave: (values: { shareSetting: ShareSetting | null; returnToBase: boolean }) => void;
 }
 
-export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving, period, suggestedSeed, onSave }: SimulationSettingsPanelProps) {
+export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving, suggestedSeed, onSave }: SimulationSettingsPanelProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SettingsDraft>(() => draftFromSettings(settings));
   const [problem, setProblem] = useState<SettingsDraftProblem | null>(null);
@@ -58,10 +54,9 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
     const s = parsed.shareSetting;
     if (s.mode === 'fixed') return t('simrides.settings.preview.fixed', { percent: s.percent });
     if (s.scope === 'day') return t('simrides.settings.preview.day');
-    if (!period) return null;
-    const rate = resolveShareRate(s, { ...period, day: 1 });
-    return t('simrides.settings.preview.month', { percent: rate.ratePercent, month: `${String(period.month).padStart(2, '0')}/${period.year}` });
-  }, [parsed, period, t]);
+    // A random month draws its rate per run from the run's seed, so no rate is promised here.
+    return t('simrides.settings.preview.monthRandom');
+  }, [parsed, t]);
 
   const disabled = !canEdit || saving || settings === null;
   const set = (patch: Partial<SettingsDraft>) => { setDraft(d => ({ ...d, ...patch })); setProblem(null); };
@@ -79,7 +74,7 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
       </div>
         {loadFailed ? <Alert tone="critical" title={t('simrides.settings.loadFailed')} /> : null}
         {!canEdit ? <p className="text-sm text-fg-muted">{t('simrides.settings.adminOnly')}</p> : null}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:max-w-2xl sm:grid-cols-2">
           <Field label={t('simrides.settings.mode')} id="simsettings-mode">
             <NativeSelect id="simsettings-mode" value={draft.mode} disabled={disabled}
               onChange={e => set({ mode: e.target.value as SettingsDraftMode, seed: e.target.value === 'random' && !draft.seed ? String(suggestedSeed) : draft.seed })}>
@@ -108,18 +103,7 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
             </>
           ) : null}
         </div>
-        {draft.mode === 'random' ? (
-          <details className="text-sm text-fg-muted" open={problem === 'seed_invalid' || undefined}>
-            <summary className="cursor-pointer">{t('simrides.field.advanced')}</summary>
-            <div className="mt-3 max-w-xs">
-              <Field label={t('simrides.settings.seed')} id="simsettings-seed" hint={t('simrides.settings.seedHint')}
-                error={problem === 'seed_invalid' ? t('simrides.settings.seedInvalid', { max: MAX_SETTINGS_SEED }) : undefined}>
-                <Input id="simsettings-seed" inputMode="numeric" value={draft.seed} disabled={disabled}
-                  onChange={e => set({ seed: e.target.value })} />
-              </Field>
-            </div>
-          </details>
-        ) : null}
+        {problem ? <Alert tone="critical" title={t('simrides.settings.seedRefused')} /> : null}
         <p className="text-sm text-fg">{preview ?? t('simrides.settings.preview.none')}</p>
         <p className="text-xs text-fg-subtle">{t('simrides.settings.meaning')}</p>
         <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">

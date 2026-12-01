@@ -6869,13 +6869,10 @@ export const en: PartialDictionary = {
   'simrides.error.pool.requestFailed': 'OpenStreetMap did not accept the request. Please try again in a minute.',
   'simrides.error.pool.tooFew':        'Too few addresses were found for “{city}”. Please choose a larger city nearby.',
   'simrides.error.readOnly':           'With your role or in this mode you cannot import rides.',
-  'simrides.field.advanced':           'Advanced',
   'simrides.field.cars':               'Vehicles',
   'simrides.field.city':               'City',
   'simrides.field.cityHintBase':       'The first ride of every shift starts at the saved Betriebssitz. The city decides the addresses. They are loaded once and kept in this browser for 90 days.',
   'simrides.field.month':              'Month',
-  'simrides.field.seed':               'Seed',
-  'simrides.field.seedHint':           'The same seed gives the same month. The same file cannot be imported twice.',
   'simrides.form.title':               'Month and fleet',
   'simrides.noCars':                   'No vehicles have been added.',
   'simrides.notice.body':              'Rides marked “Simulated” are not real rides. Do not use them as evidence or as a basis for pay.',
@@ -7401,11 +7398,10 @@ export const en: PartialDictionary = {
   'simrides.settings.mode':             'Share',
   'simrides.settings.mode.fixed':       'Fixed rate',
   'simrides.settings.mode.none':        'Not set',
-  'simrides.settings.mode.random':      'Random from 30–33 % (seeded)',
+  'simrides.settings.mode.random':      'Random from 30–33 %',
   'simrides.settings.percent':          'Rate',
   'simrides.settings.preview.day':      'Each operating day draws its own rate from 30–33 %; the report names it per day.',
   'simrides.settings.preview.fixed':    'Every day: {percent} %.',
-  'simrides.settings.preview.month':    'Rate for {month}: {percent} %.',
   'simrides.settings.preview.none':     'No share set: the report calls it “not configured”.',
   'simrides.settings.returnToBase':     'Every shift ends with the drive back to the base',
   'simrides.settings.returnToBaseHint': 'Off unless the company turns it on. There is no general duty to return after every ride.',
@@ -7416,8 +7412,6 @@ export const en: PartialDictionary = {
   'simrides.settings.scope':            'Drawn per',
   'simrides.settings.scope.day':        'Day',
   'simrides.settings.scope.month':      'Month',
-  'simrides.settings.seed':             'Seed',
-  'simrides.settings.seedInvalid':      'The seed must be a whole number from 0 to {max}.',
   'simrides.settings.title':            'Company simulation settings',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
@@ -7590,5 +7584,8 @@ export const en: PartialDictionary = {
   'inc.uberHistory.approval.changedSinceApproval': 'Weeks that changed since the last approval and were therefore not applied: {count}. Please review the new state and approve it again.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.settings.seedHint': 'The same number gives the same percentages every time, so a report can be produced again and checked. Change it only if you want different percentages.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.settings.preview.monthRandom': 'Each run draws a new rate from 30–33 % for the month; the report names it.',
+  'simrides.settings.seedRefused':         'The settings were not saved: the stored random value is not valid. Choose the share again and save once more.',
 };

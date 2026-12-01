@@ -40,6 +40,8 @@ const world = vi.hoisted(() => ({
   isAdmin: true,
   /** What the screen handed the generator as the share setting and the return to base. */
   generatorSettings: [] as { shareSetting: unknown; returnToBase: unknown }[],
+  /** The seed each run handed the generator (01.12.2026: drawn per click, never typed). */
+  runSeeds: [] as number[],
   language: 'de' as 'de' | 'en' | 'ar',
   /** Calls of the shared import hook: this screen never imports (01.12.2026). */
   imports: 0,
@@ -156,6 +158,7 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
       world.generateCalls += 1;
       world.bases.push({ base: input.base, source: input.baseSource, label: input.baseLabel });
       world.generatorSettings.push({ shareSetting: input.shareSetting, returnToBase: input.returnToBase });
+      world.runSeeds.push(input.seed);
       const out = actual.generateFullMonth(input);
       if (out.ok && world.injectViolation) out.result.violations = ['Teststreit: eine Regel gebrochen'];
       return out;
@@ -229,6 +232,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.simulationError = false;
     world.isAdmin = true;
     world.generatorSettings.length = 0;
+    world.runSeeds.length = 0;
     world.language = 'de';
     world.imports = 0;
   });
@@ -460,7 +464,10 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    expect(world.generatorSettings).toEqual([{ shareSetting: { mode: 'random', scope: 'day', seed: 4242 }, returnToBase: true }]);
+    // The stored seed (4242) is kept in the database and read by no run: the share draws from the run's own seed.
+    expect(world.runSeeds).toHaveLength(1);
+    expect(world.runSeeds[0]).not.toBe(4242);
+    expect(world.generatorSettings).toEqual([{ shareSetting: { mode: 'random', scope: 'day', seed: world.runSeeds[0] }, returnToBase: true }]);
     const text = collect(renderer.root);
     expect(text).not.toContain('Kein Anteilssatz festgelegt');
     // The settings are read for the run, scoped to the company, and never written by it.
@@ -514,10 +521,6 @@ describe('SimulatedRidesPage, calendar mode', () => {
     };
     const select = (root: ReactTestInstance, id: string) => root.findAll(node => node.type === 'select' && node.props.id === id)[0];
     const seedInput = (root: ReactTestInstance) => root.findAll(node => node.type === 'input' && node.props.id === 'simsettings-seed')[0];
-    const hasDetailsAncestor = (node: ReactTestInstance) => {
-      for (let p = node.parent; p; p = p.parent) if (p.type === 'details') return p;
-      return null;
-    };
     const settingsWritten = () => fake.calls.some(c => c.table === 'company_simulation_settings' && c.filters.some(f => f.startsWith('upsert:')));
     const chooseRandom = async (renderer: ReactTestRenderer) => {
       await act(async () => { select(renderer.root, 'simsettings-mode').props.onChange({ target: { value: 'random' } }); });
@@ -554,31 +557,93 @@ describe('SimulatedRidesPage, calendar mode', () => {
       expect(world.generateCalls).toBe(1);
     });
 
-    it('the company seed sits in a disclosure, only in the random mode', async () => {
+    it('has no seed field anywhere and no Advanced disclosure, in any share mode', async () => {
       const renderer = await mount();
-      expect(seedInput(renderer.root)).toBeUndefined();
+      const noSeed = () => {
+        expect(seedInput(renderer.root)).toBeUndefined();
+        // CalendarSettings keeps its own, unrelated 'Weitere Einstellungen' disclosure; nothing else is one.
+        expect(renderer.root.findAll(node => node.type === 'details').length).toBe(1);
+        expect(collect(renderer.root)).not.toMatch(/Startwert|Erweitert(?!:)/);
+      };
+      noSeed();
       await act(async () => { select(renderer.root, 'simsettings-mode').props.onChange({ target: { value: 'fixed' } }); });
-      expect(seedInput(renderer.root)).toBeUndefined();
-      expect(select(renderer.root, 'simsettings-scope')).toBeUndefined();
+      noSeed();
       await chooseRandom(renderer);
-      const seed = seedInput(renderer.root);
-      expect(hasDetailsAncestor(seed)).not.toBeNull();
-      // The scope select stays visible beside the mode, outside the disclosure.
-      expect(hasDetailsAncestor(select(renderer.root, 'simsettings-scope'))).toBeNull();
-      expect(collect(hasDetailsAncestor(seed)!)).toContain('Dieselbe Zahl ergibt jedes Mal dieselben Prozentsätze');
+      noSeed();
+      // The scope select stays, and the month preview promises no rate computed from a stored seed.
+      expect(select(renderer.root, 'simsettings-scope')).toBeDefined();
+      expect(collect(renderer.root)).toContain('Jeder Lauf zieht einen neuen Satz aus 30–33 % für den Monat');
     });
 
-    it('a seed that fails the check opens the disclosure on a failed save', async () => {
+    it('every click on Generate rides draws its own seed from crypto.getRandomValues', async () => {
+      let next = 1000;
+      const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
+        array[0] = (next += 7919) * 2;
+        return array;
+      }) as typeof globalThis.crypto.getRandomValues);
+      try {
+        const renderer = await mount();
+        await chooseFebruary(renderer);
+        await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+        await settle(() => world.runSeeds.length === 1 && !button(renderer.root, 'Fahrten erzeugen').props.disabled);
+        await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+        await settle(() => world.runSeeds.length === 2);
+        expect(world.runSeeds).toHaveLength(2);
+        expect(world.runSeeds[0]).not.toBe(world.runSeeds[1]);
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('a refused save is never silent: a stored random setting with no usable seed shows a refusal and writes nothing', async () => {
+      world.simulationRow = {
+        id: 'set-1', company_id: 'company-1', share_mode: 'random', share_percent: null, share_scope: 'month', seed: null,
+        return_to_base: false, updated_at: null,
+      };
       const renderer = await mount();
-      await chooseRandom(renderer);
-      expect(hasDetailsAncestor(seedInput(renderer.root))!.props.open).toBeUndefined();
-      await act(async () => { seedInput(renderer.root).props.onChange({ target: { value: 'abc' } }); });
+      await settle(() => select(renderer.root, 'simsettings-mode').props.value === 'random');
       const writesBefore = fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length;
       await act(async () => { button(renderer.root, 'Einstellungen speichern').props.onClick(); });
-      const details = hasDetailsAncestor(seedInput(renderer.root))!;
-      expect(details.props.open).toBe(true);
-      expect(collect(details)).toContain('Der Startwert muss eine ganze Zahl');
+      expect(collect(renderer.root)).toContain('Die Einstellungen wurden nicht gespeichert');
       expect(fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length).toBe(writesBefore);
+    });
+
+    // Layout (owner, 01.12.2026): a smoke check of the grid classes. The page has no harness;
+    // the 375 px, desktop and RTL check was done by reading the classes and rules.
+    const classesOf = (node: ReactTestInstance) => String(node.props.className ?? '').split(/\s+/);
+    const hasAll = (node: ReactTestInstance, want: string[]) => want.every(c => classesOf(node).includes(c));
+    const gridWith = (root: ReactTestInstance, want: string[]) =>
+      root.findAll(node => typeof node.type === 'string' && hasAll(node, want));
+
+    it('the cars list is a grid: 1 column on a phone, 2 from sm, 3 from md, 4 from lg', async () => {
+      const renderer = await mount();
+      const fieldsets = renderer.root.findAll(node => node.type === 'fieldset' && collect(node).includes('Fahrzeuge'));
+      expect(fieldsets.length).toBeGreaterThan(0);
+      expect(hasAll(fieldsets[0], ['grid', 'min-w-0', 'grid-cols-1', 'sm:grid-cols-2', 'md:grid-cols-3', 'lg:grid-cols-4'])).toBe(true);
+    });
+
+    it('the cancellation row puts the switch and the fee side by side from sm, and the fee keeps its cap', async () => {
+      const renderer = await mount();
+      const row = gridWith(renderer.root, ['grid', 'grid-cols-1', 'items-start', 'sm:grid-cols-2']).filter(n => collect(n).includes('Stornogebühr') || collect(n).includes('Storno'));
+      expect(row.length).toBeGreaterThan(0);
+      expect(gridWith(row[0], ['min-w-0', 'max-w-xs']).length).toBe(1);
+    });
+
+    it('the calendar Advanced fields are a grid of 1 / 2 / 3 columns, aligned at the top, with no cap on the wrapper', async () => {
+      const renderer = await mount();
+      const grids = gridWith(renderer.root, ['grid', 'grid-cols-1', 'sm:grid-cols-2', 'lg:grid-cols-3', 'items-start']);
+      expect(grids.length).toBe(1);
+      expect(classesOf(grids[0])).not.toContain('max-w-xs');
+      // The shifts field spans both columns at sm, so the two margins stay a pair at sm and at lg.
+      expect(gridWith(grids[0], ['sm:col-span-2', 'lg:col-span-1']).length).toBeGreaterThan(0);
+    });
+
+    it('the company settings row is two columns from sm, with a cap, and no empty cell', async () => {
+      const renderer = await mount();
+      const row = gridWith(renderer.root, ['grid', 'grid-cols-1', 'sm:grid-cols-2', 'sm:max-w-2xl']);
+      expect(row.length).toBe(1);
+      expect(classesOf(row[0])).not.toContain('md:grid-cols-4');
     });
   });
 });

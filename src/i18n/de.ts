@@ -6943,13 +6943,10 @@ export const de = {
   'simrides.error.pool.requestFailed': 'OpenStreetMap hat die Anfrage nicht angenommen. Bitte in einer Minute noch einmal versuchen.',
   'simrides.error.pool.tooFew':        'Für „{city}“ wurden zu wenige Adressen gefunden. Bitte eine größere Stadt in der Nähe wählen.',
   'simrides.error.readOnly':           'Mit Ihrer Rolle oder in diesem Modus können Sie keine Fahrten importieren.',
-  'simrides.field.advanced':           'Erweitert',
   'simrides.field.cars':               'Fahrzeuge',
   'simrides.field.city':               'Stadt',
   'simrides.field.cityHintBase':       'Die erste Fahrt jeder Schicht startet am gespeicherten Betriebssitz. Die Stadt bestimmt die Adressen. Sie werden einmal geladen und 90 Tage lang in diesem Browser gespeichert.',
   'simrides.field.month':              'Monat',
-  'simrides.field.seed':               'Startwert',
-  'simrides.field.seedHint':           'Derselbe Startwert ergibt denselben Monat. Dieselbe Datei kann nicht zweimal importiert werden.',
   'simrides.form.title':               'Monat und Fuhrpark',
   'simrides.noCars':                   'Es sind keine Fahrzeuge angelegt.',
   'simrides.notice.body':              'Fahrten mit der Kennzeichnung „Simuliert“ sind keine echten Fahrten. Nicht als Nachweis oder Lohngrundlage verwenden.',
@@ -7475,11 +7472,10 @@ export const de = {
   'simrides.settings.mode':             'Anteil',
   'simrides.settings.mode.fixed':       'Fester Satz',
   'simrides.settings.mode.none':        'Nicht festgelegt',
-  'simrides.settings.mode.random':      'Zufällig aus 30–33 % (mit Startwert)',
+  'simrides.settings.mode.random':      'Zufällig aus 30–33 %',
   'simrides.settings.percent':          'Satz',
   'simrides.settings.preview.day':      'Jeder Betriebstag zieht seinen eigenen Satz aus 30–33 %; der Bericht nennt ihn je Tag.',
   'simrides.settings.preview.fixed':    'Jeder Tag: {percent} %.',
-  'simrides.settings.preview.month':    'Satz für {month}: {percent} %.',
   'simrides.settings.preview.none':     'Kein Anteil festgelegt: der Bericht nennt ihn „nicht konfiguriert“.',
   'simrides.settings.returnToBase':     'Jede Schicht endet mit der Fahrt zurück zum Betriebssitz',
   'simrides.settings.returnToBaseHint': 'Aus, solange das Unternehmen es nicht einschaltet. Es gibt keine allgemeine Rückkehrpflicht für jede Fahrt.',
@@ -7490,8 +7486,6 @@ export const de = {
   'simrides.settings.scope':            'Ziehung je',
   'simrides.settings.scope.day':        'Tag',
   'simrides.settings.scope.month':      'Monat',
-  'simrides.settings.seed':             'Startwert',
-  'simrides.settings.seedInvalid':      'Der Startwert muss eine ganze Zahl von 0 bis {max} sein.',
   'simrides.settings.title':            'Simulationseinstellungen des Unternehmens',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
@@ -7664,5 +7658,8 @@ export const de = {
   'inc.uberHistory.approval.changedSinceApproval': 'Wochen, die sich seit der letzten Freigabe geändert haben und deshalb nicht übernommen wurden: {count}. Bitte prüfen Sie den neuen Stand und geben Sie ihn erneut frei.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.settings.seedHint': 'Dieselbe Zahl ergibt jedes Mal dieselben Prozentsätze, so lässt sich ein Bericht erneut erzeugen und prüfen. Ändern Sie sie nur, wenn Sie andere Prozentsätze möchten.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.settings.preview.monthRandom': 'Jeder Lauf zieht einen neuen Satz aus 30–33 % für den Monat; der Bericht nennt ihn.',
+  'simrides.settings.seedRefused':         'Die Einstellungen wurden nicht gespeichert: Der gespeicherte Zufallswert ist ungültig. Wählen Sie den Anteil erneut aus und speichern Sie noch einmal.',
 } as const;
