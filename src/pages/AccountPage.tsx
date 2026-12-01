@@ -13,6 +13,7 @@ import {
   type OtpRequestFailure,
   type OtpVerifyFailure,
 } from '../lib/otpClient';
+import type { TranslationKey } from '../i18n';
 import { changePlatformEmail, platformEmailChangeMessageKey } from '../lib/platformEmailChange';
 import { proveWithPasskey, proveWithPassword, type ReauthProof } from '../lib/reauthProof';
 import { usePasskeysEnabled } from '../hooks/usePasskeysEnabled';
@@ -26,6 +27,28 @@ const MIN_LEN = 8;
 type EmailChallenge = { newEmail: string; accessToken: string; cooldownSeconds: number };
 
 type AccountTab = 'profile' | 'email' | 'password' | 'passkeys';
+
+/**
+ * The word for each system role (a `roles` row with no company). A role a
+ * company created is shown by the name it was given, because
+ * `user_profiles.role` is a copy of `roles.name`, open-ended text. Until
+ * 01.12.2026 the role was spliced into a dictionary key, so a company's own
+ * role printed as "account.role." followed by its name.
+ * `src/i18n/storedCodeLabels.test.ts` fails when a migration seeds a system role
+ * this map lacks.
+ */
+export const SYSTEM_ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
+  admin:      'account.role.admin',
+  supervisor: 'account.role.supervisor',
+  editor:     'account.role.editor',
+  viewer:     'account.role.viewer',
+};
+
+/** A system role's word, or a company role's own name. */
+export const roleLabel = (t: (key: TranslationKey) => string, role: string): string => {
+  const labelKey = SYSTEM_ROLE_LABEL_KEYS[role];
+  return labelKey ? t(labelKey) : role;
+};
 
 /**
  * The signed-in user's own account: display name, email address, password.
@@ -329,7 +352,7 @@ const AccountPage: React.FC = () => {
             </p>
             <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-fg">
               <ShieldCheck size={14} className="text-brand-text" aria-hidden />
-              {isSuperAdmin ? t('account.role.superAdmin') : t(`account.role.${profile?.role ?? 'viewer'}` as never)}
+              {isSuperAdmin ? t('account.role.superAdmin') : roleLabel(t, profile?.role ?? 'viewer')}
             </p>
           </div>
           <div className="sm:col-span-2">
