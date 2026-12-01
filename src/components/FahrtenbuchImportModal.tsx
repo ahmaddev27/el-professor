@@ -9,7 +9,7 @@ import { useToast } from '../contexts/ToastContext';
 import { format } from 'date-fns';
 import { useTranslation } from '../contexts/LanguageContext';
 import { findSimulationMarker } from '../utils/simulatedRides/marker';
-import type { TranslationKey } from '../i18n';
+import { transitionArrow, type TranslationKey } from '../i18n';
 import {
   REVIEW_REASONS,
   SOURCE_TIME_ZONE,
@@ -304,7 +304,7 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
     findColumnMapping, rememberColumnMapping,
   } = useFahrtenbuch();
   const { success, error: showError } = useToast();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
 
   const [step, setStep] = useState(0);
   const [importing, setImporting] = useState(false);
@@ -857,7 +857,7 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
                     onClick={() => openExistingImport(existingForFile.id)}
                     className="mt-1 border-critical/40"
                   >
-                    <ExternalLink aria-hidden /> {t('imp.duplicateFile.open')}
+                    <ExternalLink aria-hidden className="rtl:-scale-x-100" /> {t('imp.duplicateFile.open')}
                   </Button>
                 </Notice>
               )}
@@ -1006,9 +1006,9 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
                             <div className="space-y-0.5 text-fg-muted">
                               {samples.map((raw, i) => (
                                 <div key={i}>
-                                  {t('imp.rawValue')}: <code className="font-mono">{String(raw ?? 'null')}</code>
-                                  {' → '}
-                                  <b className={parsed[i] ? 'text-positive' : 'text-critical'}>
+                                  {t('imp.rawValue')}: <code className="font-mono [unicode-bidi:isolate]">{String(raw ?? 'null')}</code>
+                                  {` ${transitionArrow(language)} `}
+                                  <b className={cn('[unicode-bidi:isolate]', parsed[i] ? 'text-positive' : 'text-critical')}>
                                     {parsed[i] ?? t('imp.parseFailed')}
                                   </b>
                                 </div>

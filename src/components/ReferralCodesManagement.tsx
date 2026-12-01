@@ -305,7 +305,7 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
                             r.is_active ? 'text-positive' : 'text-fg-subtle',
                           )}
                         >
-                          {r.is_active ? <ToggleRight size={18} /> : <ToggleLeft size={18} />}
+                          {r.is_active ? <ToggleRight size={18} className="rtl:-scale-x-100" /> : <ToggleLeft size={18} className="rtl:-scale-x-100" />}
                           {r.is_active ? t('codes.status.active') : t('codes.status.inactive')}
                         </button>
                       </td>

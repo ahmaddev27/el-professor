@@ -170,7 +170,7 @@ export default function SalaryPaymentReceiptPreview({
           </DialogClose>
           {receipt ? (
             <Button variant="ghost" onClick={() => onOpenDocuments(receipt.id)}>
-              <ExternalLink aria-hidden />
+              <ExternalLink aria-hidden className="rtl:-scale-x-100" />
               {t('sal.payment.openReceipt')}
             </Button>
           ) : null}

@@ -24,7 +24,7 @@ import HistoricalWorkingHoursWizard from '../components/HistoricalWorkingHoursWi
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { tripAnalysisLinkShown } from '../components/navVisibility';
 import { useTranslation } from '../contexts/LanguageContext';
-import type { TranslationKey } from '../i18n';
+import { transitionArrow, type TranslationKey } from '../i18n';
 
 // Month names are TranslationKeys: this list is module-level and t() is a hook
 // value. Every consumer resolves it.
@@ -603,7 +603,7 @@ function BlockStatusBanner({ result }: { result: Phase1Result }) {
 }
 
 function ResultPanels({ result, blockSeparatorMin, maxBlockMin }: { result: Phase1Result; blockSeparatorMin: number; maxBlockMin: number }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const s = result.summary;
   const observedMax = s.observed_max_block_duration_minutes;
   const validationOk = s.coverage_issues === 0 && observedMax <= s.max_block_duration_minutes;
@@ -772,7 +772,7 @@ function ResultPanels({ result, blockSeparatorMin, maxBlockMin }: { result: Phas
                       {formatDate(b.service_date)}
                       {crossMidnight && (
                         <span className="ms-1 rounded px-1 text-[9px] font-semibold bg-caution-soft text-caution">
-                          →{formatDate(endDate)}
+                          {transitionArrow(language)}{formatDate(endDate)}
                         </span>
                       )}
                     </span>

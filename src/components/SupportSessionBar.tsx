@@ -180,7 +180,7 @@ const SupportSessionBar: React.FC = () => {
           onClick={() => { void end(); }}
           className="inline-flex items-center gap-1 underline underline-offset-2 disabled:opacity-50"
         >
-          <LogOut size={14} />
+          <LogOut size={14} className="rtl:-scale-x-100" />
           {t('support.bar.end')}
         </button>
       </div>

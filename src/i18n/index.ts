@@ -74,6 +74,21 @@ export const LANGUAGES: { code: Language; label: string; flag: string }[] = [
 /** Whether a language is written right to left. */
 export const isRtl = (language: Language): boolean => language === 'ar';
 
+/**
+ * The arrow of a transition ("from → to") in reading direction: `→` in German
+ * and English, `←` in Arabic. A Unicode arrow is never mirrored, so a `→` in a
+ * right-to-left line points from the later value back to the earlier one.
+ *
+ * For a transition built in JSX whose two sides carry their own styling. Put
+ * each side in a `<bdi>` (or give its element `[unicode-bidi:isolate]`): a
+ * Latin name or licence plate on both sides would otherwise pull the arrow into
+ * a left-to-right run, where `←` points the wrong way again (measured in
+ * Chromium, 01.12.2026). Plain text on both sides goes through the dictionary
+ * instead, `t('common.transition', { from, to })`, which isolates its values
+ * itself (see `interpolate`).
+ */
+export const transitionArrow = (language: Language): '←' | '→' => (isRtl(language) ? '←' : '→');
+
 /** The `dir` attribute value for a language. */
 export const textDirection = (language: Language): 'rtl' | 'ltr' => (isRtl(language) ? 'rtl' : 'ltr');
 
@@ -101,11 +116,38 @@ const DICTIONARIES: Record<Language, PartialDictionary> = {
 /** Values substituted into `{placeholder}` slots. */
 export type TranslationVars = Record<string, string | number>;
 
-const interpolate = (template: string, vars?: TranslationVars): string => {
+/** A horizontal arrow. Bidi treats it as a neutral, so its neighbours decide where it is drawn. */
+const HORIZONTAL_ARROW_RE = /[←→↔⇐⇒⇔⟵-⟷➔➜-➞]/;
+/**
+ * FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE (Unicode bidi algorithm,
+ * UAX #9): the text form of `<bdi>`, written as escapes so the source shows them.
+ */
+const FIRST_STRONG_ISOLATE = '\u2068';
+const POP_DIRECTIONAL_ISOLATE = '\u2069';
+
+/**
+ * In a right-to-left language, a value that sits in a sentence with an arrow,
+ * or that carries an arrow itself, is substituted as a bidi isolate.
+ *
+ * Without it, "{name} ← {limit} مركبة" with a Latin company name and a number
+ * renders as one left-to-right run "Muster GmbH ← 5", which reads from the
+ * limit back to the name; and the engine's cross-midnight interval
+ * "01.12.2026 23:50→02.12.2026 00:09" inside an Arabic sentence is drawn with
+ * its end on the right of the arrow's tip, pointing back at its start. Isolated,
+ * the sentence is ordered right to left around its values, and each value is
+ * drawn in its own direction (a range of digits as a left-to-right island).
+ * German and English, and every Arabic sentence without an arrow, are returned
+ * exactly as before.
+ */
+const interpolate = (template: string, vars: TranslationVars | undefined, rtl: boolean): string => {
   if (!vars) return template;
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
-  );
+  const arrowSentence = rtl && HORIZONTAL_ARROW_RE.test(template);
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => {
+    if (!Object.prototype.hasOwnProperty.call(vars, name)) return match;
+    const value = String(vars[name]);
+    const isolate = arrowSentence || (rtl && HORIZONTAL_ARROW_RE.test(value));
+    return isolate ? `${FIRST_STRONG_ISOLATE}${value}${POP_DIRECTIONAL_ISOLATE}` : value;
+  });
 };
 
 /**
@@ -119,7 +161,7 @@ export const translate = (
   vars?: TranslationVars,
 ): string => {
   const template = DICTIONARIES[language]?.[key] ?? de[key] ?? key;
-  return interpolate(template, vars);
+  return interpolate(template, vars, isRtl(language));
 };
 
 /**

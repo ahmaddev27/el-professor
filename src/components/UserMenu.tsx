@@ -6,6 +6,21 @@ import { useTranslation } from '../contexts/LanguageContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { ADMIN_BASE } from '../lib/adminGate';
 import { cn } from './ui';
+import type { TranslationKey } from '../i18n';
+
+/**
+ * The word for each system role on the menu's badge. A role a company created
+ * keeps the name it was given (`user_profiles.role` copies `roles.name`, open
+ * text). Until 01.12.2026 these were German literals in every language; the
+ * German entries keep those exact words. `src/i18n/storedCodeLabels.test.ts`
+ * fails when a migration seeds a system role this map lacks.
+ */
+export const MENU_ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
+  admin:      'shell.role.admin',
+  supervisor: 'shell.role.supervisor',
+  editor:     'shell.role.editor',
+  viewer:     'shell.role.viewer',
+};
 
 const UserMenu: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -35,17 +50,11 @@ const UserMenu: React.FC = () => {
 
   // ── Presentation (phase 5) ────────────────────────────────────────────────
   //
-  // `roleLabels` and `initials` are unchanged; `roleColors` held the look half
-  // of the same idea and is token classes now. The menu keeps its own open
-  // state and its click-catcher rather than becoming a Radix menu, because that
-  // would rewrite the handlers this change must leave alone.
-
-  const roleLabels: Record<string, string> = {
-    admin: 'Administrator',
-    supervisor: 'Supervisor',
-    editor: 'Bearbeiter',
-    viewer: 'Betrachter',
-  };
+  // `initials` is unchanged; `roleColors` held the look half of the role idea
+  // and is token classes now, and the words are MENU_ROLE_LABEL_KEYS below the
+  // component. The menu keeps its own open state and its click-catcher rather
+  // than becoming a Radix menu, because that would rewrite the handlers this
+  // change must leave alone.
 
   const roleColors: Record<string, string> = {
     admin:      'bg-critical-soft text-critical',
@@ -58,7 +67,7 @@ const UserMenu: React.FC = () => {
     const colors = roleColors[role] || roleColors.viewer;
     return (
       <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', colors)}>
-        {roleLabels[role] || role}
+        {MENU_ROLE_LABEL_KEYS[role] ? t(MENU_ROLE_LABEL_KEYS[role]) : role}
       </span>
     );
   };
@@ -143,7 +152,7 @@ const UserMenu: React.FC = () => {
                 onClick={handleSignOut}
                 className={cn(menuItemClass, 'text-critical hover:bg-critical-soft')}
               >
-                <LogOut size={14} />
+                <LogOut size={14} className="rtl:-scale-x-100" />
                 <span>{t('common.logout')}</span>
               </button>
             </div>

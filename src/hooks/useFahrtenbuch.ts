@@ -115,7 +115,8 @@ export interface FahrtenbuchTrip extends Omit<TripImportFacts, 'time_source' | '
   tip_amount: number;
   action_amount: number;
   raw_data_json: Record<string, unknown>;
-  plausibility_status: 'pending' | 'ok' | 'uncovered' | 'overlap' | 'canceled';
+  /** `fahrtenbuch_trips_plausibility_status_check`; an applied month plan writes the sixth. */
+  plausibility_status: 'pending' | 'ok' | 'uncovered' | 'overlap' | 'canceled' | 'planned_reassignment';
   is_canceled: boolean;
   source_status: string | null;
   assignment_reason: string | null;

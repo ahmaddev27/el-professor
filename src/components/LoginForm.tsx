@@ -196,7 +196,7 @@ const LoginForm: React.FC = () => {
         />
 
         <Button type="submit" size="lg" disabled={loading} loading={loading} className="mt-1 w-full">
-          {!loading && <LogIn aria-hidden />}
+          {!loading && <LogIn aria-hidden className="rtl:-scale-x-100" />}
           {t('auth.signIn')}
         </Button>
       </form>

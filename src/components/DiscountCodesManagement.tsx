@@ -599,8 +599,8 @@ const DiscountCodesManagement: React.FC = () => {
                           className="inline-flex items-center justify-center rounded-tight transition-opacity hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
                         >
                           {dc.active
-                            ? <ToggleRight size={24} className="text-positive" />
-                            : <ToggleLeft size={24} className="text-fg-subtle" />}
+                            ? <ToggleRight size={24} className="text-positive rtl:-scale-x-100" />
+                            : <ToggleLeft size={24} className="text-fg-subtle rtl:-scale-x-100" />}
                         </button>
                       </td>
                       <td className="px-4 py-3">
