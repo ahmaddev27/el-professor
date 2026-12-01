@@ -44,7 +44,6 @@ const INVENTORY: Record<string, Disposition> = {
   'pages/AbnahmeDiagnosticPage.tsx': 'counts',
   'pages/CompanyPlannerPage.tsx': 'counts', // lists runs; the documents come from Preview and Finalize (marks)
   'pages/MonthlyPlanPage.tsx': 'marks',
-  'pages/SimulatedRidesPage.tsx': 'counts',
   'pages/TripAnalysisPage.tsx': 'marks',
   'utils/backup.ts': 'counts',
   'utils/fahrtenbuchImportParser.ts': 'counts', // the import path, which sets the marker

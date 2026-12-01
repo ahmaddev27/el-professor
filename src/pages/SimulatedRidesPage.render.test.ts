@@ -39,6 +39,9 @@ const world = vi.hoisted(() => ({
   isAdmin: true,
   /** What the screen handed the generator as the share setting and the return to base. */
   generatorSettings: [] as { shareSetting: unknown; returnToBase: unknown }[],
+  language: 'de' as 'de' | 'en',
+  /** Calls of the shared import hook: this screen never imports (01.12.2026). */
+  imports: 0,
 }));
 
 const POOL = Array.from({ length: 70 }, (_, i) => ({
@@ -80,7 +83,7 @@ vi.mock('../contexts/CompanySettingsContext', () => ({ useCompanySettings: () =>
 vi.mock('../contexts/ToastContext', () => ({ useToast: () => ({ showToast: () => {} }) }));
 vi.mock('../hooks/useCompanyScope', () => ({ useCompanyScope: () => ({ can: () => true, readOnly: false, kind: 'own' }) }));
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ isAdmin: world.isAdmin }) }));
-vi.mock('../hooks/useFahrtenbuch', () => ({ useFahrtenbuch: () => ({ createImport: async () => {} }) }));
+vi.mock('../hooks/useFahrtenbuch', () => ({ useFahrtenbuch: () => ({ createImport: async () => { world.imports += 1; } }) }));
 vi.mock('../lib/tripAnalysisClient', () => ({
   loadCompanyDrivers: async () => [1, 2, 3].map(n => ({
     id: `drv-${n}`, name: `Fahrer ${n}`, status: 'active', planning_min_salary: null, planning_max_salary: null, planning_hourly_rate: null,
@@ -89,13 +92,14 @@ vi.mock('../lib/tripAnalysisClient', () => ({
 }));
 vi.mock('../contexts/LanguageContext', async () => {
   const { translate, translatePlural } = await import('../i18n');
-  const value = {
-    language: 'de',
-    setLanguage: () => {},
-    t: (key: never, vars?: never) => translate('de', key, vars),
-    tPlural: (keys: never, count: number, vars?: never) => translatePlural('de', keys, count, vars),
+  return {
+    useTranslation: () => ({
+      language: world.language,
+      setLanguage: () => {},
+      t: (key: never, vars?: never) => translate(world.language, key, vars),
+      tPlural: (keys: never, count: number, vars?: never) => translatePlural(world.language, keys, count, vars),
+    }),
   };
-  return { useTranslation: () => value };
 });
 vi.mock('../utils/simulatedRides/addressPool', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/addressPool')>()),
@@ -224,6 +228,8 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.simulationError = false;
     world.isAdmin = true;
     world.generatorSettings.length = 0;
+    world.language = 'de';
+    world.imports = 0;
   });
 
   it('offers no share of its own before generating, then 28 days for February 2026 and a downloadable report', async () => {
@@ -326,6 +332,25 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await settle(() => collect(renderer.root).includes('Ohne Betriebssitz wird kein Monat erzeugt'));
     expect(collect(renderer.root)).toContain('Geocoder nicht geantwortet');
     expect(world.generateCalls).toBe(0);
+  });
+
+  it.each([
+    ['de', 'Fahrten erzeugen', 'Geschäftswochen aus Einnahmen', 'Als SIMULIERT importieren'],
+    ['en', 'Generate rides', 'Business weeks from income', 'Import as SIMULIERT'],
+  ] as const)('is the calendar month alone in %s: no mode switch, no weeks text, no import control', async (language, generate, weeks, importLabel) => {
+    world.language = language;
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+    await settle(() => !button(renderer.root, generate).props.disabled, 100);
+    const root = renderer.root;
+    expect(root.findAll(node => node.props?.role === 'tablist' || node.props?.role === 'tab').length).toBe(0);
+    const text = collect(root);
+    expect(text).not.toContain(weeks);
+    expect(text).not.toContain(importLabel);
+    expect(root.findAll(node => node.type === 'button' && collect(node).includes(importLabel)).length).toBe(0);
+    // The calendar form is there: month, city, the cars and the generate button.
+    expect(root.findAll(node => node.type === 'input' && node.props.type === 'month')).toHaveLength(1);
+    expect(world.imports).toBe(0);
   });
 
   it('a month that broke a rule is shown as an error and offers no download', async () => {

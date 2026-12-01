@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlaskConical } from 'lucide-react';
-import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, KpiCard, PageHeader, Tabs, TabsList, TabsTrigger, formatEuro } from '../components/ui';
+import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, PageHeader } from '../components/ui';
 import { CalendarResult } from '../components/simulatedRides/CalendarResult';
 import { CalendarSettings } from '../components/simulatedRides/CalendarSettings';
-import { RoutingSummary } from '../components/simulatedRides/RoutingSummary';
-import { SimulatedBadge } from '../components/simulatedRides/SimulatedBadge';
 import { SimulationSettingsPanel } from '../components/simulatedRides/SimulationSettingsPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { useCompanySettings } from '../contexts/CompanySettingsContext';
@@ -12,7 +10,6 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
-import { useFahrtenbuch } from '../hooks/useFahrtenbuch';
 import { createGeocodeClient } from '../lib/geocodeClient';
 import { loadDriverNotes, loadDriverPlanningFacts, loadVehicleUnavailability, loadWerkstattChecks } from '../lib/simulationInputsClient';
 import { prepareRouting, type RoutingFailureReason } from '../lib/simulationRouting';
@@ -25,69 +22,37 @@ import type { TranslationKey } from '../i18n';
 import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
 import { selectableDrivers } from '../utils/driverStatus';
 import { PoolError, buildAddressPool, readCachedPool, writeCachedPool, type AddressPool } from '../utils/simulatedRides/addressPool';
-import {
-  addDays, figuresOf, generateFromFigures, mondayOf, mondaysOfMonth, weekKey, type Finding, type FindingCode, type FiguresResult, type IncomeRow,
-} from '../utils/simulatedRides/figures';
+import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
 import { calendarMonthInput, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing } from '../utils/simulatedRides/calendarRun';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm, type CalendarFormField } from '../utils/simulatedRides/calendarForm';
-import { generateFullMonth, type FullMonthFailure, type FullMonthResult, type RoutingProvenance } from '../utils/simulatedRides/fullMonth';
+import { generateFullMonth, type FullMonthFailure, type FullMonthResult } from '../utils/simulatedRides/fullMonth';
 import { loadUberMonth } from '../utils/simulatedRides/uberImportLoader';
 import { loadRealTripRows } from '../utils/simulatedRides/realTripsLoader';
 import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAvailability';
-import { validateRides } from '../utils/simulatedRides/generator';
-import { prepareSimulatedImport, type PreparedSimulatedImport } from '../utils/simulatedRides/importPath';
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
 import { buildMonthReport } from '../utils/simulatedRides/monthWorkbook';
 import { buildOperationalReport } from '../utils/simulatedRides/operationalReport';
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
-import { routeChecks, summariseRouteChecks, type RouteCheckSummary } from '../utils/simulatedRides/routeCheck';
-import { rideDate, ridesToRows } from '../utils/simulatedRides/sheet';
-import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from '../utils/simulatedRides/travelModel';
 import type { GeoPoint } from '../utils/simulatedRides/types';
 import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
 
 /**
- * Fahrten simulieren: rides that EXPLAIN the figures already in the books.
+ * Fahrten simulieren: a month of rides for the calendar month, ending in a
+ * report. Nothing is imported or booked from this screen.
  *
- * For each driver and business week that has income, the generator makes rides
- * whose fares add up to exactly the recorded umsatz, bargeld and trinkgeld. It
- * writes no income and invents no total; a week without figures gets no rides,
- * and a week whose records contradict each other, or that already has trips, is
- * refused and listed. The rides are written to an .xlsx and taken through the
- * ordinary import, with the import row marked `is_simulated`. The database
- * copies that marker onto every ride and refuses to change it. The times,
- * addresses and routes are invented, so the marker stays: this screen has no
- * control that leaves it out and must not get one.
- *
- * Two modes, chosen explicitly (decision 1 of 29.10.2026). "Kalendermonat"
- * builds every day of a month and ends in a report, no import. "Geschäftswochen
- * aus Einnahmen" is the income-driven flow above. Both read the drivers' notes,
- * the vehicles' TÜV dates and the routed drive times BEFORE a ride is placed:
- * a read that fails stops the run, because a missing note is not "no note", and
- * a routing service that cannot answer stops it too unless the operator ticks
- * the one box that says the estimate is wanted.
+ * The month is built for every day, from each driver's hours range, the
+ * drivers' notes, the vehicles' TÜV dates and the routed drive times, all read
+ * BEFORE a ride is placed: a read that fails stops the run, because a missing
+ * note is not "no note", and a routing service that cannot answer stops it too
+ * unless the operator ticks the one box that says the estimate is wanted. The
+ * rides are labelled SIMULIERT in every file. The income-driven weeks mode and
+ * its import were removed on the owner's word of 01.12.2026, and the database
+ * refuses a new simulated import (20261201130000).
  */
-type Phase = 'idle' | 'events' | 'pool' | 'verify' | 'route' | 'generating' | 'ready' | 'importing' | 'done';
-type Mode = 'calendar' | 'weeks';
+type Phase = 'idle' | 'events' | 'pool' | 'verify' | 'route' | 'generating' | 'ready';
 
 type CarOption = CalendarCar;
-
-/** How the drive times of one run were obtained, for the summary under the result. */
-interface RunRouting {
-  model: TravelModel;
-  provenance: RoutingProvenance | null;
-  summary: RouteCheckSummary;
-}
-
-interface Result {
-  generated: FiguresResult;
-  prepared: PreparedSimulatedImport;
-  poolRequests: number;
-  poolCached: boolean;
-  booksBefore: number;
-  routing: RunRouting;
-}
 
 /** Everything read before generation. */
 type RunEvents = CalendarEvents;
@@ -120,25 +85,13 @@ const monthBounds = (year: number, month: number): { first: string; last: string
   return { first: `${year}-${mm}-01`, last: `${year}-${mm}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}` };
 };
 
-const FINDING_KEYS: Record<FindingCode, TranslationKey> = {
-  unknown_driver: 'simrides.finding.unknown_driver',
-  negative_amount: 'simrides.finding.negative_amount',
-  fractional_cent: 'simrides.finding.fractional_cent',
-  cash_without_revenue: 'simrides.finding.cash_without_revenue',
-  cash_exceeds_revenue: 'simrides.finding.cash_exceeds_revenue',
-  tip_without_revenue: 'simrides.finding.tip_without_revenue',
-  revenue_too_small: 'simrides.finding.revenue_too_small',
-  real_trips_exist: 'simrides.finding.real_trips_exist',
-  cannot_explain: 'simrides.finding.cannot_explain',
-};
-
 const POOL_ERROR_KEYS = {
   city_not_found: 'simrides.error.pool.cityNotFound',
   too_few_addresses: 'simrides.error.pool.tooFew',
   request_failed: 'simrides.error.pool.requestFailed',
 } as const;
 
-const PROGRESS_KEYS: Record<Exclude<Phase, 'idle' | 'ready' | 'done' | 'importing'>, TranslationKey> = {
+const PROGRESS_KEYS: Record<Exclude<Phase, 'idle' | 'ready'>, TranslationKey> = {
   events: 'simrides.progress.events',
   pool: 'simrides.progress.pool',
   verify: 'simrides.progress.verify',
@@ -146,7 +99,6 @@ const PROGRESS_KEYS: Record<Exclude<Phase, 'idle' | 'ready' | 'done' | 'importin
   generating: 'simrides.progress.generating',
 };
 
-const PAGE = 1000;
 const checkboxClass = 'mt-1 size-4 shrink-0 cursor-pointer accent-brand disabled:cursor-not-allowed';
 const nextTick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 const fetchJson = (url: string) => fetch(url, { headers: { Accept: 'application/json' } });
@@ -161,35 +113,6 @@ function toggled(list: readonly string[], id: string): string[] {
   return list.includes(id) ? list.filter(x => x !== id) : [...list, id];
 }
 
-/** The books of the weeks that belong to the month, and the trips those weeks already hold. */
-async function readBooks(companyId: string, year: number, month: number): Promise<{ income: IncomeRow[]; occupied: Set<string> }> {
-  const mondays = mondaysOfMonth(year, month);
-  if (mondays.length === 0) return { income: [], occupied: new Set() };
-  const from = mondays[0];
-  const to = addDays(mondays[mondays.length - 1], 6);
-  const income: IncomeRow[] = [];
-  for (let offset = 0; ; offset += PAGE) {
-    const { data, error } = await supabase.from('income').select('driver_name, type, date, amount')
-      .eq('company_id', companyId).gte('date', from).lte('date', to).order('id').range(offset, offset + PAGE - 1);
-    if (error) throw new Error(error.message);
-    income.push(...((data ?? []) as IncomeRow[]));
-    if ((data ?? []).length < PAGE) break;
-  }
-  const occupied = new Set<string>();
-  for (let offset = 0; ; offset += PAGE) {
-    const { data, error } = await supabase.from('fahrtenbuch_trips').select('original_driver_name, trip_date')
-      .eq('company_id', companyId).gte('trip_date', from).lte('trip_date', to).order('id').range(offset, offset + PAGE - 1);
-    if (error) throw new Error(error.message);
-    for (const row of (data ?? []) as { original_driver_name: string; trip_date: string }[]) {
-      occupied.add(weekKey(row.original_driver_name, mondayOf(row.trip_date)));
-    }
-    if ((data ?? []).length < PAGE) break;
-  }
-  return { income, occupied };
-}
-
-const sumCents = (rows: readonly IncomeRow[]): number => rows.reduce((s, r) => s + Math.round(Number(r.amount) * 100), 0);
-
 export default function SimulatedRidesPage() {
   const { t } = useTranslation();
   const { showToast } = useToast();
@@ -197,14 +120,12 @@ export default function SimulatedRidesPage() {
   const { settings } = useCompanySettings();
   const scope = useCompanyScope();
   const { isAdmin } = useAuth();
-  const { createImport } = useFahrtenbuch();
   const canWrite = scope.can('documents', 'edit') && !scope.readOnly;
   // The company's simulation settings are `is_company_admin()`'s to write: a
   // company administrator, or a platform account in a support session. The
   // database refuses everyone else; this only decides whether to offer Save.
   const canEditSimulationSettings = !scope.readOnly && (isAdmin || scope.kind === 'support');
 
-  const [mode, setMode] = useState<Mode>('calendar');
   const [monthKey, setMonthKey] = useState(defaultMonthKey);
   const [city, setCity] = useState('');
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2_000_000_000));
@@ -216,7 +137,6 @@ export default function SimulatedRidesPage() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
@@ -362,14 +282,8 @@ export default function SimulatedRidesPage() {
     return { points: pool.addresses, travel: undefined, provenance: null, estimate: true };
   };
 
-  const runRouting = (month: FiguresResult['month'], sourcing: Sourcing): RunRouting => {
-    const model = sourcing.travel ?? ESTIMATE_TRAVEL_MODEL;
-    return { model, provenance: sourcing.provenance, summary: summariseRouteChecks(routeChecks(month.rides, model)) };
-  };
-
   const begin = () => {
     setError(null);
-    setResult(null);
     setCalendarResult(null);
     setFormError(null);
     setRoutingFailed(false);
@@ -414,73 +328,6 @@ export default function SimulatedRidesPage() {
     }
   };
 
-  const generateWeeks = async () => {
-    if (!period || !companyId) return;
-    begin();
-    setPhase('events');
-    try {
-      const books = await readBooks(companyId, period.year, period.month);
-      const events = await readEvents(period.year, period.month, false);
-      setPhase('pool');
-      const { pool, cached } = await ensurePool();
-      const origin = base ?? pool.center;
-      const sourcing = await sourcePoints(pool, origin);
-      if (!sourcing) return;
-      setPhase('generating');
-      await nextTick();
-      const vehicles = cars.filter(c => carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: 'Mietwagen', tuev_gueltig_bis: c.tuev }));
-      const generated = generateFromFigures({
-        ...period, base: origin, pool: sourcing.points, vehicles, drivers: drivers.map(d => ({ id: d.id, name: d.name })),
-        income: books.income, occupied: books.occupied, seed, driverNotesMap: events.notes, travel: sourcing.travel,
-      });
-      if (generated.month.rides.length === 0) throw new Error(t('simrides.error.noRides'));
-      assertSound(generated, origin, sourcing.travel);
-      const prepared = await prepareSimulatedImport({
-        ...period, seed, rows: ridesToRows(generated.month.rides),
-        drivers: drivers.map(d => ({ id: d.id, name: d.name })), cars,
-      });
-      setResult({
-        generated, prepared, poolRequests: cached ? 0 : pool.requests, poolCached: cached, booksBefore: sumCents(books.income),
-        routing: runRouting(generated.month, sourcing),
-      });
-      setPhase('ready');
-    } catch (err) {
-      setError(failureText(err));
-      setPhase('idle');
-    }
-  };
-
-  /** Nothing is offered for import unless the rides pass every rule and add up to the books. */
-  const assertSound = (generated: FiguresResult, origin: GeoPoint, travel: TravelModel | undefined) => {
-    if (validateRides(generated.month, origin, travel).length > 0) throw new Error(t('simrides.error.validation'));
-    const read = figuresOf(generated.month.rides, rideDate);
-    const exact = generated.explained.every(f => {
-      const got = read.get(weekKey(f.driver, f.weekMonday));
-      return got !== undefined && got.umsatz === f.umsatz && got.bargeld === f.bargeld && got.trinkgeld === f.trinkgeld;
-    });
-    if (!exact) throw new Error(t('simrides.error.mismatch'));
-  };
-
-  const runImport = async () => {
-    if (!result || !period || !companyId) return;
-    setPhase('importing');
-    setError(null);
-    try {
-      const { prepared } = result;
-      await createImport({
-        ...period, fileName: prepared.file.fileName, trips: prepared.trips, fileSha256: prepared.fileSha256,
-        sourceSheetName: prepared.sheetName, sourceColumns: prepared.headers, xlsxBytes: prepared.file.bytes, isSimulated: true,
-      });
-      const after = await readBooks(companyId, period.year, period.month);
-      if (sumCents(after.income) !== result.booksBefore) throw new Error(t('simrides.error.booksMoved'));
-      showToast('success', t('simrides.done.title'));
-      setPhase('done');
-    } catch (err) {
-      setError(failureText(err));
-      setPhase('ready');
-    }
-  };
-
   const downloadReport = (build: typeof buildMonthReport | typeof buildOperationalReport | typeof buildMonthClosing) => {
     if (!calendarResult) return;
     try {
@@ -491,15 +338,8 @@ export default function SimulatedRidesPage() {
     }
   };
 
-  const busy = phase !== 'idle' && phase !== 'ready' && phase !== 'done';
+  const busy = phase !== 'idle' && phase !== 'ready';
   const ready = canWrite && !loadFailed && Boolean(period) && city.trim() !== '' && carIds.length > 0 && drivers.length > 0 && !busy;
-
-  const changeMode = (next: string) => {
-    if (busy) return;
-    setMode(next === 'weeks' ? 'weeks' : 'calendar');
-    begin();
-    setPhase('idle');
-  };
 
   return (
     <div className="grid grid-cols-1 gap-5 font-ui">
@@ -511,20 +351,14 @@ export default function SimulatedRidesPage() {
       <Card>
         <CardHeader>
           <CardTitle>{t('simrides.form.title')}</CardTitle>
-          <CardDescription>{mode === 'calendar' ? t('simrides.cal.description') : t('simrides.form.figures')}</CardDescription>
+          <CardDescription>{t('simrides.cal.description')}</CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4">
-          <Tabs value={mode} onValueChange={changeMode}>
-            <TabsList variant="segmented" aria-label={t('simrides.mode.label')}>
-              <TabsTrigger value="calendar">{t('simrides.mode.calendar')}</TabsTrigger>
-              <TabsTrigger value="weeks">{t('simrides.mode.weeks')}</TabsTrigger>
-            </TabsList>
-          </Tabs>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('simrides.field.month')} hint={t('simrides.field.monthHint')}>
               <Input type="month" value={monthKey} onChange={e => setMonthKey(e.target.value)} disabled={busy} />
             </Field>
-            <Field label={t('simrides.field.city')} hint={base ? t('simrides.field.cityHintBase') : mode === 'calendar' ? t('simrides.field.cityHintCalendar') : t('simrides.field.cityHint')}>
+            <Field label={t('simrides.field.city')} hint={base ? t('simrides.field.cityHintBase') : t('simrides.field.cityHintCalendar')}>
               <Input value={city} onChange={e => setCity(e.target.value)} disabled={busy} />
             </Field>
           </div>
@@ -538,10 +372,8 @@ export default function SimulatedRidesPage() {
               </label>
             ))}
           </fieldset>
-          {mode === 'calendar' ? (
-            <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
-              disabled={busy} errorField={formError} />
-          ) : null}
+          <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
+            disabled={busy} errorField={formError} />
           <details className="text-sm text-fg-muted">
             <summary className="cursor-pointer">{t('simrides.field.advanced')}</summary>
             <div className="mt-3 max-w-xs">
@@ -560,82 +392,24 @@ export default function SimulatedRidesPage() {
             </label>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={mode === 'calendar' ? generateCalendar : generateWeeks} disabled={!ready} loading={busy && phase !== 'importing'}>
+            <Button onClick={generateCalendar} disabled={!ready} loading={busy}>
               <FlaskConical aria-hidden /> {t('simrides.action.generate')}
             </Button>
-            {busy && phase !== 'importing' ? <p role="status" className="text-sm text-fg-muted">{t(PROGRESS_KEYS[phase], progress)}</p> : null}
+            {busy ? <p role="status" className="text-sm text-fg-muted">{t(PROGRESS_KEYS[phase], progress)}</p> : null}
           </div>
           {error ? <Alert tone="critical">{error}</Alert> : null}
         </CardContent>
       </Card>
 
-      {mode === 'calendar' ? (
-        <SimulationSettingsPanel settings={simulationSettings} loadFailed={simulationSettingsFailed}
-          canEdit={canEditSimulationSettings} saving={savingSimulationSettings} period={period}
-          suggestedSeed={seed} onSave={values => { void saveSettings(values); }} />
-      ) : null}
+      <SimulationSettingsPanel settings={simulationSettings} loadFailed={simulationSettingsFailed}
+        canEdit={canEditSimulationSettings} saving={savingSimulationSettings} period={period}
+        suggestedSeed={seed} onSave={values => { void saveSettings(values); }} />
 
-      {mode === 'calendar' && calendarResult ? (
+      {calendarResult ? (
         <CalendarResult result={calendarResult} onDownload={() => downloadReport(buildMonthReport)}
           onDownloadOperational={() => downloadReport(buildOperationalReport)}
           onDownloadClosing={() => downloadReport(buildMonthClosing)} />
       ) : null}
-      {mode === 'weeks' && result ? <ResultCard result={result} phase={phase} onImport={runImport} /> : null}
     </div>
-  );
-}
-
-function FindingsList({ findings }: { findings: readonly Finding[] }) {
-  const { t } = useTranslation();
-  if (findings.length === 0) return null;
-  return (
-    <Alert tone="caution" title={t('simrides.findings.title', { count: findings.length })}>
-      <ul className="grid grid-cols-1 gap-1">
-        {findings.map(f => (
-          <li key={`${f.code}|${f.driver}|${f.weekMonday}`}>
-            {f.driver}, {t('simrides.findings.week', { monday: f.weekMonday.split('-').reverse().join('.') })}: {t(FINDING_KEYS[f.code])}
-            {f.detail ? ` (${f.detail})` : ''}
-          </li>
-        ))}
-      </ul>
-    </Alert>
-  );
-}
-
-function ResultCard({ result, phase, onImport }: { result: Result; phase: Phase; onImport: () => void }) {
-  const { t } = useTranslation();
-  const { month, findings, explained } = result.generated;
-  const completed = month.rides.filter(r => r.status === 'completed');
-  const revenue = explained.reduce((sum, f) => sum + f.umsatz, 0) / 100;
-  const done = phase === 'done';
-  return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-center gap-3">
-          <CardTitle>{t('simrides.summary.title')}</CardTitle>
-          <SimulatedBadge />
-        </div>
-        <CardDescription>
-          {result.poolCached ? t('simrides.summary.poolCached') : t('simrides.summary.poolFetched', { count: result.poolRequests })}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="grid grid-cols-1 gap-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <KpiCard label={t('simrides.summary.weeks')} value={String(explained.length)} />
-          <KpiCard label={t('simrides.summary.rides')} value={String(completed.length)} />
-          <KpiCard label={t('simrides.summary.shifts')} value={String(month.shifts.length)} />
-          <KpiCard label={t('simrides.summary.revenue')} value={formatEuro(revenue)} caption={t('simrides.summary.revenueNote')} />
-        </div>
-        <FindingsList findings={findings} />
-        <RoutingSummary measured={result.routing.model.measured} source={result.routing.model.source}
-          routing={result.routing.provenance} summary={result.routing.summary} />
-        {done ? <Alert tone="positive" title={t('simrides.done.title')}>{t('simrides.done.body')}</Alert> : null}
-        <div>
-          <Button onClick={onImport} disabled={done || phase === 'importing'} loading={phase === 'importing'}>
-            {t('simrides.action.import')}
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
