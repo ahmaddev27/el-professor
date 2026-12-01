@@ -334,8 +334,6 @@ export function useFahrtenbuch() {
     sourceSheetName?: string;
     sourceColumns?: string[];
     xlsxBytes?: Uint8Array | null;
-    /** Only the simulated-ride generator sets this; the database keeps it for good. */
-    isSimulated?: boolean;
   }): Promise<CreateImportResult> => {
     if (!companyId || !user) throw new Error('Not authenticated');
 
@@ -418,7 +416,6 @@ export function useFahrtenbuch() {
         source_columns_json: params.sourceColumns || null,
         storage_path: storagePath,
         file_sha256: params.fileSha256,
-        is_simulated: params.isSimulated === true,
       })
       .select('id, storage_path, imported_at')
       .single();

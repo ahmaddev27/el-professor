@@ -9,8 +9,8 @@ import { SOURCE_TIME_ZONE } from '../fahrtenbuchImportParser';
  * ## Why this object exists at all, and what it deliberately is not
  *
  * `src/utils/simulatedRides/` writes a **generated** month: a file marked
- * SIMULIERT in four places, imported with `is_simulated = true`, refused by a
- * trigger from mixing with a real driver-week. The audit's sections 3 and 4 ask
+ * SIMULIERT in four places and never imported: since 01.12.2026 the database
+ * refuses a simulated import (20261201130000). The audit's sections 3 and 4 ask
  * for a cancellation fee and a monthly revenue share, and an earlier version
  * also generated declined orders (removed 01.12.2026, at the owner's word).
  * The settings are **scenario features** of the simulation only: none is a

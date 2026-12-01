@@ -6,7 +6,7 @@
   "month": 2,
   "days": 28,
   "seed": 20261029,
-  "runId": "SIM-2026-02-20261029-a1f631ca",
+  "runId": "SIM-2026-02-20261029-52723c5a",
   "tenantId": "00000000-0000-4000-8000-00000000f1b0",
   "routeChecks": 709,
   "routeStatuses": {
@@ -21,9 +21,6 @@
   "cancellationFeeCents": 19200,
   "cancellationFeeUnitCents": 600,
   "fareCents": 466353,
-  "declinedCount": 8,
-  "declinedFeeCents": 4800,
-  "declinedFeeUnitCents": 600,
   "legs": 516,
   "legStatuses": {
     "ROUTE_VERIFIED": 516,

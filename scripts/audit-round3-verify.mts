@@ -136,8 +136,8 @@ for (const row of A.slice(1)) {
 
 say(A.length - 1 > 0, 'sheet A holds rides', `${A.length - 1} rows`);
 say(
-  (byStatus.get('abgelehnt') ?? 0) > 0,
-  'sheet A holds declined rides, so the DECLINED checks are not vacuous',
+  (byStatus.get('storniert') ?? 0) > 0,
+  'sheet A holds cancelled rides, so the fee checks are not vacuous (no declined order is generated since 01.12.2026)',
   `abgeschlossen ${byStatus.get('abgeschlossen') ?? 0}, abgelehnt ${byStatus.get('abgelehnt') ?? 0}, storniert ${byStatus.get('storniert') ?? 0}`,
 );
 
