@@ -34,8 +34,8 @@
 --
 -- Everything else is held back exactly as 20261130120000 does it, and the
 -- report says why: week_not_whole, no_uber, not_linked, name_shared,
--- typed_twice (two or more rows summing to exactly twice Uber's figure:
--- Dinari 10.08 and 17.08), differs, mixed_week, not_rebuilt and
+-- typed_twice (two or more rows summing to exactly twice Uber's figure),
+-- differs, mixed_week, not_rebuilt and
 -- copy_needs_approval.
 --
 -- A copy is ARCHIVED before it is deleted, in the same transaction: the full

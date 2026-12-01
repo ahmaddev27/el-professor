@@ -805,7 +805,8 @@ BEGIN
         'before_reachable', sum((res#>>'{multi_day_kept,before_reachable}')::int),
         'not_reported', sum((res#>>'{multi_day_kept,not_reported}')::int),
         'manual_rows', sum((res#>>'{multi_day_kept,manual_rows}')::int),
-        'not_linked', sum((res#>>'{multi_day_kept,not_linked}')::int)) FROM _uh_applied))::text, 'true');
+        'not_linked', sum((res#>>'{multi_day_kept,not_linked}')::int),
+        'sum_differs', sum((res#>>'{multi_day_kept,sum_differs}')::int)) FROM _uh_applied))::text, 'true');
 
   PERFORM _uh_rec('the last apply said finished, and the plan carries the time',
     (SELECT (finished_at IS NOT NULL)::text || ' ' || applied_through::text FROM app_private.uber_history_plans WHERE company_id = co_a),
@@ -853,9 +854,13 @@ BEGIN
     EXIT WHEN v_r NOT LIKE '{"ok": true%' OR _uh_jx(v_r, 'finished') = 'true' OR v_i >= 4;
   END LOOP;
   PERFORM _uh_rec('the plan finishes with no approval', _uh_jx(v_r, 'ok') || ' ' || _uh_jx(v_r, 'finished'), 'true true');
+  -- Filtered on the key (20261201100000): the other driver's row sits at
+  -- mo - 7, which is v_day whenever the morning is a Tuesday, and the probe
+  -- then read two rows.
   PERFORM _uh_rec('the driver''s day is written with OUR driver''s name',
     (SELECT driver_name || ' ' || amount::text || ' ' || trip_count::text || ' ' || source_driver_key FROM income
-      WHERE company_id = co_n AND source = 'uber' AND source_period_start = v_day AND type = 'umsatz'),
+      WHERE company_id = co_n AND source = 'uber' AND source_period_start = v_day AND type = 'umsatz'
+        AND source_driver_key = '2001'),
     E'Nina  Newco 11.00 4 2001');
   PERFORM _uh_rec('the morning window''s own row of another driver is untouched',
     (SELECT count(*)::text FROM income WHERE company_id = co_n AND source_driver_key = '2002'), '1');

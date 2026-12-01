@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_PROBES_KEPT, MEASURE_EMPTY_WEEKS, MEASURE_FLOOR_WEEKS,
+  MAX_PROBES_KEPT, MEASURE_EMPTY_WEEKS, MEASURE_FLOOR_WEEKS, REFUSED_DAYS_IN_A_ROW_LIMIT,
   actionFor, applyProbeAnswer, canStartCall, classifyProbe, isMeasureDone, measureOutcome, measureStateFor, nextProbe,
-  parseHistoryState, parseMeasureState, recordProbe, startMeasure,
-  type EarningsAnswer, type MeasureState, type ProbeResult,
+  parseHistoryState, parseMeasureState, recordProbe, stageInOrder, startMeasure,
+  type EarningsAnswer, type MeasureState, type ProbeResult, type StagedDay,
 } from './uber-history-core.ts';
 import { addDaysIso } from './uber-earnings-core.ts';
 
@@ -178,10 +178,23 @@ describe('classifyProbe', () => {
     expect(classifyProbe(ok(0, 1))).toEqual({ kind: 'data', drivers: 0 });
   });
 
-  it('Uber-side refusals are refused', () => {
-    for (const r of ['uber_error', 'uber_graphql_error', 'unexpected_response', 'bad_request']) {
+  it('exactly the three reasons about the stretch\'s content are refused', () => {
+    for (const r of ['uber_error', 'unreadable_amount', 'too_many_pages']) {
       expect(classifyProbe(refusal(r))).toEqual({ kind: 'refused' });
     }
+  });
+
+  it('a reason that could be systematic aborts: it would come back the same for every day', () => {
+    for (const r of ['uber_graphql_error', 'unexpected_response', 'bad_request']) {
+      expect(classifyProbe(refusal(r))).toEqual({ kind: 'abort' });
+    }
+  });
+
+  it('an unknown reason, a missing reason and no_uber_session abort', () => {
+    expect(classifyProbe(refusal('some_new_reason'))).toEqual({ kind: 'abort' });
+    expect(classifyProbe(refusal('no_uber_session'))).toEqual({ kind: 'abort' });
+    expect(classifyProbe({ ok: false, outcome: 'partner_refused' })).toEqual({ kind: 'abort' });
+    expect(classifyProbe({ ok: false, outcome: 'partner_refused', reason: '' })).toEqual({ kind: 'abort' });
   });
 
   it('connection refusals abort', () => {
@@ -247,5 +260,50 @@ describe('applyProbeAnswer', () => {
     const s = applyProbeAnswer(s0, NEWEST, { ok: true, drivers: [], unmatched: [{} as never] })!;
     expect(s.oldestData).toBe(NEWEST);
     expect(s.emptyRun).toBe(0);
+  });
+});
+
+describe('stageInOrder: the breaker', () => {
+  const days = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'];
+
+  /** Stage `days` with one answer per day; returns the days handed to the stager and the end. */
+  async function run(answers: StagedDay[], breaker = { refusedInARow: 0 }) {
+    const staged: string[] = [];
+    const end = await stageInOrder(days.slice(0, answers.length), breaker, async (day) => {
+      staged.push(day);
+      return answers[staged.length - 1];
+    });
+    return { staged, end, breaker };
+  }
+
+  it('the limit is three', () => {
+    expect(REFUSED_DAYS_IN_A_ROW_LIMIT).toBe(3);
+  });
+
+  it('four refused days in a row stage three, then the run stops for the company', async () => {
+    const r = await run(['incomplete', 'incomplete', 'incomplete', 'incomplete']);
+    expect(r.staged).toEqual(days.slice(0, 3));
+    expect(r.end).toBe('tripped');
+  });
+
+  it('a day with data or an empty day resets the count', async () => {
+    const r = await run(['incomplete', 'incomplete', 'complete', 'incomplete', 'incomplete']);
+    expect(r.staged).toEqual(days);
+    expect(r.end).toBe('continue');
+    expect(r.breaker.refusedInARow).toBe(2);
+  });
+
+  it('the count carries over between batches of one run', async () => {
+    const breaker = { refusedInARow: 2 };
+    const r = await run(['incomplete', 'complete'], breaker);
+    expect(r.staged).toEqual(days.slice(0, 1));
+    expect(r.end).toBe('tripped');
+  });
+
+  it('a stop ends the batch at once and is not counted', async () => {
+    const r = await run(['incomplete', 'stop', 'incomplete']);
+    expect(r.staged).toEqual(days.slice(0, 2));
+    expect(r.end).toBe('stop');
+    expect(r.breaker.refusedInARow).toBe(1);
   });
 });
