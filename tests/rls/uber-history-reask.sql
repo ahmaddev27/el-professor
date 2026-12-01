@@ -310,14 +310,15 @@ BEGIN
   PERFORM _rk_rec('... listed with when it was staged', _rk_jx(v_s, 'reask_days.0.day'), (m0 + 9)::text);
   PERFORM _rk_rec('... and counted as due', _rk_jx(v_s, 'days_reask_due'), '1');
 
-  -- A day never staged comes first, then the re-asks, oldest day first.
+  -- A day never staged comes first, then the re-asks, the one staged longest
+  -- ago first (20261201140000; this line read "oldest day first" until then).
   PERFORM _rk_age(co, m0 + 16, interval '3 hours');
   PERFORM _rk_age(co, m0 + 5, interval '2 hours');
   PERFORM _rk_age(co, m0 + 22, interval '5 hours');
   DELETE FROM app_private.uber_history_days d WHERE d.company_id = co AND d.day = m0 + 20;
   v_s := _rk_state(co);
-  PERFORM _rk_rec('days never staged first, then the incomplete ones by day; a complete day is never asked again',
-    _rk_jx(v_s, 'next_stage_days'), format('["%s", "%s", "%s", "%s"]', m0 + 20, m0 + 5, m0 + 9, m0 + 16));
+  PERFORM _rk_rec('days never staged first, then the incomplete ones staged longest ago first; a complete day is never asked again',
+    _rk_jx(v_s, 'next_stage_days'), format('["%s", "%s", "%s", "%s"]', m0 + 20, m0 + 16, m0 + 5, m0 + 9));
   PERFORM _rk_age(co, m0 + 22, interval '0');
   PERFORM _rk_rec('a missing day puts the plan back to staging', _rk_jx(v_s, 'phase'), 'stage');
   PERFORM _rk_rec('the day stages again', _rk_jx(_rk_stage(co, m0 + 20, '[]', '[]', true), 'ok'), 'true');

@@ -67,6 +67,12 @@ export interface UberHistoryReport {
   weeks_held_changed: number;
   /** Plans sent back to wait_approval because a week was held. */
   approvals_reopened: number;
+  /**
+   * Plans that need no yes and wait for a refused day to be asked again before
+   * they finish (20261201140000). Every other week is applied; the plan comes
+   * back on a later run.
+   */
+  waiting_reask: number;
   waiting_approval: number;
   finished: number;
   /** A company stopped for this run by a connection problem, nothing recorded. */
@@ -84,7 +90,7 @@ function emptyReport(mode: UberHistoryMode): UberHistoryReport {
   return {
     mode, companies_scanned: 0, companies_planned: 0, probes: 0, measures_finished: 0, days_staged: 0,
     days_incomplete: 0, days_reasked: 0, restaged_in_applied_week: 0, weeks_applied: 0, weeks_nothing_to_apply: 0,
-    weeks_held_changed: 0, approvals_reopened: 0, waiting_approval: 0, finished: 0, stopped: 0, breaker_tripped: 0,
+    weeks_held_changed: 0, approvals_reopened: 0, waiting_reask: 0, waiting_approval: 0, finished: 0, stopped: 0, breaker_tripped: 0,
     failed: 0, deferred: 0, items: [],
   };
 }
@@ -344,20 +350,28 @@ async function stage(run: Run, state: HistoryState, batch: StageBatch): Promise<
 /**
  * One week per call, as the database chooses it: applied only as approved,
  * held otherwise (nothing written), or examined and moving nothing. The call
- * that leaves no week to examine finishes the plan, or sends it back to
- * wait_approval when a week was held; the loop then reads the state again.
+ * that leaves no week to examine finishes the plan, sends it back to
+ * wait_approval when a week was held (the loop then reads the state again), or
+ * says it waits for a re-ask (a plan that needs no yes, 20261201140000): that
+ * ends this company's run, because every further call would answer the same.
+ * So does an answer that examined no week and ended nothing, whatever it says,
+ * rather than calling again until the deadline.
  */
 async function applyWeeks(run: Run): Promise<Step> {
   while (canStartCall(Date.now(), run.deadlineMs)) {
     const { data, error } = await run.ctx.admin.rpc('uber_history_apply_week', { p_company: run.companyId });
     if (error) throw new Error('uber_history_apply_week failed');
-    const a = data as { ok?: boolean; outcome?: unknown; finished?: boolean; reopened?: boolean } | null;
+    const a = data as {
+      ok?: boolean; monday?: unknown; outcome?: unknown; finished?: boolean; reopened?: boolean; waiting?: boolean;
+    } | null;
     if (a?.ok !== true) return 'stop';
     if (a.outcome === 'applied') run.report.weeks_applied += 1;
     else if (a.outcome === 'held') run.report.weeks_held_changed += 1;
     else if (a.outcome === 'nothing') run.report.weeks_nothing_to_apply += 1;
     if (a.finished === true) { run.report.finished += 1; return 'stop'; }
     if (a.reopened === true) { run.report.approvals_reopened += 1; return 'continue'; }
+    if (a.waiting === true) { run.report.waiting_reask += 1; return 'stop'; }
+    if (a.monday === null || a.monday === undefined) return 'stop';
   }
   run.report.deferred += 1;
   return 'stop';
