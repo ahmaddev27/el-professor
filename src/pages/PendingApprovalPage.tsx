@@ -37,7 +37,7 @@ const PendingApprovalPage: React.FC<PendingApprovalPageProps> = ({ onSignOut }) 
       contactLead={t('status.pending.contact')}
       action={
         <Button variant="secondary" className="w-full" onClick={() => { void (onSignOut ?? signOut)(); }}>
-          <LogOut aria-hidden />
+          <LogOut aria-hidden className="rtl:-scale-x-100" />
           {t('common.logout')}
         </Button>
       }

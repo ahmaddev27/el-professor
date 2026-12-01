@@ -35,7 +35,7 @@ import MonatsplanungStundennachweisPreview from './MonatsplanungStundennachweisP
 import FinalizePlanningModal from './FinalizePlanningModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../contexts/LanguageContext';
-import type { TranslationKey } from '../i18n';
+import { transitionArrow, type TranslationKey } from '../i18n';
 import { engineText } from '../i18n/engineMessage';
 import { assessDay, formatShiftDuration, type DayWindow } from '../utils/shiftDayLimits';
 import {
@@ -262,7 +262,7 @@ export default function MonatsplanungAssignmentPreview({
   onApplied,
 }: Props) {
   const { user } = useAuth();
-  const { t, tPlural } = useTranslation();
+  const { t, tPlural, language } = useTranslation();
   // Phase 3 and Phase 4 write their messages in German and name a dictionary
   // key beside each one; `eng` renders the key and falls back to that German.
   const eng = (text: string | null | undefined, key?: string, vars?: Record<string, string | number>) =>
@@ -602,7 +602,7 @@ export default function MonatsplanungAssignmentPreview({
           const endDisp   = `${fmtAbsDate(prev.rw.actualEndMs)} ${fmtAbsTime(prev.rw.actualEndMs)}`;
           const startDisp = `${fmtAbsDate(curr.rw.actualStartMs)} ${fmtAbsTime(curr.rw.actualStartMs)}`;
           driverSwitchDetails.push(
-            `${driverName} · ${prevCar} → ${currCar} · ${t('mp.quality.switchDetail', {
+            `${driverName} · ${t('common.transition', { from: prevCar, to: currCar })} · ${t('mp.quality.switchDetail', {
               end: endDisp,
               start: startDisp,
               gap: gapMin.toFixed(1).replace('.', ','),
@@ -1920,7 +1920,7 @@ export default function MonatsplanungAssignmentPreview({
                 {result.austausch_summary.swaps.map((sw, i) => (
                   <div key={i} className="text-xs rounded-lg px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 bg-sunken border border-positive/20 text-positive">
                     <span className="font-semibold">{sw.open_block_desc}</span>
-                    <span>→ {sw.freed_driver}</span>
+                    <span>{transitionArrow(language)} <bdi>{sw.freed_driver}</bdi></span>
                     <span className="opacity-75">· {t('mp.swapRepair.donorBlock', { block: sw.donor_block_desc })}</span>
                   </div>
                 ))}
@@ -2198,7 +2198,7 @@ export default function MonatsplanungAssignmentPreview({
                                 </div>
                                 {b.repair_attempts.slice(0, 5).map((ra, k) => (
                                   <div key={k} className="text-[10px] ps-4 text-fg-subtle">
-                                    {ra.strategy} → {ra.driver}: {ra.rejection_reason}
+                                    {t('common.transition', { from: ra.strategy, to: ra.driver })}: {ra.rejection_reason}
                                   </div>
                                 ))}
                                 {b.repair_attempts.length > 5 && (

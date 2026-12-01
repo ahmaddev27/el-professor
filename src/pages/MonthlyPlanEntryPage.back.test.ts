@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { act, create } from 'react-test-renderer';
+import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 /** The generator's back link returns to where the user came from. */
@@ -22,6 +22,12 @@ const { default: MonthlyPlanEntryPage } = await import('./MonthlyPlanEntryPage')
 
 const labels: string[] = [];
 
+// The link's text only: since the arrow became an icon, the button's children
+// hold a component instance, which JSON.stringify cannot walk (circular).
+function textOf(node: ReactTestInstance | string): string {
+  return typeof node === 'string' ? node : node.children.map(textOf).join('');
+}
+
 function openAndGoBack(url: string) {
   let tree!: ReturnType<typeof create>;
   act(() => {
@@ -32,7 +38,7 @@ function openAndGoBack(url: string) {
       )));
   });
   const back = tree.root.findAll(n => typeof n.type === 'string' && n.type === 'button')[0];
-  labels.push(JSON.stringify(back.children));
+  labels.push(textOf(back));
   act(() => { back.props.onClick(); });
   return JSON.stringify(tree.toJSON());
 }

@@ -143,7 +143,7 @@ const UserMenu: React.FC = () => {
                 onClick={handleSignOut}
                 className={cn(menuItemClass, 'text-critical hover:bg-critical-soft')}
               >
-                <LogOut size={14} />
+                <LogOut size={14} className="rtl:-scale-x-100" />
                 <span>{t('common.logout')}</span>
               </button>
             </div>

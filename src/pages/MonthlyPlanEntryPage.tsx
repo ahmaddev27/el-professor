@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import { Button, ConfirmDialog } from '../components/ui';
 import { PlanningTypeChooser } from '../components/shiftRecommendation/PlanningTypeChooser';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -48,9 +49,15 @@ export default function MonthlyPlanEntryPage() {
     return (
       <div className="font-ui">
         {params.get('from') === FROM_FAHRTENBUCH ? (
-          <Button variant="link" className="mb-3" onClick={() => navigate('/fahrtenbuch')}>{t('simrides.back.fahrtenbuch')}</Button>
+          <Button variant="link" className="mb-3" onClick={() => navigate('/fahrtenbuch')}>
+            <ArrowLeft aria-hidden className="rtl:-scale-x-100" />
+            {t('simrides.back.fahrtenbuch')}
+          </Button>
         ) : (
-          <Button variant="link" className="mb-3" onClick={() => choose(null)}>{t('mplanType.switch')}</Button>
+          <Button variant="link" className="mb-3" onClick={() => choose(null)}>
+            <ArrowLeft aria-hidden className="rtl:-scale-x-100" />
+            {t('mplanType.switch')}
+          </Button>
         )}
         <SimulatedRidesPage />
       </div>
@@ -70,6 +77,7 @@ export default function MonthlyPlanEntryPage() {
         className="mb-3"
         onClick={() => (type === PLANNING_TYPES.standard ? setConfirmLeave(true) : choose(null))}
       >
+        <ArrowLeft aria-hidden className="rtl:-scale-x-100" />
         {t('mplanType.switch')}
       </Button>
       {type === PLANNING_TYPES.standard ? <MonthlyPlanPage /> : <ShiftRecommendationPage />}

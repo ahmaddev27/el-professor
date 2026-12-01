@@ -200,7 +200,7 @@ export function AppShell({ navGroups, homeTo, topBarStart, topBarEnd, sidebarFoo
       aria-label={collapsed ? collapseLabel : undefined}
       className={cn('mt-1 w-full font-medium', collapsed ? 'px-0' : 'justify-start')}
     >
-      {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
+      {collapsed ? <PanelLeftOpen aria-hidden className="rtl:-scale-x-100" /> : <PanelLeftClose aria-hidden className="rtl:-scale-x-100" />}
       {collapsed ? null : <span>{collapseLabel}</span>}
     </Button>
   );

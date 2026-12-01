@@ -228,7 +228,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isSupportAdmin }) => {
           aria-label={rail ? t('common.logout') : undefined}
           className={cn(navItemClass, railItemClass, 'text-critical hover:bg-critical-soft')}
         >
-          <LogOut size={18} className="shrink-0" />
+          <LogOut size={18} className="shrink-0 rtl:-scale-x-100" />
           <span className={rail ? 'hidden' : 'min-w-0 truncate'}>{t('common.logout')}</span>
         </button>
         </RailTip>

@@ -27,7 +27,7 @@ const AccountBlockedPage: React.FC<{ reason: BlockReason }> = ({ reason }) => {
       contactLead={t('blocked.contactHint')}
       action={
         <Button variant="secondary" className="w-full" onClick={signOut}>
-          <LogOut aria-hidden />
+          <LogOut aria-hidden className="rtl:-scale-x-100" />
           {t('common.logout')}
         </Button>
       }

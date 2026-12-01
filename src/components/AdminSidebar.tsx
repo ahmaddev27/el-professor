@@ -164,7 +164,7 @@ const AdminSidebar: React.FC = () => {
           aria-label={rail ? t('common.logout') : undefined}
           className={cn('flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-[13.5px] font-medium text-critical transition-colors hover:bg-critical-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus [@media(pointer:coarse)]:h-11', railItemClass)}
         >
-          <LogOut size={18} className="shrink-0" />
+          <LogOut size={18} className="shrink-0 rtl:-scale-x-100" />
           <span className={rail ? 'hidden' : 'min-w-0 truncate'}>{t('common.logout')}</span>
         </button>
         </RailTip>

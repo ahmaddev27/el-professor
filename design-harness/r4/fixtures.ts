@@ -47,6 +47,12 @@ const COMPANIES: CompanySpec[] = [
   { n: 6, name: 'Taxi Bergblick GmbH & Co. KG', city: 'Freiburg', plan: 'basic', status: 'inactive', approval: 'rejected', subscription: 'inactive', expires: null, users: 1, drivers: 0, vehicles: 0, created: '2026-08-21T11:20:00Z', reason: 'Gewerbenachweis fehlt' },
   { n: 7, name: 'Alte Fuhrbetriebe GmbH', city: 'Bremen', plan: 'basic', status: 'archived', approval: 'approved', subscription: 'expired', expires: '2026-02-28T00:00:00Z', users: 2, drivers: 3, vehicles: 2, created: '2025-11-03T09:00:00Z' },
   { n: 8, name: 'Kurier & Chauffeur Mitte GmbH', city: 'Kassel', plan: 'advanced', status: 'active', approval: 'approved', subscription: 'active', expires: '2027-01-15T00:00:00Z', users: 5, drivers: 11, vehicles: 8, created: '2026-05-27T13:10:00Z' },
+  // Arrows in Arabic (01.12.2026): `?many=1` adds a ninth, because the dashboard
+  // draws its "show all companies" link only above eight. Off by default, so no
+  // other batch's shots move.
+  ...(new URLSearchParams(window.location.search).has('many')
+    ? [{ n: 9, name: 'Muster Fahrdienst GmbH', city: 'Bonn', plan: 'basic' as const, status: 'active', approval: 'approved', subscription: 'active', expires: '2027-02-01T00:00:00Z', users: 2, drivers: 3, vehicles: 2, created: '2026-06-02T10:00:00Z' }]
+    : []),
 ];
 
 function companyRows(): Row[] {
@@ -381,6 +387,8 @@ export function r4Rpc(name: string, args: Record<string, unknown> = {}): RpcAnsw
       return ok({ ok: true, key, value: settingValue(key), version: 5, updated_at: '2026-09-13T17:30:00Z', updated_by: HARNESS_USER_ID });
     }
     case 'platform_announcements_list': return ok({ ok: true, items: [] });
+    // Arrows in Arabic (01.12.2026): the billing-cycle select's success toast is a transition sentence.
+    case 'platform_company_set_plan': return ok({ success: true });
     default: return null;
   }
 }
