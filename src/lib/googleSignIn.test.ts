@@ -114,6 +114,39 @@ describe('the marker in storage', () => {
   });
 });
 
+describe('"Angemeldet bleiben" across the redirect', () => {
+  // The box's state is lost with the page when the browser leaves for Google;
+  // the marker is the one thing that comes back, so the choice travels in it.
+  it('is carried when ticked and read back as true', () => {
+    markGoogleSignInIntent('login', null, NOW, true);
+    expect(readGoogleSignInIntent(NOW)).toEqual({ from: 'login', startedAt: NOW, selection: null, remember: true });
+    // control: unticked writes no such field, and reads back without one.
+    markGoogleSignInIntent('login', null, NOW, false);
+    expect(storage.items.get(GOOGLE_INTENT_STORAGE_KEY)).not.toContain('remember');
+    expect(readGoogleSignInIntent(NOW)?.remember).toBeUndefined();
+  });
+
+  it.each([
+    ['the string "true"', 'true'],
+    ['the number 1', 1],
+    ['null', null],
+  ])('reads %s as not ticked', (_label, value) => {
+    const raw = JSON.stringify({ from: 'login', startedAt: NOW, selection: null, remember: value });
+    expect(parseGoogleSignInIntent(raw, NOW)?.remember).toBeUndefined();
+    // control: a literal true is read.
+    expect(parseGoogleSignInIntent(JSON.stringify({ from: 'login', startedAt: NOW, remember: true }), NOW)?.remember).toBe(true);
+  });
+
+  it('is passed through startGoogleSignIn', async () => {
+    const client = { auth: { signInWithOAuth: vi.fn(async () => ({ error: null })) } };
+    await startGoogleSignIn('login', { client, appOrigin: 'https://app.example.eu', now: NOW, remember: true });
+    expect(readGoogleSignInIntent(NOW)?.remember).toBe(true);
+    // control: without the option, nothing is remembered.
+    await startGoogleSignIn('login', { client, appOrigin: 'https://app.example.eu', now: NOW });
+    expect(readGoogleSignInIntent(NOW)?.remember).toBeUndefined();
+  });
+});
+
 describe('googleOAuthCredentials', () => {
   it('asks Google which account, and asks for nothing else', () => {
     const credentials = googleOAuthCredentials('https://app.example.eu/auth/callback');

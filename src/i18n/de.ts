@@ -7673,6 +7673,8 @@ export const de = {
   'simrides.cal.result.tariffTooFew':      'Tarif: Standard (zu wenige echte Fahrten: {count})',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'auth.rememberMe':     'Angemeldet bleiben',
+  'auth.rememberMeHint': 'Nur auf Ihrem eigenen Gerät: bis zu 30 Tage, bis Sie sich abmelden.',
   'admin.dir.status.deactivated':          'Deaktiviert',
   'admin.dir.status.suspended':            'Gesperrt',
   'imp.trips.status.planned_reassignment': 'Zugewiesen (Monatsplanung)',

@@ -13,6 +13,7 @@ export { AppShell, type AppShellNavGroup, type AppShellNavItem, type AppShellPro
 export { Badge, badgeVariants, type BadgeProps } from './Badge';
 export { Button, buttonVariants, type ButtonProps } from './Button';
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from './Card';
+export { Checkbox, type CheckboxProps } from './Checkbox';
 export { cn } from './cn';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export {

@@ -7599,6 +7599,8 @@ export const en: PartialDictionary = {
   'simrides.cal.result.tariffTooFew':      'Tariff: standard (too few real trips: {count})',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'auth.rememberMe':     'Stay signed in',
+  'auth.rememberMeHint': 'Only on your own device: up to 30 days, until you sign out.',
   'admin.dir.status.deactivated':          'Deactivated',
   'admin.dir.status.suspended':            'Suspended',
   'imp.trips.status.planned_reassignment': 'Assigned (Monatsplanung)',
