@@ -7267,4 +7267,5 @@ export const ar: PartialDictionary = {
   'inc.uberHistory.approval.weeks.week': 'الأسبوع',
   'inc.uberHistory.approval.held.typeMissing': 'أيام سائقين فيها رقم مخزَّن لم تعد أوبر تُبلغ عنه لذلك اليوم (تبقى كما هي): {count}',
   'inc.uberHistory.approval.changedSinceApproval': 'أسابيع تغيّرت منذ الاعتماد الأخير ولذلك لم تُطبَّق: {count}. راجع الوضع الجديد واعتمده مرة أخرى.',
+  'simrides.settings.seedHint': 'يعطي الرقم نفسه النسب المئوية نفسها في كل مرة، لذلك يمكن إنتاج التقرير مرة أخرى والتحقق منه. غيّره فقط إذا أردت نسبًا مئوية مختلفة.',
 };
