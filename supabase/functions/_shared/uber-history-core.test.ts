@@ -290,7 +290,7 @@ describe('planStageBatch: what is asked, in which order', () => {
     expect(sql).toMatch(/uber_history_stage_batch\(\)[\s\S]*?RETURN 30;/);
   });
 
-  it('days never staged come first, then the oldest incomplete days', () => {
+  it('days never staged come first, then the incomplete days staged longest ago', () => {
     const b = planStageBatch(state(
       ['2026-11-20', '2026-11-03', '2026-11-12', '2026-11-05'],
       [['2026-11-12', ago(2 * REASK_DELAY_MS)], ['2026-11-05', ago(3 * REASK_DELAY_MS)]],
@@ -325,6 +325,34 @@ describe('planStageBatch: what is asked, in which order', () => {
     expect(b.days.slice(0, 25)).toEqual(fresh);
     expect(b.days.slice(25)).toEqual(reask.slice(0, 5).map(([d]) => d));
     expect(b.reasks).toBe(5);
+  });
+
+  it('the re-asks take turns: a day refused again goes to the back of the next batch', () => {
+    // 31 days due, all staged at the same moment: the first batch is the 30 oldest days.
+    const days = Array.from({ length: 31 }, (_, i) => addDaysIso('2026-09-01', i));
+    const first = planStageBatch(state([], days.map((d): [string, string] => [d, ago(3 * REASK_DELAY_MS)])), NOW, new Set());
+    expect(first.days).toEqual(days.slice(0, 30));
+    // Those 30 are refused again, so staged later: the 31st now comes first.
+    const second = planStageBatch(state([], days.map((d, i): [string, string] =>
+      [d, ago(i < 30 ? 2 * REASK_DELAY_MS : 3 * REASK_DELAY_MS)])), NOW, new Set());
+    expect(second.days[0]).toBe(days[30]);
+    expect(second.days.slice(1)).toEqual(days.slice(0, 29));
+    expect(second.reasks).toBe(30);
+  });
+
+  it('the order does not follow the order the database lists them in', () => {
+    const b = planStageBatch(state([], [
+      ['2026-11-07', ago(2 * REASK_DELAY_MS)], ['2026-11-09', ago(4 * REASK_DELAY_MS)],
+      ['2026-11-05', ago(2 * REASK_DELAY_MS)], ['2026-11-08', ago(3 * REASK_DELAY_MS)],
+    ]), NOW, new Set());
+    expect(b.days).toEqual(['2026-11-09', '2026-11-08', '2026-11-05', '2026-11-07']);
+  });
+
+  it('the database orders its re-asks the same way (20261201140000)', () => {
+    const sql = readFileSync(path.resolve(__dirname, '../../migrations/20261201140000_uber_history_reask_order.sql'), 'utf8');
+    expect(sql).toContain('     ORDER BY d.pulled_at, d.day;');
+    expect(sql).toContain('       ORDER BY b.k, b.at, b.d\n       LIMIT app_private.uber_history_stage_batch())');
+    expect(sql).toMatch(/uber_history_reask_limit\(\)[\s\S]*?RETURN 24;/);
   });
 
   it('a day the database lists both as new and as a re-ask is a re-ask, asked once', () => {

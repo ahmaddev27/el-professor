@@ -300,8 +300,11 @@ export interface StageBatch {
 
 /**
  * The days to stage now, in order: the days never staged, oldest first; then
- * the incomplete days staged at least `REASK_DELAY_MS` before `nowMs`, oldest
- * day first, none already asked in this run; `STAGE_BATCH_DAYS` at most. A
+ * the incomplete days staged at least `REASK_DELAY_MS` before `nowMs`, the one
+ * staged longest ago first and then by day, none already asked in this run;
+ * `STAGE_BATCH_DAYS` at most. A day refused again is staged anew, so it goes
+ * to the back and the days behind it take their turn (20261201140000: oldest
+ * DAY first kept a day refused every time at the front of every batch). A
  * `pulledAt` that does not read as a time is not due: the day waits rather
  * than being asked in a loop.
  */
@@ -312,10 +315,17 @@ export function planStageBatch(state: HistoryState, nowMs: number, askedThisRun:
     .sort();
   const due = state.reaskDays
     .filter((r) => !askedThisRun.has(r.day) && isDue(r.pulledAt, nowMs))
-    .map((r) => r.day)
-    .sort();
+    .sort(stagedLongestAgoFirst)
+    .map((r) => r.day);
   const days = [...fresh, ...[...new Set(due)]].slice(0, STAGE_BATCH_DAYS);
   return { days, reasks: days.filter((d) => reaskSet.has(d)).length };
+}
+
+/** The order of `app_private.uber_history_reask_days`: `pulled_at`, then day. Only due days, so both times read. */
+function stagedLongestAgoFirst(a: ReaskDay, b: ReaskDay): number {
+  const byTime = Date.parse(a.pulledAt) - Date.parse(b.pulledAt);
+  if (byTime !== 0) return byTime;
+  return a.day < b.day ? -1 : a.day > b.day ? 1 : 0;
 }
 
 function isDue(pulledAt: string, nowMs: number): boolean {
