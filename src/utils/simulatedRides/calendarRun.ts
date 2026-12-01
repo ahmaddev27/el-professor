@@ -5,6 +5,7 @@ import type { StructuredNote } from '../monatsplanungPhase3';
 import type { BaseSource } from './baseSelection';
 import type { CalendarFormResult } from './calendarForm';
 import type { FullMonthInput, RoutingProvenance, SettingsSource } from './fullMonth';
+import type { ShareSetting } from './monthlyRate';
 import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
 import { resolveSettings } from './tenantSettings';
 import type { TravelModel } from './travelModel';
@@ -70,6 +71,17 @@ export interface CalendarRunArgs {
   settingsSource?: SettingsSource;
 }
 
+/**
+ * A random share draws from the run's seed (owner, 01.12.2026), so the one
+ * number every report prints is the whole record. The share keeps its own
+ * stream: monthlyRate.ts mixes the seed with a constant and the date. The
+ * stored seed is kept in the database and read by nothing here. A fixed
+ * setting, or none, passes through unchanged.
+ */
+export function shareSettingForRun(setting: ShareSetting | null, runSeed: number): ShareSetting | null {
+  return setting && setting.mode === 'random' ? { ...setting, seed: runSeed } : setting;
+}
+
 export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
   // Real trips are kept as read and their driver-days are not simulated
   // over; their operating day is cut the way the month's settings cut it.
@@ -101,7 +113,7 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     // at the company's stored rate. None stored is `share_not_configured`
     // in the report, never a rate made up here. The return to the base is
     // off unless the company turned it on (D8).
-    shareSetting: a.events.simulation?.shareSetting ?? null,
+    shareSetting: shareSettingForRun(a.events.simulation?.shareSetting ?? null, a.seed),
     returnToBase: a.events.simulation?.returnToBase ?? false,
     settingsSource: a.settingsSource ?? 'company_settings',
     settings: a.form.settings, options: a.form.options, shiftsPerVehicleDay: a.form.shiftsPerVehicleDay,
