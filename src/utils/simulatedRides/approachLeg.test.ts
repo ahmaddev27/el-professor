@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { validateRides } from './generator';
 import { generateFromFigures, addDays, mondaysOfMonth, figuresOf, type FiguresInput, type IncomeRow } from './figures';
 import { deadheadSeconds, driveSeconds, haversineKm, roadKm } from './geo';
-import { rideDate, ridesToRows } from './sheet';
-import { localHour } from './time';
+import { localHour, operatingDayOf } from './time';
 import type { GeneratedMonth, GeoPoint, PoolAddress, SimRide } from './types';
+
+// The operating day a ride belongs to: the date its figures are read on.
+const rideDate = (ride: SimRide): string => operatingDayOf(ride.startMs ?? ride.orderTransmittedMs);
 
 /**
  * The time between two rides of one vehicle. A real export (uber.xlsx, 2377
@@ -112,10 +114,6 @@ describe('the speed implied between consecutive rides of a vehicle', () => {
 
 describe('the approach leg is a constraint on time, never a row', () => {
   const all = months();
-
-  it('writes exactly one row per ride', () => {
-    for (const month of all) expect(ridesToRows(month.rides)).toHaveLength(month.rides.length);
-  });
 
   it('gives every completed row a passenger ride: a fare and a distance', () => {
     for (const month of all) {

@@ -94,50 +94,24 @@ export interface SimShift {
 export const startsDuty = (shift: Pick<SimShift, 'part'>): boolean => shift.part !== 2;
 
 /**
- * What became of an order.
- *
- * `declined` is the external audit's section 3 and it is **distinct from
- * `cancelled`**: a cancellation is an accepted ride that did not happen, a
- * decline is an order the driver turned down. The audit is explicit that the
- * two must not be conflated and that a cancellation earns no decline fee
- * unless company policy says so, which is why `chargeDeclinedFeeOnCancelled`
- * defaults to false and the sheet writes a third word.
- *
- * Every existing reader branches on `=== 'completed'`, so a declined ride is
- * already excluded from fares, tips, kilometres and the shift's own counts —
- * `figures.ts` zeroes the fare of any ride that is not completed. The fee is
- * therefore never inside a fare, and the two cannot double count.
+ * What became of an order: a ride that happened, or an accepted one that did
+ * not. A declined order (one the driver turned down) is not generated at all
+ * since 01.12.2026; a real one is a `RealTrip` and never a `SimRide`.
  */
-export type SimRideStatus = 'completed' | 'cancelled' | 'declined';
+export type SimRideStatus = 'completed' | 'cancelled';
 
 export interface SimRide {
   /**
    * The ride's stable identity in a generated month, set once the month's ride
    * list is final (`fullMonth.ts`). Optional because the weeks mode writes a
    * Fahrtenbuch whose own key is the import's `source_row_key`, not this. A
-   * position in a sheet is not an identity: the passenger sheet leaves the
-   * declined orders out, so its row numbers are not the month's.
+   * position in a sheet is not an identity.
    */
   tripId?: string;
   shiftId: string;
   vehicle: SimVehicle;
   driver: SimDriver;
   status: SimRideStatus;
-  /**
-   * The decline fee, in **integer cents**, and only for a declined ride.
-   *
-   * It is a field of its own, as section 3 requires ("خزّن الرسوم كحقل مستقل
-   * عن أجرة الرحلات المكتملة"), and it is optional so that a ride built before
-   * the feature existed carries **no fee** rather than a zero one — the two
-   * are different statements, and no construction site had to change.
-   */
-  declinedFeeCents?: number;
-  /**
-   * The rule that made a declined order fee-eligible (`idle_in_shift`): the
-   * audit asks that a decline record why it earns its fee, and a fee whose
-   * rule is not on the row cannot be checked.
-   */
-  declineRule?: string;
   orderReceivedMs: number;
   orderTransmittedMs: number;
   plannedPickupMs: number | null;

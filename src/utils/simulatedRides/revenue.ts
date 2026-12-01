@@ -12,19 +12,17 @@ import type { SimulationTenantSettings } from './tenantSettings';
  *
  * ## No double counting, and why it is structural rather than checked
  *
- * A ride contributes to exactly one of three buckets, chosen by its status,
+ * A ride contributes to exactly one of two buckets, chosen by its status,
  * and the buckets are disjoint by construction:
  *
- * | status      | fare | tip | decline fee |
- * |-------------|------|-----|-------------|
- * | `completed` | yes  | yes | never       |
+ * | status      | fare | tip | cancellation fee |
+ * |-------------|------|-----|------------------|
+ * | `completed` | yes  | yes | never            |
  * | `cancelled` | no   | no  | only if the tenant asks for it |
- * | `declined`  | no   | no  | yes         |
  *
  * The "no" cells are not a convention of this file: `figures.ts` zeroes the
- * fare and the tip of **every** ride that is not completed, so a declined
- * ride's fare is 0 before this function sees it. The fee lives in its own
- * field. So the only way a cent could be counted twice is for one ride to hold
+ * fare and the tip of **every** ride that is not completed. The fee lives in
+ * its own field. So the only way a cent could be counted twice is for one ride to hold
  * two statuses, which the type forbids. `countRevenue` also returns the
  * per-status counts and the ride total, and section 8's workbook re-sums them
  * per day, per driver and per vehicle against this total.
@@ -41,7 +39,7 @@ import type { SimulationTenantSettings } from './tenantSettings';
 export interface RevenueFinding {
   shiftId: string;
   status: SimRideStatus;
-  field: 'fare' | 'tip' | 'declinedFee' | 'km';
+  field: 'fare' | 'tip' | 'cancellationFee' | 'km';
   /** The offending value, as text, so `NaN` and `Infinity` survive the report. */
   value: string;
   code: 'unreadable_amount' | 'negative_amount' | 'fee_not_whole_cents';
@@ -50,7 +48,6 @@ export interface RevenueFinding {
 export interface StatusCounts {
   completed: number;
   cancelled: number;
-  declined: number;
   /** Every ride, whatever its status. Orders received. */
   total: number;
 }
@@ -61,8 +58,6 @@ export interface RevenueBreakdown {
   fareCents: number;
   /** Tips of completed rides. */
   tipCents: number;
-  /** Decline fees of declined rides. */
-  declinedFeeCents: number;
   /** Cancellation fees, when the company charges them. Zero otherwise. */
   cancelledFeeCents: number;
   /**
@@ -74,7 +69,7 @@ export interface RevenueBreakdown {
    * `CANCELLATION_FEES` (6, 7.2 or 7.5 EUR) — a quantity that predates this
    * audit and that `figures.ts` zeroes again in the income-driven mode. The
    * audit's section 3 fee is a different quantity: a tenant setting, held in
-   * `declinedFeeCents`, in a field of its own.
+   * `cancellationFeeCents`, in a field of its own.
    *
    * Adding both would charge one cancellation twice. Silently dropping one
    * would leave a figure on the sheet that no total accounts for. So this one
@@ -91,10 +86,9 @@ export interface RevenueBreakdown {
 }
 
 const EMPTY_BREAKDOWN: RevenueBreakdown = {
-  counts: { completed: 0, cancelled: 0, declined: 0, total: 0 },
+  counts: { completed: 0, cancelled: 0, total: 0 },
   fareCents: 0,
   tipCents: 0,
-  declinedFeeCents: 0,
   cancelledFeeCents: 0,
   cancelledSheetFareCents: 0,
   appFareCents: 0,
@@ -104,38 +98,12 @@ const EMPTY_BREAKDOWN: RevenueBreakdown = {
 };
 
 /**
- * The fee one ride earns, in integer cents, or null when it earns none.
- *
- * A cancellation earns one **only** when the tenant has said so. Section 3:
- * "لا تفرض 6 € تلقائيًا على CANCELLED ما لم تنص سياسة الشركة على ذلك".
- */
-export function declineFeeOf(ride: SimRide, settings: SimulationTenantSettings): number | null {
-  return ride.status === 'declined' ? ride.declinedFeeCents ?? settings.declinedFeeCents : null;
-}
-
-/**
  * The cancellation fee a cancelled ride earns under the company's setting, in
  * integer cents, or null when it earns none. A field of its own and a setting
- * of its own (round 6): it is not the decline fee, and a cancellation is not a
- * decline.
+ * of its own (round 6).
  */
 export function cancellationFeeOf(ride: SimRide, settings: SimulationTenantSettings): number | null {
   return ride.status === 'cancelled' && settings.cancellationFeeEnabled ? settings.cancellationFeeCents : null;
-}
-
-/** The fee a ride that is not completed earns, whichever kind it is. */
-export function feeOf(ride: SimRide, settings: SimulationTenantSettings): number | null {
-  return ride.status === 'declined' ? declineFeeOf(ride, settings) : cancellationFeeOf(ride, settings);
-}
-
-/**
- * The rides the Fahrtenbuch report covers: completed and cancelled. A
- * declined order is an order the driver turned down; it is no ride of the
- * book (the owner's final rule of round 6) and appears only in the internal
- * operational report.
- */
-export function inExportScope(ride: SimRide): boolean {
-  return ride.status !== 'declined';
 }
 
 /** Round a kilometre sum to the two decimals the sheet carries. */
@@ -173,18 +141,17 @@ export function countRevenue(
       if (sheetFare !== null && sheetFare > 0) out.cancelledSheetFareCents += sheetFare;
     }
 
-    const fee = feeOf(ride, settings);
+    const fee = cancellationFeeOf(ride, settings);
     if (fee === null) continue;
     if (!Number.isInteger(fee) || !Number.isFinite(fee)) {
-      out.findings.push({ shiftId: ride.shiftId, status: ride.status, field: 'declinedFee', value: String(fee), code: 'fee_not_whole_cents' });
+      out.findings.push({ shiftId: ride.shiftId, status: ride.status, field: 'cancellationFee', value: String(fee), code: 'fee_not_whole_cents' });
       continue;
     }
     if (fee < 0) {
-      out.findings.push({ shiftId: ride.shiftId, status: ride.status, field: 'declinedFee', value: String(fee), code: 'negative_amount' });
+      out.findings.push({ shiftId: ride.shiftId, status: ride.status, field: 'cancellationFee', value: String(fee), code: 'negative_amount' });
       continue;
     }
-    if (ride.status === 'declined') out.declinedFeeCents += fee;
-    else out.cancelledFeeCents += fee;
+    out.cancelledFeeCents += fee;
   }
   out.km = round2(kmHundredths / 100);
   return out;

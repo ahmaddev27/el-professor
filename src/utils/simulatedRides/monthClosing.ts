@@ -822,7 +822,7 @@ function assembleClosing(tables: ReadonlyArray<readonly [string, Row[]]>): Workb
 export function buildMonthClosing(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
   const rides = closingRidesSheetRows(result);
   const statusAt = CLOSING_RIDE_HEADERS.indexOf('Status');
-  if (rides.slice(1).some(r => r[statusAt] === STATUS_WORD.declined || r[statusAt] === 'declined')) {
+  if (rides.slice(1).some(r => r[statusAt] === 'abgelehnt' || r[statusAt] === 'declined')) {
     throw new Error('Das Fahrtenbuch des Monatsabschlusses enthielte abgelehnte Auftraege; er wird nicht erstellt.');
   }
   const payload = assembleClosing([

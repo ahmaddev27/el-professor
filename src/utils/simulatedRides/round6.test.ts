@@ -10,7 +10,7 @@ import { DEFAULT_OPTIONS, SHIFT_LIMITS } from './generator';
 import { haversineKm, PICKUP_HANDLING_SECONDS } from './geo';
 import { SHEET_RIDES, buildMonthReport } from './monthWorkbook';
 import { verifyMonth } from './monthVerification';
-import { SHEET_DECLINED_INTERNAL, SHEET_LEGS, buildOperationalReport } from './operationalReport';
+import { SHEET_LEGS, buildOperationalReport } from './operationalReport';
 import { isPreferredLeg, pickupDriveSeconds, safetyMarginSeconds } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, pointKey, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
@@ -71,7 +71,7 @@ async function modelOf(router: TravelRouter, pool = POOL): Promise<{ model: Trav
 const input = (over: Partial<FullMonthInput>): FullMonthInput => ({
   year: 2026, month: 9, base: BASE, baseSource: 'saved_point', realTrips: noRealTrips(), pool: POOL, vehicles: VEHICLES, drivers: DRIVERS, driverNotesMap: new Map(),
   seed: 20261030, tenantId: TENANT,
-  settings: { declinedRidesEnabled: true, cancellationFeeEnabled: true, cancellationFeeCents: 600 },
+  settings: { cancellationFeeEnabled: true, cancellationFeeCents: 600 },
   options: { cancellationShare: 0.06 },
   ...over,
 });
@@ -379,9 +379,9 @@ describe('events are read before generation: confirmed blocks, reported reviews'
   it('applies two companies’ settings to the same month, each within its own rules', async () => {
     const { model, pool } = await modelOf(lineRouter());
     const loose = month({ pool, travel: model, options: { cancellationShare: 0.06, repositioningMarginSeconds: 0, repositioningMarginPercent: 0 },
-      settings: { cancellationFeeEnabled: false, declinedRidesEnabled: false } });
+      settings: { cancellationFeeEnabled: false } });
     const strict = month({ pool, travel: model, options: { cancellationShare: 0.06, repositioningMarginSeconds: 180, repositioningMarginPercent: 30 },
-      settings: { cancellationFeeEnabled: true, cancellationFeeCents: 750, declinedRidesEnabled: true } });
+      settings: { cancellationFeeEnabled: true, cancellationFeeCents: 750 } });
     for (const built of [loose, strict]) {
       expect(built.violations).toEqual([]);
       expect(built.repositioning.every(l => l.slackSeconds! >= 0)).toBe(true);
@@ -389,8 +389,6 @@ describe('events are read before generation: confirmed blocks, reported reviews'
     expect(loose.revenue.cancelledFeeCents).toBe(0);
     expect(strict.revenue.cancelledFeeCents).toBe(strict.revenue.counts.cancelled * 750);
     expect(strict.repositioning.every(l => l.roadSeconds === null || l.roadSeconds === 0 || l.safetyMarginSeconds! >= 180)).toBe(true);
-    expect(loose.internal.declined.counts.declined).toBe(0);
-    expect(strict.internal.declined.counts.declined).toBeGreaterThan(0);
   });
 });
 
@@ -453,19 +451,6 @@ describe('the two files of a month', () => {
     expect(first).toMatchObject({ Art: 'REPOSITIONING', Bezeichnung: 'LEERFAHRT', Datenart: 'SIMULATED', Mandant: TENANT, Seed: built.provenance.seed, 'Lauf-ID': built.provenance.runId });
     expect(operational.fileName).toContain('Betriebsbericht_2026-09');
     expect(operational.payload.sheets[operational.payload.sheets.length - 1].name).toBe('SIMULIERT');
-  });
-
-  it('keeps the declined orders, with their fee, only in the operational report', async () => {
-    const { model, pool } = await modelOf(lineRouter());
-    const built = month({ pool, travel: model });
-    const declined = built.month.rides.filter(r => r.status === 'declined');
-    expect(declined.length).toBeGreaterThan(0);
-    const internal = buildOperationalReport(built).payload.sheets.find(s => s.name === SHEET_DECLINED_INTERNAL)!.rows;
-    expect(internal).toHaveLength(declined.length + 1);
-    const ids = new Set(declined.map(r => r.tripId));
-    for (const sheet of buildMonthReport(built).payload.sheets) {
-      for (const row of sheet.rows) expect(row.some(c => typeof c === 'string' && ids.has(c)), sheet.name).toBe(false);
-    }
   });
 
   it('builds the same month, the same ids and the same run id from the same inputs', async () => {

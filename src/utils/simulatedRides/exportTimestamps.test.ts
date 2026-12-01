@@ -25,23 +25,14 @@
  * all. The row is still stored, so nothing downstream can read a time that
  * column is the key of.
  *
- * The old assertion on this shape (importPath.test.ts) checked `rows[0]` only,
- * and `generateFromFigures` sorts the rides by order-transmission time, so
- * row 0 is always the first ride of the earliest shift — the one ride that
- * takes `firstApproach`, whose transmit is a whole-millisecond offset from the
- * shift start. The assertion could not fail. Every test here reads every row.
+ * The file this month was once written to (the weeks mode's import path) was
+ * removed on 01.12.2026; the producer and the formatter, which the calendar
+ * month's workbook still uses, stay pinned here.
  */
-import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
-import {
-  DATETIME_RE, classifyTimestampCell, isMissingCell, wallAt, wallDate, wallTimeToInstant,
-  SOURCE_TIME_ZONE, type RawRow,
-} from '../fahrtenbuchImportParser';
-import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
+import { DATETIME_RE, classifyTimestampCell, wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { validateRides } from './generator';
 import { addDays, generateFromFigures, mondaysOfMonth } from './figures';
-import { prepareSimulatedImport } from './importPath';
-import { ridesToRows } from './sheet';
 import { formatStamp } from './time';
 import type { GeneratedMonth, GeoPoint, PoolAddress, SimRide } from './types';
 
@@ -69,17 +60,6 @@ const month: GeneratedMonth = generateFromFigures({
   year: 2026, month: 9, base: BASE, pool: POOL, seed: 7, income: INCOME, occupied: new Set(),
   vehicles: VEHICLES, drivers: DRIVERS.map(name => ({ name })),
 }).month;
-const rows: RawRow[] = ridesToRows(month.rides);
-
-/** The five columns that hold a timestamp. "Datum der Fahrt" is a date alone. */
-const TIMESTAMP_COLUMNS = [
-  'Datum/Uhrzeit Auftragseingang',
-  'Uhrzeit der Auftragsuebermittlung',
-  'Geplante Abholzeit',
-  'Uhrzeit des Fahrtbeginns',
-  'Uhrzeit des Fahrtendes',
-] as const;
-const ORDER_COLUMN = 'Uhrzeit der Auftragsuebermittlung';
 
 const dots = (s: string): number => (s.match(/\./g) ?? []).length;
 
@@ -156,35 +136,6 @@ describe('a generated month', () => {
     ].some(ms => ms !== null && !Number.isInteger(ms)));
     expect(fractional.map(r => r.orderTransmittedMs)).toEqual([]);
   });
-
-  it('writes every timestamp cell in the one shape the importer accepts', () => {
-    const bad: string[] = [];
-    for (const [i, row] of rows.entries()) {
-      for (const column of TIMESTAMP_COLUMNS) {
-        const value = row[column];
-        if (isMissingCell(value)) continue;
-        const text = String(value);
-        if (!DATETIME_RE.test(text) || dots(text) !== 1) bad.push(`row ${i + 1} ${column}: ${text}`);
-      }
-    }
-    expect(bad).toEqual([]);
-  });
-
-  it('writes "Datum der Fahrt" as a date alone', () => {
-    for (const row of rows) expect(String(row['Datum der Fahrt'])).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  });
-
-  it('keeps a cancelled ride without clock times and at zero kilometres', () => {
-    const cancelled = rows.filter(r => r.Fahrtstatus === 'storniert');
-    expect(cancelled.length).toBeGreaterThan(0);
-    for (const row of cancelled) {
-      expect(row['Uhrzeit des Fahrtbeginns']).toBe('\\N');
-      expect(row['Uhrzeit des Fahrtendes']).toBe('\\N');
-      expect(row.Kilometer).toBe(0);
-      // Its order time is a real timestamp: that is what keys the row.
-      expect(String(row[ORDER_COLUMN])).toMatch(DATETIME_RE);
-    }
-  });
 });
 
 describe('validateRides reads the whole-millisecond rule back from the output', () => {
@@ -207,83 +158,6 @@ describe('validateRides reads the whole-millisecond rule back from the output', 
     const i = broken.findIndex(r => r.startMs !== null);
     broken[i] = { ...broken[i], startMs: (broken[i].startMs as number) + 0.5 };
     expect(validateRides({ ...month, rides: broken }, BASE).some(f => f.includes('startMs'))).toBe(true);
-  });
-});
-
-describe('the round trip: generate, write the file, read it back with the real importer', () => {
-  it('parses every timestamp of every written cell, and keeps the rows as they were', async () => {
-    const prepared = await prepareSimulatedImport({
-      year: 2026, month: 9, seed: 7, rows,
-      drivers: DRIVERS.map((name, i) => ({ id: `d${i}`, name })),
-      cars: VEHICLES.map((v, i) => ({ id: `c${i}`, plate: v.plate })),
-    });
-
-    // The sheet as the file holds it, read the way an upload is read.
-    const wb = XLSX.read(prepared.file.bytes, { type: 'array', raw: true, cellDates: false });
-    const back = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true }) as RawRow[];
-    expect(back.length).toBe(rows.length);
-
-    const bad: string[] = [];
-    for (const [i, row] of back.entries()) {
-      for (const column of TIMESTAMP_COLUMNS) {
-        const value = row[column];
-        if (isMissingCell(value)) continue;
-        const text = String(value);
-        if (classifyTimestampCell(text).kind !== 'datetime' || dots(text) !== 1) bad.push(`row ${i + 1} ${column}: ${text}`);
-      }
-    }
-    expect(bad).toEqual([]);
-
-    // Nothing the generator wrote changed on the way through the file.
-    for (const [i, row] of back.entries()) {
-      for (const column of FAHRTENBUCH_ORIGINAL_COLUMNS) {
-        expect(String(row[column])).toBe(String(rows[i][column]));
-      }
-    }
-
-    // And the importer reads them: a real instant for every completed ride,
-    // a key for every row, four cars and seven drivers matched.
-    const completed = prepared.trips.filter(t => !t.is_canceled);
-    expect(completed.every(t => t.start_at !== null && t.time_source === 'source_start_end')).toBe(true);
-    expect(prepared.trips.every(t => t.source_row_key !== null)).toBe(true);
-    expect(prepared.trips.every(t => t.source_row_key_basis === 'derived_order_transmission')).toBe(true);
-    expect(new Set(prepared.trips.map(t => t.source_row_key)).size).toBe(prepared.trips.length);
-    expect(new Set(prepared.trips.map(t => t.car_id)).size).toBe(4);
-    expect(prepared.trips.every(t => t.car_id !== null && t.original_driver_id !== null)).toBe(true);
-    expect(prepared.stats.heldBackNoDate).toBe(0);
-    expect(prepared.stats.unreadableOrderTransmission).toBe(0);
-    // A cancelled ride keeps its zero kilometres and no clock times.
-    const cancelled = prepared.trips.filter(t => t.is_canceled);
-    expect(cancelled.length).toBeGreaterThan(0);
-    expect(cancelled.every(t => t.start_time === null && t.end_time === null && t.cash_amount === 0)).toBe(true);
-  });
-});
-
-describe('FB-WARN-001: "Datum der Fahrt" against the day the ride began', () => {
-  // The audit found 42 of 255 rows where the two differ. They are the rides
-  // that start between midnight and 04:00: the operating day begins at 04:00
-  // and rideDate() dates such a ride to the day before. That is deliberate and
-  // the fix above does not touch it.
-  //
-  // What it is NOT is a property of a real Uber file. The 04:00 rule lives in
-  // this module only: the import path takes "Datum der Fahrt" verbatim
-  // (`buildTripRows` -> `parseDate`), merely counting a start that falls on
-  // another day, and the parser's own header puts the real export's window at
-  // 00:00 to 00:30. `sheet.ts` says it dates a ride "the way the real export
-  // dates it", and the two statements do not agree. Whoever reconciles them
-  // decides what the simulator should imitate; this test pins what it does.
-  it('differs exactly for the rides that start before 04:00, and for no others', () => {
-    const differing: number[] = [];
-    const early: number[] = [];
-    for (const [i, ride] of month.rides.entries()) {
-      if (ride.startMs === null) continue;
-      const startDay = wallDate(wallAt(ride.startMs, SOURCE_TIME_ZONE));
-      const hour = wallAt(ride.startMs, SOURCE_TIME_ZONE).hour;
-      if (startDay !== String(rows[i]['Datum der Fahrt'])) differing.push(i);
-      if (hour < 4) early.push(i);
-    }
-    expect(differing).toEqual(early);
-    expect(differing.length).toBeGreaterThan(0);
   });
 });
 

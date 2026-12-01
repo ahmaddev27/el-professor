@@ -92,7 +92,7 @@ describe('the route check of a month', () => {
   it('names rides by their trip id when they carry one, and never checks a cancelled or declined order', () => {
     const rides = [
       ride({ tripId: 'F00001', startMs: T(0), endMs: T(10), pickup: P(1), dropoff: P(2) }),
-      { ...ride({ tripId: 'F00002', startMs: T(11), endMs: T(11), pickup: P(5), dropoff: P(6) }), status: 'declined' as const, startMs: null, endMs: null },
+      { ...ride({ tripId: 'F00002', startMs: T(11), endMs: T(11), pickup: P(5), dropoff: P(6) }), status: 'cancelled' as const, startMs: null, endMs: null },
       ride({ tripId: 'F00003', startMs: T(30), endMs: T(40), pickup: P(3), dropoff: P(4) }),
     ];
     const checks = routeChecks(rides, model({ '2>3': 100 }));

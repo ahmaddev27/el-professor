@@ -8,9 +8,7 @@ import type { GeneratorOptions } from './types';
  * The calendar-month form, as text the operator typed, read into the settings
  * the generator takes (decision 1, 3 and 5 of 29.10.2026).
  *
- * The defaults are the owner's: declined orders on at 6,00 EUR (kept in the
- * internal operational report only, never in the Fahrtenbuch report), a
- * cancellation fee of 6,00 EUR on (round 6: "6 € is acceptable in this
+ * The defaults are the owner's: a cancellation fee of 6,00 EUR on (round 6: "6 € is acceptable in this
  * scenario"). The seeded monthly share this form used to switch on is gone
  * (29.11.2026): the calendar month's one share is the company setting's (D1).
  * They differ from `DEFAULT_SIMULATION_TENANT_SETTINGS` (which ships
@@ -25,8 +23,6 @@ export interface CalendarForm {
   timeZone: string;
   operatingDayStartHour: string;
   shiftsPerVehicleDay: string;
-  declinedRidesEnabled: boolean;
-  declinedFee: string;
   cancellationFeeEnabled: boolean;
   cancellationFee: string;
   marginSeconds: string;
@@ -37,8 +33,6 @@ export const DEFAULT_CALENDAR_FORM: CalendarForm = {
   timeZone: 'Europe/Berlin',
   operatingDayStartHour: '4',
   shiftsPerVehicleDay: '3',
-  declinedRidesEnabled: true,
-  declinedFee: '6,00',
   cancellationFeeEnabled: true,
   cancellationFee: '6,00',
   marginSeconds: String(DEFAULT_OPTIONS.repositioningMarginSeconds),
@@ -46,7 +40,7 @@ export const DEFAULT_CALENDAR_FORM: CalendarForm = {
 };
 
 export type CalendarFormField =
-  | 'timeZone' | 'operatingDayStartHour' | 'shiftsPerVehicleDay' | 'declinedFee' | 'cancellationFee'
+  | 'timeZone' | 'operatingDayStartHour' | 'shiftsPerVehicleDay' | 'cancellationFee'
   | 'marginSeconds' | 'marginPercent';
 
 export type CalendarFormResult =
@@ -71,8 +65,6 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
   if (hour === null || hour > 23) return { ok: false, field: 'operatingDayStartHour' };
   const shifts = wholeNumber(form.shiftsPerVehicleDay);
   if (shifts === null || shifts < 1 || shifts > SHIFT_LIMITS.maxPerVehicleDay) return { ok: false, field: 'shiftsPerVehicleDay' };
-  const fee = parseGermanAmountToCents(form.declinedFee);
-  if (fee === null) return { ok: false, field: 'declinedFee' };
   const cancellationFee = parseGermanAmountToCents(form.cancellationFee);
   if (cancellationFee === null) return { ok: false, field: 'cancellationFee' };
   const marginSeconds = wholeNumber(form.marginSeconds, UP_TO_THREE_DIGITS);
@@ -89,8 +81,6 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
     settings: {
       timeZone,
       operatingDayStartHour: hour,
-      declinedRidesEnabled: form.declinedRidesEnabled,
-      declinedFeeCents: fee,
       cancellationFeeEnabled: form.cancellationFeeEnabled,
       cancellationFeeCents: cancellationFee,
     },

@@ -11,22 +11,13 @@ import { SOURCE_TIME_ZONE } from '../fahrtenbuchImportParser';
  * `src/utils/simulatedRides/` writes a **generated** month: a file marked
  * SIMULIERT in four places, imported with `is_simulated = true`, refused by a
  * trigger from mixing with a real driver-week. The audit's sections 3 and 4 ask
- * for a declined-ride fee and a monthly revenue share. Both are **scenario
- * features**, and section 3 says so itself ("في سيناريو المحاكاة الجديد" — in
- * the new simulation scenario).
- *
- * So neither one is a column on `fahrtenbuch_trips`, neither is a new
- * `trip_status`, and neither changes a figure any existing screen or document
- * shows. Teaching the ledger a third ride status is a migration plus a CHECK
- * plus an owner's decision about what a word in a customer's file means — the
- * header of `CANCELLED_STATUS_WORDS` states that rule — and it is not taken
- * here under an audit's name.
- *
- * ## The declined rides ship off
- *
- * `declinedRidesEnabled` defaults to `false`, and `declinedShare` is applied
- * only when it is on. The section-4 share had a switch here too; it went with
- * the share itself (29.11.2026, see the end of the interface).
+ * for a cancellation fee and a monthly revenue share, and an earlier version
+ * also generated declined orders (removed 01.12.2026, at the owner's word).
+ * The settings are **scenario features** of the simulation only: none is a
+ * column on `fahrtenbuch_trips` or a new `trip_status`, and none changes a
+ * figure any existing screen or document shows. The section-4 share had a
+ * switch here too; it went with the share itself (29.11.2026, see the end of
+ * the interface).
  */
 export interface SimulationTenantSettings {
   // ── Section 2: the period ────────────────────────────────────────────────
@@ -56,24 +47,6 @@ export interface SimulationTenantSettings {
    */
   operatingDayStartHour: number;
 
-  // ── Section 3: declined rides ───────────────────────────────────────────
-  /** Off by default. On, a share of the generated rides is DECLINED. */
-  declinedRidesEnabled: boolean;
-  /** Share of a shift's rides that are declined, when the feature is on. */
-  declinedShare: number;
-  /**
-   * The fee a declined ride earns, in **integer cents**. The audit's figure is
-   * 6.00 EUR; it is a setting because the audit asked for one per tenant.
-   */
-  declinedFeeCents: number;
-  /**
-   * The declined orders' place in the output, stated once (the owner's final
-   * rule of round 6): a declined order is **never** a row of the Fahrtenbuch
-   * report and its fee is in none of that report's totals. It is kept, with
-   * its fee, in the internal operational
-   * report, whose revenue is labelled as internal.
-   */
-
   // ── Cancellations (round 6) ─────────────────────────────────────────────
   /**
    * Whether a CANCELLED ride earns a cancellation fee. A company setting, and
@@ -96,9 +69,6 @@ export interface SimulationTenantSettings {
 export const DEFAULT_SIMULATION_TENANT_SETTINGS: SimulationTenantSettings = {
   timeZone: SOURCE_TIME_ZONE,
   operatingDayStartHour: 4,
-  declinedRidesEnabled: false,
-  declinedShare: 0.04,
-  declinedFeeCents: 600,
   cancellationFeeEnabled: false,
   cancellationFeeCents: 600,
 };
@@ -107,9 +77,6 @@ export const DEFAULT_SIMULATION_TENANT_SETTINGS: SimulationTenantSettings = {
 export type SettingsProblem =
   | 'time_zone_unknown'
   | 'operating_day_start_hour_out_of_range'
-  | 'declined_share_out_of_range'
-  | 'declined_fee_not_whole_cents'
-  | 'declined_fee_negative'
   | 'cancellation_fee_not_whole_cents'
   | 'cancellation_fee_negative';
 
@@ -126,9 +93,6 @@ export function settingsProblem(s: SimulationTenantSettings): SettingsProblem | 
   if (!Number.isInteger(s.operatingDayStartHour) || s.operatingDayStartHour < 0 || s.operatingDayStartHour > 23) {
     return 'operating_day_start_hour_out_of_range';
   }
-  if (!Number.isFinite(s.declinedShare) || s.declinedShare < 0 || s.declinedShare > 1) return 'declined_share_out_of_range';
-  if (!Number.isInteger(s.declinedFeeCents)) return 'declined_fee_not_whole_cents';
-  if (s.declinedFeeCents < 0) return 'declined_fee_negative';
   if (!Number.isInteger(s.cancellationFeeCents)) return 'cancellation_fee_not_whole_cents';
   if (s.cancellationFeeCents < 0) return 'cancellation_fee_negative';
   return null;

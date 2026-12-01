@@ -1,5 +1,5 @@
 import type { FullMonthResult } from './fullMonth';
-import { countRevenue, inExportScope, type RevenueBreakdown } from './revenue';
+import { countRevenue, type RevenueBreakdown } from './revenue';
 import type { SimulationTenantSettings } from './tenantSettings';
 import type { SimRide } from './types';
 
@@ -7,8 +7,6 @@ import type { SimRide } from './types';
  * The totals of the Fahrtenbuch report: per day, per driver, per vehicle and
  * for the month, all over **one scope** (round 6: "all within the same report
  * scope"). The scope is the report's own rides — completed and cancelled.
- * A declined order is in none of these figures; its fee is counted apart,
- * for the internal operational report (`FullMonthResult.internal`).
  *
  * Each ride lands in exactly one row of each breakdown, and the month total is
  * taken from `result.revenue`, counted over the whole scope in one pass. The
@@ -69,7 +67,6 @@ function groupTotals(
 ): Totals[] {
   const groups = new Map<string, Totals>();
   for (const ride of rides) {
-    if (!inExportScope(ride)) continue;
     const key = keyOf(ride);
     const one = fromBreakdown(key, labelOf(ride), countRevenue([ride], settings));
     const acc = groups.get(key) ?? fromBreakdown(key, labelOf(ride), countRevenue([], settings));
