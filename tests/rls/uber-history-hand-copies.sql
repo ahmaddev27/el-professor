@@ -259,8 +259,11 @@ BEGIN
 
   -- Stored Uber rows of co_h: a weekly row that converts, a row newer than the
   -- staged data, and a weekly row that reaches before the oldest day.
+  -- Carla's weekly rows carry both types Uber stages for her, so they sum to
+  -- her days to the cent and convert (20261201100000's sum rule).
   INSERT INTO _hc_ids VALUES
     ('carla_weekly', _hc_inc(co_h, '5001', 'Copy Carla', 'umsatz', 50.00, m0, m0 + 6)),
+    ('carla_weekly_a', _hc_inc(co_h, '5001', 'Copy Carla', 'aktionen', 5.00, m0, m0 + 6)),
     ('stan_fresher', _hc_inc(co_h, '5009', 'Stale Stan', 'umsatz', 7.00, m0 + 2, m0 + 2, now() + interval '1 hour')),
     ('kim_weekly',   _hc_inc(co_h, '5010', 'Kept Kim', 'umsatz', 6.00, m0 - 3, m0 + 3));
 
@@ -484,10 +487,11 @@ BEGIN
   PERFORM _hc_rec('another company''s row of the same name, type, amount and week is untouched',
     (SELECT count(*)::text FROM income i JOIN _hc_ids k ON k.id = i.id WHERE k.label = 'co_b_hand'), '1');
 
-  PERFORM _hc_rec('the copy''s driver-week is rebuilt by day: the weekly row out, ten day rows in',
+  PERFORM _hc_rec('the copy''s driver-week is rebuilt by day: the weekly rows out, ten day rows in',
     (v_w->>'multi_day_converted') || ' ' || (v_w->>'rows_deleted') || ' ' || (v_w->>'rows_inserted') || ' '
-      || (SELECT count(*)::text FROM income i JOIN _hc_ids k ON k.id = i.id WHERE k.label = 'carla_weekly'),
-    '1 1 10 0');
+      || (SELECT count(*)::text FROM income i JOIN _hc_ids k ON k.id = i.id
+           WHERE k.label IN ('carla_weekly', 'carla_weekly_a')),
+    '2 2 10 0');
   PERFORM _hc_rec('the driver''s week now holds Uber''s figure once, and only Uber''s',
     (SELECT string_agg(type || '=' || total, ',' ORDER BY type) FROM (
        SELECT type, sum(amount)::text || '/' || count(*) FILTER (WHERE source = 'uber' AND source_period_start = source_period_end)

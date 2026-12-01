@@ -262,7 +262,11 @@ describe('the archive\'s CHECKs fail closed', () => {
 describe('the edge job reads the report it is given', () => {
   it('asks only for numbers the restated report returns', () => {
     const delivery = readFileSync(path.resolve(__dirname, '../../supabase/functions/_shared/uber-history-delivery.ts'), 'utf8');
-    const list = delivery.slice(delivery.indexOf('const REPORT_NUMBERS = ['), delivery.indexOf('] as const;', delivery.indexOf('const REPORT_NUMBERS')));
+    const whole = delivery.slice(delivery.indexOf('const REPORT_NUMBERS = ['), delivery.indexOf('] as const;', delivery.indexOf('const REPORT_NUMBERS')));
+    // Only the keys up to 20261201100000's: that migration restates the report and adds
+    // its own, which uberHistoryReplacement.migration.test.ts checks against its body.
+    const later = whole.indexOf('// 20261201100000');
+    const list = later === -1 ? whole : whole.slice(0, later);
     const keys = [...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
     expect(keys).toEqual(expect.arrayContaining(['hand_copy_rows', 'hand_copy_cents', 'hand_held_rows']));
     const report = bodyOf(sql, 'public.uber_history_report');

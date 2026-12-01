@@ -4350,6 +4350,22 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('uber_history_report(no plan)',
      $q$SELECT uber_history_report(gen_random_uuid())::text$q$,
      'PPPPPPP', NULL),
+    -- The company administrator's read and approval of that rebuild
+    -- (20261201100000): the screen's, so `authenticated` may CALL both, and each
+    -- refuses by return value: only an administrator of an active company gets
+    -- ok true (Y). A viewer, an editor, a supervisor and a platform account with
+    -- no context are not_authorized (N); a platform account in a view or a support
+    -- context is refused with platform_session_not_allowed (N), the check that
+    -- precedes the administrator check. The approval is probed on a company with
+    -- no plan, so the cell measures the gate and writes nothing: an administrator
+    -- gets not_waiting, which the probe reads as true. Behaviour:
+    -- tests/rls/uber-history-company-approve.sql.
+    ('uber_history_company_report()',
+     $q$SELECT uber_history_company_report() ->> 'ok'$q$,
+     'PNNNYYN', NULL),
+    ('uber_history_company_approve(no plan)',
+     $q$SELECT (uber_history_company_approve('mx') ->> 'reason' = 'not_waiting')::text$q$,
+     'PNNNYYN', NULL),
     -- What the new-driver form pre-fills (20261126100000). The screen's, so every
     -- signed-in role may CALL it and the function answers NULL, not an error, to
     -- a caller who may not edit drivers or has no company: Y everywhere but anon.
