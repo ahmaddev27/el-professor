@@ -7662,4 +7662,7 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.uberHistory.approval.changedSinceApproval': 'Wochen, die sich seit der letzten Freigabe geändert haben und deshalb nicht übernommen wurden: {count}. Bitte prüfen Sie den neuen Stand und geben Sie ihn erneut frei.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.settings.seedHint': 'Dieselbe Zahl ergibt jedes Mal dieselben Prozentsätze, so lässt sich ein Bericht erneut erzeugen und prüfen. Ändern Sie sie nur, wenn Sie andere Prozentsätze möchten.',
 } as const;

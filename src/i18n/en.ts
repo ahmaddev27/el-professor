@@ -7588,4 +7588,7 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.uberHistory.approval.changedSinceApproval': 'Weeks that changed since the last approval and were therefore not applied: {count}. Please review the new state and approve it again.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.settings.seedHint': 'The same number gives the same percentages every time, so a report can be produced again and checked. Change it only if you want different percentages.',
 };
