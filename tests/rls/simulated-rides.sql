@@ -12,9 +12,9 @@
     3. fixed       neither marker changes after insert, for the owner too
     4. double count a driver-week (company, driver, Monday-Sunday) holds real or
                    simulated trips, never both; other weeks and drivers untouched
-    5. caller      an administrator creates a simulated import and its trips as
-                   `authenticated` (the triggers run as the caller and need no
-                   app_private), and is refused the double count
+    5. caller      an administrator is refused a new simulated import (20261201130000), still
+                   creates a real one, still adds trips to an existing simulated import, and is
+                   refused the double count
     6. books       income, cash and tip rows are identical before and after
 
   Each refusal is told apart by SQLSTATE and HINT, so a probe that fails for
@@ -205,6 +205,19 @@ BEGIN
     _sr_do('a0000000-0000-4000-8000-000000000001'::uuid, $q$INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by)
         VALUES ('c0000000-0000-4000-8000-00000000000a', 11, 2026, 'real_z.xlsx', 'a0000000-0000-4000-8000-000000000001')
         RETURNING 'in'$q$) = 'in');
+  -- 20261201130000 refuses only the import's creation or flip. A trip added to an
+  -- import that already exists (made as the owner above) still inherits its marker.
+  PERFORM _sr_ok('caller: the administrator can still add a trip to an EXISTING simulated import, and it comes back is_simulated = true',
+    _sr_do('a0000000-0000-4000-8000-000000000001'::uuid, $q$INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name)
+        VALUES ('c0000000-0000-4000-8000-00000000000a', '51000000-0000-4000-8000-0000000000a1', '2026-09-23', 'Y', 'Y')
+        RETURNING is_simulated::text$q$) = 'true');
+  -- Control: the same insert into a real import answers false, so the 'true' above comes
+  -- from the import's marker and not from a column that is true for everyone.
+  PERFORM _sr_ok('caller: control, the same administrator adding a trip to a real import gets is_simulated = false',
+    _sr_do('a0000000-0000-4000-8000-000000000001'::uuid, format($q$INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name)
+        VALUES ('c0000000-0000-4000-8000-00000000000a', %L, '2026-09-23', 'Z', 'Z')
+        RETURNING is_simulated::text$q$,
+        (SELECT id FROM fahrtenbuch_imports WHERE company_id = 'c0000000-0000-4000-8000-00000000000a' AND file_name = 'real_z.xlsx'))) = 'false');
   DELETE FROM fahrtenbuch_imports WHERE company_id = 'c0000000-0000-4000-8000-00000000000a' AND file_name = 'real_z.xlsx';
 END $$;
 

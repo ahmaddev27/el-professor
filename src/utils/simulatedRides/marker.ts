@@ -96,10 +96,8 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
  *    sheet was deleted — a copy of real trips is not a new import either;
  *  - any cell of the read sheet equal to the notice sentence.
  *
- * A real Uber export has none of them: its 18 headers (see `sheet.ts`) do not
- * include `Kennzeichnung` (the plate column is `Kennzeichen`). The generator's
- * own import (`importPath.ts`) reads rows itself and never calls this, so the
- * simulated path keeps working.
+ * A real Uber export has none of them: its 18 headers do not include
+ * `Kennzeichnung` (the plate column is `Kennzeichen`).
  */
 export function findSimulationMarker(
   wb: Pick<XLSX.WorkBook, 'SheetNames' | 'Sheets'>,

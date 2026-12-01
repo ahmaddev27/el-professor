@@ -138,10 +138,8 @@ const WERKSTATT = [
 
 const SETTINGS: Partial<SimulationTenantSettings> = {
   // Both audit features on, so the deliverable exercises them. They ship off.
-  chargeDeclinedFeeOnCancelled: false,
   monthlyRevenueShareEnabled: true,
   basisIncludesTips: false,
-  basisIncludesDeclinedFees: true,
 };
 
 const euro = (cents: number): string => `${formatCentsDe(cents)} EUR`;

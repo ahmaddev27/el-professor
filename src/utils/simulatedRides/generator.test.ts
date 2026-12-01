@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SHIFT_LIMITS, validateRides } from './generator';
-import { addDays, generateFromFigures, mondaysOfMonth, type FiguresInput, type IncomeRow } from './figures';
+import { addDays } from './figures';
+import { generateFromFigures, mondaysOfMonth, type FiguresInput, type IncomeRow } from '../../test-utils/weeksMonth';
 import { minTravelSeconds } from './geo';
 import { localHour, operatingDayOf } from './time';
 import type { GeneratedMonth, GeoPoint, PoolAddress } from './types';
@@ -46,8 +47,8 @@ const input = (over: Partial<FiguresInput> = {}): FiguresInput => ({
   ...over,
 });
 
-// The calendar month caps the wait at 30 minutes (owner, 27.11.2026); the weeks mode keeps its tail (D6).
-describe('the weeks mode keeps its own wait for the next order', () => {
+// The calendar month caps the wait at 30 minutes (owner, 27.11.2026); without that cap the generator keeps its own 100-minute tail (D6).
+describe('without the calendar cap the generator keeps its own wait for the next order', () => {
   it('still has orders that come more than 45 minutes after the previous ride ended', () => {
     const { month } = generateFromFigures(input());
     let long = 0;

@@ -51,14 +51,13 @@ import { plateKey, type RealTrip, type RealTripsRead } from './realTrips';
 /**
  * A full calendar month of simulated rides (external audit round 3, section 2).
  *
- * ## How this differs from `generateFromFigures`, and why both exist
+ * ## Period-driven, not income-driven
  *
- * `generateFromFigures` is **income-driven**: it reads the company's own
- * income rows and invents the rides that would explain them, driver-week by
- * driver-week. That is why the month an auditor was shown covered four
- * operating days — four driver-weeks had income figures, and the rest of the
- * month had none to explain. It is the right generator for "make the books add
- * up" and the wrong one for "show me a month".
+ * The generator this replaced was income-driven: it invented rides to explain the
+ * income rows of a driver-week, so the month an auditor was shown covered four
+ * operating days, the only ones with figures. That mode was removed on the
+ * owner's word of 01.12.2026; its generator survives only as a test fixture
+ * (`src/test-utils/weeksMonth.ts`).
  *
  * This one is **period-driven**: the day list is built from the calendar first
  * (`buildPeriod`), and the rides are placed into it. Every day of a 28-, 29-,
@@ -369,7 +368,7 @@ export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.3.0';
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
  * 27.11.2026): a shift is a block of rides, so the car is not left standing for
- * the weeks generator's 100 minutes. The weeks mode keeps its own tail (D6).
+ * the generator's own 100-minute tail.
  */
 export const CALENDAR_MAX_WAIT_SECONDS = 30 * 60;
 
@@ -509,7 +508,7 @@ export function checkRealTrips(month: GeneratedMonth, real: RealTripsRead | null
   return out;
 }
 
-/** The address pool `generateFromFigures` requires, for the same reason: a smaller one repeats. */
+/** The smallest address pool that does not repeat itself. */
 const MIN_POOL = 8;
 
 export function generateFullMonth(

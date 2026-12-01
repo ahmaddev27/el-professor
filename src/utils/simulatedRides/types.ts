@@ -29,9 +29,8 @@ export interface SimDriver {
    * alone. Declaring it is what lets a reader group by the id and fall back to
    * the name only when there is none.
    *
-   * Optional, because `generateFromFigures` resolves its drivers out of the
-   * company's income rows by name and genuinely has no id for some of them —
-   * and `undefined` says that, where an empty string would not.
+   * Optional, because a driver read by name alone has no id, and `undefined`
+   * says that where an empty string would not.
    */
   id?: string;
 }
@@ -103,9 +102,10 @@ export type SimRideStatus = 'completed' | 'cancelled';
 export interface SimRide {
   /**
    * The ride's stable identity in a generated month, set once the month's ride
-   * list is final (`fullMonth.ts`). Optional because the weeks mode writes a
-   * Fahrtenbuch whose own key is the import's `source_row_key`, not this. A
-   * position in a sheet is not an identity.
+   * list is final (`fullMonth.ts`). Optional only because
+   * the generator builds a ride before that list exists (`runShift`), so the
+   * type cannot be required without a placeholder id. A position in a sheet is
+   * not an identity.
    */
   tripId?: string;
   shiftId: string;

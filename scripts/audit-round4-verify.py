@@ -23,7 +23,8 @@ any of them. A check it cannot make says so; it is never counted as passed.
 
 ## Historic since round 6, and doubly since `full-month/4.3.0` (29.11.2026)
 
-Nothing runs this script. It reads round 4's layout ("E Abgelehnt und
+Nothing runs this script, and the generator no longer makes a declined order
+(01.12.2026), so its declined checks would find none. It reads round 4's layout ("E Abgelehnt und
 storniert", the decline fees in the report) and the seeded monthly share on the
 simulated fares that sheet F printed until 29.11.2026, both gone. A month of
 today is checked by `scripts/fleetbook-report-verify.py`. To check a round 4

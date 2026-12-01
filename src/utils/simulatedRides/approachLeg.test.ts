@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validateRides } from './generator';
-import { generateFromFigures, addDays, mondaysOfMonth, figuresOf, type FiguresInput, type IncomeRow } from './figures';
+import { addDays } from './figures';
+import { generateFromFigures, mondaysOfMonth, figuresOf, type FiguresInput, type IncomeRow } from '../../test-utils/weeksMonth';
 import { deadheadSeconds, driveSeconds, haversineKm, roadKm } from './geo';
 import { localHour, operatingDayOf } from './time';
 import type { GeneratedMonth, GeoPoint, PoolAddress, SimRide } from './types';

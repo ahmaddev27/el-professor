@@ -32,7 +32,8 @@
 import { describe, expect, it } from 'vitest';
 import { DATETIME_RE, classifyTimestampCell, wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { validateRides } from './generator';
-import { addDays, generateFromFigures, mondaysOfMonth } from './figures';
+import { addDays } from './figures';
+import { generateFromFigures, mondaysOfMonth } from '../../test-utils/weeksMonth';
 import { formatStamp } from './time';
 import type { GeneratedMonth, GeoPoint, PoolAddress, SimRide } from './types';
 
