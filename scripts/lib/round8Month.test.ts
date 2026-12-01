@@ -75,7 +75,7 @@ function snapshot(over: Partial<MonthSnapshot> = {}): MonthSnapshot {
     base: { ok: true, base: BASE, source: 'saved_point', label: 'Betriebssitz (gespeicherter Punkt)' },
     events: serializeEvents({
       notes: new Map(), facts: new Map([['d-1', facts('d-1', [1, 2, 3, 4, 5])], ['d-2', facts('d-2', [])]]),
-      checks: [], unavailability: [], uber: null, realTrips: { rows: [], drivers: [] }, simulation: NO_SIMULATION_SETTINGS,
+      checks: [], unavailability: [], uber: null, realTrips: { rows: [], drivers: [] }, tariffTrips: null, simulation: NO_SIMULATION_SETTINGS,
     }),
     settingsSource: 'company_settings', allowEstimate: false, storage: poolStorage(),
     ...over,
@@ -102,6 +102,28 @@ describe('runMonth: the screen\'s calendar month from a snapshot', () => {
     const kept = JSON.parse(JSON.stringify(snapshot({ storage: first.storage }))) as MonthSnapshot;
     const replay = await runMonth(kept, OFFLINE_DEPS);
     expect(payloads(replay)).toBe(payloads(first));
+  });
+
+  it('a snapshot taken before the tariff existed replays with the tariff named as not read (01.12.2026)', async () => {
+    const deps = liveDeps();
+    const fresh = await runMonth(snapshot(), deps);
+    if (!fresh.ok) throw new Error(`${fresh.stage}: ${fresh.reason}`);
+    const old = snapshot({ storage: fresh.storage });
+    delete (old.events as { tariffTrips?: unknown }).tariffTrips;
+    const replay = await runMonth(JSON.parse(JSON.stringify(old)) as MonthSnapshot, OFFLINE_DEPS);
+    if (!replay.ok) throw new Error(`${replay.stage}: ${replay.reason}`);
+    expect(replay.result.provenance.fareTariff).toMatchObject({ source: 'standard', reason: 'not_read', trips: null });
+  });
+
+  it('control: a snapshot that kept its tariff rows replays them, so the record is not always "not read"', async () => {
+    const deps = liveDeps();
+    const fresh = await runMonth(snapshot(), deps);
+    if (!fresh.ok) throw new Error(`${fresh.stage}: ${fresh.reason}`);
+    const kept = snapshot({ storage: fresh.storage });
+    kept.events = { ...kept.events, tariffTrips: [] };
+    const replay = await runMonth(JSON.parse(JSON.stringify(kept)) as MonthSnapshot, OFFLINE_DEPS);
+    if (!replay.ok) throw new Error(`${replay.stage}: ${replay.reason}`);
+    expect(replay.result.provenance.fareTariff).toMatchObject({ source: 'standard', reason: 'too_few_trips', trips: 0 });
   });
 
   it('a replay whose cache lacks the routes stops; it never fetches and never falls back to the estimate', async () => {

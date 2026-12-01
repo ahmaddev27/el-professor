@@ -47,6 +47,7 @@ import { startsDuty, type GeneratedMonth, type GeneratorOptions, type GeoPoint, 
 import type { BaseSource } from './baseSelection';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import { plateKey, type RealTrip, type RealTripsRead } from './realTrips';
+import { notReadFareTariff, type FareTariffRecord } from './fareTariff';
 
 /**
  * A full calendar month of simulated rides (external audit round 3, section 2).
@@ -221,6 +222,13 @@ export interface FullMonthInput {
    * their drivers rest before and after them.
    */
   realTrips?: RealTripsRead;
+  /**
+   * The fare tariff (`measureFareTariff`, from the company's real trips of the
+   * month and the five before it). Absent: nobody read the trips, and the month
+   * runs on `STANDARD_FARE_TARIFF` with the record saying so (`not_read`).
+   * Nothing here scales it; the record is printed as it came.
+   */
+  fareTariff?: FareTariffRecord;
 }
 
 /** What the caller measured before the month was built, printed on the source sheet. */
@@ -338,6 +346,8 @@ export interface Provenance {
   returnToBase: boolean;
   /** The real trips read for the month; null when none were read. */
   realTrips: { trips: number; driverDays: number; unattributed: number; unreadableAmounts: number; digest: string } | null;
+  /** The fare tariff the month used, measured or the standard one with its reason. */
+  fareTariff: FareTariffRecord;
   /** What the tips and the share were reconciled against: the Uber figures' digest and the share setting. */
   financial: { uberDigest: string | null; shareSetting: ShareSetting | null; settingsSource: SettingsSource };
   /**
@@ -363,7 +373,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.1.0 (27.11.2026): the wait for the next order is capped at CALENDAR_MAX_WAIT_SECONDS.
 // 4.2.0 (28.11.2026): a day holds up to 480 minutes, as two parts around a 30-minute break at the base.
 // 4.3.0 (29.11.2026): the seeded monthly share on the simulated fares is gone; the only share is D1's.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.3.0';
+// 4.4.0 (01.12.2026): the fare tariff is measured from the company's real trips; the old constants are the declared fallback.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.4.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -529,6 +540,7 @@ export function generateFullMonth(
     1,
     Math.min(SHIFT_LIMITS.maxPerVehicleDay, input.shiftsPerVehicleDay ?? SHIFT_LIMITS.maxPerVehicleDay),
   );
+  const fareTariff = input.fareTariff ?? notReadFareTariff();
   const ctx: Context = {
     rng: createRng(input.seed),
     opts,
@@ -538,6 +550,7 @@ export function generateFullMonth(
     travel: input.travel,
     returnToBase: input.returnToBase === true,
     maxWaitSeconds: CALENDAR_MAX_WAIT_SECONDS,
+    fareTariff: fareTariff.tariff,
   };
   const travel = input.travel ?? ESTIMATE_TRAVEL_MODEL;
   const baseLabel = input.baseLabel ?? 'Betriebssitz';
@@ -779,6 +792,7 @@ export function generateFullMonth(
       unreadableAmounts: input.realTrips.unreadableAmounts.length,
       digest: fnv1a(input.realTrips.trips.map(t => `${t.tripId}|${t.operatingDay}|${t.driverId ?? ''}|${t.plate ?? ''}|${t.startMs ?? ''}|${t.endMs ?? ''}`).join('\n')),
     } : null,
+    fareTariff,
     financial: { uberDigest: uberDigestOf(input.uber), shareSetting: input.shareSetting ?? null, settingsSource: input.settingsSource ?? 'company_settings' },
     runId: '',
   };
@@ -859,7 +873,7 @@ function reviewOf(
 function runIdOf(p: Provenance): string {
   const mm = String(p.month).padStart(2, '0');
   const basis = JSON.stringify([p.generatorVersion, p.tenantId, p.seed, p.year, p.month, p.settings, p.options,
-    p.shiftsPerVehicleDay, p.inputs, p.travel, p.routing?.computedAt ?? null, p.base, p.returnToBase, p.realTrips, p.financial]);
+    p.shiftsPerVehicleDay, p.inputs, p.travel, p.routing?.computedAt ?? null, p.base, p.returnToBase, p.realTrips, p.fareTariff, p.financial]);
   return `SIM-${p.year}-${mm}-${p.seed}-${fnv1a(basis)}`;
 }
 

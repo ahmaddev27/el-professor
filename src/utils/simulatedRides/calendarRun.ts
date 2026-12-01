@@ -4,6 +4,7 @@ import type { WerkstattCheckRow } from '../constraintDecisionLog';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { BaseSource } from './baseSelection';
 import type { CalendarFormResult } from './calendarForm';
+import { measureFareTariff, notReadFareTariff, type TariffTripRow } from './fareTariff';
 import type { FullMonthInput, RoutingProvenance, SettingsSource } from './fullMonth';
 import type { ShareSetting } from './monthlyRate';
 import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
@@ -41,6 +42,13 @@ export interface CalendarEvents {
   uber: UberMonthImport | null;
   /** The month's real trips and the drivers they name (Round 8, §4). */
   realTrips: { rows: RealTripRow[]; drivers: RealTripDriverRef[] } | null;
+  /**
+   * The company's real, completed trips of the month and the five before it,
+   * the only thing the fare tariff is measured from (`loadTariffTripRows`).
+   * Null: they were not read, and the month runs on the standard tariff and
+   * says so.
+   */
+  tariffTrips: TariffTripRow[] | null;
   /** The company's simulation settings as stored now (Round 8, S8). */
   simulation: CompanySimulationSettings | null;
 }
@@ -109,6 +117,11 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     }),
     driverNotesMap: a.events.notes, werkstattChecks: a.events.checks,
     vehicleUnavailability: readUnavailability(a.events.unavailability), uber: a.events.uber ?? undefined, realTrips,
+    // The fare tariff reads the real trips' fares, kilometres and times and
+    // nothing else: never the Uber figures above, never the share below.
+    fareTariff: a.events.tariffTrips
+      ? measureFareTariff({ rows: a.events.tariffTrips, year: a.year, month: a.month })
+      : notReadFareTariff(),
     // Section 5's share on the imported umsatz, computed and never booked,
     // at the company's stored rate. None stored is `share_not_configured`
     // in the report, never a rate made up here. The return to the base is

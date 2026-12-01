@@ -38,9 +38,15 @@ export const DEMO_COMPANY_NAME = 'DEMO Monatsplanung GmbH';
 // ── The snapshot ─────────────────────────────────────────────────────────────
 
 /** `CalendarEvents` with its two maps as entry lists, so it survives JSON. */
-export type SerializedEvents = Omit<CalendarEvents, 'notes' | 'facts'> & {
+export type SerializedEvents = Omit<CalendarEvents, 'notes' | 'facts' | 'tariffTrips'> & {
   notes: [string, StructuredNote[]][];
   facts: [string, DriverPlanningFacts][];
+  /**
+   * The fare tariff's rows (01.12.2026). Optional because a snapshot written
+   * before then has none: it replays as `not_read`, on the standard tariff,
+   * and says so, rather than measuring from rows it never held.
+   */
+  tariffTrips?: CalendarEvents['tariffTrips'];
 };
 
 export interface MonthSnapshot {
@@ -72,7 +78,7 @@ export function serializeEvents(e: CalendarEvents): SerializedEvents {
 }
 
 export function deserializeEvents(e: SerializedEvents): CalendarEvents {
-  return { ...e, notes: new Map(e.notes), facts: new Map(e.facts) };
+  return { ...e, notes: new Map(e.notes), facts: new Map(e.facts), tariffTrips: e.tariffTrips ?? null };
 }
 
 /** A `Storage` held in memory, which can be dumped into a snapshot and filled from one. */

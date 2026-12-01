@@ -7665,4 +7665,10 @@ export const de = {
   'simrides.cal.result.downloadBook':     'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)',
   'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Blattname, Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt.',
   'simrides.cal.result.downloadSupport':  'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.tariffImplausible': 'Tarif: Standard (Messung nicht plausibel)',
+  'simrides.cal.result.tariffMeasured':    'Tarif aus {count} echten Fahrten, {from} bis {to}',
+  'simrides.cal.result.tariffNotRead':     'Tarif: Standard (echte Fahrten nicht gelesen)',
+  'simrides.cal.result.tariffTooFew':      'Tarif: Standard (zu wenige echte Fahrten: {count})',
 } as const;
