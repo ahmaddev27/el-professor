@@ -5,8 +5,11 @@
     python scripts/fleetbook-report-verify.py --cents < values.json   (the rounding seam its vitest uses)
 
 External audit round 6. The month comes as two files: the Fahrtenbuch report
-(passenger rides and cancellations) and the internal operational report (empty
-drives, scheduling). This script imports nothing from the
+(one sheet, `SIMULIERT`, in Uber's 18 columns plus the label column S, since
+01.12.2026) and the operational report, which holds the sheets A to H2 that
+were the Fahrtenbuch report until then, beside the empty drives and the
+scheduling. The one sheet is read against sheet A: its header, its label, its
+notice, its row count and its Fahrpreis column. This script imports nothing from the
 generator and nothing from JavaScript: it opens both files with openpyxl and
 recomputes, in integer cents and on absolute instants (Europe/Berlin through
 zoneinfo):
@@ -67,15 +70,22 @@ from zoneinfo import ZoneInfo
 
 BERLIN = ZoneInfo("Europe/Berlin")
 UTC = ZoneInfo("UTC")
-REPORT_SHEETS = [
+REPORT_SHEETS = ["SIMULIERT"]
+OPERATIONAL_SHEETS = [
     "A Fahrten", "B Monatsuebersicht", "C Summe je Fahrer", "D Summe je Fahrzeug",
     "E Stornierungen", "F Pruefung und Grenzen", "G Routenpruefung",
-    "H Ereignisse", "H2 Schichtentscheidungen", "I Quelle und Einstellungen", "SIMULIERT",
-]
-OPERATIONAL_SHEETS = [
+    "H Ereignisse", "H2 Schichtentscheidungen",
     "L Leerfahrten", "O Schichtplanung",
     "I Quelle und Einstellungen", "SIMULIERT",
 ]
+# Uber's 18 columns, as the importer names them, then the label (src/utils/fahrtenbuchExport.ts).
+BOOK_HEADER = [
+    "Datum/Uhrzeit Auftragseingang", "Uhrzeit der Auftragsuebermittlung", "Geplante Abholzeit", "Datum der Fahrt",
+    "Fahrtstatus", "Standort des Fahrzeugs bei Auftragsuebermittlung", "Uhrzeit des Fahrtbeginns",
+    "Uhrzeit des Fahrtendes", "Kennzeichen", "Fahrzeugtyp", "Fahrername", "Fahrpreis", "Trinkgeld", "Kilometer",
+    "Zahlungsart", "Abholort", "Zielort", "Vorreservierte Fahrt", "Kennzeichnung",
+]
+BOOK_NOTICE_START = "SIMULIERT"
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
 HANDLING = 45
 RETURN_PURPOSE = "letzter Zielort zurueck zum Betriebssitz"
@@ -136,6 +146,28 @@ class Checks:
         self.lines.append(f"info {text}")
 
 
+def check_book(check, report, rides):
+    """The Fahrtenbuch report: one sheet, Uber's 18 columns, SIMULIERT three ways, one row per ride of A."""
+    ws = report["SIMULIERT"]
+    rows = list(ws.iter_rows(values_only=True))
+    check(list(rows[0]) == BOOK_HEADER, "report: row 1 is Uber's 18 headers and Kennzeichnung")
+    data = rows[1:1 + len(rides)]
+    tail = rows[1 + len(rides):]
+    check(len(data) == len(rides) and all(r[0] is not None for r in data), "report: one row per ride of A", f"{len(data)} rows")
+    check(all(r[18] == "SIMULIERT" for r in data), "report: SIMULIERT in column S of every data row")
+    check(len(tail) == 2 and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
+          and all(c is None for c in tail[1][1:]), "report: one empty row, then the notice in column A and nothing after")
+    mismatched = []
+    for ride, row in zip(rides, data):
+        want = ride["Fahrpreis (EUR)"] if ride["Status"] == "abgeschlossen" else ride["Stornogebuehr (EUR)"]
+        word = "abgeschlossen" if ride["Status"] == "abgeschlossen" else "storniert"
+        if cents(row[11]) != cents(want) or row[4] != word or row[8] != ride["Kennzeichen"]:
+            mismatched.append(ride["Fahrt-ID"])
+    check(not mismatched, "report: Fahrpreis (the fee for a cancellation), status word and plate equal sheet A", f"{len(mismatched)} differ")
+    check(all(cents(r[12]) == 0 and cents(r[13]) == 0 and r[6] == "\\N" and r[7] == "\\N" and r[16] == "\\N"
+              for r in data if r[4] == "storniert"), "report: a cancelled ride has no tip, km, times or destination")
+
+
 def labels(check, book, sheets, which):
     for name in sheets[:-1]:
         rows = list(book[name].iter_rows(values_only=True))
@@ -174,28 +206,30 @@ def settings_of(book):
 
 def verify(report_path, ops_path):
     check = Checks()
-    book = load_workbook(report_path, read_only=False)
+    report = load_workbook(report_path, read_only=False)
     ops = load_workbook(ops_path, read_only=False)
-    check(book.sheetnames == REPORT_SHEETS, "report: sheets and their order", " | ".join(book.sheetnames))
+    book = ops  # sheets A to H2 live in the operational report since 01.12.2026
+    check(report.sheetnames == REPORT_SHEETS, "report: exactly one sheet, SIMULIERT", " | ".join(report.sheetnames))
     check(ops.sheetnames == OPERATIONAL_SHEETS, "operational: sheets and their order", " | ".join(ops.sheetnames))
-    labels(check, book, REPORT_SHEETS, "report")
     labels(check, ops, OPERATIONAL_SHEETS, "operational")
+    formulas = sum(1 for ws in report.worksheets for row in ws.iter_rows() for c in row if c.data_type == "f")
+    check(formulas == 0, "report: no formula anywhere", f"{formulas} formula cells")
     source = settings_of(book)
-    check(source == settings_of(ops), "both files carry the same source sheet (run id, seed, settings)",
-          f"run {source.get('Lauf-ID')}")
+    check.info(f"source: run {source.get('Lauf-ID')}")
 
     # ── A: the report's rides ────────────────────────────────────────────────
     _, rides = table(book, "A Fahrten")
     by_id = {r["Fahrt-ID"]: r for r in rides}
     done = [r for r in rides if r["Status"] == "abgeschlossen"]
     cancelled = [r for r in rides if r["Status"] == "storniert"]
+    check_book(check, report, rides)
     check([r["Nr"] for r in rides] == list(range(1, len(rides) + 1)), "A: row numbers 1..n without gap", f"{len(rides)} rides")
     check(len(by_id) == len(rides), "A: every Fahrt-ID unique")
     check({r["Status"] for r in rides} <= {"abgeschlossen", "storniert"}, "A: only completed and cancelled rides",
           json.dumps(Counter(r["Status"] for r in rides)))
 
     leaks = []
-    for ws in book.worksheets:
+    for ws in [*book.worksheets, *report.worksheets]:
         for row in ws.iter_rows(values_only=True):
             if "abgelehnt" in row:
                 leaks.append(ws.title)
@@ -237,7 +271,7 @@ def verify(report_path, ops_path):
           f"{fare / 100:.2f} / {tips / 100:.2f} / {storno / 100:.2f} EUR")
     check(cents(posten.get("Zahlung App (EUR)")) + cents(posten.get("Zahlung Bar (EUR)")) == fare,
           "F: App + Bar = the fares of A")
-    seconds = second_share(book) + [f"(operational) {c}" for c in second_share(ops)]
+    seconds = second_share(ops) + [f"(report) {c}" for c in second_share(report)]
     check(not seconds, "report and operational: no share on the simulated fares, only D1's on the imported umsatz",
           "; ".join(seconds[:6]) or "none")
     verdict = verify_rows.get("Exportstatus", {}).get("Wert / Summe der Teile")

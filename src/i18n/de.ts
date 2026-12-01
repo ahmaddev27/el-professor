@@ -7254,7 +7254,6 @@ export const de = {
   'simrides.cal.result.cancelled':         'Storniert',
   'simrides.cal.result.completed':         'Abgeschlossen',
   'simrides.cal.result.days':              'Tage im Monat',
-  'simrides.cal.result.download':          'Fahrtenbuch-Bericht herunterladen (SIMULIERT)',
   'simrides.cal.result.excluded':          'Ausgeschlossen',
   'simrides.cal.result.fares':             'Fahrpreise',
   'simrides.cal.result.km':                'Kilometer',
@@ -7317,7 +7316,6 @@ export const de = {
   'simrides.cal.marginSeconds':            'Sicherheitsreserve je Leerfahrt (Sekunden)',
   'simrides.cal.marginSecondsHint':        'Fester Teil, Standard 60.',
   'simrides.cal.result.cancellationFees':  'Stornogebühren: {amount}',
-  'simrides.cal.result.downloadOperational': 'Betriebsbericht herunterladen (intern, SIMULIERT)',
   'simrides.cal.result.rides':             'Fahrten im Bericht',
   'simrides.cal.verdict.generated':        'Erzeugung: erfolgreich, keine Regel verletzt. Das ist nicht dasselbe wie die Prüfung für den Export.',
   'simrides.cal.verdict.incomplete':       'Die Prüfung ist unvollständig: nicht alle Pflichtprüfungen konnten durchgeführt werden.',
@@ -7662,4 +7660,9 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.preview.monthRandom': 'Jeder Lauf zieht einen neuen Satz aus 30–33 % für den Monat; der Bericht nennt ihn.',
   'simrides.settings.seedRefused':         'Die Einstellungen wurden nicht gespeichert: Der gespeicherte Zufallswert ist ungültig. Wählen Sie den Anteil erneut aus und speichern Sie noch einmal.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadBook':     'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)',
+  'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Blattname, Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt.',
+  'simrides.cal.result.downloadSupport':  'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)',
 } as const;

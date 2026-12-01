@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { SIMULATED_NOTICE, SIMULATED_SHEET_NAME, addSimulatedNotice, findSimulationMarker } from './marker';
 import { buildMonthReport } from './monthWorkbook';
+import { buildOperationalReport } from './operationalReport';
 import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 
@@ -59,11 +60,14 @@ describe('findSimulationMarker', () => {
 
   it('the report this module exports is refused as a whole and sheet by sheet', async () => {
     const report = buildMonthReport(await buildFixtureMonth({ year: 2026, month: 10, seed: 7 }));
-    const rows = (name: string) => report.payload.sheets.find(s => s.name === name)!.rows;
-    const rides = rows('A Fahrten') as unknown[][];
-    expect(first(book(rides))).toBe('label_column');
-    // The notice sheet alone is a single cell of the sentence.
-    expect(first(book(rows(SIMULATED_SHEET_NAME) as unknown[][]))).toBe('notice_text');
+    const operational = buildOperationalReport(await buildFixtureMonth({ year: 2026, month: 10, seed: 7 }));
+    const rows = (name: string) => operational.payload.sheets.find(s => s.name === name)!.rows;
+    // The moved sheet A, with its label in column A, is refused as a sheet on its own.
+    expect(first(book(rows('A Fahrten') as unknown[][]))).toBe('label_column');
+    // The Fahrtenbuch report's one sheet is refused whole (the notice under its data is met before the label
+    // column is judged); each of its three signs alone is pinned in fahrtenbuchSheet.test.ts.
+    expect(first(book(report.payload.sheets[0].rows as unknown[][]))).toBe('notice_text');
+    expect(findSimulationMarker(book(report.payload.sheets[0].rows as unknown[][], SIMULATED_SHEET_NAME), undefined)).toBe('sheet');
   });
 });
 

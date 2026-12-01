@@ -4,12 +4,12 @@ import type { FullMonthResult } from './fullMonth';
 import { SIMULATED_FILE_PREFIX, SIMULATED_NOTICE, SIMULATED_SHEET_NAME } from './marker';
 import {
   LABEL_HEADER, LABEL_VALUE, SHEET_CANCELLED, SHEET_CHECKS, SHEET_DAYS, SHEET_DECISIONS, SHEET_DRIVERS,
-  SHEET_EVENTS, SHEET_ORDER, SHEET_RIDES, SHEET_ROUTES, SHEET_SOURCE, SHEET_VEHICLES, TOTAL_LABEL,
+  SHEET_EVENTS, SHEET_RIDES, SHEET_ROUTES, SHEET_SOURCE, SHEET_VEHICLES, TOTAL_LABEL,
   buildMonthReport, contractProblem, labelled, monthTotals, payloadCost, reconcile, totalsByDriver, totalsByVehicle,
 } from './monthWorkbook';
 import { buildFixtureMonth, closingExtra } from '../../../scripts/lib/reportFixture';
 import { buildMonthClosing } from './monthClosing';
-import { buildOperationalReport } from './operationalReport';
+import { OPERATIONAL_SHEET_ORDER, buildOperationalReport } from './operationalReport';
 
 /** Invented data only: see reportFixture.ts. */
 const month = (year: number, m: number, extra: Partial<Parameters<typeof buildFixtureMonth>[0]> = {}): Promise<FullMonthResult> =>
@@ -17,8 +17,9 @@ const month = (year: number, m: number, extra: Partial<Parameters<typeof buildFi
 
 type Table = Record<string, PayloadCell>[];
 
+/** Sheets A to H2 live in the operational report since 01.12.2026; the Fahrtenbuch report is one sheet (`fahrtenbuchSheet.test.ts`). */
 function readBack(result: FullMonthResult) {
-  const report = buildMonthReport(result);
+  const report = buildOperationalReport(result);
   const rowsOf = (name: string): PayloadCell[][] => {
     const sheet = report.payload.sheets.find(s => s.name === name);
     if (!sheet) throw new Error(`no sheet ${name}`);
@@ -50,11 +51,11 @@ describe.each(CASES)('the month report, %s', (_label, year, m, dayCount) => {
   });
 
   it('has the sheets in the contracted order and the SIMULIERT notice last', () => {
-    expect(book.names).toEqual([...SHEET_ORDER]);
+    expect(book.names).toEqual([...OPERATIONAL_SHEET_ORDER, SIMULATED_SHEET_NAME]);
     expect(book.names[book.names.length - 1]).toBe(SIMULATED_SHEET_NAME);
     for (const name of book.names) expect(name.length).toBeLessThanOrEqual(CONTRACT_LIMITS.maxSheetNameLength);
     expect(book.report.fileName.startsWith(SIMULATED_FILE_PREFIX)).toBe(true);
-    expect(book.report.fileName).toContain(`Monatsbericht_${year}-${String(m).padStart(2, '0')}_4711`);
+    expect(book.report.fileName).toContain(`Betriebsbericht_${year}-${String(m).padStart(2, '0')}_4711`);
     expect(book.report.payload.sheets.every(s => s.header === true)).toBe(true);
   });
 
@@ -199,7 +200,8 @@ const D1_SOURCE_LABELS = [
   'I Quelle und Einstellungen | Unternehmensanteil berechnet (EUR, Summe der Tage)',
 ];
 const ONLY_D1: Record<'report' | 'closing' | 'operational', string[]> = {
-  report: [
+  report: [],
+  operational: [
     'F Pruefung und Grenzen | Unternehmensanteil',
     'F Pruefung und Grenzen | kein Anteil auf den Fahrpreisen; nur der Unternehmensanteil laut Firmeneinstellung (D1) auf dem importierten Uber-Umsatz, Blatt I Quelle und Einstellungen',
     ...D1_SOURCE_LABELS,
@@ -217,7 +219,6 @@ const ONLY_D1: Record<'report' | 'closing' | 'operational', string[]> = {
     'Uber Tagesabgleich | Satz (%)',
     'Uber Tagesabgleich | Unternehmensanteil (EUR, berechnet, nicht gebucht)',
   ],
-  operational: D1_SOURCE_LABELS,
 };
 
 function shareLabels(payload: WorkbookPayload): string[] {

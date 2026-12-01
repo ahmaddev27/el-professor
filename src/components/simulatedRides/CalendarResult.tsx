@@ -208,12 +208,13 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.review')} value={String(decisions.review)} />
           <KpiCard label={t('simrides.cal.result.excluded')} value={String(decisions.excluded)} />
         </div>
+        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHint')}</p>
         <div className="flex flex-wrap gap-3">
           <Button onClick={onDownload} disabled={broken}>
-            <Download aria-hidden /> {t('simrides.cal.result.download')}
+            <Download aria-hidden /> {t('simrides.cal.result.downloadBook')}
           </Button>
           <Button variant="secondary" onClick={onDownloadOperational} disabled={broken}>
-            <Download aria-hidden /> {t('simrides.cal.result.downloadOperational')}
+            <Download aria-hidden /> {t('simrides.cal.result.downloadSupport')}
           </Button>
           <Button variant="secondary" onClick={onDownloadClosing} disabled={broken}>
             <Download aria-hidden /> {t('simrides.cal.result.downloadClosing')}

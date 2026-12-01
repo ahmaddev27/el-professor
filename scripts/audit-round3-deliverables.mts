@@ -48,7 +48,8 @@ import {
   type FullMonthVehicle,
 } from '../src/utils/simulatedRides/fullMonth';
 import * as XLSX from 'xlsx';
-import { buildMonthReport, reconcile } from '../src/utils/simulatedRides/monthWorkbook';
+import { reconcile } from '../src/utils/simulatedRides/monthWorkbook';
+import { buildOperationalReport } from '../src/utils/simulatedRides/operationalReport';
 import type { WorkbookPayload } from '../src/lib/workbookContract';
 import { SIMULATED_NOTICE } from '../src/utils/simulatedRides/marker';
 import type { PoolAddress } from '../src/utils/simulatedRides/types';
@@ -292,7 +293,8 @@ function payloadToSheetJsFile(payload: WorkbookPayload): Uint8Array {
   }
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
 }
-const report = buildMonthReport(result);
+// Sheet A..H2 live in the operational report since 01.12.2026; the Fahrtenbuch report is one sheet.
+const report = buildOperationalReport(result);
 const workbook = { fileName: report.fileName, bytes: payloadToSheetJsFile(report.payload) };
 writeFileSync(path.join(OUT, workbook.fileName), workbook.bytes);
 writeFileSync(path.join(OUT, 'Finanzbericht.txt'), financialReport(result), 'utf8');

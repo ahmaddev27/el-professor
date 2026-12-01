@@ -40,6 +40,10 @@ from zoneinfo import ZoneInfo
 from openpyxl import load_workbook
 
 BERLIN = ZoneInfo("Europe/Berlin")
+# Sheets A to H2 live in the operational report (Betriebsbericht) since 01.12.2026; the Fahrtenbuch report
+# (Monatsbericht) is the one sheet SIMULIERT and is read by scripts/fleetbook-report-verify.py. This round-4
+# script is not maintained for later rounds (it still expects the round-4 names of sheets E and F's share);
+# pass it the Betriebsbericht of a round-4 build, or use fleetbook-report-verify.py for today's files.
 REQUIRED = [
     "A Fahrten", "B Monatsuebersicht", "C Summe je Fahrer", "D Summe je Fahrzeug",
     "E Abgelehnt und storniert", "F Pruefung und Grenzen", "G Routenpruefung",
