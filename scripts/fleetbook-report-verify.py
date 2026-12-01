@@ -6,14 +6,14 @@
 
 External audit round 6. The month comes as two files: the Fahrtenbuch report
 (passenger rides and cancellations) and the internal operational report (empty
-drives, declined orders, scheduling). This script imports nothing from the
+drives, scheduling). This script imports nothing from the
 generator and nothing from JavaScript: it opens both files with openpyxl and
 recomputes, in integer cents and on absolute instants (Europe/Berlin through
 zoneinfo):
 
   - the label on every data row of every sheet, and no formula anywhere;
   - zero declined orders in the Fahrtenbuch report, in any sheet, by status
-    and by id, and every one of them in the operational report;
+    (the calendar month generates none since 01.12.2026);
   - the money of the report's own scope: fares, tips and cancellation fees of
     A re-summed against B, C, D; the cancellation fee per row against the
     company setting in I; the report's revenue in F re-derived from A;
@@ -73,7 +73,7 @@ REPORT_SHEETS = [
     "H Ereignisse", "H2 Schichtentscheidungen", "I Quelle und Einstellungen", "SIMULIERT",
 ]
 OPERATIONAL_SHEETS = [
-    "L Leerfahrten", "M Abgelehnt intern", "N Interne Einnahmen", "O Schichtplanung",
+    "L Leerfahrten", "O Schichtplanung",
     "I Quelle und Einstellungen", "SIMULIERT",
 ]
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
@@ -194,15 +194,12 @@ def verify(report_path, ops_path):
     check({r["Status"] for r in rides} <= {"abgeschlossen", "storniert"}, "A: only completed and cancelled rides",
           json.dumps(Counter(r["Status"] for r in rides)))
 
-    _, declined = table(ops, "M Abgelehnt intern")
-    declined_ids = {r["Fahrt-ID"] for r in declined}
     leaks = []
     for ws in book.worksheets:
         for row in ws.iter_rows(values_only=True):
-            if "abgelehnt" in row or any(isinstance(c, str) and c in declined_ids for c in row):
+            if "abgelehnt" in row:
                 leaks.append(ws.title)
-    check(not leaks, "report: zero declined orders, by status and by id, in every sheet",
-          f"{len(declined)} declined kept in M; leaks in {sorted(set(leaks))}")
+    check(not leaks, "report: zero declined orders, by status, in every sheet", f"leaks in {sorted(set(leaks))}")
 
     fare = sum(cents(r["Fahrpreis (EUR)"]) for r in done)
     tips = sum(cents(r["Trinkgeld (EUR)"]) for r in done)
@@ -482,19 +479,10 @@ def verify(report_path, ops_path):
                f"longest {max((r['Fahrzeit Strasse (s)'] for r in with_road), default=0)} s; "
                f"{sum(float(r['Strecke (km)'] or 0) for r in with_road):.1f} empty km")
 
-    # ── M, N: declined orders, internal ──────────────────────────────────────
-    fee_unit = int(source.get("Einstellung declinedFeeCents") or 0)
-    check(all(cents(r["Ablehnungsgebuehr intern (EUR)"]) == fee_unit and r["Gebuehrenregel"] == "idle_in_shift" for r in declined),
-          "M: every declined order carries the decline fee and its rule", f"{len(declined)} x {fee_unit} cents")
-    _, revenue = table(ops, "N Interne Einnahmen")
-    total = next((r for r in revenue if r["Posten"] == "Abgelehnte Auftraege gesamt"), None)
-    check(total is not None and total["Anzahl"] == len(declined) and cents(total["Betrag (EUR)"]) == len(declined) * fee_unit,
-          "N: the internal total equals M", f"{len(declined) * fee_unit / 100:.2f} EUR, not in the Fahrtenbuch")
-
     summary = {
         "report": report_path, "operational": ops_path, "verdict": verdict, "runId": source.get("Lauf-ID"),
-        "rides": len(rides), "completed": len(done), "cancelled": len(cancelled), "declinedInternal": len(declined),
-        "fareCents": fare, "tipCents": tips, "cancellationFeeCents": storno, "declinedFeeCentsInternal": len(declined) * fee_unit,
+        "rides": len(rides), "completed": len(done), "cancelled": len(cancelled),
+        "fareCents": fare, "tipCents": tips, "cancellationFeeCents": storno,
         "routeChecks": len(g_rows), "routeStatuses": dict(status), "legs": len(legs), "legStatuses": dict(leg_status),
         "shifts": len(accepted), "days": len(days), "zeroRideDays": len(zero),
     }

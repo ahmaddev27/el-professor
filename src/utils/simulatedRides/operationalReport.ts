@@ -10,11 +10,8 @@ import {
   type Row,
 } from './monthWorkbook';
 import { verifyMonth, type MonthVerification } from './monthVerification';
-import { operatingDayIn } from './period';
-import { declineFeeOf, inExportScope } from './revenue';
 import type { RepositioningLeg, RepositioningPurpose } from './repositioningLegs';
 import { formatStamp } from './time';
-import type { SimRide } from './types';
 
 /**
  * The operational report of a simulated month: what the Fahrtenbuch report
@@ -24,10 +21,6 @@ import type { SimRide } from './types';
  *   (`repositioningLegs.ts`): never a passenger ride, never in the passenger
  *   sheet, and stated here with its road time, its margin, its routing source
  *   and its verification status.
- * - **Declined orders, internal.** The owner's final rule: a declined order is
- *   no row of the Fahrtenbuch and its fee is in none of its totals. It is kept
- *   here, with its fee, and the money is labelled as internal revenue that is
- *   in no figure of the other file.
  * - **Scheduling.** Every accepted shift with what the ride loop refused
  *   before it stopped, and every shift that was not placed, with its reason.
  *
@@ -37,12 +30,10 @@ import type { SimRide } from './types';
  */
 
 export const SHEET_LEGS = 'L Leerfahrten';
-export const SHEET_DECLINED_INTERNAL = 'M Abgelehnt intern';
-export const SHEET_INTERNAL_REVENUE = 'N Interne Einnahmen';
 export const SHEET_SCHEDULING = 'O Schichtplanung';
 
 export const OPERATIONAL_SHEET_ORDER: readonly string[] = [
-  SHEET_LEGS, SHEET_DECLINED_INTERNAL, SHEET_INTERNAL_REVENUE, SHEET_SCHEDULING, SHEET_SOURCE,
+  SHEET_LEGS, SHEET_SCHEDULING, SHEET_SOURCE,
 ];
 
 export interface OperationalReport {
@@ -50,7 +41,6 @@ export interface OperationalReport {
   payload: WorkbookPayload;
 }
 
-const euro = (cents: number): number => cents / 100;
 const stamp = (ms: number | null, millis = false): string => (ms === null ? '' : formatStamp(ms, millis));
 
 const PURPOSE_WORD: Record<RepositioningPurpose, string> = {
@@ -79,56 +69,6 @@ const legRow = (l: RepositioningLeg): Row => [
 
 export function legsSheetRows(result: FullMonthResult): Row[] {
   return [[...LEG_HEADERS], ...result.repositioning.map(legRow)];
-}
-
-export const DECLINED_INTERNAL_HEADERS: readonly string[] = [
-  'Fahrt-ID', 'Datum', 'Status', 'Fahrer', 'Fahrer-ID', 'Kennzeichen', 'Schicht', 'Auftragsuebermittlung',
-  'Ablehnungsgebuehr intern (EUR)', 'Gebuehrenregel', 'Abholort', 'Zielort', 'Hinweis',
-];
-
-const NOT_IN_BOOK = 'intern - nicht im Fahrtenbuch und nicht in dessen Summen';
-
-function declinedRides(result: FullMonthResult): SimRide[] {
-  return result.month.rides.filter(r => !inExportScope(r));
-}
-
-export function declinedInternalSheetRows(result: FullMonthResult): Row[] {
-  const s = result.provenance.settings;
-  const rows = declinedRides(result).map((r): Row => [
-    r.tripId ?? '', operatingDayIn(r.orderTransmittedMs, s.timeZone, s.operatingDayStartHour), 'abgelehnt', r.driver.name,
-    r.driver.id ?? '', r.vehicle.plate, r.shiftId, stamp(r.orderTransmittedMs, true), euro(declineFeeOf(r, s) ?? 0),
-    r.declineRule ?? '', r.pickup.label, r.dropoff.label, NOT_IN_BOOK,
-  ]);
-  return [[...DECLINED_INTERNAL_HEADERS], ...rows];
-}
-
-export const INTERNAL_REVENUE_HEADERS: readonly string[] = ['Posten', 'Gruppe', 'Anzahl', 'Betrag (EUR)', 'Hinweis'];
-
-/** The declined fees, per driver and per vehicle and in total, each labelled as internal. */
-export function internalRevenueSheetRows(result: FullMonthResult): Row[] {
-  const s = result.provenance.settings;
-  const declined = declinedRides(result);
-  const sum = (list: readonly SimRide[]) => list.reduce((n, r) => n + (declineFeeOf(r, s) ?? 0), 0);
-  const group = (keyOf: (r: SimRide) => string, labelOf: (r: SimRide) => string, what: string): Row[] => {
-    const groups = new Map<string, { label: string; rides: SimRide[] }>();
-    for (const r of declined) {
-      const entry = groups.get(keyOf(r)) ?? { label: labelOf(r), rides: [] };
-      entry.rides.push(r);
-      groups.set(keyOf(r), entry);
-    }
-    return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, 'de'))
-      .map(g => [`Ablehnungsgebuehren je ${what}`, g.label, g.rides.length, euro(sum(g.rides)), NOT_IN_BOOK]);
-  };
-  const total = result.internal.declined;
-  return [
-    [...INTERNAL_REVENUE_HEADERS],
-    ['Abgelehnte Auftraege gesamt', 'Monat', total.counts.declined, euro(total.declinedFeeCents), NOT_IN_BOOK],
-    ['Abgelehnte Auftraege einzeln summiert', 'Monat', declined.length, euro(sum(declined)), 'Kontrollsumme ueber Blatt M'],
-    ['Gebuehrenregel', 'Monat', '', '', 'idle_in_shift: Auftrag erreichte das leere Fahrzeug waehrend der Schicht'],
-    ['Ablehnungsgebuehr je Auftrag', 'Einstellung', '', euro(s.declinedFeeCents), s.declinedRidesEnabled ? 'aktiv' : 'abgeschaltet'],
-    ...group(r => r.driver.id ?? `name:${r.driver.name}`, r => r.driver.name, 'Fahrer'),
-    ...group(r => r.vehicle.plate, r => r.vehicle.plate, 'Fahrzeug'),
-  ];
 }
 
 export const SCHEDULING_HEADERS: readonly string[] = [
@@ -166,8 +106,6 @@ export function schedulingSheetRows(result: FullMonthResult): Row[] {
 export function buildOperationalReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): OperationalReport {
   const payload = assemblePayload([
     [SHEET_LEGS, legsSheetRows(result)],
-    [SHEET_DECLINED_INTERNAL, declinedInternalSheetRows(result)],
-    [SHEET_INTERNAL_REVENUE, internalRevenueSheetRows(result)],
     [SHEET_SCHEDULING, schedulingSheetRows(result)],
     [SHEET_SOURCE, sourceSheetRows(result, verification)],
   ]);

@@ -5,8 +5,7 @@ import * as XLSX from 'xlsx';
 import { SIMULATED_NOTICE, SIMULATED_SHEET_NAME, addSimulatedNotice, findSimulationMarker } from './marker';
 import { buildMonthReport } from './monthWorkbook';
 import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
-import { UBER_COLUMN_MAP } from './importPath';
-import { rideToRow } from './sheet';
+import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 
 /**
  * A simulated file must never be imported as a real Fahrtenbuch. The guard is a
@@ -51,14 +50,11 @@ describe('findSimulationMarker', () => {
     expect(first(book([['Kennzeichnung'], ['normal']]))).toBeNull();
   });
 
-  it('control: a real Uber-shaped sheet passes — its 18 headers do not include the label header', async () => {
-    const month = await buildFixtureMonth({ year: 2026, month: 10, seed: 7 });
-    const row = rideToRow(month.month.rides[0]);
-    const headers = Object.keys(row);
+  it('control: a real Uber-shaped sheet passes — its 18 headers do not include the label header', () => {
+    const headers = [...FAHRTENBUCH_ORIGINAL_COLUMNS];
     expect(headers).toHaveLength(18);
     expect(headers).not.toContain('Kennzeichnung');
-    expect(Object.values(UBER_COLUMN_MAP)).not.toContain('Kennzeichnung');
-    expect(first(book([headers, headers.map(h => String(row[h]))]))).toBeNull();
+    expect(first(book([headers, headers.map(h => `${h} 1`)]))).toBeNull();
   });
 
   it('the report this module exports is refused as a whole and sheet by sheet', async () => {
@@ -82,10 +78,5 @@ describe('where the guard applies', () => {
     expect(src.indexOf('checkFileFingerprint(data)')).toBeGreaterThan(guard);
     // Unconditional: nothing may sit in front of the check (a `false &&` would disable it), and it must stop the read.
     expect(src).toMatch(/\n\s+if \(findSimulationMarker\(wb, sheetName\) !== null\) \{\s*setParseError\(t\('imp\.error\.simulatedFile'\)\);\s*return;\s*\}/);
-  });
-
-  it('the simulated import path does not use it, so it keeps importing with isSimulated', () => {
-    expect(read('./importPath.ts')).not.toContain('findSimulationMarker');
-    expect(read('./sheet.ts')).not.toContain('findSimulationMarker');
   });
 });

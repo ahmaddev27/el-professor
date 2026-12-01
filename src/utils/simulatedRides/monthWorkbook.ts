@@ -13,7 +13,7 @@ import {
 import { VERDICT_TEXT, verifyMonth, type MonthVerification, type CheckOutcome } from './monthVerification';
 import { operatingDayIn } from './period';
 import { SHARE_MEANING_TEXT } from './reconciliation';
-import { cancellationFeeOf, inExportScope } from './revenue';
+import { cancellationFeeOf } from './revenue';
 import type { RouteCheck } from './routeCheck';
 import type { ShiftDecision } from './simulationConstraints';
 import type { SimulationTenantSettings } from './tenantSettings';
@@ -55,10 +55,8 @@ export type { DriverTotals, ReconciliationRow, Totals, VehicleTotals } from './m
  *
  * ## What the report holds, and what it never holds (round 6)
  *
- * Passenger rides and cancelled rides, nothing else. A **declined** order is
- * not a ride of this book (the owner's final rule): no row, no count and no
- * fee of one reaches any sheet here. The **empty drives** are not rides either. Both live in the
- * separate operational report (`operationalReport.ts`). A cancelled ride stays,
+ * Passenger rides and cancelled rides, nothing else. The **empty drives** are
+ * not rides either: they live in the separate operational report (`operationalReport.ts`). A cancelled ride stays,
  * with its cancellation fee under the company's setting and its financial
  * status on its row.
  */
@@ -110,7 +108,7 @@ const stampOrEmpty = (ms: number | null, millis = false): string => (ms === null
 /**
  * `Nr` is the row's number in this sheet; `Fahrt-ID` is the ride's identity in
  * the month, which the route sheet and the operational report name. They differ
- * because the declined orders, which hold ids of their own, are not rows here.
+ * because a position in a sheet is not an identity.
  */
 export const RIDE_HEADERS: readonly string[] = [
   'Nr', 'Fahrt-ID', 'Datum der Fahrt', 'Status', 'Fahrer', 'Fahrer-ID', 'Kennzeichen', 'Schicht',
@@ -119,23 +117,20 @@ export const RIDE_HEADERS: readonly string[] = [
 ];
 
 export const STATUS_WORD: Record<SimRide['status'], string> = {
-  completed: 'abgeschlossen', cancelled: 'storniert', declined: 'abgelehnt',
+  completed: 'abgeschlossen', cancelled: 'storniert',
 };
 
 /** The financial status of a ride of the report, in words, so the fee's reason is on its own row. */
 export function financialStatus(ride: SimRide, s: SimulationTenantSettings): string {
   if (ride.status === 'completed') return 'Fahrpreis abgerechnet';
-  if (ride.status === 'cancelled') {
-    return cancellationFeeOf(ride, s) === null
-      ? 'storniert, keine Stornogebuehr (Einstellung der Firma)'
-      : 'storniert, Stornogebuehr berechnet (Einstellung der Firma)';
-  }
-  return 'abgelehnt - nicht im Fahrtenbuch';
+  return cancellationFeeOf(ride, s) === null
+    ? 'storniert, keine Stornogebuehr (Einstellung der Firma)'
+    : 'storniert, Stornogebuehr berechnet (Einstellung der Firma)';
 }
 
 /** The report's rides in sheet order: completed and cancelled, by transmission. */
 export function reportRides(result: FullMonthResult): SimRide[] {
-  return result.month.rides.filter(inExportScope);
+  return result.month.rides;
 }
 
 /** Fare, tip and km count only for a completed ride; the others read 0 here by rule. */
@@ -283,7 +278,6 @@ export function revenueLines(result: FullMonthResult): Row[] {
     line('Zahlung Bar (EUR)', euro(revenue.cashFareCents)),
     line('Monatssumme Fahrpreise App + Bar (EUR)', euro(revenue.appFareCents + revenue.cashFareCents)),
     line('Stornogebuehr der Firma (EUR)', s.cancellationFeeEnabled ? euro(s.cancellationFeeCents) : 'keine'),
-    line('Abgelehnte Auftraege', 'nicht im Bericht (intern im Betriebsbericht)'),
     line('Unternehmensanteil', `kein Anteil auf den Fahrpreisen; nur der Unternehmensanteil laut Firmeneinstellung (D1) auf dem importierten Uber-Umsatz, Blatt ${SHEET_SOURCE}`),
   ];
 }
@@ -578,18 +572,9 @@ export function reportFileName(kind: string, result: FullMonthResult, verificati
  * The monthly report as the payload the export service writes. Throws a
  * German message when the month is larger than the contract carries; the
  * service would refuse it anyway, and this says why before a round trip.
- *
- * It also refuses a ride sheet that holds a declined order. The sheet is built
- * from `reportRides`, so this cannot happen today; it is the second wall the
- * owner's rule gets, because a rule kept by one filter is lost by the next
- * person who builds the rows another way.
  */
 export function buildMonthReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
   const rides = ridesSheetRows(result);
-  const statusAt = RIDE_HEADERS.indexOf('Status');
-  if (rides.slice(1).some(r => r[statusAt] === STATUS_WORD.declined)) {
-    throw new Error('Der Fahrtenbuch-Bericht enthielte abgelehnte Auftraege; er wird nicht erstellt.');
-  }
   const payload = assemblePayload([
     [SHEET_RIDES, rides],
     [SHEET_DAYS, daysSheetRows(result)],

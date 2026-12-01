@@ -5,7 +5,7 @@
  *
  * A small invented month (see `reportFixture.ts`: "Teststraße N, 40210
  * Demostadt", "Fahrer 1..3", `XX-TEST-n`) built with a synthetic routed model,
- * declined orders on (600 cents, internal only), a cancellation fee of 600
+ * a cancellation fee of 600
  * cents, a monthly share, a confirmed and an unconfirmed note and an expired
  * TÜV. Both files of the month are written: the Fahrtenbuch report and the
  * operational report (round 6). Only invented data is written, so the output
@@ -51,16 +51,12 @@ writeFileSync(path.join(OUT, 'simulation_report.expected.json'), JSON.stringify(
   cancellationFeeCents: result.revenue.cancelledFeeCents,
   cancellationFeeUnitCents: result.provenance.settings.cancellationFeeCents,
   fareCents: result.revenue.fareCents,
-  declinedCount: result.internal.declined.counts.declined,
-  declinedFeeCents: result.internal.declined.declinedFeeCents,
-  declinedFeeUnitCents: result.provenance.settings.declinedFeeCents,
   legs: result.repositioning.length,
   legStatuses: result.repositioningSummary.byStatus,
   marginSeconds: result.provenance.options.repositioningMarginSeconds,
   marginPercent: result.provenance.options.repositioningMarginPercent,
 }, null, 2));
 console.log(`${report.fileName}: ${result.revenue.counts.completed} completed, ${result.revenue.counts.cancelled} cancelled, ${result.routeChecks.length} route checks, ${result.repositioning.length} legs`);
-console.log(`${operational.fileName}: ${result.internal.declined.counts.declined} declined (internal)`);
 console.log(JSON.stringify(result.routeSummary.byStatus), verification.verdict);
 
 // Round 8: the Monatsabschluss of a month that returns to the base, with Uber's

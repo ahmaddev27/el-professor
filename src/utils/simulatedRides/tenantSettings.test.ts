@@ -11,7 +11,6 @@ const with_ = (o: Partial<SimulationTenantSettings>): SimulationTenantSettings =
 
 describe('defaults', () => {
   it('ship the scenario features off, so an unconfigured month is unchanged', () => {
-    expect(D.declinedRidesEnabled).toBe(false);
     expect(D.cancellationFeeEnabled).toBe(false);
   });
 
@@ -19,9 +18,6 @@ describe('defaults', () => {
     expect(D).toEqual({
       timeZone: 'Europe/Berlin',
       operatingDayStartHour: 4,
-      declinedRidesEnabled: false,
-      declinedShare: 0.04,
-      declinedFeeCents: 600,
       cancellationFeeEnabled: false,
       cancellationFeeCents: 600,
     });
@@ -47,14 +43,11 @@ describe('settingsProblem', () => {
     expect(settingsProblem(with_({ operatingDayStartHour: 0 }))).toBeNull();
     expect(settingsProblem(with_({ operatingDayStartHour: 23 }))).toBeNull();
   });
-  it.each([-0.01, 1.01, NaN])('names a share of %s', declinedShare => {
-    expect(settingsProblem(with_({ declinedShare }))).toBe('declined_share_out_of_range');
+  it('names a fractional cancellation fee', () => {
+    expect(settingsProblem(with_({ cancellationFeeCents: 600.5 }))).toBe('cancellation_fee_not_whole_cents');
   });
-  it('names a fractional fee', () => {
-    expect(settingsProblem(with_({ declinedFeeCents: 600.5 }))).toBe('declined_fee_not_whole_cents');
-  });
-  it('names a negative fee', () => {
-    expect(settingsProblem(with_({ declinedFeeCents: -1 }))).toBe('declined_fee_negative');
+  it('names a negative cancellation fee', () => {
+    expect(settingsProblem(with_({ cancellationFeeCents: -1 }))).toBe('cancellation_fee_negative');
   });
 });
 
@@ -77,11 +70,11 @@ describe('resolveSettings', () => {
     expect(resolveSettings()).toEqual({ ok: true, settings: D });
   });
   it('merges a partial override over the defaults', () => {
-    const r = resolveSettings({ declinedRidesEnabled: true, declinedFeeCents: 750 });
-    expect(r).toEqual({ ok: true, settings: { ...D, declinedRidesEnabled: true, declinedFeeCents: 750 } });
+    const r = resolveSettings({ cancellationFeeEnabled: true, cancellationFeeCents: 750 });
+    expect(r).toEqual({ ok: true, settings: { ...D, cancellationFeeEnabled: true, cancellationFeeCents: 750 } });
   });
   it('refuses an invalid override as a return value', () => {
     expect(resolveSettings({ timeZone: 'Not/AZone' })).toEqual({ ok: false, problem: 'time_zone_unknown' });
-    expect(resolveSettings({ declinedFeeCents: -5 })).toEqual({ ok: false, problem: 'declined_fee_negative' });
+    expect(resolveSettings({ cancellationFeeCents: -5 })).toEqual({ ok: false, problem: 'cancellation_fee_negative' });
   });
 });

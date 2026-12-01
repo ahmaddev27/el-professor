@@ -18,9 +18,9 @@ import { RoutingSummary } from './RoutingSummary';
  * was **generated** (its rules held) and whether it is **validated for
  * export** (every mandatory check passed, routes included). A month built on
  * the straight-line estimate is generated and never validated, and the screen
- * says which checks could not be made. The declined orders and the empty
- * drives are counted here as what they are — internal, in the operational
- * report — and never beside the Fahrtenbuch's own figures.
+ * says which checks could not be made. The empty drives are
+ * counted here as what they are — internal, in the operational report — and
+ never beside the Fahrtenbuch's own figures.
  */
 interface Props {
   result: FullMonthResult;
@@ -48,7 +48,6 @@ const CHECK_KEY: Record<VerificationCheck['code'], TranslationKey> = {
   routing_measured: 'simrides.cal.check.code.routingMeasured',
   route_pairs: 'simrides.cal.check.code.routePairs',
   repositioning: 'simrides.cal.check.code.repositioning',
-  declined_not_exported: 'simrides.cal.check.code.declinedNotExported',
   reconciliation: 'simrides.cal.check.code.reconciliation',
   amounts_readable: 'simrides.cal.check.code.amountsReadable',
   events_reviewed: 'simrides.cal.check.code.eventsReviewed',
@@ -173,7 +172,6 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
   const km = result.days.reduce((sum, d) => sum + d.km, 0);
   const decisions = decisionCounts(result);
   const broken = result.violations.length > 0;
-  const declined = result.internal.declined;
   return (
     <Card>
       <CardHeader>
@@ -201,8 +199,6 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.fares')} value={formatEuroCents(result.revenue.fareCents)} />
           <KpiCard label={t('simrides.cal.result.tips')} value={formatEuroCents(result.revenue.tipCents)} />
           <KpiCard label={t('simrides.cal.result.km')} value={formatNumber(km, 1)} />
-          <KpiCard label={t('simrides.cal.result.declinedInternal')} value={String(declined.counts.declined)}
-            caption={t('simrides.cal.result.declinedInternalFees', { amount: formatEuroCents(declined.declinedFeeCents) })} />
         </div>
         <RoutingSummary measured={result.provenance.travel.measured} source={result.provenance.travel.source}
           routing={result.provenance.routing} summary={result.routeSummary} />

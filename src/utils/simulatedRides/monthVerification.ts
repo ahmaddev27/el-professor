@@ -1,7 +1,6 @@
 import { checkDriverShifts, checkRealTrips, type FullMonthResult } from './fullMonth';
 import { BREAK_MINUTES, MAX_DAY_WORK_MINUTES, MAX_PART_MINUTES } from './driverMonthPlan';
 import { reconcile } from './monthTotals';
-import { inExportScope } from './revenue';
 import { checkTips } from './reconciliation';
 
 /**
@@ -34,7 +33,6 @@ export interface VerificationCheck {
     | 'routing_measured'
     | 'route_pairs'
     | 'repositioning'
-    | 'declined_not_exported'
     | 'reconciliation'
     | 'amounts_readable'
     | 'events_reviewed'
@@ -205,7 +203,6 @@ function tipsBacked(result: FullMonthResult): VerificationCheck {
 }
 
 export function verifyMonth(result: FullMonthResult): MonthVerification {
-  const exportedDeclined = result.month.rides.filter(inExportScope).filter(r => r.status === 'declined').length;
   const differences = reconcile(result).filter(r => r.partsSum !== r.total);
   const measured = result.provenance.travel.measured;
   const checks: VerificationCheck[] = [
@@ -216,8 +213,6 @@ export function verifyMonth(result: FullMonthResult): MonthVerification {
       measured ? result.provenance.travel.source : 'ohne Routenberechnung erzeugt - nur Schaetzung (ESTIMATE_ONLY), fuer schnelle Versuche'),
     routePairs(result),
     repositioning(result),
-    check('declined_not_exported', 'Keine abgelehnten Auftraege im Fahrtenbuch-Bericht', exportedDeclined === 0 ? 'passed' : 'failed',
-      `${exportedDeclined} abgelehnte Zeilen im Bericht; ${result.internal.declined.counts.declined} intern im Betriebsbericht`),
     check('reconciliation', 'Summen je Tag, Fahrer und Fahrzeug gleich der Monatssumme', differences.length === 0 ? 'passed' : 'failed',
       differences.length === 0 ? 'alle Abgleiche ohne Differenz' : differences.map(d => d.label).join('; ')),
     check('amounts_readable', 'Alle Betraege lesbar', result.revenue.findings.length === 0 ? 'passed' : 'failed',

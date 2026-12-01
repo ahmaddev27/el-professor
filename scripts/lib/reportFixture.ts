@@ -65,7 +65,7 @@ export interface FixtureOptions {
   month: number;
   seed: number;
   vehicles?: number;
-  /** Declined orders and the cancellation fee are on. The seeded monthly share these settings once switched on is gone (29.11.2026). */
+  /** The cancellation fee is on. The seeded monthly share these settings once switched on is gone (29.11.2026). */
   settings?: FullMonthInput['settings'];
   options?: FullMonthInput['options'];
   /** Round 8: anything else of the month's input (Uber, real trips, share, return to base). */
@@ -92,7 +92,7 @@ export async function buildFixtureMonth(o: FixtureOptions): Promise<FullMonthRes
     year: o.year, month: o.month, base: FIXTURE_BASE, baseSource: 'saved_point', realTrips: noRealTrips(), pool, vehicles: plates, drivers: FIXTURE_DRIVERS,
     driverNotesMap: fixtureNotes(o.year, o.month), seed: o.seed,
     settings: {
-      declinedRidesEnabled: true, declinedFeeCents: 600, cancellationFeeEnabled: true, cancellationFeeCents: 600,
+      cancellationFeeEnabled: true, cancellationFeeCents: 600,
       ...o.settings,
     },
     options: { cancellationShare: 0.1, ...o.options },

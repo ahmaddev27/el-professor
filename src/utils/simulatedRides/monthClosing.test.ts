@@ -134,7 +134,7 @@ const monthInput = (over: Partial<FullMonthInput> = {}): FullMonthInput => ({
   year: 2026, month: 9, base: BASE, baseSource: 'saved_point', baseLabel: 'Betriebssitz Test', pool: POOL, vehicles: VEHICLES,
   drivers: DRIVERS, driverNotesMap: new Map(), seed: 2713, shiftsPerVehicleDay: 3, travel: ROUTED, realTrips: realRead,
   uber: UBER, shareSetting: { mode: 'fixed', percent: 32 }, returnToBase: true,
-  settings: { declinedRidesEnabled: true, declinedFeeCents: 600, cancellationFeeEnabled: true, cancellationFeeCents: 600 },
+  settings: { cancellationFeeEnabled: true, cancellationFeeCents: 600 },
   options: { cancellationShare: 0.1 }, ...over,
 });
 function run(over: Partial<FullMonthInput> = {}): FullMonthResult {
@@ -219,8 +219,8 @@ describe('sheet 1, the Fahrtenbuch: real trips unchanged, no declined order of e
 
   it('leaves the declined real order out and counts it in sheet 7; no simulated declined order either', () => {
     expect(rides.some(r => r[id] === 'r-4')).toBe(false);
-    expect(rides.slice(1).some(r => r[status] === STATUS_WORD.declined || r[status] === 'declined')).toBe(false);
-    expect(month.month.rides.some(r => r.status === 'declined')).toBe(true);
+    expect(rides.slice(1).some(r => r[status] === 'abgelehnt' || r[status] === 'declined')).toBe(false);
+    expect((month.month.rides as { status: string }[]).some(r => r.status === 'declined')).toBe(false);
     expect(checkValue(sheetOf(month, CLOSING_SHEET_CHECKS), 'Abgelehnte echte Auftraege (nicht im Fahrtenbuch)')).toBe(1);
   });
 

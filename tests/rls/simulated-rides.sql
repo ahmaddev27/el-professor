@@ -195,13 +195,17 @@ BEGIN
     _sr_do('b0000000-0000-4000-8000-000000000001'::uuid, $q$INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name)
       VALUES ('c0000000-0000-4000-8000-00000000000b', '51000000-0000-4000-8000-0000000000b9', '2026-09-02', 'X', 'X') RETURNING 'in'$q$)
       LIKE 'ERR P0001 simulated_double_count_refused %');
-  PERFORM _sr_ok('caller: company A administrator creates a simulated import and a trip as authenticated',
-    _sr_do('a0000000-0000-4000-8000-000000000001'::uuid, $q$WITH i AS (
-        INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, is_simulated)
+  -- Moved on purpose by 20261201130000: this probe expected 'true' (the import and its
+  -- trip were created); an API role is refused a simulated import now, 42501 with our hint.
+  PERFORM _sr_ok('caller: company A administrator is refused a simulated import as authenticated, 42501 simulated_import_refused',
+    _sr_do('a0000000-0000-4000-8000-000000000001'::uuid, $q$INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, is_simulated)
         VALUES ('c0000000-0000-4000-8000-00000000000a', 11, 2026, 'SIMULIERT_z.xlsx', 'a0000000-0000-4000-8000-000000000001', true)
-        RETURNING id)
-      INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name)
-      SELECT 'c0000000-0000-4000-8000-00000000000a', id, '2026-11-02', 'Z', 'Z' FROM i RETURNING is_simulated::text$q$) = 'true');
+        RETURNING 'in'$q$) LIKE 'ERR 42501 simulated_import_refused %');
+  PERFORM _sr_ok('caller: the same administrator still creates a real import',
+    _sr_do('a0000000-0000-4000-8000-000000000001'::uuid, $q$INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by)
+        VALUES ('c0000000-0000-4000-8000-00000000000a', 11, 2026, 'real_z.xlsx', 'a0000000-0000-4000-8000-000000000001')
+        RETURNING 'in'$q$) = 'in');
+  DELETE FROM fahrtenbuch_imports WHERE company_id = 'c0000000-0000-4000-8000-00000000000a' AND file_name = 'real_z.xlsx';
 END $$;
 
 -- ─── 6. the books do not move ───────────────────────────────────────────────

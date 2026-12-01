@@ -5,9 +5,11 @@ import {
   addDays, allocateCents, figuresOf, generateFromFigures, mondayOf, mondaysOfMonth, toCents, weekKey,
   type FiguresInput, type IncomeRow,
 } from './figures';
-import { prepareSimulatedImport } from './importPath';
-import { rideDate, ridesToRows } from './sheet';
-import type { GeoPoint, PoolAddress } from './types';
+import { operatingDayOf } from './time';
+import type { GeoPoint, PoolAddress, SimRide } from './types';
+
+// The operating day a ride belongs to: the date its figures are read on.
+const rideDate = (ride: SimRide): string => operatingDayOf(ride.startMs ?? ride.orderTransmittedMs);
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
 const POOL: PoolAddress[] = Array.from({ length: 400 }, (_, i) => ({
@@ -106,29 +108,6 @@ describe('generateFromFigures', () => {
 
   it('keeps every physical rule', () => {
     expect(validateRides(result.month, BASE)).toEqual([]);
-  });
-
-  it('survives the real parser: the imported trips carry the same sums', async () => {
-    const prepared = await prepareSimulatedImport({
-      year: 2026, month: 9, seed: 11, rows: ridesToRows(result.month.rides),
-      drivers: DRIVERS.map((d, i) => ({ id: `d${i}`, name: d.name })), cars: [],
-    });
-    const sums = new Map<string, { price: number; cash: number; tip: number }>();
-    for (const t of prepared.trips) {
-      const key = weekKey(t.original_driver_name, mondayOf(t.trip_date));
-      const s = sums.get(key) ?? { price: 0, cash: 0, tip: 0 };
-      s.price += t.is_canceled ? 0 : cents(t.price_amount);
-      s.cash += cents(t.cash_amount);
-      s.tip += cents(t.tip_amount);
-      sums.set(key, s);
-    }
-    for (const [driver, monday, f] of FIGS) {
-      const s = sums.get(weekKey(driver, monday))!;
-      expect(s.price).toBe(cents(f.umsatz));
-      expect(s.cash).toBe(cents(f.bargeld));
-      expect(s.tip).toBe(cents(f.trinkgeld));
-    }
-    expect(prepared.file.fileName.startsWith('SIMULIERT_')).toBe(true);
   });
 
   it('never touches the books it reads', () => {
