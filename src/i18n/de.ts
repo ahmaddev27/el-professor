@@ -7666,4 +7666,7 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.uberHistory.approval.held.typeMissing': 'Fahrer-Tage mit einer gespeicherten Zahl, die Uber für diesen Tag nicht mehr meldet (bleiben erhalten): {count}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.uberHistory.approval.changedSinceApproval': 'Wochen, die sich seit der letzten Freigabe geändert haben und deshalb nicht übernommen wurden: {count}. Bitte prüfen Sie den neuen Stand und geben Sie ihn erneut frei.',
 } as const;
