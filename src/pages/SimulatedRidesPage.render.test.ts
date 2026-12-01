@@ -271,10 +271,10 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(text).toContain('Kein Anteilssatz festgelegt');
     expect(world.generatorSettings).toEqual([{ shareSetting: null, returnToBase: false }]);
 
-    const download = button(renderer.root, 'Fahrtenbuch-Bericht herunterladen (SIMULIERT)');
+    const download = button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)');
     expect(download.props.disabled).toBeFalsy();
     await act(async () => { download.props.onClick(); });
-    const operational = button(renderer.root, 'Betriebsbericht herunterladen (intern, SIMULIERT)');
+    const operational = button(renderer.root, 'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)');
     await act(async () => { operational.props.onClick(); });
     const closing = button(renderer.root, 'Monatsabschluss herunterladen (SIMULIERT, mit echten Fahrten)');
     await act(async () => { closing.props.onClick(); });
@@ -382,8 +382,8 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(collect(renderer.root)).toContain('verletzt 1 Regel(n)');
-    expect(button(renderer.root, 'Fahrtenbuch-Bericht herunterladen (SIMULIERT)').props.disabled).toBe(true);
-    expect(button(renderer.root, 'Betriebsbericht herunterladen (intern, SIMULIERT)').props.disabled).toBe(true);
+    expect(button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.disabled).toBe(true);
+    expect(button(renderer.root, 'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)').props.disabled).toBe(true);
     expect(button(renderer.root, 'Monatsabschluss herunterladen (SIMULIERT, mit echten Fahrten)').props.disabled).toBe(true);
     expect(collect(renderer.root)).toContain('NOT_VALIDATED');
   });

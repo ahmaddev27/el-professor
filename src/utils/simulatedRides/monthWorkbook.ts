@@ -1,7 +1,10 @@
 import { CONTRACT_LIMITS, CONTRACT_VERSION, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { ConstraintDecision } from '../constraintDecisionLog';
 import type { CapacityReason, FullMonthResult } from './fullMonth';
-import { SIMULATED_NOTICE, SIMULATED_SHEET_NAME, simulatedFileName } from './marker';
+import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
+import {
+  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, simulatedFileName,
+} from './marker';
 import {
   TOTAL_LABEL,
   monthTotals,
@@ -24,9 +27,14 @@ export { TOTAL_LABEL, monthTotals, reconcile, totalsByDriver, totalsByVehicle };
 export type { DriverTotals, ReconciliationRow, Totals, VehicleTotals } from './monthTotals';
 
 /**
- * The monthly report of a simulated month — the Fahrtenbuch report — as a
- * workbook the export service writes with openpyxl (owner decision 6 of 29.10.2026: every operational Excel
- * file comes from the service; there is no JavaScript writer and no fallback).
+ * The reports of a simulated month, as workbooks the export service writes with
+ * openpyxl (owner decision 6 of 29.10.2026: every operational Excel file comes
+ * from the service; there is no JavaScript writer and no fallback).
+ *
+ * Two files carry the sheets built here. The **Fahrtenbuch report**
+ * (`buildMonthReport`, the last section) is one sheet in Uber's 18 columns since
+ * 01.12.2026. The **operational report** (`operationalReport.ts`) holds sheets A
+ * to H2, built below and unchanged, beside its own two and the source sheet I.
  *
  * Every sheet is built by a pure function returning rows, header first, and the
  * assembly at the bottom only labels and checks them, so a test reads the data
@@ -34,7 +42,7 @@ export type { DriverTotals, ReconciliationRow, Totals, VehicleTotals } from './m
  *
  * ## The label travels with every row
  *
- * The first column of every row of every sheet is `Kennzeichnung`, and its
+ * The first column of every row of every sheet of the operational report is `Kennzeichnung`, and its
  * data cells say `SIMULIERT`. Until round 4 the label lived in a second sheet,
  * the file name and a document property, all of which are lost the moment a
  * sheet is copied out of the file (FB-R4-UNVERIFIED-AUTH-001). The notice sheet
@@ -81,14 +89,20 @@ export const SHEET_EVENTS = 'H Ereignisse';
 export const SHEET_DECISIONS = 'H2 Schichtentscheidungen';
 export const SHEET_SOURCE = 'I Quelle und Einstellungen';
 
-export const SHEET_ORDER: readonly string[] = [
+/**
+ * The sheets that were the Fahrtenbuch report until 01.12.2026 and are the
+ * checks behind it now: the operational report (`operationalReport.ts`) holds
+ * them, unchanged, beside its own L and O and the source sheet I. The Fahrtenbuch
+ * report itself is the one sheet `SIMULIERT` (`buildMonthReport`).
+ */
+export const CHECK_SHEET_ORDER: readonly string[] = [
   SHEET_RIDES, SHEET_DAYS, SHEET_DRIVERS, SHEET_VEHICLES, SHEET_CANCELLED, SHEET_CHECKS,
-  SHEET_ROUTES, SHEET_EVENTS, SHEET_DECISIONS, SHEET_SOURCE, SIMULATED_SHEET_NAME,
+  SHEET_ROUTES, SHEET_EVENTS, SHEET_DECISIONS,
 ];
 
 /** Column 1 of every row: header text, then the value every data row carries. */
-export const LABEL_HEADER = 'Kennzeichnung';
-export const LABEL_VALUE = 'SIMULIERT';
+export const LABEL_HEADER = SIMULATED_LABEL_HEADER;
+export const LABEL_VALUE = SIMULATED_LABEL_VALUE;
 
 /** Prepends the label column; row 0 is the header. Blank spacer rows are not allowed. */
 export function labelled(rows: readonly Row[]): Row[] {
@@ -568,15 +582,13 @@ export function reportFileName(kind: string, result: FullMonthResult, verificati
   return simulatedFileName(`${kind}_${p.year}-${mm}_${p.seed}_${verification.verdict}${routing}.xlsx`);
 }
 
-/**
- * The monthly report as the payload the export service writes. Throws a
- * German message when the month is larger than the contract carries; the
- * service would refuse it anyway, and this says why before a round trip.
- */
-export function buildMonthReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
-  const rides = ridesSheetRows(result);
-  const payload = assemblePayload([
-    [SHEET_RIDES, rides],
+/** The tables of the checks, in `CHECK_SHEET_ORDER`; the operational report adds its own and the source sheet. */
+export function checkTables(
+  result: FullMonthResult,
+  verification: MonthVerification = verifyMonth(result),
+): Array<[string, Row[]]> {
+  return [
+    [SHEET_RIDES, ridesSheetRows(result)],
     [SHEET_DAYS, daysSheetRows(result)],
     [SHEET_DRIVERS, driversSheetRows(result)],
     [SHEET_VEHICLES, vehiclesSheetRows(result)],
@@ -585,7 +597,91 @@ export function buildMonthReport(result: FullMonthResult, verification: MonthVer
     [SHEET_ROUTES, routesSheetRows(result)],
     [SHEET_EVENTS, eventsSheetRows(result)],
     [SHEET_DECISIONS, decisionsSheetRows(result)],
-    [SHEET_SOURCE, sourceSheetRows(result, verification)],
-  ]);
-  return { fileName: reportFileName('Monatsbericht', result, verification), payload };
+  ];
+}
+
+// ── The Fahrtenbuch report: one sheet, Uber's 18 columns ───────────────────
+
+/**
+ * What Uber's export writes in a cell that has no value: the two-character null
+ * marker the importer reads as an empty cell (`isMissingCell`, and the parser's
+ * own fixtures write it in `Geplante Abholzeit`, in the clock times of a
+ * cancelled ride and in its driver). Used only where the generator has no value
+ * to write, never to hide one it has.
+ */
+export const FAHRTENBUCH_NO_VALUE = '\\N';
+
+/** The words the importer already reads: `abgeschlossen`, a cancel word, `Bar`, and anything else as online. */
+const BOOK_PAYMENT_WORD: Record<SimRide['payment'], string> = { App: 'Online', Bar: 'Bar' };
+
+/** `lat lon`, a dot as the decimal point and six decimals, as the return check reads the column. */
+const positionText = (p: { lat: number; lon: number }): string => `${p.lat.toFixed(6)} ${p.lon.toFixed(6)}`;
+
+const stampOrNoValue = (ms: number | null, millis = false): string =>
+  (ms === null ? FAHRTENBUCH_NO_VALUE : formatStamp(ms, millis));
+
+/**
+ * One ride in Uber's 18 columns, then the label.
+ *
+ * A cancelled ride has no clock times, no destination and no kilometres; its
+ * Fahrpreis is the company's cancellation fee when it charges one and 0 when it
+ * does not (the importer reads `0`, an empty cell and the null marker as the
+ * same 0, and keeps a cancelled ride's fee as its price). Its Trinkgeld and
+ * Kilometer are 0 for the same reason. Nothing is drawn for a ride that did not
+ * happen, so the Zielort the generator picked for it is not written.
+ */
+function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
+  const done = ride.status === 'completed';
+  const fee = cancellationFeeOf(ride, s);
+  return [
+    formatStamp(ride.orderReceivedMs, true), formatStamp(ride.orderTransmittedMs, true),
+    stampOrNoValue(ride.plannedPickupMs, true), formatStamp(ride.orderTransmittedMs, false).slice(0, 10),
+    STATUS_WORD[ride.status], positionText(ride.vehiclePosition),
+    stampOrNoValue(ride.startMs), stampOrNoValue(ride.endMs), ride.vehicle.plate,
+    ride.vehicle.type || FAHRTENBUCH_NO_VALUE, ride.driver.name,
+    done ? ride.fare : euro(fee ?? 0), done ? ride.tip : 0, done ? ride.km : 0,
+    BOOK_PAYMENT_WORD[ride.payment], ride.pickup.label, done ? ride.dropoff.label : FAHRTENBUCH_NO_VALUE,
+    yesNo(ride.prebooked), SIMULATED_LABEL_VALUE,
+  ];
+}
+
+/** Row 1 is the importer's own 18 headers (imported, never copied) and `Kennzeichnung` in column S. */
+export function bookRows(result: FullMonthResult): Row[] {
+  const s = result.provenance.settings;
+  return [
+    [...FAHRTENBUCH_ORIGINAL_COLUMNS, SIMULATED_LABEL_HEADER],
+    ...reportRides(result).map(r => bookRow(r, s)),
+  ];
+}
+
+/** The book's payload: the rows, one empty row, then the notice in column A. Checked against the contract. */
+export function assembleBookPayload(rows: Row[]): WorkbookPayload {
+  const sheetRows = [...rows, [], [SIMULATED_NOTICE]].map(r => r.map(toPayloadCell));
+  const payload: WorkbookPayload = {
+    version: CONTRACT_VERSION,
+    sheets: [{ name: SIMULATED_SHEET_NAME, header: true, rows: sheetRows }],
+  };
+  const problem = contractProblem(payloadCost(payload));
+  if (problem) throw new Error(problem);
+  return payload;
+}
+
+/**
+ * The Fahrtenbuch report of a simulated month, as the payload the export
+ * service writes: ONE sheet, `SIMULIERT`, in Uber's 18 columns (owner,
+ * 01.12.2026: "only 1 page", the cancellation in the Fahrpreis column too).
+ * It still says SIMULIERT inside the data, three ways, each enough alone for
+ * `findSimulationMarker`: the sheet's name, the `Kennzeichnung` column S with
+ * SIMULIERT in every row, and the notice sentence under the data. It is never
+ * a file a real Fahrtenbuch import takes.
+ *
+ * Everything else the month produced (the breakdowns, the checks, the route
+ * sheet, the decisions) is in the operational report. Throws a German message
+ * when the month is larger than the contract carries.
+ */
+export function buildMonthReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
+  return {
+    fileName: reportFileName('Monatsbericht', result, verification),
+    payload: assembleBookPayload(bookRows(result)),
+  };
 }

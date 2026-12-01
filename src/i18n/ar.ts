@@ -6917,7 +6917,6 @@ export const ar: PartialDictionary = {
   'simrides.cal.result.cancelled': 'ملغاة',
   'simrides.cal.result.completed': 'مكتملة',
   'simrides.cal.result.days': 'أيام الشهر',
-  'simrides.cal.result.download': 'تنزيل تقرير دفتر الرحلات (Fahrtenbuch) (SIMULIERT)',
   'simrides.cal.result.excluded': 'مستبعدة',
   'simrides.cal.result.fares': 'أجرة الرحلات',
   'simrides.cal.result.km': 'الكيلومترات',
@@ -6978,7 +6977,6 @@ export const ar: PartialDictionary = {
   'simrides.cal.marginSeconds': 'هامش الأمان لكل رحلة فارغة (ثوانٍ)',
   'simrides.cal.marginSecondsHint': 'الجزء الثابت، الافتراضي 60.',
   'simrides.cal.result.cancellationFees': 'رسوم الإلغاء: {amount}',
-  'simrides.cal.result.downloadOperational': 'تنزيل التقرير التشغيلي (داخلي، SIMULIERT)',
   'simrides.cal.result.rides': 'الرحلات في التقرير',
   'simrides.cal.verdict.generated': 'الإنشاء: نجح دون مخالفة أي قاعدة. وهذا لا يعني اجتياز الفحص اللازم للتصدير.',
   'simrides.cal.verdict.incomplete': 'الفحص غير مكتمل: تعذّر إجراء جميع الفحوصات الإلزامية.',
@@ -7263,4 +7261,7 @@ export const ar: PartialDictionary = {
   'inc.uberHistory.approval.changedSinceApproval': 'أسابيع تغيّرت منذ الاعتماد الأخير ولذلك لم تُطبَّق: {count}. راجع الوضع الجديد واعتمده مرة أخرى.',
   'simrides.settings.preview.monthRandom': 'كل تشغيلة تسحب نسبة جديدة من 30–33 % للشهر، والتقرير يذكرها.',
   'simrides.settings.seedRefused': 'لم تُحفظ الإعدادات: القيمة العشوائية المخزّنة غير صالحة. اختر الحصة من جديد ثم احفظ مرة أخرى.',
+  'simrides.cal.result.downloadBook': 'تنزيل دفتر الرحلات (Fahrtenbuch) (ورقة واحدة، SIMULIERT)',
+  'simrides.cal.result.downloadBookHint': 'جدول واحد بأعمدة تصدير Uber الـ 18. يبقى موسوماً SIMULIERT (اسم الورقة وعمود الوسم والتنبيه تحت البيانات) وترفضه عملية استيراد دفتر الرحلات (Fahrtenbuch).',
+  'simrides.cal.result.downloadSupport': 'تنزيل التقرير التشغيلي (أوراق الفحص، داخلي، SIMULIERT)',
 };

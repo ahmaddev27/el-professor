@@ -1,8 +1,9 @@
 """The simulated month's two reports, written by the service and read back with openpyxl.
 
 The fixtures are the payloads the browser builds for an invented month
-(scripts/audit-round4-fixture.mts): the Fahrtenbuch report and the internal
-operational report (external audit round 6). Everything below is computed
+(scripts/audit-round4-fixture.mts): the Fahrtenbuch report, ONE sheet in Uber's
+18 columns since 01.12.2026, and the internal operational report, which holds
+sheets A to H2 (moved there unchanged), L, O and the source sheet. Everything below is computed
 from the reopened bytes alone; the only numbers taken from outside the files
 are the generator's counts in the sidecar, used where a file cannot know them
 (how many route checks there were).
@@ -20,14 +21,20 @@ from export_service.contract import parse_payload
 from export_service.writer import build_xlsx
 
 FIXTURES = Path(__file__).parent / "fixtures"
+BOOK_SHEETS = ["SIMULIERT"]
 SHEETS = [
     "A Fahrten", "B Monatsuebersicht", "C Summe je Fahrer", "D Summe je Fahrzeug",
     "E Stornierungen", "F Pruefung und Grenzen", "G Routenpruefung",
-    "H Ereignisse", "H2 Schichtentscheidungen", "I Quelle und Einstellungen", "SIMULIERT",
-]
-OPERATIONAL_SHEETS = [
+    "H Ereignisse", "H2 Schichtentscheidungen",
     "L Leerfahrten", "O Schichtplanung",
     "I Quelle und Einstellungen", "SIMULIERT",
+]
+OPERATIONAL_SHEETS = SHEETS
+BOOK_HEADER = [
+    "Datum/Uhrzeit Auftragseingang", "Uhrzeit der Auftragsuebermittlung", "Geplante Abholzeit", "Datum der Fahrt",
+    "Fahrtstatus", "Standort des Fahrzeugs bei Auftragsuebermittlung", "Uhrzeit des Fahrtbeginns",
+    "Uhrzeit des Fahrtendes", "Kennzeichen", "Fahrzeugtyp", "Fahrername", "Fahrpreis", "Trinkgeld", "Kilometer",
+    "Zahlungsart", "Abholort", "Zielort", "Vorreservierte Fahrt", "Kennzeichnung",
 ]
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
 
@@ -43,13 +50,19 @@ def reopen(name):
 
 
 @pytest.fixture(scope="module")
-def book():
+def fahrtenbuch():
     return reopen("simulation_report.json")
 
 
 @pytest.fixture(scope="module")
-def ops():
+def book():
+    # Sheets A to H2 live in the operational report since 01.12.2026.
     return reopen("operational_report.json")
+
+
+@pytest.fixture(scope="module")
+def ops(book):
+    return book
 
 
 def table(book, name):
@@ -63,13 +76,32 @@ def cents(x):
     return round(float(x) * 100)
 
 
-def test_sheet_names_and_order(book, ops):
-    assert book.sheetnames == SHEETS
+def test_sheet_names_and_order(fahrtenbuch, ops):
+    assert fahrtenbuch.sheetnames == BOOK_SHEETS
     assert ops.sheetnames == OPERATIONAL_SHEETS
-    assert all(len(n) <= 31 for n in book.sheetnames + ops.sheetnames)
+    assert all(len(n) <= 31 for n in fahrtenbuch.sheetnames + ops.sheetnames)
 
 
-@pytest.mark.parametrize("which", ["book", "ops"])
+def test_the_fahrtenbuch_is_one_sheet_in_ubers_columns_and_says_simuliert(fahrtenbuch, expected):
+    rows = list(fahrtenbuch["SIMULIERT"].iter_rows(values_only=True))
+    assert list(rows[0]) == BOOK_HEADER
+    data, tail = rows[1:-2], rows[-2:]
+    assert len(data) == expected["reportRides"]
+    assert all(len(r) == 19 and r[18] == "SIMULIERT" for r in data)
+    assert all(c is None for c in tail[0])
+    assert tail[1][0].startswith("SIMULIERT") and all(c is None for c in tail[1][1:])
+    assert all(c.font.bold for c in fahrtenbuch["SIMULIERT"][1])
+
+
+def test_a_cancelled_ride_carries_the_fee_in_fahrpreis_and_the_null_marker(fahrtenbuch, expected):
+    rows = list(fahrtenbuch["SIMULIERT"].iter_rows(values_only=True))[1:-2]
+    cancelled = [r for r in rows if r[4] == "storniert"]
+    assert len(cancelled) == expected["cancelled"]
+    assert sum(cents(r[11]) for r in cancelled) == expected["cancellationFeeCents"]
+    assert all(r[6] == "\\N" and r[7] == "\\N" and r[16] == "\\N" and r[12] == 0 and r[13] == 0 for r in cancelled)
+
+
+@pytest.mark.parametrize("which", ["ops"])
 def test_every_row_of_every_sheet_carries_the_label(which, request):
     workbook = request.getfixturevalue(which)
     for name in workbook.sheetnames[:-1]:
@@ -82,7 +114,7 @@ def test_every_row_of_every_sheet_carries_the_label(which, request):
     assert len(notice) == 1 and len(notice[0]) == 1 and notice[0][0].startswith("SIMULIERT")
 
 
-@pytest.mark.parametrize("which", ["book", "ops"])
+@pytest.mark.parametrize("which", ["fahrtenbuch", "book", "ops"])
 def test_no_cell_is_a_formula(which, request):
     for sheet in request.getfixturevalue(which).worksheets:
         for row in sheet.iter_rows():
