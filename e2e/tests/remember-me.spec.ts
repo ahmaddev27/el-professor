@@ -1,48 +1,96 @@
-import { test, expect, type Browser, type BrowserContextOptions } from '@playwright/test';
+import { test, expect, type Browser, type BrowserContextOptions, type Page, type Response } from '@playwright/test';
 
 /**
- * "Angemeldet bleiben" on staging, with one password sign-in.
+ * "Angemeldet bleiben" on staging, with one password sign-in (owner's numbers
+ * of 01.12.2026: unticked, 60 idle minutes; ticked, 30 days from the sign-in,
+ * for every account).
  *
  * A browser restart is a new context holding the old one's storage state:
  * `localStorage` survives (the session, `lastActivity`, the remembered end) and
  * `sessionStorage` does not, which is exactly what closing a browser does.
- * Time is moved with Playwright's clock, 25 minutes ahead: past the 20-minute
- * idle rule and the 5-minute fresh-sign-in allowance, short of the access
- * token's hour, so no step here asks GoTrue for a token. The 30-day cap is not
- * waited for: the stored end is rewritten into the past, which is what the cap
- * reads (`src/lib/sessionPolicy.ts`; the policy tests move `now` instead).
  *
- * Order matters, because the steps share one session: a policy sign-out ends
- * that session on the server too (scope `local`, this session only), so the
- * kept case runs first and the two that end it after.
+ * Time is moved by ageing what the browser stored, never its clock: each
+ * reopened browser finds a sign-in and a last activity that lie the given time
+ * in the past (`last_sign_in_at` in the stored session, `lastActivity`, and
+ * the remembered end the sign-in would have written). Moving the clock past
+ * the access token's hour would make supabase-js read every token GoTrue
+ * hands it as already expired and ask for another on almost every request, a
+ * storm against the `/token` budget (60 per 5 minutes per address) that other
+ * runs share; ageing the stored values keeps the token valid, so no step asks
+ * GoTrue for a token. That a session older than an hour is refreshed and keeps
+ * working was measured against staging's API directly (HANDOFF, 01.12.2026).
+ *
+ * The rule's own sign-out (`scope: 'local'`) ends the one session every step
+ * shares, so the first step it ends is answered in the browser, and only the
+ * last one reaches GoTrue: that is the clean-up, and it shows the sign-out is
+ * this session's alone.
  */
 
-const LATER = 25 * 60 * 1000;
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const REMEMBER_ME_MS = 30 * DAY;
+const SESSION_KEY = 'receipt-app-auth';
 const REMEMBER_KEY = 'el-professor.remember-until';
+const ACTIVITY_KEY = 'lastActivity';
 
 type StorageState = Exclude<BrowserContextOptions['storageState'], string | undefined>;
 
-/** The storage state with this origin's `localStorage` changed by `edit`. */
+/** The storage state with the app origin's `localStorage` changed by `edit`. */
 function withLocalStorage(state: StorageState, edit: (items: Map<string, string>) => void): StorageState {
   return {
     ...state,
     origins: state.origins.map(origin => {
       const items = new Map(origin.localStorage.map(({ name, value }) => [name, value]));
-      edit(items);
+      if (items.has(SESSION_KEY)) edit(items);
       return { ...origin, localStorage: [...items].map(([name, value]) => ({ name, value })) };
     }),
   };
 }
 
-async function reopenLater(browser: Browser, state: StorageState, startedAt: number) {
+interface Age {
+  /** How long ago the sign-in was. */
+  signedIn: number;
+  /** How long ago any tab was last used. */
+  idle: number;
+  /** Whether the box was ticked at that sign-in. */
+  remembered: boolean;
+}
+
+/** What a browser reopened now finds, had the sign-in and the last activity been that long ago. */
+function aged(state: StorageState, age: Age): StorageState {
+  const now = Date.now();
+  return withLocalStorage(state, items => {
+    const session = JSON.parse(items.get(SESSION_KEY)!) as { user: { id: string; last_sign_in_at?: string } };
+    session.user.last_sign_in_at = new Date(now - age.signedIn).toISOString();
+    items.set(SESSION_KEY, JSON.stringify(session));
+    items.set(ACTIVITY_KEY, String(now - age.idle));
+    if (age.remembered) {
+      items.set(REMEMBER_KEY, JSON.stringify({ until: now - age.signedIn + REMEMBER_ME_MS, user: session.user.id }));
+    } else {
+      items.delete(REMEMBER_KEY);
+    }
+  });
+}
+
+/** A new browser holding `state`; `beforeLoad` runs on its page before the first navigation. */
+async function reopen(browser: Browser, state: StorageState, beforeLoad?: (page: Page) => Promise<void>) {
   const context = await browser.newContext({ storageState: state });
   const page = await context.newPage();
-  await page.clock.install({ time: startedAt + LATER });
+  await beforeLoad?.(page);
   await page.goto('/overview');
   return { context, page };
 }
 
-test('a remembered session survives a browser restart and 25 idle minutes; the cap and the unticked box still end it', async ({ browser, page }) => {
+/** Kept: the overview renders, which it does only once the profile has answered. */
+async function expectKept(page: Page) {
+  await expect(page).toHaveURL(/\/overview/);
+  await expect(page.getByText('Firmenübersicht', { exact: true }).first()).toBeVisible();
+}
+
+const isLogout = (url: string) => new URL(url).pathname.endsWith('/auth/v1/logout');
+
+test('unticked: 59 idle minutes kept, 61 ended; ticked: hours idle kept, past 30 days ended', async ({ browser, page }) => {
   const startedAt = Date.now();
   await page.goto('/login');
   await page.getByLabel('Angemeldet bleiben').check();
@@ -55,27 +103,48 @@ test('a remembered session survives a browser restart and 25 idle minutes; the c
   const stored = signedIn.origins.flatMap(origin => origin.localStorage).find(item => item.name === REMEMBER_KEY);
   expect(stored, 'the ticked box stores a remembered end').toBeTruthy();
   const remembered = JSON.parse(stored!.value) as { until: number; user: string };
-  expect(remembered.until - startedAt).toBeGreaterThan(29 * 24 * 60 * 60 * 1000);
+  // Thirty days from the sign-in, and not a moment more.
+  expect(remembered.until - startedAt).toBeGreaterThanOrEqual(REMEMBER_ME_MS);
+  expect(remembered.until - Date.now()).toBeLessThanOrEqual(REMEMBER_ME_MS);
 
-  // 1. Remembered, 25 minutes later in a new browser: still signed in.
-  const kept = await reopenLater(browser, signedIn, startedAt);
-  await expect(kept.page).toHaveURL(/\/overview/);
-  // The overview renders only once the profile has answered, and the rule is
-  // asked again with it before the spinner goes, so this is the final answer.
-  await expect(kept.page.getByText('Firmenübersicht', { exact: true }).first()).toBeVisible();
-  await kept.context.close();
+  // 1. Unticked, signed in two hours ago, last used 59 minutes ago: kept.
+  const unticked59 = await reopen(browser, aged(signedIn, { signedIn: 2 * HOUR, idle: 59 * MIN, remembered: false }));
+  await expectKept(unticked59.page);
+  await unticked59.context.close();
 
-  // 2. control: the same storage without the remembered end is today's 20-minute rule.
-  const unticked = await reopenLater(browser, withLocalStorage(signedIn, items => items.delete(REMEMBER_KEY)), startedAt);
-  await expect(unticked.page).toHaveURL(/\/login$/, { timeout: 30_000 });
-  await unticked.context.close();
+  // 2. Ticked, signed in a day ago, last used five hours ago: kept, far past the idle limit.
+  const ticked5h = await reopen(browser, aged(signedIn, { signedIn: DAY, idle: 5 * HOUR, remembered: true }));
+  await expectKept(ticked5h.page);
+  await ticked5h.context.close();
 
-  // 3. Past the 30 days: ended, however recent the activity.
-  const lapsed = withLocalStorage(signedIn, items => {
-    items.set(REMEMBER_KEY, JSON.stringify({ ...remembered, until: startedAt - 1000 }));
-    items.set('lastActivity', String(startedAt + LATER - 1000));
-  });
-  const capped = await reopenLater(browser, lapsed, startedAt);
+  // 3. control: unticked, last used 61 minutes ago: ended, by a sign-out of this
+  //    session only. Answered in the browser, so the session step 4 reads is alive.
+  const answeredHere: string[] = [];
+  const unticked61 = await reopen(
+    browser,
+    aged(signedIn, { signedIn: 2 * HOUR, idle: 61 * MIN, remembered: false }),
+    async tab => {
+      await tab.route(url => isLogout(url.href), async route => {
+        answeredHere.push(route.request().url());
+        await route.fulfill({ status: 204, body: '' });
+      });
+    },
+  );
+  await expect(unticked61.page).toHaveURL(/\/login$/, { timeout: 30_000 });
+  expect(answeredHere.map(url => new URL(url).searchParams.get('scope'))).toEqual(['local']);
+  await unticked61.context.close();
+
+  // 4. control: ticked, signed in 30 days and a minute ago, used a minute ago:
+  //    ended by the cap, however recent the activity. This sign-out reaches GoTrue.
+  let logout!: Promise<Response>;
+  const capped = await reopen(
+    browser,
+    aged(signedIn, { signedIn: REMEMBER_ME_MS + MIN, idle: MIN, remembered: true }),
+    async tab => { logout = tab.waitForResponse(response => isLogout(response.url())); },
+  );
   await expect(capped.page).toHaveURL(/\/login$/, { timeout: 30_000 });
+  const answered = await logout;
+  expect(new URL(answered.url()).searchParams.get('scope')).toBe('local');
+  expect(answered.status()).toBe(204);
   await capped.context.close();
 });

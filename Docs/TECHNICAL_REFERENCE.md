@@ -221,11 +221,15 @@ src/
 **Implemented.** Uses Supabase email/password auth.
 
 ```typescript
-// AuthContext.tsx
-SESSION_TIMEOUT = 20 * 60 * 1000  // 20 minutes inactivity
-LAST_ACTIVITY_KEY = localStorage key for inactivity tracking
-Activity events tracked: mousedown, keypress, touchstart, click
+// src/lib/sessionPolicy.ts (the rule) and src/lib/sessionWatch.ts (timer, activity)
+SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000       // "Angemeldet bleiben" unticked: 60 idle minutes
+REMEMBER_ME_MS = 30 * 24 * 60 * 60 * 1000      // ticked: 30 days from the sign-in, never extended
+localStorage 'lastActivity'                    // shared by every tab, written at most every 30 s
+localStorage 'el-professor.remember-until'     // {until, user}, only when ticked
+Activity: mousedown, keydown, touchstart, click, wheel, scroll, mousemove, visibilitychange to visible
 ```
+
+Every account follows the box, a platform account included (owner, 01.12.2026). CLAUDE.md, *Auth is a chain of gates*, has the full rule.
 
 ### User Profile (`user_profiles` table)
 

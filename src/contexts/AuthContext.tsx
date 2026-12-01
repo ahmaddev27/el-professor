@@ -8,19 +8,17 @@ import { nextAfterReconcile, reconcileOauthAccount } from '../lib/oauthAccountCl
 import { SIGN_IN_PATH, googleSignInRefusal } from '../lib/adminGate';
 import { attemptUntilAnswered } from '../lib/profileLoadRetry';
 import { subscriptionIsActive } from '../utils/planState';
-import { parseSignedInAt } from '../lib/sessionPolicy';
+import { decideSession, parseSignedInAt, type SessionClock } from '../lib/sessionPolicy';
 import {
   ACTIVITY_EVENTS,
   browserClockStore,
   clearSessionClock,
   createSessionWatch,
-  decideWatchClock,
   readLastActivity,
   readRememberUntil,
   recordRememberChoice,
   writeLastActivity,
   type SessionWatch,
-  type WatchClock,
 } from '../lib/sessionWatch';
 
 interface UserProfile {
@@ -215,8 +213,9 @@ interface AuthContextType {
 export interface SignInOptions {
   /**
    * "Angemeldet bleiben": keep this session for up to 30 days from now,
-   * without the 20-minute idle rule (`src/lib/sessionPolicy.ts`). Absent or
-   * false is the idle rule. Ignored for a platform account.
+   * without the 60-minute idle rule (`src/lib/sessionPolicy.ts`). Absent or
+   * false is the idle rule. The same for every account, a platform account
+   * included (owner's decision of 01.12.2026).
    */
   remember?: boolean;
 }
@@ -256,18 +255,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   //
   // The rule is one pure function; this wires it to the browser. Two modes,
   // decided at sign-in: a remembered session lasts until 30 days after it, and
-  // every other one ends after 20 minutes nobody used the browser. A platform
-  // account is always the second, whatever was ticked.
+  // every other one ends after 60 minutes nobody used the browser. Every
+  // account follows the box, a platform account included, so the rule never
+  // needs the profile.
   //
   // The session the watch looks at, set synchronously wherever one is installed:
   // React state arrives a render later, after the timer or the listener has read it.
   const watchedRef = useRef<{ userId: string; signedInAt: number | null } | null>(null);
-  // Whether that account is platform staff; null until its profile has answered.
-  const platformRef = useRef<boolean | null>(null);
   const policySignOutRef = useRef<() => Promise<void>>();
 
   /** The rule's inputs as they stand now; storage is read afresh, because another tab may have written it. */
-  const readSessionClock = (): WatchClock | null => {
+  const readSessionClock = (): SessionClock | null => {
     const watched = watchedRef.current;
     if (!watched) return null;
     const store = browserClockStore();
@@ -276,7 +274,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastActivity: readLastActivity(store),
       rememberUntil: readRememberUntil(store, watched.userId),
       signedInAt: watched.signedInAt,
-      isPlatformStaff: platformRef.current,
     };
   };
 
@@ -290,23 +287,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
   const sessionWatch = watchRef.current;
 
-  /** Points the watch at a session; a different account starts with its platform flag unknown. */
+  /** Points the watch at a session. */
   const watchSession = (current: Session) => {
-    if (watchedRef.current?.userId !== current.user.id) platformRef.current = null;
     watchedRef.current = { userId: current.user.id, signedInAt: parseSignedInAt(current.user.last_sign_in_at) };
   };
 
   /** Ends the session now if the rule says so, without waiting for the timer. */
   const endsByPolicy = (): boolean => {
     const clock = readSessionClock();
-    return clock !== null && decideWatchClock(clock).decision === 'end';
+    return clock !== null && decideSession(clock).decision === 'end';
   };
 
   const clearSessionData = () => {
     clearSessionClock(browserClockStore());
     sessionWatch.stop();
     watchedRef.current = null;
-    platformRef.current = null;
     setUser(null);
     setSession(null);
     setProfile(null);
@@ -354,9 +349,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(data ?? null);
       setProfileLoaded(true);
       answered = true;
-      // The session rule needs to know whether this is a platform account
-      // before it trusts a remembered session (see watchedRef).
-      if (watchedRef.current?.userId === userId) platformRef.current = data?.is_super_admin ?? false;
 
       // Account revocation must bite on every session, not only at sign-in.
       // signIn() calls checkProfileAccess, but a restored session and a session
@@ -491,21 +483,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (existingSession) {
-          // Decided twice: before the profile, ending only what both the
-          // company and the platform reading end, and again once the profile
-          // says which one applies — before the spinner goes, so an ended
-          // session never flashes the app. Opening the page is activity, and
-          // is recorded only after the second decision kept the session.
+          // Decided once, before the profile is asked for and before the
+          // spinner goes, so an ended session loads nothing and never flashes
+          // the app. Opening the page is activity, recorded the moment the
+          // rule kept the session — before the profile load, so however long
+          // that takes it cannot carry an idle session past its deadline.
           watchSession(existingSession);
           if (endsByPolicy()) {
             await policySignOutRef.current?.();
             setLoading(false);
           } else {
+            sessionWatch.activity();
             setSession(existingSession);
             setUser(existingSession.user);
             await loadUserProfile(existingSession.user.id);
-            if (endsByPolicy()) await policySignOutRef.current?.();
-            else sessionWatch.activity();
             setLoading(false);
           }
         } else {
@@ -533,8 +524,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setSession(session);
             setUser(session.user);
             await loadUserProfile(session.user.id);
-            // Again with the profile known: a platform account is not remembered.
-            sessionWatch.check();
           } else {
             clearSessionData();
           }
@@ -696,9 +685,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * `global` is the Abmelden button and every sign-out a screen asks for, as
    * before. `local` is a session the rule ended (idle, or the 30 days over):
    * it revokes this browser's session only. Until 01.12.2026 those were global
-   * too, so one browser left idle for 20 minutes revoked the same account's
-   * sessions on every other device — a phone included, which a remembered
-   * session would not survive.
+   * too, so one browser left idle past the limit (20 minutes then) revoked the
+   * same account's sessions on every other device — a phone included, which a
+   * remembered session would not survive.
    */
   const signOutWithScope = async (scope: 'global' | 'local') => {
     sessionWatch.stop();

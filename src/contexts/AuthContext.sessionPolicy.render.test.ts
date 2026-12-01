@@ -10,11 +10,12 @@ import { LAST_ACTIVITY_KEY, REMEMBER_ME_MS, REMEMBER_UNTIL_KEY } from '../lib/se
  * rule ends is signed out of THIS browser only.
  *
  * What is varied is what a reopened browser finds in `localStorage` — the last
- * activity, the remembered end — and whether the profile says platform. What
+ * activity, the remembered end — and whether the profile says platform, which
+ * must change nothing (owner, 01.12.2026: every account follows the box). What
  * is measured is the one call that matters: `supabase.auth.signOut`, and with
  * which scope. A global sign-out here is the defect measured on staging on
- * 01.12.2026: one browser idle for 20 minutes revoked the account's sessions
- * on every other device.
+ * 01.12.2026: one browser idle past the limit (20 minutes then) revoked the
+ * account's sessions on every other device.
  */
 
 const MIN = 60 * 1000;
@@ -89,10 +90,34 @@ async function reopenBrowser(): Promise<void> {
 
 const scopes = () => signOut.mock.calls.map(([options]) => options?.scope ?? 'global');
 
+/** The listeners AuthProvider puts on `document`, so a test can bring the tab back. */
+let listeners = new Map<string, Set<() => void>>();
+function fakeDocument() {
+  listeners = new Map();
+  return {
+    visibilityState: 'visible',
+    addEventListener: (type: string, listener: () => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)?.add(listener);
+    },
+    removeEventListener: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener); },
+  };
+}
+
+let clockSpy: { mockRestore: () => void } | null = null;
+
+/** The browser's clock moves on by `ms` (nothing ran meanwhile, as in a hidden tab), then the tab is shown again. */
+async function comeBackAfter(ms: number): Promise<void> {
+  const later = Date.now() + ms;
+  clockSpy = vi.spyOn(Date, 'now').mockReturnValue(later);
+  await act(async () => { listeners.get('visibilitychange')?.forEach(listener => listener()); });
+  await settle();
+}
+
 beforeEach(() => {
   storage = memoryStorage();
   vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal('document', fakeDocument());
   signOut.mockReset();
   signOut.mockImplementation(async () => ({ error: null }));
   fake.calls.length = 0;
@@ -104,6 +129,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => { renderer?.unmount(); });
   renderer = null;
+  clockSpy?.mockRestore();
+  clockSpy = null;
   vi.unstubAllGlobals();
 });
 
@@ -111,15 +138,25 @@ const remember = (until: number) => storage.setItem(REMEMBER_UNTIL_KEY, JSON.str
 const lastActive = (ago: number) => storage.setItem(LAST_ACTIVITY_KEY, String(Date.now() - ago));
 
 describe('reopening the browser', () => {
-  it('signs a session idle for 21 minutes out of this browser only', async () => {
-    lastActive(21 * MIN);
+  it('signs a session idle for 61 minutes out of this browser only', async () => {
+    lastActive(61 * MIN);
     await reopenBrowser();
     expect(scopes()).toEqual(['local']);
     expect(storage.getItem(LAST_ACTIVITY_KEY)).toBeNull();
   });
 
-  it('decides before it asks for the profile, so an ended session loads nothing', async () => {
+  it('control: a session idle for 59 minutes is kept, and so is one idle for the 21 that ended it before', async () => {
+    lastActive(59 * MIN);
+    await reopenBrowser();
+    expect(scopes()).toEqual([]);
+    act(() => { renderer?.unmount(); });
     lastActive(21 * MIN);
+    await reopenBrowser();
+    expect(scopes()).toEqual([]);
+  });
+
+  it('decides before it asks for the profile, so an ended session loads nothing', async () => {
+    lastActive(61 * MIN);
     await reopenBrowser();
     expect(fake.calls.filter(call => call.table === 'user_profiles')).toEqual([]);
     // control: a kept session does load it.
@@ -129,9 +166,7 @@ describe('reopening the browser', () => {
     expect(fake.calls.filter(call => call.table === 'user_profiles').length).toBeGreaterThan(0);
   });
 
-  it('holds the spinner until a platform session it ends is signed out, so the app never flashes', async () => {
-    isPlatform = true;
-    remember(Date.now() + REMEMBER_ME_MS - HOUR);
+  it('holds the spinner until a session it ends is signed out, so the app never flashes', async () => {
     lastActive(2 * HOUR);
     let finish!: () => void;
     signOut.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ error: null }); }));
@@ -167,20 +202,36 @@ describe('reopening the browser', () => {
     expect(storage.getItem(REMEMBER_UNTIL_KEY)).toBeNull();
   });
 
-  it('ends a platform account idle for two hours although it was remembered, once the profile says so', async () => {
+  it('keeps a remembered platform account inside its 30 days, idle for hours, like any account', async () => {
     isPlatform = true;
     remember(Date.now() + REMEMBER_ME_MS - HOUR);
-    lastActive(2 * HOUR);
+    lastActive(5 * HOUR);
+    await reopenBrowser();
+    expect(scopes()).toEqual([]);
+    // The profile has answered, and says platform: nothing changes.
+    expect(fake.calls.filter(call => call.table === 'user_profiles').length).toBeGreaterThan(0);
+    expect(lastSeen()).toEqual({ loading: false, user: USER_ID });
+    // Hidden for more than the idle limit with the profile known, then shown again: still kept.
+    await comeBackAfter(61 * MIN);
+    expect(scopes()).toEqual([]);
+    expect(lastSeen()).toEqual({ loading: false, user: USER_ID });
+  });
+
+  it('control: the same platform account past its 30 days ends, out of this browser only', async () => {
+    isPlatform = true;
+    remember(Date.now() - 1000);
+    lastActive(5 * HOUR);
     await reopenBrowser();
     expect(scopes()).toEqual(['local']);
   });
 
-  it('control: the same platform account used a minute ago is kept', async () => {
+  it('control: the same platform account without the box ends when the tab comes back after 61 minutes', async () => {
     isPlatform = true;
-    remember(Date.now() + REMEMBER_ME_MS - HOUR);
     lastActive(MIN);
     await reopenBrowser();
     expect(scopes()).toEqual([]);
+    await comeBackAfter(61 * MIN);
+    expect(scopes()).toEqual(['local']);
   });
 
   it('does not inherit a remembered end chosen for another account', async () => {

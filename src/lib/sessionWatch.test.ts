@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAST_ACTIVITY_KEY, REMEMBER_ME_MS, REMEMBER_UNTIL_KEY, type SessionDecision } from './sessionPolicy';
+import { LAST_ACTIVITY_KEY, REMEMBER_ME_MS, REMEMBER_UNTIL_KEY, type SessionClock, type SessionDecision } from './sessionPolicy';
 import {
   ACTIVITY_EVENTS,
   clearSessionClock,
@@ -8,7 +8,6 @@ import {
   readRememberUntil,
   recordRememberChoice,
   type ClockStore,
-  type WatchClock,
 } from './sessionWatch';
 
 /**
@@ -45,17 +44,16 @@ interface Tab {
  */
 function openTab(
   store: ClockStore,
-  { signedInAt = START - 3 * HOUR, platform = false as boolean | null, reread = true } = {},
+  { signedInAt = START - 3 * HOUR, reread = true } = {},
 ): Tab {
   const ended: SessionDecision[] = [];
-  const live = (): WatchClock => ({
+  const live = (): SessionClock => ({
     now: Date.now(),
     lastActivity: readLastActivity(store),
     rememberUntil: readRememberUntil(store, USER),
     signedInAt,
-    isPlatformStaff: platform,
   });
-  let snapshot: WatchClock | null = null;
+  let snapshot: SessionClock | null = null;
   const watch = createSessionWatch({
     readClock: () => {
       if (reread) return live();
@@ -84,8 +82,8 @@ describe('one idle tab no longer signs every tab out', () => {
     const working = openTab(store);
     idle.watch.signedIn();
 
-    // The other tab is used every few minutes for an hour; this one is never touched.
-    for (let minute = 1; minute <= 60; minute += 1) {
+    // The other tab is used every few minutes for three hours; this one is never touched.
+    for (let minute = 1; minute <= 180; minute += 1) {
       vi.advanceTimersByTime(MIN);
       if (minute % 5 === 0) working.watch.activity();
     }
@@ -93,7 +91,7 @@ describe('one idle tab no longer signs every tab out', () => {
     expect(working.ended).toEqual([]);
 
     // Once nobody uses any tab, both end at the idle deadline and not before.
-    vi.advanceTimersByTime(20 * MIN - SEC);
+    vi.advanceTimersByTime(60 * MIN - SEC);
     expect(idle.ended).toEqual([]);
     vi.advanceTimersByTime(2 * SEC);
     expect(idle.ended.map(d => d.reason)).toEqual(['idle']);
@@ -106,7 +104,7 @@ describe('one idle tab no longer signs every tab out', () => {
     const idle = openTab(store, { reread: false });
     const working = openTab(store);
     idle.watch.signedIn();
-    for (let minute = 1; minute <= 25; minute += 1) {
+    for (let minute = 1; minute <= 65; minute += 1) {
       vi.advanceTimersByTime(MIN);
       working.watch.activity();
     }
@@ -144,11 +142,11 @@ describe('activity', () => {
     expect(store.writes).toEqual([LAST_ACTIVITY_KEY]);
   });
 
-  it('keeps a session in use alive past 20 minutes', () => {
+  it('keeps a session in use alive past 60 minutes', () => {
     const store = memoryStore();
     const tab = openTab(store);
     tab.watch.signedIn();
-    for (let minute = 1; minute <= 90; minute += 1) {
+    for (let minute = 1; minute <= 180; minute += 1) {
       vi.advanceTimersByTime(MIN);
       tab.watch.activity();
     }
@@ -170,30 +168,29 @@ describe('activity', () => {
     const store = memoryStore();
     const tab = openTab(store);
     tab.watch.signedIn();
-    vi.setSystemTime(START + 19 * MIN);
+    vi.setSystemTime(START + 59 * MIN);
     tab.watch.activity();
     expect(tab.ended).toEqual([]);
-    expect(readLastActivity(store)).toBe(START + 19 * MIN);
+    expect(readLastActivity(store)).toBe(START + 59 * MIN);
   });
 
-  it('is not recorded before the profile answers when the platform reading would end the session', () => {
+  it('is recorded on a remembered session idle for hours, which the idle rule would have ended', () => {
     const store = memoryStore();
     recordRememberChoice(store, USER, true, START - 2 * HOUR);
     store.setItem(LAST_ACTIVITY_KEY, String(START - 2 * HOUR));
-    const tab = openTab(store, { platform: null });
-    tab.watch.activity();
-    expect(tab.ended).toEqual([]);
-    expect(readLastActivity(store)).toBe(START - 2 * HOUR);
-  });
-
-  it('control: once the account is known to be a company account, it is recorded', () => {
-    const store = memoryStore();
-    recordRememberChoice(store, USER, true, START - 2 * HOUR);
-    store.setItem(LAST_ACTIVITY_KEY, String(START - 2 * HOUR));
-    const tab = openTab(store, { platform: false });
+    const tab = openTab(store);
     tab.watch.activity();
     expect(tab.ended).toEqual([]);
     expect(readLastActivity(store)).toBe(START);
+  });
+
+  it('control: the same click on the same clock without the box ends the session and records nothing', () => {
+    const store = memoryStore();
+    store.setItem(LAST_ACTIVITY_KEY, String(START - 2 * HOUR));
+    const tab = openTab(store);
+    tab.watch.activity();
+    expect(tab.ended.map(d => d.reason)).toEqual(['idle']);
+    expect(readLastActivity(store)).toBe(START - 2 * HOUR);
   });
 
   it('counts reading: scroll, wheel, a moving mouse and keys', () => {
@@ -219,21 +216,14 @@ describe('a remembered session', () => {
     expect(tab.ended.map(d => d.reason)).toEqual(['remember_expired']);
   });
 
-  it('control: the same day without the choice ends after 20 idle minutes', () => {
+  it('control: the same day without the choice ends after 60 idle minutes, and not before', () => {
     const store = memoryStore();
     recordRememberChoice(store, USER, false, START);
     const tab = openTab(store);
     tab.watch.signedIn();
-    vi.advanceTimersByTime(21 * MIN);
-    expect(tab.ended.map(d => d.reason)).toEqual(['idle']);
-  });
-
-  it('ends a platform account after 20 idle minutes although the box was ticked', () => {
-    const store = memoryStore();
-    recordRememberChoice(store, USER, true, START);
-    const tab = openTab(store, { platform: true });
-    tab.watch.signedIn();
-    vi.advanceTimersByTime(21 * MIN);
+    vi.advanceTimersByTime(59 * MIN);
+    expect(tab.ended).toEqual([]);
+    vi.advanceTimersByTime(2 * MIN);
     expect(tab.ended.map(d => d.reason)).toEqual(['idle']);
   });
 });

@@ -6,7 +6,6 @@ import {
   REMEMBER_ME_MS,
   SESSION_IDLE_TIMEOUT_MS,
   decideSession,
-  decideSessionBeforeProfile,
   nextCheckDelay,
   parseSignedInAt,
   parseStoredMs,
@@ -19,6 +18,10 @@ import {
  * Every case varies one input against a clock that would decide the other way,
  * and each `control:` beside it changes exactly that input back, so a branch
  * that stopped reading its input fails here rather than passing on the default.
+ *
+ * The rule has no input for the kind of account: every account follows the
+ * box, a platform account included (owner, 01.12.2026). That is pinned where
+ * the kind exists, the profile, in `AuthContext.sessionPolicy.render.test.ts`.
  */
 
 const MIN = 60 * 1000;
@@ -33,7 +36,6 @@ function clock(overrides: Partial<SessionClock> = {}): SessionClock {
     lastActivity: NOW,
     rememberUntil: null,
     signedInAt: NOW - 3 * HOUR,
-    isPlatformStaff: false,
     ...overrides,
   };
 }
@@ -42,8 +44,8 @@ function clock(overrides: Partial<SessionClock> = {}): SessionClock {
 const rememberedSince = (ago: number) => NOW - ago + REMEMBER_ME_MS;
 
 describe('the constants', () => {
-  it('names the windows the owner chose', () => {
-    expect(SESSION_IDLE_TIMEOUT_MS).toBe(20 * MIN);
+  it('names the windows the owner chose: an hour without the box, a month with it', () => {
+    expect(SESSION_IDLE_TIMEOUT_MS).toBe(60 * MIN);
     expect(REMEMBER_ME_MS).toBe(30 * DAY);
     expect(FRESH_SIGN_IN_MS).toBe(5 * MIN);
   });
@@ -53,7 +55,7 @@ describe('a remembered session', () => {
   it('is kept inside the 30 days although nobody touched it for two hours', () => {
     const remembered = clock({ rememberUntil: rememberedSince(10 * DAY), lastActivity: NOW - 2 * HOUR });
     expect(decideSession(remembered)).toEqual({ decision: 'keep', reason: 'remembered' });
-    // control: the same clock without the remembered end is today's idle rule, and ends.
+    // control: the same clock without the remembered end is the idle rule, and ends.
     expect(decideSession({ ...remembered, rememberUntil: null })).toEqual({ decision: 'end', reason: 'idle' });
   });
 
@@ -94,23 +96,24 @@ describe('a remembered session', () => {
 });
 
 describe('a session that is not remembered', () => {
-  it('ends after 21 idle minutes', () => {
-    expect(decideSession(clock({ lastActivity: NOW - 21 * MIN }))).toEqual({ decision: 'end', reason: 'idle' });
+  it('ends after 61 idle minutes', () => {
+    expect(decideSession(clock({ lastActivity: NOW - 61 * MIN }))).toEqual({ decision: 'end', reason: 'idle' });
     // control: active a minute ago it is kept.
     expect(decideSession(clock({ lastActivity: NOW - MIN })).decision).toBe('keep');
   });
 
-  it('is kept after 19 idle minutes', () => {
-    expect(decideSession(clock({ lastActivity: NOW - 19 * MIN }))).toEqual({ decision: 'keep', reason: 'active' });
-    // control: past the 20 minutes it ends.
-    expect(decideSession(clock({ lastActivity: NOW - 20 * MIN - 1 })).reason).toBe('idle');
+  it('is kept after 59 idle minutes, and after the 21 that ended it until 01.12.2026', () => {
+    expect(decideSession(clock({ lastActivity: NOW - 59 * MIN }))).toEqual({ decision: 'keep', reason: 'active' });
+    expect(decideSession(clock({ lastActivity: NOW - 21 * MIN }))).toEqual({ decision: 'keep', reason: 'active' });
+    // control: past the 60 minutes it ends.
+    expect(decideSession(clock({ lastActivity: NOW - 60 * MIN - 1 })).reason).toBe('idle');
   });
 
-  it('is kept at exactly 20 minutes, as before', () => {
+  it('is kept at exactly 60 minutes, the same boundary as before', () => {
     // The old rule ended only on `> SESSION_TIMEOUT`; the boundary keeps its meaning.
-    expect(decideSession(clock({ lastActivity: NOW - 20 * MIN })).reason).toBe('active');
+    expect(decideSession(clock({ lastActivity: NOW - 60 * MIN })).reason).toBe('active');
     // control: a millisecond more ends it.
-    expect(decideSession(clock({ lastActivity: NOW - 20 * MIN - 1 })).reason).toBe('idle');
+    expect(decideSession(clock({ lastActivity: NOW - 60 * MIN - 1 })).reason).toBe('idle');
   });
 
   it('is kept within five minutes of a sign-in although no activity is recent', () => {
@@ -122,7 +125,7 @@ describe('a session that is not remembered', () => {
   });
 
   it('does not read a sign-in far in the future as fresh (a browser clock behind the server)', () => {
-    const skewed = clock({ signedInAt: NOW + 2 * HOUR, lastActivity: NOW - HOUR });
+    const skewed = clock({ signedInAt: NOW + 2 * HOUR, lastActivity: NOW - 2 * HOUR });
     expect(decideSession(skewed).reason).toBe('idle');
     // control: a server clock a minute ahead is still within the allowance.
     expect(decideSession({ ...skewed, signedInAt: NOW + MIN }).reason).toBe('fresh_sign_in');
@@ -137,60 +140,38 @@ describe('a session that is not remembered', () => {
   });
 });
 
-describe('a platform account', () => {
-  it('keeps the 20-minute rule with the box ticked: 21 idle minutes end it', () => {
-    const staff = clock({ isPlatformStaff: true, rememberUntil: rememberedSince(DAY), lastActivity: NOW - 21 * MIN });
-    expect(decideSession(staff)).toEqual({ decision: 'end', reason: 'idle' });
-    // control: the same clock for a company account is remembered and kept.
-    expect(decideSession({ ...staff, isPlatformStaff: false }).reason).toBe('remembered');
-  });
-
-  it('is still kept while active', () => {
-    const staff = clock({ isPlatformStaff: true, rememberUntil: rememberedSince(DAY), lastActivity: NOW - MIN });
-    expect(decideSession(staff)).toEqual({ decision: 'keep', reason: 'active' });
-  });
-});
-
-describe('before the profile has answered', () => {
-  it('keeps a remembered session idle past 20 minutes, to be decided again with the profile', () => {
-    const remembered = { ...clock({ rememberUntil: rememberedSince(DAY), lastActivity: NOW - 2 * HOUR }) };
-    expect(decideSessionBeforeProfile(remembered).decision).toBe('keep');
-    // control: once the profile says platform, the same clock ends.
-    expect(decideSession({ ...remembered, isPlatformStaff: true }).decision).toBe('end');
-  });
-
-  it('ends what both readings end', () => {
-    expect(decideSessionBeforeProfile(clock({ lastActivity: NOW - 21 * MIN })).reason).toBe('idle');
-    expect(decideSessionBeforeProfile(clock({ rememberUntil: NOW - 1, lastActivity: NOW - 21 * MIN })).decision).toBe('end');
-    // control: a remembered session past its end but active is kept by the platform
-    // reading (the idle rule), so it waits for the profile.
-    expect(decideSessionBeforeProfile(clock({ rememberUntil: NOW - 1, lastActivity: NOW - MIN })).decision).toBe('keep');
-  });
-});
-
 describe('when the timer looks again', () => {
   it('waits for the idle deadline', () => {
-    expect(nextCheckDelay(clock({ lastActivity: NOW - 5 * MIN }))).toBe(15 * MIN);
+    expect(nextCheckDelay(clock({ lastActivity: NOW - 5 * MIN }))).toBe(55 * MIN);
   });
 
   it('waits for the later of the fresh and the idle deadline', () => {
-    expect(nextCheckDelay(clock({ signedInAt: NOW - MIN, lastActivity: NOW - 19 * MIN }))).toBe(4 * MIN);
+    expect(nextCheckDelay(clock({ signedInAt: NOW - MIN, lastActivity: NOW - 59 * MIN }))).toBe(4 * MIN);
     // control: without the fresh sign-in, only the idle deadline counts.
-    expect(nextCheckDelay(clock({ lastActivity: NOW - 19 * MIN }))).toBe(MIN);
+    expect(nextCheckDelay(clock({ lastActivity: NOW - 59 * MIN }))).toBe(MIN);
   });
 
   it('caps a remembered deadline at an hour, beyond what setTimeout can hold', () => {
+    expect(MAX_CHECK_INTERVAL_MS).toBe(HOUR);
     expect(nextCheckDelay(clock({ rememberUntil: NOW + 29 * DAY }))).toBe(MAX_CHECK_INTERVAL_MS);
     expect(nextCheckDelay(clock({ rememberUntil: NOW + 10 * MIN }))).toBe(10 * MIN);
   });
 
+  it('never clamps a session that is not remembered: its deadline is at most the idle limit away', () => {
+    // Just active: the whole hour, exactly, and not a millisecond cut off.
+    expect(nextCheckDelay(clock({ lastActivity: NOW }))).toBe(SESSION_IDLE_TIMEOUT_MS);
+    expect(nextCheckDelay(clock({ lastActivity: NOW - 1 }))).toBe(SESSION_IDLE_TIMEOUT_MS - 1);
+  });
+
   it('never re-arms sooner than a second', () => {
-    expect(nextCheckDelay(clock({ lastActivity: NOW - 20 * MIN }))).toBe(MIN_CHECK_INTERVAL_MS);
+    expect(nextCheckDelay(clock({ lastActivity: NOW - 60 * MIN }))).toBe(MIN_CHECK_INTERVAL_MS);
     expect(nextCheckDelay(clock({ lastActivity: null, signedInAt: null }))).toBe(MIN_CHECK_INTERVAL_MS);
   });
 
-  it('ignores a remembered end for a platform account', () => {
-    expect(nextCheckDelay(clock({ isPlatformStaff: true, rememberUntil: NOW + DAY, lastActivity: NOW }))).toBe(20 * MIN);
+  it('waits for a remembered end, not the idle deadline', () => {
+    expect(nextCheckDelay(clock({ rememberUntil: NOW + 10 * MIN, lastActivity: NOW - 59 * MIN }))).toBe(10 * MIN);
+    // control: the same clock without the remembered end waits for the idle deadline.
+    expect(nextCheckDelay(clock({ rememberUntil: null, lastActivity: NOW - 59 * MIN }))).toBe(MIN);
   });
 });
 

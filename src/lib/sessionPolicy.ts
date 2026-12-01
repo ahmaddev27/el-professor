@@ -13,12 +13,13 @@
  *   idle rule does not apply. Activity never moves `rememberUntil`: the 30 days
  *   are counted from the sign-in, never from the last click.
  * - **Not remembered** (the default, and every session before this release).
- *   The 20-minute idle rule, with the five-minute allowance for a session that
- *   was minted moments ago by a reset or invitation link.
+ *   The 60-minute idle rule, with the five-minute allowance for a session that
+ *   was minted moments ago by a reset or invitation link. Until 01.12.2026 the
+ *   idle limit was 20 minutes.
  *
- * **A platform account is always in the second mode**, whatever the box said
- * (steering default; NEEDS-OWNER: the owner is asked to confirm it). The screen
- * says nothing about it.
+ * **Every account follows the box, a platform account included** (owner's
+ * decision of 01.12.2026: "a month with it, an hour without it, for all
+ * accounts"). Nothing here knows what kind of account a session belongs to.
  *
  * **`rememberUntil` is not a credential.** It lives in this browser's
  * `localStorage` beside the refresh token itself; whoever can write it can read
@@ -28,8 +29,8 @@
  * browser's rule, enforced here.
  */
 
-/** The idle rule: a session nobody touched for this long ends. */
-export const SESSION_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+/** The idle rule: a session nobody touched for this long ends. Named once. */
+export const SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 
 /** How long a remembered session lasts, counted from its sign-in. Named once. */
 export const REMEMBER_ME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -46,10 +47,13 @@ export const FRESH_SIGN_IN_MS = 5 * 60 * 1000;
 export const ACTIVITY_WRITE_THROTTLE_MS = 30 * 1000;
 
 /**
- * The longest the timer waits before it looks again. A remembered session's
- * next deadline is up to 30 days away, beyond what `setTimeout` can hold
- * (2^31 − 1 ms, about 24.8 days, after which it fires at once); and a laptop
- * that slept should be looked at again soon after it wakes.
+ * The longest the timer waits before it looks again. It binds only a
+ * remembered session: its next deadline is up to 30 days away, beyond what
+ * `setTimeout` can hold (2^31 − 1 ms, about 24.8 days, after which it fires at
+ * once), and a laptop that slept should be looked at again soon after it
+ * wakes. A session that is not remembered never has a deadline further away
+ * than `SESSION_IDLE_TIMEOUT_MS`, so it is never clamped. An hour, not tied to
+ * the idle limit: the two only happen to be equal.
  */
 export const MAX_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -74,7 +78,6 @@ export interface SessionClock {
   rememberUntil: number | null;
   /** The account's last sign-in (`user.last_sign_in_at`), or null when unknown. */
   signedInAt: number | null;
-  isPlatformStaff: boolean;
 }
 
 export type SessionReason =
@@ -101,8 +104,8 @@ const end = (reason: SessionReason): SessionDecision => ({ decision: 'end', reas
  * the session falls back to the idle rule — rather than honoured, so nothing
  * can stretch the 30 days.
  */
-function honouredRememberUntil({ now, rememberUntil, isPlatformStaff }: SessionClock): number | null {
-  if (isPlatformStaff || rememberUntil === null || !Number.isFinite(rememberUntil)) return null;
+function honouredRememberUntil({ now, rememberUntil }: SessionClock): number | null {
+  if (rememberUntil === null || !Number.isFinite(rememberUntil)) return null;
   return rememberUntil > now + REMEMBER_ME_MS ? null : rememberUntil;
 }
 
@@ -127,22 +130,6 @@ export function decideSession(clock: SessionClock): SessionDecision {
   // so this is a cleared or blocked store, not an ordinary session.
   if (clock.lastActivity === null || !Number.isFinite(clock.lastActivity)) return end('no_activity_recorded');
   return clock.now - clock.lastActivity <= SESSION_IDLE_TIMEOUT_MS ? keep('active') : end('idle');
-}
-
-/**
- * The decision while the profile, and with it whether this is a platform
- * account, is not known yet (the restore path, before the profile loads).
- *
- * It ends the session only when both readings end it. When they differ — a
- * remembered session idle past 20 minutes — the session is kept for now and
- * AuthContext decides again the moment the profile has answered, before it
- * stops showing the spinner.
- */
-export function decideSessionBeforeProfile(clock: Omit<SessionClock, 'isPlatformStaff'>): SessionDecision {
-  const asCompanyUser = decideSession({ ...clock, isPlatformStaff: false });
-  const asPlatform = decideSession({ ...clock, isPlatformStaff: true });
-  if (asCompanyUser.decision === 'end' && asPlatform.decision === 'end') return asCompanyUser;
-  return asCompanyUser.decision === 'keep' ? asCompanyUser : asPlatform;
 }
 
 /**
