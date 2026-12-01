@@ -7264,4 +7264,8 @@ export const ar: PartialDictionary = {
   'simrides.cal.result.downloadBook': 'تنزيل دفتر الرحلات (Fahrtenbuch) (ورقة واحدة، SIMULIERT)',
   'simrides.cal.result.downloadBookHint': 'جدول واحد بأعمدة تصدير Uber الـ 18. يبقى موسوماً SIMULIERT (اسم الورقة وعمود الوسم والتنبيه تحت البيانات) وترفضه عملية استيراد دفتر الرحلات (Fahrtenbuch).',
   'simrides.cal.result.downloadSupport': 'تنزيل التقرير التشغيلي (أوراق الفحص، داخلي، SIMULIERT)',
+  'simrides.cal.result.tariffImplausible': 'التعرفة (Tarif): القيم المعيارية (القياس غير معقول)',
+  'simrides.cal.result.tariffMeasured': 'التعرفة (Tarif) محسوبة من {count} رحلة حقيقية، من {from} إلى {to}',
+  'simrides.cal.result.tariffNotRead': 'التعرفة (Tarif): القيم المعيارية (لم تُقرأ الرحلات الحقيقية)',
+  'simrides.cal.result.tariffTooFew': 'التعرفة (Tarif): القيم المعيارية (عدد الرحلات الحقيقية غير كافٍ: {count})',
 };

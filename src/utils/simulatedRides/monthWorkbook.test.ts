@@ -193,9 +193,15 @@ describe('declined and cancelled rides, the final rule of round 6 (no order is d
  */
 const OLD_SHARE_WORDS = /monatsanteil|beteiligung|grundlage|satz \(%\)|rest, falls abzug|anspruchsberechtigt|weder eine steuer|revenueshare|basisincludes/i;
 const SHARE_LABEL = /anteil|satz \(%\)|beteiligung|revenueshare|basisincludes/i;
+// The fare tariff's two sentences (01.12.2026) name the share only to say the
+// tariff never reads it; they are listed word for word, so a tariff line that
+// started to describe a share would fail here like any other.
+const TARIFF_NEVER_READS = 'Uber-Umsatz, Unternehmensanteil, Trinkgeld, Bargeld, Einnahmen; der Tarif wird nie an einen Betrag angepasst';
+const TARIFF_RULE = 'Tarif aus den echten Fahrten der Firma gemessen (Abschnitt Tarif); nie aus Uber-Umsatz, Anteil, Trinkgeld oder Bargeld, nie an einen Betrag angepasst';
 const D1_SOURCE_LABELS = [
   'I Quelle und Einstellungen | Anteil: Bedeutung',
   'I Quelle und Einstellungen | Anteil: Grundlage',
+  `I Quelle und Einstellungen | ${TARIFF_NEVER_READS}`,
   'I Quelle und Einstellungen | Unternehmensanteil (D1) - berechnet und angezeigt, nicht gebucht, nicht in den Fahrpreisen',
   'I Quelle und Einstellungen | Unternehmensanteil berechnet (EUR, Summe der Tage)',
 ];
@@ -212,6 +218,8 @@ const ONLY_D1: Record<'report' | 'closing' | 'operational', string[]> = {
     'Pruefung und Herkunft | Anteil',
     'Pruefung und Herkunft | Anteil: Bedeutung',
     'Pruefung und Herkunft | Anteil: Grundlage',
+    `Pruefung und Herkunft | ${TARIFF_RULE}`,
+    `Pruefung und Herkunft | ${TARIFF_NEVER_READS}`,
     'Pruefung und Herkunft | Unternehmensanteil (D1) - berechnet und angezeigt, nicht gebucht, nicht in den Fahrpreisen',
     'Pruefung und Herkunft | Unternehmensanteil (D1, Entscheidung des Inhabers vom 27.11.2026); ein Prozentsatz des Umsatzes, kein Faktor auf die Fahrpreise',
     'Pruefung und Herkunft | Unternehmensanteil berechnet (EUR, Summe der Tage)',

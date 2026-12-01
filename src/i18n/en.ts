@@ -7591,4 +7591,10 @@ export const en: PartialDictionary = {
   'simrides.cal.result.downloadBook':     'Download Fahrtenbuch (1 sheet, SIMULIERT)',
   'simrides.cal.result.downloadBookHint': 'One sheet in the 18 columns of the Uber export. It stays marked SIMULIERT (sheet name, label column, notice under the data) and the Fahrtenbuch import refuses it.',
   'simrides.cal.result.downloadSupport':  'Download operational report (check sheets, internal, SIMULIERT)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.tariffImplausible': 'Tariff: standard (measurement not plausible)',
+  'simrides.cal.result.tariffMeasured':    'Tariff from {count} real trips, {from} to {to}',
+  'simrides.cal.result.tariffNotRead':     'Tariff: standard (real trips not read)',
+  'simrides.cal.result.tariffTooFew':      'Tariff: standard (too few real trips: {count})',
 };
