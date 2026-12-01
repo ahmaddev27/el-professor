@@ -27,17 +27,21 @@ function run(over: Partial<FullMonthInput> = {}): FullMonthResult {
   return out.result;
 }
 
+// The always-zero declined counters left the result with the feature; dropping
+// them by name keeps the fingerprint comparable across the removal.
+const DROPPED_KEYS = new Set(['declined', 'declinedFeeCents']);
+
 // Everything a calendar month draws or prices, leaving out the provenance (its
 // settings echo changed with the removed fields, and the run id hashes it).
 const fingerprint = (r: FullMonthResult): string => createHash('sha256').update(JSON.stringify({
   rides: r.month.rides, shifts: r.month.shifts, days: r.days, revenue: r.revenue,
   violations: r.violations, refusals: r.refusals,
-})).digest('hex');
+}, (key, value) => (DROPPED_KEYS.has(key) ? undefined : value))).digest('hex');
 
 describe('a calendar month holds no declined order', () => {
   // Taken on the code before the declined-orders path was removed, with the
   // switch off: the removal must leave every ride, shift and figure as it was.
-  const PINNED = '355509217d56db0b180354736ecae07500505b25d1f597eebe3bc28af8079258';
+  const PINNED = '491d5b68b7ee043dea3897a5c43bd8a61eafba06c922c934df83347041a755fe';
 
   it('a default month is byte-identical to the one the code drew before the removal', () => {
     expect(fingerprint(run())).toBe(PINNED);
