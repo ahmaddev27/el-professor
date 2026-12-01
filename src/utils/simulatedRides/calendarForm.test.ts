@@ -4,14 +4,14 @@ import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm } from './c
 const form = (patch: Partial<CalendarForm> = {}): CalendarForm => ({ ...DEFAULT_CALENDAR_FORM, ...patch });
 
 describe('parseCalendarForm', () => {
-  it('reads the scenario defaults: declined at 6,00 internal and a 6,00 cancellation fee, and no share switch', () => {
+  it('reads the scenario defaults: a 6,00 cancellation fee, and no share switch', () => {
     expect(parseCalendarForm(form())).toEqual({
       ok: true,
       shiftsPerVehicleDay: 3,
       options: { repositioningMarginSeconds: 60, repositioningMarginPercent: 15 },
       settings: {
         timeZone: 'Europe/Berlin', operatingDayStartHour: 4,
-        declinedRidesEnabled: true, declinedFeeCents: 600, cancellationFeeEnabled: true, cancellationFeeCents: 600,
+        cancellationFeeEnabled: true, cancellationFeeCents: 600,
       },
     });
   });
@@ -26,14 +26,14 @@ describe('parseCalendarForm', () => {
   });
 
   it('reads a fee in whole cents, comma or dot', () => {
-    expect(parseCalendarForm(form({ declinedFee: '7,50' }))).toMatchObject({ settings: { declinedFeeCents: 750 } });
-    expect(parseCalendarForm(form({ declinedFee: '7.5' }))).toMatchObject({ settings: { declinedFeeCents: 750 } });
+    expect(parseCalendarForm(form({ cancellationFee: '7,50' }))).toMatchObject({ settings: { cancellationFeeCents: 750 } });
+    expect(parseCalendarForm(form({ cancellationFee: '7.5' }))).toMatchObject({ settings: { cancellationFeeCents: 750 } });
   });
 
   it.each([
-    ['a fraction of a cent', { declinedFee: '6,005' }, 'declinedFee'],
-    ['a fee that is no amount', { declinedFee: 'sechs' }, 'declinedFee'],
-    ['a negative fee', { declinedFee: '-6,00' }, 'declinedFee'],
+    ['a fraction of a cent', { cancellationFee: '6,005' }, 'cancellationFee'],
+    ['a fee that is no amount', { cancellationFee: 'sechs' }, 'cancellationFee'],
+    ['a negative fee', { cancellationFee: '-6,00' }, 'cancellationFee'],
     ['an unknown zone', { timeZone: 'Mars/Olympus' }, 'timeZone'],
     ['an empty zone', { timeZone: '  ' }, 'timeZone'],
     ['hour 24', { operatingDayStartHour: '24' }, 'operatingDayStartHour'],

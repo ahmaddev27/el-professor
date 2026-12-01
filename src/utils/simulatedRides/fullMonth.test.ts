@@ -224,7 +224,7 @@ describe('no operating capacity means no rides, with a reason', () => {
 describe('a healthy month', () => {
   let r: FullMonthResult;
   beforeAll(() => {
-    r = run({ settings: { declinedRidesEnabled: true, declinedShare: 0.5 } });
+    r = run();
   });
 
   it('has no violations and rides exist', () => {
@@ -237,8 +237,7 @@ describe('a healthy month', () => {
     expect(overlapsBy(r.month.rides, x => x.vehicle.plate)).toEqual([]);
   });
 
-  it('every orderTransmittedMs is unique, declined rides included', () => {
-    expect(r.internal.declined.counts.declined).toBeGreaterThan(0);
+  it('every orderTransmittedMs is unique', () => {
     const all = r.month.rides.map(x => x.orderTransmittedMs);
     expect(new Set(all).size).toBe(all.length);
   });
@@ -283,37 +282,16 @@ describe('determinism', () => {
 describe('provenance', () => {
   it('records what built the month', () => {
     const notes = new Map([[ID_A, [note({ driver_id: ID_A, start_date: '2026-09-02', end_date: '2026-09-02' })]]]);
-    const r = run({ seed: 7, driverNotesMap: notes, options: { tipShare: 0.3 }, settings: { declinedFeeCents: 700 } });
+    const r = run({ seed: 7, driverNotesMap: notes, options: { tipShare: 0.3 }, settings: { cancellationFeeCents: 700 } });
     const p = r.provenance;
     expect(p.generatorVersion).toBe(FULL_MONTH_GENERATOR_VERSION);
     expect(p).toMatchObject({ seed: 7, year: 2026, month: 9, inputSource: 'period_driven', simulated: true, shiftsPerVehicleDay: 3 });
-    expect(p.settings).toEqual({ ...DEFAULT_SIMULATION_TENANT_SETTINGS, declinedFeeCents: 700 });
+    expect(p.settings).toEqual({ ...DEFAULT_SIMULATION_TENANT_SETTINGS, cancellationFeeCents: 700 });
     expect(p.options).toEqual({ ...DEFAULT_OPTIONS, tipShare: 0.3 });
     expect(p.inputs).toEqual({
       drivers: 3, vehicles: 2, addressPool: 40, driversWithNotes: 1, structuredNotes: 1, werkstattChecks: 0,
       vehicleUnavailability: 0, driversPlanned: 3, uberDays: 0, uberPeriods: 0,
     });
-  });
-});
-
-describe('declined rides', () => {
-  it('are off by default and on when asked', () => {
-    expect(run().internal.declined.counts.declined).toBe(0);
-    const on = run({ settings: { declinedRidesEnabled: true, declinedShare: 0.5 } });
-    expect(on.internal.declined.counts.declined).toBeGreaterThan(0);
-    expect(on.internal.declined.declinedFeeCents).toBe(on.internal.declined.counts.declined * 600);
-    // The report's own money never holds one of them.
-    expect(on.revenue.counts.declined).toBe(0);
-    expect(on.revenue.declinedFeeCents).toBe(0);
-  });
-
-  it('consume no shift time: the completed rides are byte-identical with the feature on or off', () => {
-    const off = run({ seed: 2026 });
-    const on = run({ seed: 2026, settings: { declinedRidesEnabled: true, declinedShare: 0.5 } });
-    expect(on.internal.declined.counts.declined).toBeGreaterThan(0);
-    const completedOf = (r: FullMonthResult) => r.month.rides.filter(x => x.status === 'completed');
-    expect(completedOf(on).length).toBe(completedOf(off).length);
-    expect(JSON.stringify(completedOf(on))).toBe(JSON.stringify(completedOf(off)));
   });
 });
 
@@ -325,8 +303,8 @@ describe('refusals of the input', () => {
   });
 
   it('bad settings', () => {
-    expect(generateFullMonth(input({ settings: { declinedFeeCents: 6.5 } }))).toEqual({
-      ok: false, failure: { kind: 'settings', problem: 'declined_fee_not_whole_cents' },
+    expect(generateFullMonth(input({ settings: { cancellationFeeCents: 6.5 } }))).toEqual({
+      ok: false, failure: { kind: 'settings', problem: 'cancellation_fee_not_whole_cents' },
     });
     expect(generateFullMonth(input({ settings: { timeZone: 'Mars/Olympus' } }))).toEqual({
       ok: false, failure: { kind: 'settings', problem: 'time_zone_unknown' },

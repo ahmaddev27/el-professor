@@ -26,6 +26,7 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 ## Status
 
 > **"Fahrten simulieren" is the calendar month alone, and the database refuses a new simulated import (01.12.2026, branch `fix/simrides-calendar-only`, migration `20261201130000`).** The weeks tab and its import are removed; existing simulated imports stay untouched.
+> **The calendar month generates no declined order (01.12.2026, same PR).** The form section, the generator pass, the operational report's declined sheets and their settings are removed in de, en and ar; cancelled rides and real imported declined trips are untouched, and a default month is byte-identical (pinned). Nothing was stored, so no migration.
 >
 > **A refused Uber day is asked again in a later run, and a week applies only as the administrator approved it (01.12.2026, branch `fix/uber-history-reask`, one PR into `staging`; migration `20261201120000`).** An incomplete day is offered again once it is an hour old, after the days never staged and inside the same batch of 30, while the plan waits for the yes or applies. Every yes is stored, with one hash per week of what it approved; a week that changed since is rolled back and held, and when the round ends the plan asks for a new Freigeben, with the earlier yes kept. A day of a week already applied is never staged again and the attempt is counted.
 >

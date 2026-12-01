@@ -4,8 +4,7 @@ import type { TranslationKey } from '../../i18n';
 import type { CalendarForm, CalendarFormField } from '../../utils/simulatedRides/calendarForm';
 
 /**
- * The calendar-month settings: declined orders (internal only), the
- * cancellation fee, and under "advanced" the zone, the
+ * The calendar-month settings: the cancellation fee, and under "advanced" the zone, the
  * operating-day start, the shifts per vehicle and the safety margin on every
  * empty drive. Presentation only; `calendarForm.ts` reads what is typed here.
  */
@@ -15,7 +14,6 @@ const FIELD_ERROR_KEYS: Record<CalendarFormField, TranslationKey> = {
   timeZone: 'simrides.cal.error.timeZone',
   operatingDayStartHour: 'simrides.cal.error.dayStart',
   shiftsPerVehicleDay: 'simrides.cal.error.shifts',
-  declinedFee: 'simrides.cal.error.fee',
   cancellationFee: 'simrides.cal.error.fee',
   marginSeconds: 'simrides.cal.error.marginSeconds',
   marginPercent: 'simrides.cal.error.marginPercent',
@@ -48,24 +46,12 @@ export function CalendarSettings({ form, onChange, disabled, errorField }: Props
   return (
     <div className="grid grid-cols-1 gap-4">
       <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0" disabled={disabled}>
-        <legend className="mb-1 text-[13px] font-medium text-fg-muted">{t('simrides.cal.declined.title')}</legend>
-        <Check checked={form.declinedRidesEnabled} disabled={disabled} label={t('simrides.cal.declined.enabled')}
-          hint={t('simrides.cal.declined.internalHint')}
-          onChange={declinedRidesEnabled => onChange({ declinedRidesEnabled })} />
-        <div className="max-w-xs">
-          <Field label={t('simrides.cal.declined.fee')} hint={t('simrides.cal.declined.feeHint')} error={error('declinedFee')}>
-            <Input inputMode="decimal" value={form.declinedFee} onChange={e => onChange({ declinedFee: e.target.value })} disabled={disabled || !form.declinedRidesEnabled} />
-          </Field>
-        </div>
-      </fieldset>
-
-      <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0" disabled={disabled}>
         <legend className="mb-1 text-[13px] font-medium text-fg-muted">{t('simrides.cal.cancellation.title')}</legend>
         <Check checked={form.cancellationFeeEnabled} disabled={disabled} label={t('simrides.cal.cancellation.enabled')}
           hint={t('simrides.cal.cancellation.hint')}
           onChange={cancellationFeeEnabled => onChange({ cancellationFeeEnabled })} />
         <div className="max-w-xs">
-          <Field label={t('simrides.cal.cancellation.fee')} hint={t('simrides.cal.declined.feeHint')} error={error('cancellationFee')}>
+          <Field label={t('simrides.cal.cancellation.fee')} hint={t('simrides.cal.cancellation.feeHint')} error={error('cancellationFee')}>
             <Input inputMode="decimal" value={form.cancellationFee} onChange={e => onChange({ cancellationFee: e.target.value })}
               disabled={disabled || !form.cancellationFeeEnabled} />
           </Field>

@@ -39,7 +39,7 @@ const world = vi.hoisted(() => ({
   isAdmin: true,
   /** What the screen handed the generator as the share setting and the return to base. */
   generatorSettings: [] as { shareSetting: unknown; returnToBase: unknown }[],
-  language: 'de' as 'de' | 'en',
+  language: 'de' as 'de' | 'en' | 'ar',
   /** Calls of the shared import hook: this screen never imports (01.12.2026). */
   imports: 0,
 }));
@@ -252,7 +252,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     // Generation and verification are two answers: a routed, clean month is generated, and says what its verdict is.
     expect(text).toContain('Erzeugung: erfolgreich, keine Regel verletzt');
     expect(text).toMatch(/VALIDATED_FOR_EXPORT|VERIFICATION_INCOMPLETE/);
-    expect(text).toContain('Abgelehnt (intern)');
+    expect(text).not.toContain('Abgelehnt (intern)');
     expect(text).toContain('Leerfahrten');
     // The money against Uber is its own answer (D10). With no Uber row for the
     // month it is INCOMPLETE and says why; it never reads as reconciled.
@@ -351,6 +351,23 @@ describe('SimulatedRidesPage, calendar mode', () => {
     // The calendar form is there: month, city, the cars and the generate button.
     expect(root.findAll(node => node.type === 'input' && node.props.type === 'month')).toHaveLength(1);
     expect(world.imports).toBe(0);
+  });
+
+  it.each([
+    ['de', 'Abgelehnte Aufträge', 'Abgelehnte Aufträge erzeugen', 'Gebühr je abgelehntem Auftrag', 'Stornogebühr je Fahrt'],
+    ['en', 'Declined orders', 'Generate declined orders', 'Fee per declined order', 'Cancellation fee per ride'],
+    ['ar', 'الطلبات المرفوضة', 'إنشاء الطلبات المرفوضة', 'الرسوم لكل طلب مرفوض', 'رسوم الإلغاء لكل رحلة'],
+  ] as const)('has no declined-orders section in %s (owner, 01.12.2026), while the cancellation fee stays', async (language, title, enable, fee, kept) => {
+    world.language = language;
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+    await settle(() => renderer.root.findAll(node => node.type === 'input' && node.props.type === 'month').length > 0, 100);
+    const text = collect(renderer.root);
+    // The control: the same finder sees the cancellation field, so an empty answer below is not an empty page.
+    expect(text).toContain(kept);
+    for (const label of [title, enable, fee]) expect(text).not.toContain(label);
+    expect(renderer.root.findAll(node => node.type === 'input' && node.props.type === 'checkbox'
+      && collect(node.parent ?? node).includes(enable))).toHaveLength(0);
   });
 
   it('a month that broke a rule is shown as an error and offers no download', async () => {

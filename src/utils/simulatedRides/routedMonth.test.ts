@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RouteBatchAnswer } from '../../../supabase/functions/_shared/travel-route-core';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { TravelRouter } from '../travelRouting/prefetch';
-import { CALENDAR_SHIFT_LIMITS, DECLINE_RULE_IDLE_IN_SHIFT, FULL_MONTH_GENERATOR_VERSION, generateFullMonth, validateFullMonth, type FullMonthInput } from './fullMonth';
+import { CALENDAR_SHIFT_LIMITS, FULL_MONTH_GENERATOR_VERSION, generateFullMonth, validateFullMonth, type FullMonthInput } from './fullMonth';
 import { DEFAULT_OPTIONS, validateRides } from './generator';
 import { haversineKm } from './geo';
 import { routeChecks, summariseRouteChecks } from './routeCheck';
@@ -58,7 +58,7 @@ const VEHICLES = [
 function input(over: Partial<FullMonthInput>): FullMonthInput {
   return {
     year: 2026, month: 10, base: BASE, pool: POOL, vehicles: VEHICLES, drivers: DRIVERS,
-    driverNotesMap: new Map(), seed: 20261029, settings: { declinedRidesEnabled: true }, ...over,
+    driverNotesMap: new Map(), seed: 20261029, settings: {}, ...over,
   };
 }
 
@@ -170,37 +170,14 @@ describe('what a note and a vehicle fact do to a simulated shift', () => {
   });
 });
 
-describe('declined and cancelled orders', () => {
-  it('a declined order names its rule, carries the tenant fee and reaches an idle car', () => {
-    const built = month({});
-    const declined = built.month.rides.filter(r => r.status === 'declined');
-    expect(declined.length).toBeGreaterThan(0);
-    for (const r of declined) {
-      expect(r.declineRule).toBe(DECLINE_RULE_IDLE_IN_SHIFT);
-      expect(r.declinedFeeCents).toBe(600);
-      expect([r.fare, r.tip, r.km]).toEqual([0, 0, 0]);
-    }
-    expect(built.internal.declined.declinedFeeCents).toBe(declined.length * 600);
-    expect(built.revenue.declinedFeeCents).toBe(0);
-    expect(built.violations).toEqual([]);
-  });
-
-  it('the validator catches a declined order placed inside a ride', () => {
-    const built = month({});
-    const ride = built.month.rides.find(r => r.status === 'completed')!;
-    const declined = built.month.rides.find(r => r.status === 'declined')!;
-    const moved = built.month.rides.map(r => (r === declined ? { ...r, vehicle: ride.vehicle, orderTransmittedMs: (ride.startMs as number) + 1000 } : r));
-    const found = validateFullMonth({ ...built.month, rides: moved }, built.period, new Map(), built.provenance.settings);
-    expect(found.some(v => v.includes('while it carried a passenger'))).toBe(true);
-  });
-
+describe('cancelled orders', () => {
   it('a cancellation carries no fare and no fee unless the tenant charges one', () => {
     const built = month({ options: { cancellationShare: 0.2 } });
     const cancelled = built.month.rides.filter(r => r.status === 'cancelled');
     expect(cancelled.length).toBeGreaterThan(0);
     expect(cancelled.every(r => r.fare === 0)).toBe(true);
     expect(built.revenue.cancelledFeeCents).toBe(0);
-    const charged = month({ options: { cancellationShare: 0.2 }, settings: { declinedRidesEnabled: true, cancellationFeeEnabled: true } });
+    const charged = month({ options: { cancellationShare: 0.2 }, settings: { cancellationFeeEnabled: true } });
     expect(charged.revenue.cancelledFeeCents).toBe(charged.revenue.counts.cancelled * 600);
   });
 

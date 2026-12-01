@@ -54,8 +54,8 @@ describe('a calendar month holds no declined order', () => {
   it('no ride of any run is declined, and no id of the AB series exists', () => {
     for (const seed of [1, 4711, 2026]) {
       const r = run({ seed });
-      expect(r.month.rides.some(x => x.status === 'declined')).toBe(false);
-      expect(r.month.rides.some(x => x.tripId.startsWith('AB'))).toBe(false);
+      expect((r.month.rides as { status: string }[]).some(x => x.status === 'declined')).toBe(false);
+      expect(r.month.rides.some(x => (x.tripId ?? '').startsWith('AB'))).toBe(false);
     }
   });
 });

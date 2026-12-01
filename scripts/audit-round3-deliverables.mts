@@ -138,9 +138,6 @@ const WERKSTATT = [
 
 const SETTINGS: Partial<SimulationTenantSettings> = {
   // Both audit features on, so the deliverable exercises them. They ship off.
-  declinedRidesEnabled: true,
-  declinedShare: 0.06,
-  declinedFeeCents: 600,
   chargeDeclinedFeeOnCancelled: false,
   monthlyRevenueShareEnabled: true,
   basisIncludesTips: false,
@@ -170,7 +167,6 @@ function financialReport(r: FullMonthResult): string {
   lines.push('-'.repeat(72));
   row('Aufträge insgesamt', String(v.counts.total));
   row('davon abgeschlossen', String(v.counts.completed));
-  row('davon abgelehnt (DECLINED)', String(v.counts.declined));
   row('davon storniert (CANCELLED)', String(v.counts.cancelled));
   lines.push('');
   lines.push('2. ERLÖSE');
@@ -179,7 +175,6 @@ function financialReport(r: FullMonthResult): string {
   row('  davon per App', euro(v.appFareCents));
   row('  davon Bargeld', euro(v.cashFareCents));
   row('Trinkgelder', euro(v.tipCents));
-  row('Ablehnungsgebühren', euro(v.declinedFeeCents));
   row('Stornogebühren nach Firmenregel', euro(v.cancelledFeeCents));
   row('Kilometer abgeschlossener Fahrten', `${v.km.toFixed(2).replace('.', ',')} km`);
   lines.push('');
@@ -312,7 +307,7 @@ console.log(`wrote ${OUT}`);
 console.log(`  ${workbook.fileName} (${workbook.bytes.length} bytes)`);
 console.log(`  days ${result.days.length}, zero-ride ${result.days.filter(d => d.zeroRideDay).length}, shifts ${result.month.shifts.length}, rides ${result.month.rides.length}`);
 console.log(`  blocked by a driver note ${result.refusals.filter(r => r.reason === 'driver_blocked_by_note').length}`);
-console.log(`  completed ${result.revenue.counts.completed}, declined ${result.revenue.counts.declined}, cancelled ${result.revenue.counts.cancelled}`);
+console.log(`  completed ${result.revenue.counts.completed}, cancelled ${result.revenue.counts.cancelled}`);
 console.log(`  fares ${euro(result.revenue.fareCents)} (per-day sum ${euro(perDay)}, ${perDay === result.revenue.fareCents ? 'equal' : 'DIFFERS'})`);
 console.log(`  basis ${euro(result.basis.basisCents)}, rate ${result.share?.rate.ratePercent ?? '-'} %, amount ${result.share ? euro(result.share.result.amountCents) : '-'}, remainder ${result.share ? euro(result.share.result.remainderCents) : '-'}`);
 console.log(`  constraints ${result.constraints.length}, violations ${result.violations.length}, generator ${FULL_MONTH_GENERATOR_VERSION}`);

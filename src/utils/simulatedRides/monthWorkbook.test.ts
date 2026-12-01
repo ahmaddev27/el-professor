@@ -137,17 +137,14 @@ describe.each(CASES)('the month report, %s', (_label, year, m, dayCount) => {
   });
 });
 
-describe('declined and cancelled rides, the final rule of round 6', () => {
+describe('declined and cancelled rides, the final rule of round 6 (no order is declined any more)', () => {
   it('exports zero declined rows, anywhere in the Fahrtenbuch report', async () => {
     const result = await month(2026, 10);
-    expect(result.internal.declined.counts.declined).toBeGreaterThan(0);
     const book = readBack(result);
     expect(book.tableOf(SHEET_RIDES).filter(r => r.Status === 'abgelehnt')).toHaveLength(0);
-    const ids = new Set(result.month.rides.filter(r => r.status === 'declined').map(r => r.tripId));
     for (const sheet of book.report.payload.sheets) {
       for (const row of sheet.rows) {
         expect(row.some(cell => cell === 'abgelehnt'), sheet.name).toBe(false);
-        expect(row.some(cell => typeof cell === 'string' && ids.has(cell)), sheet.name).toBe(false);
       }
     }
   });
@@ -177,11 +174,8 @@ describe('declined and cancelled rides, the final rule of round 6', () => {
     }
   });
 
-  it('keeps the decline fees out of every total', async () => {
+  it('totals the month from its fares and cancellation fees alone', async () => {
     const result = await month(2026, 10);
-    const declinedFees = result.internal.declined.declinedFeeCents;
-    expect(declinedFees).toBe(result.internal.declined.counts.declined * 600);
-    expect(result.revenue.declinedFeeCents).toBe(0);
     const t = monthTotals(result);
     expect(t.fareCents + t.cancelledFeeCents).toBe(result.revenue.fareCents + result.revenue.cancelledFeeCents);
   });
@@ -246,7 +240,7 @@ describe('one share in the files: D1 only (29.11.2026)', () => {
     expect([...revenue.keys()]).toEqual([
       'Fahrten im Bericht', 'Abgeschlossen', 'Storniert', 'Fahrpreise (EUR)', 'Stornogebuehren (EUR)', 'Trinkgeld (EUR)',
       'Kilometer', 'Zahlung App (EUR)', 'Zahlung Bar (EUR)', 'Monatssumme Fahrpreise App + Bar (EUR)',
-      'Stornogebuehr der Firma (EUR)', 'Abgelehnte Auftraege', 'Unternehmensanteil',
+      'Stornogebuehr der Firma (EUR)', 'Unternehmensanteil',
     ]);
     const a = book.tableOf(SHEET_RIDES);
     const completed = a.filter(r => r.Status === 'abgeschlossen');

@@ -24,7 +24,7 @@ import {
 import { buildPeriod, operatingDayIn, type PeriodDay } from './period';
 import { fnv1a } from './hash';
 import { createRng } from './rng';
-import { countRevenue, inExportScope, type RevenueBreakdown } from './revenue';
+import { countRevenue, type RevenueBreakdown } from './revenue';
 import { marginProblem } from './repositioning';
 import {
   buildRepositioningLegs,
@@ -283,13 +283,9 @@ export interface DaySummary {
   rides: number;
   completed: number;
   cancelled: number;
-  /** Declined orders of the day. Internal: in no figure of the report. */
-  declined: number;
   fareCents: number;
   tipCents: number;
   cancelledFeeCents: number;
-  /** The declined orders' fees. Internal, like `declined`. */
-  declinedFeeCents: number;
   km: number;
   /**
    * Drivers who actually held a ride this day. Not "could have worked": a
@@ -396,11 +392,6 @@ export interface FullMonthResult {
   /** Every empty drive, as a record of its own. Never a ride row. */
   repositioning: RepositioningLeg[];
   repositioningSummary: RepositioningSummary;
-  /**
-   * The declined orders' money, counted apart. Internal: it is in no total of
-   * the Fahrtenbuch report.
-   */
-  internal: { declined: RevenueBreakdown };
   /** How each accepted shift was scheduled: what the ride loop refused before it stopped. */
   scheduling: SchedulingRecord[];
   /** Every driver's month as planned from the Drivers page, before any vehicle was chosen. */
@@ -717,29 +708,16 @@ export function generateFullMonth(
   const driverOutcomes = driverPlans.map(plan => outcomeOf(plan, month.shifts, missed.get(plan.driverId) ?? []));
 
   // A cancellation earns nothing unless the tenant says so (decision 3 of
-  // 29.10.2026), and that fee is `declineFeeOf`'s, a field of its own. The
+  // 29.10.2026). The
   // generator's own draw from CANCELLATION_FEES stays drawn, so the random
   // stream and every later ride are what they were; only the cell is zero.
   for (const ride of month.rides) if (ride.status === 'cancelled') ride.fare = 0;
 
-  // After every shift, so the shared random stream and every completed ride's
-  // transmission instant are exactly what they are with the feature off.
-  month.rides.push(
-    ...declinedOrders(month.shifts, month.rides, settings, ctx.usedTransmits, input.pool, input.seed, opts.appPaymentShare),
-  );
   month.rides.sort((a, b) => a.orderTransmittedMs - b.orderTransmittedMs);
   // The month's ride list is final here, so every order gets its identity now,
-  // in transmission order. The report's rides and the declined orders count
-  // in two series (F, AB): a ride's id is the same whether declined orders
-  // were generated or not, and no id in the Fahrtenbuch report has a gap
-  // where an order it does not hold would be.
+  // in transmission order.
   let rideNo = 0;
-  let declinedNo = 0;
-  for (const ride of month.rides) {
-    ride.tripId = inExportScope(ride)
-      ? `F${String(++rideNo).padStart(5, '0')}`
-      : `AB${String(++declinedNo).padStart(5, '0')}`;
-  }
+  for (const ride of month.rides) ride.tripId = `F${String(++rideNo).padStart(5, '0')}`;
 
   // Section 6: no tip is drawn. The generator's draw stays drawn, so the
   // shared random stream and every ride are what they were; every tip is then
@@ -754,10 +732,7 @@ export function generateFullMonth(
     shareSetting: input.shareSetting ?? null,
   });
 
-  // The Fahrtenbuch report's money is counted over its own rides only. A
-  // declined order's fee is counted apart and reaches none of it.
-  const revenue = countRevenue(month.rides.filter(inExportScope), settings);
-  const declined = countRevenue(month.rides.filter(r => !inExportScope(r)), settings);
+  const revenue = countRevenue(month.rides, settings);
 
   const constraints = buildConstraintDecisionLog({
     drivers: input.drivers,
@@ -847,7 +822,6 @@ export function generateFullMonth(
       routeSummary: summariseRouteChecks(checks),
       repositioning,
       repositioningSummary: summariseRepositioning(repositioning),
-      internal: { declined },
       scheduling,
       driverPlans,
       driverOutcomes,
@@ -1244,137 +1218,6 @@ function checkDutyShape(label: string, parts: readonly SimShift[], work: number,
   if (one.endsAtBase !== true) out.push(`${label}: part 1 does not end at the base`);
 }
 
-/**
- * The declined orders of the month (section 3), built after every shift is
- * built, from a **random stream of their own**.
- *
- * ## Why this is a second pass, and the measurement that forced it
- *
- * The first version drew inside `placeShift`, from the generator's shared
- * `ctx.rng`. Every draw it made consumed a number the next shift's own draws
- * would have taken, so switching the feature on moved **every later shift** —
- * measured at one seed as **778 completed rides with it off against 749 with it
- * on**. The comment here claimed a declined order "moves no other ride", and
- * that claim was false.
- *
- * Run afterwards, from a stream seeded off the month's seed, the completed
- * rides are what they are with the feature off, ride for ride: this pass
- * touches the shared stream not at all. `monthlyRate.ts` separates its stream
- * for exactly the same reason, and for the same reason it is not optional.
- *
- * **The one coupling that remains, stated rather than glossed over.** A
- * transmission instant has to be unique across the month, because it feeds
- * `source_row_key` and a repeat would hash two rides to one key. So a
- * collision steps forward by a millisecond. Because this pass runs **last**,
- * every completed ride has already claimed its instant and none can be pushed
- * — a collision can only ever move a declined order. Were the order reversed,
- * a declined order could nudge a real ride's clock by a millisecond.
- *
- * A declined order keeps no clock times, no fare, no tip and no kilometre,
- * exactly as a cancelled ride does, so it consumes none of the shift's time.
- */
-function declinedOrders(
-  shifts: readonly SimShift[],
-  rides: readonly SimRide[],
-  settings: SimulationTenantSettings,
-  usedTransmits: Set<number>,
-  pool: readonly PoolAddress[],
-  seed: number,
-  appPaymentShare: number,
-): SimRide[] {
-  if (!settings.declinedRidesEnabled || settings.declinedShare <= 0) return [];
-  const rng = createRng(declinedStreamSeed(seed));
-  const out: SimRide[] = [];
-  const busyByShift = new Map<string, Busy[]>();
-  for (const r of rides) {
-    if (r.status !== 'completed' || r.startMs === null || r.endMs === null) continue;
-    busyByShift.set(r.shiftId, [...(busyByShift.get(r.shiftId) ?? []), { start: r.startMs, end: r.endMs }]);
-  }
-  for (const shift of shifts) {
-    if (shift.endMs <= shift.startMs) continue;
-    const idle = idleSegments(shift, busyByShift.get(shift.id) ?? []);
-    const idleMs = idle.reduce((n, seg) => n + (seg.end - seg.start), 0);
-    if (idleMs <= 0) continue;
-    // One draw per hour of the shift, so the share reads as "a share of orders"
-    // at any shift length rather than as a flat count per shift.
-    const hours = Math.max(1, Math.round((shift.endMs - shift.startMs) / 3_600_000));
-    for (let i = 0; i < hours; i++) {
-      if (!rng.chance(settings.declinedShare)) continue;
-      const at = instantInIdle(idle, rng.int(0, idleMs - 1));
-      let orderTransmittedMs = at;
-      while (usedTransmits.has(orderTransmittedMs)) orderTransmittedMs += 1;
-      usedTransmits.add(orderTransmittedMs);
-      const pickup = rng.pick(pool);
-      const dropoff = rng.pick(pool);
-      out.push({
-        shiftId: shift.id,
-        vehicle: shift.vehicle,
-        driver: shift.driver,
-        status: 'declined',
-        declinedFeeCents: settings.declinedFeeCents,
-        declineRule: DECLINE_RULE_IDLE_IN_SHIFT,
-        orderReceivedMs: Math.floor(orderTransmittedMs / 1000) * 1000,
-        orderTransmittedMs,
-        plannedPickupMs: null,
-        startMs: null,
-        endMs: null,
-        vehiclePosition: pickup,
-        pickup,
-        dropoff,
-        fare: 0,
-        tip: 0,
-        km: 0,
-        payment: rng.chance(appPaymentShare) ? 'App' : 'Bar',
-        prebooked: false,
-      });
-    }
-  }
-  return out;
-}
-
-/**
- * The eligibility rule of a decline fee in the simulation: the order reached
- * the driver while the shift was running and no passenger was in the car. An
- * order offered mid-ride is not one a driver could take, and charging for
- * refusing it would invent a fee; the generator therefore only ever places a
- * declined order in idle time, and every declined ride names this rule.
- */
-export const DECLINE_RULE_IDLE_IN_SHIFT = 'idle_in_shift';
-
-/** The parts of a shift no completed ride occupies. */
-function idleSegments(shift: SimShift, busy: readonly Busy[]): Busy[] {
-  const sorted = [...busy].sort((a, b) => a.start - b.start);
-  const out: Busy[] = [];
-  let cursor = shift.startMs;
-  for (const b of sorted) {
-    if (b.start > cursor) out.push({ start: cursor, end: Math.min(b.start, shift.endMs) });
-    cursor = Math.max(cursor, b.end);
-  }
-  if (cursor < shift.endMs) out.push({ start: cursor, end: shift.endMs });
-  return out.filter(seg => seg.end > seg.start);
-}
-
-/** The instant `offsetMs` into the concatenated idle segments. */
-function instantInIdle(idle: readonly Busy[], offsetMs: number): number {
-  let left = offsetMs;
-  for (const seg of idle) {
-    const length = seg.end - seg.start;
-    if (left < length) return seg.start + left;
-    left -= length;
-  }
-  return idle[idle.length - 1].end - 1;
-}
-
-/**
- * The sub-seed of the declined orders' stream. A plain mix, like
- * `shareStreamSeed`: it only has to be stable, and not to be the generator's
- * own seed, so that the same month reproduces and the shared stream is left
- * exactly as it was.
- */
-export function declinedStreamSeed(seed: number): number {
-  return ((Math.trunc(seed) ^ 0x2545_f491) + 0x9e37_79b9) >>> 0;
-}
-
 /** Every day of the period with its figures, zero-ride days included. */
 function summariseDays(
   period: readonly PeriodDay[],
@@ -1395,11 +1238,8 @@ function summariseDays(
 
   return period.map(day => {
     const all = ridesByDay.get(day.day) ?? [];
-    // The day's figures are the Fahrtenbuch report's: its own rides only. The
-    // declined orders are counted beside them, for the internal report.
-    const rides = all.filter(inExportScope);
+    const rides = all;
     const breakdown = countRevenue(rides, settings);
-    const declined = countRevenue(all.filter(r => !inExportScope(r)), settings);
     const dayRefusals = refusals.filter(r => r.day === day.day);
     const workedDrivers = new Set(rides.map(r => r.driver.id ?? `name:${r.driver.name}`));
     return {
@@ -1410,11 +1250,9 @@ function summariseDays(
       rides: rides.length,
       completed: breakdown.counts.completed,
       cancelled: breakdown.counts.cancelled,
-      declined: declined.counts.declined,
       fareCents: breakdown.fareCents,
       tipCents: breakdown.tipCents,
       cancelledFeeCents: breakdown.cancelledFeeCents,
-      declinedFeeCents: declined.declinedFeeCents,
       km: breakdown.km,
       driversWorked: workedDrivers.size,
       refusals: dayRefusals,
@@ -1476,31 +1314,10 @@ export function validateFullMonth(
     }
   }
 
-  // 4. A declined ride carries a fee and no fare, a completed one the reverse.
+  // 4. A cancelled ride carries no fare.
   for (const ride of month.rides) {
-    if (ride.status === 'declined' && (ride.fare !== 0 || ride.tip !== 0 || ride.km !== 0)) {
-      out.push(`declined ride of shift ${ride.shiftId} carries a fare, a tip or a distance`);
-    }
-    if (ride.status === 'completed' && ride.declinedFeeCents !== undefined) {
-      out.push(`completed ride of shift ${ride.shiftId} carries a decline fee`);
-    }
     if (ride.status === 'cancelled' && ride.fare !== 0) {
       out.push(`cancelled ride of shift ${ride.shiftId} carries a fare`);
-    }
-  }
-
-  // 5. A declined order fell in idle time: no completed ride of the same
-  //    vehicle was carrying a passenger at that instant.
-  const carrying = new Map<string, { start: number; end: number }[]>();
-  for (const ride of month.rides) {
-    if (ride.status !== 'completed' || ride.startMs === null || ride.endMs === null) continue;
-    carrying.set(ride.vehicle.plate, [...(carrying.get(ride.vehicle.plate) ?? []), { start: ride.startMs, end: ride.endMs }]);
-  }
-  for (const ride of month.rides) {
-    if (ride.status !== 'declined') continue;
-    const t = ride.orderTransmittedMs;
-    if ((carrying.get(ride.vehicle.plate) ?? []).some(b => t >= b.start && t < b.end)) {
-      out.push(`declined order of shift ${ride.shiftId} reached the car while it carried a passenger`);
     }
   }
 

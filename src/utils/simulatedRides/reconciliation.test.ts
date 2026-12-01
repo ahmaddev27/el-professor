@@ -9,7 +9,6 @@ import {
   reconcileMonth,
   type ReconcileUber,
 } from './reconciliation';
-import { inExportScope } from './revenue';
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
 import type { UberDriverDay, UberFigures, UberPeriodTotal } from './uberImport';
 import type { GeoPoint, PoolAddress, SimRide, SimShift } from './types';
@@ -66,7 +65,7 @@ const ride = (shiftId: string, driverId: string, status: SimRide['status'] = 'co
 function smallMonth() {
   const shifts = [shift('s1', ALPHA, '2026-09-08'), shift('s2', ALPHA, '2026-09-09'), shift('s3', BETA, '2026-09-08')];
   const rides = [
-    ride('s1', ALPHA), ride('s1', ALPHA), ride('s1', ALPHA, 'cancelled'), ride('s1', ALPHA, 'declined'),
+    ride('s1', ALPHA), ride('s1', ALPHA), ride('s1', ALPHA, 'cancelled'),
     ride('s2', ALPHA),
     ride('s3', BETA), ride('s3', BETA),
   ];
@@ -91,7 +90,7 @@ describe('allocateImportedTips: Uber tips, to the cent, on the driver\'s own rid
     const [alloc] = allocateImportedTips({ uber, rides, shifts, seed: 7 });
     expect(alloc).toMatchObject({ outcome: 'allocated', importedCents: 1001, allocatedCents: 1001, completedRides: 2 });
     expect(tipCentsOf(rides, r => r.shiftId === 's1')).toBe(1001);
-    // Never on a cancelled ride or a declined order.
+    // Never on a cancelled ride.
     expect(rides.filter(r => r.status !== 'completed').every(r => r.tip === 0)).toBe(true);
     // Never moved to another day of the same driver, or to another driver.
     expect(tipCentsOf(rides, r => r.shiftId !== 's1')).toBe(0);
@@ -205,7 +204,6 @@ describe('checkTips: a cent nobody can account for is FAILED', () => {
     ['one cent lost from the remainder', rides => { const r = rides.find(x => x.tip > 0)!; r.tip = Math.round(r.tip * 100 - 1) / 100; }],
     ['one cent invented', rides => { const r = rides.find(x => x.tip > 0)!; r.tip = Math.round(r.tip * 100 + 1) / 100; }],
     ['a tip on a cancelled ride', rides => { rides.find(x => x.status === 'cancelled')!.tip = 1; }],
-    ['a tip on a declined order', rides => { rides.find(x => x.status === 'declined')!.tip = 1; }],
     ['a tip moved from Beta to Alpha', rides => {
       const from = rides.find(x => x.driver.id === BETA && x.tip > 0)!;
       const to = rides.find(x => x.shiftId === 's1' && x.status === 'completed')!;
@@ -498,7 +496,7 @@ describe('generateFullMonth: the tips are Uber\'s, never drawn', () => {
   });
 });
 
-describe('classes 19 and 20: cancellations and declined orders', () => {
+describe('class 19: cancellations', () => {
   it('charges a cancelled ride only the configured fee, and no tip (class 19)', () => {
     const cancelled = withUber.month.rides.filter(r => r.status === 'cancelled');
     expect(cancelled.length).toBeGreaterThan(0);
@@ -509,14 +507,5 @@ describe('classes 19 and 20: cancellations and declined orders', () => {
     const n = feeMonth.month.rides.filter(r => r.status === 'cancelled').length;
     expect(feeMonth.revenue.cancelledFeeCents).toBe(n * 500);
     expect(feeMonth.month.rides.filter(r => r.status === 'cancelled').every(r => r.tip === 0)).toBe(true);
-  });
-
-  it('keeps every declined order out of the Fahrtenbuch report (class 20)', () => {
-    const declinedMonth = run({ uber: UBER, settings: { declinedRidesEnabled: true } });
-    const declined = declinedMonth.month.rides.filter(r => r.status === 'declined');
-    expect(declined.length).toBeGreaterThan(0);
-    expect(declined.every(r => !inExportScope(r) && r.tip === 0)).toBe(true);
-    expect(declinedMonth.month.rides.filter(inExportScope).some(r => r.status === 'declined')).toBe(false);
-    expect(verifyMonth(declinedMonth).checks.find(c => c.code === 'declined_not_exported')!.outcome).toBe('passed');
   });
 });
