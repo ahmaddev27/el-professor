@@ -17,6 +17,7 @@ import { getWeeksOfMonth, getWeekNumberForDate, WeekOfMonth, getBusinessMonthRan
 import UberEarningsImportModal from './UberEarningsImportModal';
 import IncomeGroupedList, { type IncomeLevel } from './IncomeGroupedList';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
+import { UberHistoryApprovalCard } from './income/UberHistoryApprovalCard';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import { selectableDrivers } from '../utils/driverStatus';
@@ -930,6 +931,7 @@ const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers }) => {
           widest child's content, and the tables alone would push the page past
           375 px. */}
       <div className="grid grid-cols-1 gap-4">
+        <UberHistoryApprovalCard />
         {!loadFailed && (
           <KpiCard
             label={t('inc.totalFiltered')}

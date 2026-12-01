@@ -132,9 +132,21 @@ export type ProbeClass =
   | { kind: 'refused' }
   | { kind: 'abort' };
 
-/** Reidey's refusals that are about the connection, not about the stretch asked for. */
-const CONNECTION_REFUSALS: ReadonlySet<string> = new Set([
-  'token_rejected', 'seal_unreadable', 'not_connected', 'uber_session_rejected', 'no_proxy',
+/**
+ * The only Reidey refusals that mean "the content of this stretch": Uber
+ * declined that stretch (`uber_error`), a figure in it could not be read
+ * (`unreadable_amount`), or its answer passed the page cap (`too_many_pages`).
+ *
+ * It fails closed. A reason not named here, a missing reason, a connection
+ * reason and every reason that could be systematic abort: `uber_graphql_error`,
+ * `unexpected_response` and `bad_request` can come from a schema change or from
+ * how we build the request, and then every day of a batch would come back the
+ * same and be staged incomplete for good, exactly as `no_uber_session` did. An
+ * abort costs one tick, because the next run asks again; a reason wrongly left
+ * out delays a company and never moves money.
+ */
+const STRETCH_REFUSALS: ReadonlySet<string> = new Set([
+  'uber_error', 'unreadable_amount', 'too_many_pages',
 ]);
 /** A figure Reidey sent that we cannot read is Uber's problem with that stretch, not a broken link. */
 const UNREADABLE_FIGURE = 'amount_invalid';
@@ -149,12 +161,46 @@ export function classifyProbe(answer: EarningsAnswer): ProbeClass {
     return n > 0 || answer.unmatched.length > 0 ? { kind: 'data', drivers: n } : { kind: 'empty' };
   }
   if (answer.outcome === 'partner_refused') {
-    return answer.reason !== undefined && CONNECTION_REFUSALS.has(answer.reason) ? { kind: 'abort' } : { kind: 'refused' };
+    return answer.reason !== undefined && STRETCH_REFUSALS.has(answer.reason) ? { kind: 'refused' } : { kind: 'abort' };
   }
   if (answer.outcome === 'partner_malformed') {
     return answer.detail === UNREADABLE_FIGURE ? { kind: 'refused' } : { kind: 'abort' };
   }
   return { kind: 'abort' };
+}
+
+// ─── Staging days, with a breaker ────────────────────────────────────────────
+
+/**
+ * Refused days in a row after which a company's run stages nothing more.
+ * `uber_error` also carries Uber's rate limit (429), so even the allow-list
+ * above can come back the same for every day of a batch. The days already
+ * staged stay incomplete and are asked again later; the rest wait for the next
+ * run.
+ */
+export const REFUSED_DAYS_IN_A_ROW_LIMIT = 3;
+
+/** One company's count within one run. A day with data or an empty day resets it. */
+export interface StageBreaker { refusedInARow: number }
+
+/** What staging one day ended in: stored complete, stored incomplete (refused), or the run stops. */
+export type StagedDay = 'complete' | 'incomplete' | 'stop';
+
+/**
+ * Stages `days` in order through `stageDay`. `tripped` means the breaker
+ * opened: the last `REFUSED_DAYS_IN_A_ROW_LIMIT` days were all refused, and
+ * the caller stages nothing more for this company in this run.
+ */
+export async function stageInOrder(
+  days: readonly string[], breaker: StageBreaker, stageDay: (day: string) => Promise<StagedDay>,
+): Promise<'continue' | 'stop' | 'tripped'> {
+  for (const day of days) {
+    const got = await stageDay(day);
+    if (got === 'stop') return 'stop';
+    breaker.refusedInARow = got === 'incomplete' ? breaker.refusedInARow + 1 : 0;
+    if (breaker.refusedInARow >= REFUSED_DAYS_IN_A_ROW_LIMIT) return 'tripped';
+  }
+  return 'continue';
 }
 
 // ─── The run's clock ─────────────────────────────────────────────────────────

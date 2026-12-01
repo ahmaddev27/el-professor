@@ -29,7 +29,8 @@ import {
 import { planDay } from './uber-pull-core.ts';
 import {
   actionFor, applyProbeAnswer, canStartCall, classifyProbe, isMeasureDone, measureOutcome,
-  measureStateFor, nextProbe, parseHistoryState, type HistoryState, type MeasureState,
+  measureStateFor, nextProbe, parseHistoryState, stageInOrder, type HistoryState, type MeasureState,
+  type StageBreaker, type StagedDay,
 } from './uber-history-core.ts';
 
 const FN = 'notify-expiries';
@@ -54,6 +55,8 @@ export interface UberHistoryReport {
   finished: number;
   /** A company stopped for this run by a connection problem, nothing recorded. */
   stopped: number;
+  /** A company whose staging stopped for this run after refused days in a row (REFUSED_DAYS_IN_A_ROW_LIMIT). */
+  breaker_tripped: number;
   failed: number;
   /** Companies left for a later tick because the run's time was used. */
   deferred: number;
@@ -64,8 +67,8 @@ export interface UberHistoryReport {
 function emptyReport(mode: UberHistoryMode): UberHistoryReport {
   return {
     mode, companies_scanned: 0, companies_planned: 0, probes: 0, measures_finished: 0, days_staged: 0,
-    days_incomplete: 0, weeks_applied: 0, waiting_approval: 0, finished: 0, stopped: 0, failed: 0,
-    deferred: 0, items: [],
+    days_incomplete: 0, weeks_applied: 0, waiting_approval: 0, finished: 0, stopped: 0, breaker_tripped: 0,
+    failed: 0, deferred: 0, items: [],
   };
 }
 
@@ -107,6 +110,10 @@ const REPORT_NUMBERS = [
   'days_total', 'days_staged', 'days_with_data', 'days_incomplete', 'unmatched_total', 'hand_typed_in_range',
   // 20261130130000: the hand-typed copies the yes would remove, and what stays held.
   'hand_copy_rows', 'hand_copy_cents', 'hand_held_rows',
+  // 20261201100000: weekly rows held because Uber's days do not sum to them, and the changed days.
+  'multi_day_held_sum_differs', 'sum_differs_stored_cents', 'sum_differs_uber_cents',
+  'changed_driver_days', 'changed_cents_before', 'changed_cents_after', 'largest_drop_cents',
+  'driver_days_kept_reported_empty',
 ] as const;
 const PREVIEW_NUMBERS = ['rows_deleted', 'rows_inserted', 'multi_day_converted'] as const;
 
@@ -138,6 +145,8 @@ interface Run {
   deadlineMs: number;
   report: UberHistoryReport;
   token: string | null;
+  /** Refused days in a row for this company in this run; it lives as long as the run. */
+  breaker: StageBreaker;
 }
 
 /** What one step tells the loop: carry on with a fresh state, or leave the company. */
@@ -146,7 +155,7 @@ type Step = 'continue' | 'stop';
 async function advanceCompany(
   ctx: PartnerContext, companyId: string, deadlineMs: number, report: UberHistoryReport,
 ): Promise<void> {
-  const run: Run = { ctx, companyId, deadlineMs, report, token: null };
+  const run: Run = { ctx, companyId, deadlineMs, report, token: null, breaker: { refusedInARow: 0 } };
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const state = await readState(run);
     if (state === null) return;
@@ -254,7 +263,7 @@ async function sendDay(
   return (data as { ok?: boolean } | null)?.ok === true;
 }
 
-async function stageOneDay(run: Run, day: string): Promise<Step> {
+async function stageOneDay(run: Run, day: string): Promise<StagedDay> {
   const got = await fetchStageDay(run, day);
   if (got.kind === 'deadline') { run.report.deferred += 1; return 'stop'; }
   if (got.kind === 'abort') { run.report.stopped += 1; return 'stop'; }
@@ -263,16 +272,17 @@ async function stageOneDay(run: Run, day: string): Promise<Step> {
   if (!(await sendDay(run, day, payload, !incomplete))) return 'stop';
   run.report.days_staged += 1;
   if (incomplete) run.report.days_incomplete += 1;
-  return 'continue';
+  return incomplete ? 'incomplete' : 'complete';
 }
 
 async function stage(run: Run, state: HistoryState): Promise<Step> {
   if (state.nextStageDays.length === 0) return 'stop';
-  for (const day of state.nextStageDays) {
+  const end = await stageInOrder(state.nextStageDays, run.breaker, async (day) => {
     if (!canStartCall(Date.now(), run.deadlineMs)) { run.report.deferred += 1; return 'stop'; }
-    if ((await stageOneDay(run, day)) === 'stop') return 'stop';
-  }
-  return 'continue';
+    return stageOneDay(run, day);
+  });
+  if (end === 'tripped') { run.report.breaker_tripped += 1; return 'stop'; }
+  return end;
 }
 
 // ─── Apply ───────────────────────────────────────────────────────────────────
