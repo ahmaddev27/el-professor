@@ -15,7 +15,9 @@ import {
   clearSessionClock,
   createSessionWatch,
   readLastActivity,
+  discardStaleRememberChoice,
   readRememberUntil,
+  sessionIdOf,
   recordRememberChoice,
   writeLastActivity,
   type SessionWatch,
@@ -261,7 +263,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   //
   // The session the watch looks at, set synchronously wherever one is installed:
   // React state arrives a render later, after the timer or the listener has read it.
-  const watchedRef = useRef<{ userId: string; signedInAt: number | null } | null>(null);
+  const watchedRef = useRef<{ userId: string; sessionId: string | null; signedInAt: number | null } | null>(null);
   const policySignOutRef = useRef<() => Promise<void>>();
 
   /** The rule's inputs as they stand now; storage is read afresh, because another tab may have written it. */
@@ -272,7 +274,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return {
       now: Date.now(),
       lastActivity: readLastActivity(store),
-      rememberUntil: readRememberUntil(store, watched.userId),
+      rememberUntil: readRememberUntil(store, watched.userId, watched.sessionId),
       signedInAt: watched.signedInAt,
     };
   };
@@ -289,7 +291,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   /** Points the watch at a session. */
   const watchSession = (current: Session) => {
-    watchedRef.current = { userId: current.user.id, signedInAt: parseSignedInAt(current.user.last_sign_in_at) };
+    watchedRef.current = { userId: current.user.id, sessionId: sessionIdOf(current.access_token), signedInAt: parseSignedInAt(current.user.last_sign_in_at) };
   };
 
   /** Ends the session now if the rule says so, without waiting for the timer. */
@@ -489,6 +491,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // rule kept the session — before the profile load, so however long
           // that takes it cannot carry an idle session past its deadline.
           watchSession(existingSession);
+          // A session another path installed (a reset or invitation link that
+          // supabase-js read from the address) has no recorded choice.
+          discardStaleRememberChoice(browserClockStore(), existingSession.user.id, watchedRef.current?.sessionId ?? null);
           if (endsByPolicy()) {
             await policySignOutRef.current?.();
             setLoading(false);
@@ -519,8 +524,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // the rule had already ended.
             const newAccount = watchedRef.current?.userId !== session.user.id;
             watchSession(session);
-            if (event === 'SIGNED_IN' && newAccount) sessionWatch.signedIn();
-            else if (sessionWatch.check()?.decision === 'end') return;
+            if (event === 'SIGNED_IN' && newAccount) {
+              // A sign-in path that records no choice (a one-time code, a
+              // reset or invitation link) must not inherit an old one.
+              discardStaleRememberChoice(browserClockStore(), session.user.id, watchedRef.current?.sessionId ?? null);
+              sessionWatch.signedIn();
+            } else if (sessionWatch.check()?.decision === 'end') return;
             setSession(session);
             setUser(session.user);
             await loadUserProfile(session.user.id);
@@ -592,7 +601,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // "Angemeldet bleiben" came across the redirect in the marker, and this is
     // the one place it is read. A fresh press decides the mode either way; a
     // Google session restored with no marker keeps the mode it has.
-    if (intent) recordRememberChoice(browserClockStore(), user.id, intent.remember === true, Date.now());
+    if (intent) recordRememberChoice(browserClockStore(), user.id, sessionIdOf(session.access_token), intent.remember === true, Date.now());
 
     let cancelled = false;
 
@@ -656,7 +665,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.user) {
         // The sign-in decides the mode. A blocked account below is signed
         // straight out again, which forgets the choice with the session.
-        recordRememberChoice(browserClockStore(), data.user.id, options.remember === true, Date.now());
+        recordRememberChoice(browserClockStore(), data.user.id, sessionIdOf(data.session?.access_token), options.remember === true, Date.now());
         const blockReason = await checkProfileAccess(data.user.id);
         // A company waiting for approval, or rejected, is not a reason to end
         // the session: App renders PendingApprovalPage or RejectedPage for it.

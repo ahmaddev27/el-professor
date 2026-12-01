@@ -3,7 +3,7 @@ import { KeyRound } from 'lucide-react';
 import { passkeyMessageKey } from '../../lib/passkeyClient';
 import { signInWithPasskey } from '../../lib/passkeyFlows';
 import { usePasskeysEnabled } from '../../hooks/usePasskeysEnabled';
-import { browserClockStore, recordRememberChoice } from '../../lib/sessionWatch';
+import { browserClockStore, recordRememberChoice, sessionIdOf } from '../../lib/sessionWatch';
 import { Button } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
@@ -67,7 +67,7 @@ const PasskeyButton: React.FC<PasskeyButtonProps> = ({ divider = false, remember
     }
     // The sign-in decides the mode (`sessionPolicy.ts`), as a password one
     // does: the box on the same screen applies to the passkey too.
-    recordRememberChoice(browserClockStore(), result.value.userId, remember, Date.now());
+    recordRememberChoice(browserClockStore(), result.value.userId, sessionIdOf(result.value.accessToken), remember, Date.now());
     // The session is installed. AuthContext's listener swaps the public router
     // for the authenticated one and SignInRoute decides where it lands, so
     // there is deliberately no navigate() here — one issued across that swap

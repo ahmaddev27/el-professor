@@ -37,6 +37,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { transitionArrow, type TranslationKey } from '../i18n';
 import { engineText } from '../i18n/engineMessage';
+import { stripBidiIsolates } from '../utils/stripBidiIsolates';
 import { assessDay, formatShiftDuration, type DayWindow } from '../utils/shiftDayLimits';
 import {
   validateDriverNotesForPlanStep,
@@ -1154,7 +1155,7 @@ export default function MonatsplanungAssignmentPreview({
           }
         } else {
           for (const d of issue.details) {
-            confliktRows.push([issue.label, 'Ja', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, d]);
+            confliktRows.push([issue.label, 'Ja', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, stripBidiIsolates(d)]);
           }
         }
       }
