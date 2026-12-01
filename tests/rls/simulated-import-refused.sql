@@ -102,6 +102,7 @@ DECLARE
   ed  constant uuid := 'a0000000-0000-4000-8000-000000000002';
   ins_sim  text := $q$INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, is_simulated)
                       VALUES ('c0000000-0000-4000-8000-00000000000a', 5, 2026, 'sx.xlsx', %L, true)$q$;
+  v_ed text;
   ins_real text := $q$INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, is_simulated)
                       VALUES ('c0000000-0000-4000-8000-00000000000a', 5, 2026, 'sx.xlsx', %L, false)$q$;
 BEGIN
@@ -116,8 +117,11 @@ BEGIN
 
   PERFORM _sx_ok('allowed: the same insert with is_simulated = false still works for the administrator',
     _sx_try('authenticated', adm, format(ins_real, adm)) = 'rows 1');
-  PERFORM _sx_ok('allowed: the policy still refuses an editor''s real import, with a row-level security message, not our HINT',
-    _sx_try('authenticated', ed, format(ins_real, ed)) LIKE 'ERR 42501 - %row-level security%');
+  -- The hint slot is not '-' on every image (the 17.6 image adds a prose hint),
+  -- so the policy's refusal is told apart by its message and by the absence of our HINT.
+  v_ed := _sx_try('authenticated', ed, format(ins_real, ed));
+  PERFORM _sx_ok('allowed: the policy still refuses an editor''s real import, with a row-level security message, not our HINT (got: ' || v_ed || ')',
+    v_ed LIKE 'ERR 42501 %row-level security%' AND v_ed NOT LIKE '%simulated_import_refused%');
   PERFORM _sx_ok('allowed: the owner (a migration, supabase_admin) can still insert a simulated import',
     _sx_try(current_user::text, NULL, format(ins_sim, adm)) = 'rows 1');
 END $$;
