@@ -30,6 +30,8 @@ interface GoogleButtonProps {
   hintKey?: TranslationKey;
   /** What a visitor had already chosen on the signup screen, if anything. */
   selection?: GoogleSignInSelection | null;
+  /** "Angemeldet bleiben" on the sign-in screen; travels in the marker. */
+  remember?: boolean;
   /** Shows the "or" rule above the button. */
   divider?: boolean;
   /** Where the screen shows a failure to start the redirect. */
@@ -51,6 +53,7 @@ const GoogleButton: React.FC<GoogleButtonProps> = ({
   labelKey,
   hintKey,
   selection = null,
+  remember = false,
   divider = false,
   onError,
 }) => {
@@ -72,7 +75,7 @@ const GoogleButton: React.FC<GoogleButtonProps> = ({
 
   const press = async () => {
     setStarting(true);
-    const result = await startGoogleSignIn(from, { selection });
+    const result = await startGoogleSignIn(from, { selection, remember });
     if (!result.ok) {
       setStarting(false);
       onError?.(result.message);

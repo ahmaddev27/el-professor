@@ -8,9 +8,20 @@ import { nextAfterReconcile, reconcileOauthAccount } from '../lib/oauthAccountCl
 import { SIGN_IN_PATH, googleSignInRefusal } from '../lib/adminGate';
 import { attemptUntilAnswered } from '../lib/profileLoadRetry';
 import { subscriptionIsActive } from '../utils/planState';
-
-const SESSION_TIMEOUT = 20 * 60 * 1000;
-const LAST_ACTIVITY_KEY = 'lastActivity';
+import { parseSignedInAt } from '../lib/sessionPolicy';
+import {
+  ACTIVITY_EVENTS,
+  browserClockStore,
+  clearSessionClock,
+  createSessionWatch,
+  decideWatchClock,
+  readLastActivity,
+  readRememberUntil,
+  recordRememberChoice,
+  writeLastActivity,
+  type SessionWatch,
+  type WatchClock,
+} from '../lib/sessionWatch';
 
 interface UserProfile {
   id: string;
@@ -157,7 +168,7 @@ interface AuthContextType {
    * rejected, stays signed in and App shows PendingApprovalPage or RejectedPage.
    * Every other block signs the session straight out again and is returned.
    */
-  signIn: (email: string, password: string) => Promise<{ error: any; blockReason?: BlockReason }>;
+  signIn: (email: string, password: string, options?: SignInOptions) => Promise<{ error: any; blockReason?: BlockReason }>;
   signOut: () => Promise<void>;
   /**
    * A sentence for the sign-in screen after a session was ended for a reason of
@@ -200,6 +211,16 @@ interface AuthContextType {
   canDelete: (createdByOrRecord?: unknown, page?: PageKey) => boolean;
 }
 
+/** What the sign-in screen passes beside the credentials. */
+export interface SignInOptions {
+  /**
+   * "Angemeldet bleiben": keep this session for up to 30 days from now,
+   * without the 20-minute idle rule (`src/lib/sessionPolicy.ts`). Absent or
+   * false is the idle rule. Ignored for a platform account.
+   */
+  remember?: boolean;
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const useAuth = () => {
@@ -231,31 +252,61 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authNotice, setAuthNotice] = useState<TranslationKey | null>(null);
   const [googleSignInIntent, setGoogleSignInIntent] = useState<GoogleSignInIntent | null>(null);
 
-  const sessionTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const userRef = useRef<User | null>(null);
-  userRef.current = user;
+  // ─── When a session ends on its own (src/lib/sessionPolicy.ts) ────────────
+  //
+  // The rule is one pure function; this wires it to the browser. Two modes,
+  // decided at sign-in: a remembered session lasts until 30 days after it, and
+  // every other one ends after 20 minutes nobody used the browser. A platform
+  // account is always the second, whatever was ticked.
+  //
+  // The session the watch looks at, set synchronously wherever one is installed:
+  // React state arrives a render later, after the timer or the listener has read it.
+  const watchedRef = useRef<{ userId: string; signedInAt: number | null } | null>(null);
+  // Whether that account is platform staff; null until its profile has answered.
+  const platformRef = useRef<boolean | null>(null);
+  const policySignOutRef = useRef<() => Promise<void>>();
 
-  const isSessionExpired = (session: { user: { last_sign_in_at?: string | null } }) => {
-    // A session created moments ago — by a password-reset or invite link, or a
-    // sign-in in another tab — is not a stale one. Without this, anyone who had
-    // not used the app for 20 minutes (everyone who forgot a password, every
-    // newly invited employee) was signed out the instant their link signed them
-    // in, and saw "Link ungültig".
-    const FRESH_SIGN_IN_MS = 5 * 60 * 1000;
-    const signedInAt = session.user.last_sign_in_at ? Date.parse(session.user.last_sign_in_at) : NaN;
-    if (Number.isFinite(signedInAt) && Date.now() - signedInAt < FRESH_SIGN_IN_MS) return false;
-
-    const lastActivity = localStorage.getItem(LAST_ACTIVITY_KEY);
-    if (!lastActivity) return true;
-    return Date.now() - parseInt(lastActivity) > SESSION_TIMEOUT;
+  /** The rule's inputs as they stand now; storage is read afresh, because another tab may have written it. */
+  const readSessionClock = (): WatchClock | null => {
+    const watched = watchedRef.current;
+    if (!watched) return null;
+    const store = browserClockStore();
+    return {
+      now: Date.now(),
+      lastActivity: readLastActivity(store),
+      rememberUntil: readRememberUntil(store, watched.userId),
+      signedInAt: watched.signedInAt,
+      isPlatformStaff: platformRef.current,
+    };
   };
 
-  const updateLastActivity = () => {
-    localStorage.setItem(LAST_ACTIVITY_KEY, Date.now().toString());
+  const watchRef = useRef<SessionWatch | null>(null);
+  if (!watchRef.current) {
+    watchRef.current = createSessionWatch({
+      readClock: readSessionClock,
+      writeActivity: at => writeLastActivity(browserClockStore(), at),
+      onEnd: () => { void policySignOutRef.current?.(); },
+    });
+  }
+  const sessionWatch = watchRef.current;
+
+  /** Points the watch at a session; a different account starts with its platform flag unknown. */
+  const watchSession = (current: Session) => {
+    if (watchedRef.current?.userId !== current.user.id) platformRef.current = null;
+    watchedRef.current = { userId: current.user.id, signedInAt: parseSignedInAt(current.user.last_sign_in_at) };
+  };
+
+  /** Ends the session now if the rule says so, without waiting for the timer. */
+  const endsByPolicy = (): boolean => {
+    const clock = readSessionClock();
+    return clock !== null && decideWatchClock(clock).decision === 'end';
   };
 
   const clearSessionData = () => {
-    localStorage.removeItem(LAST_ACTIVITY_KEY);
+    clearSessionClock(browserClockStore());
+    sessionWatch.stop();
+    watchedRef.current = null;
+    platformRef.current = null;
     setUser(null);
     setSession(null);
     setProfile(null);
@@ -271,26 +322,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signOutRef = useRef<() => Promise<void>>();
-
-  const autoLogout = useCallback(() => {
-    if (sessionTimerRef.current) {
-      clearTimeout(sessionTimerRef.current);
-      sessionTimerRef.current = null;
-    }
-    signOutRef.current?.();
-  }, []);
-
-  const setupSessionTimer = useCallback(() => {
-    if (sessionTimerRef.current) clearTimeout(sessionTimerRef.current);
-    sessionTimerRef.current = setTimeout(autoLogout, SESSION_TIMEOUT);
-  }, [autoLogout]);
-
-  const handleUserActivity = useCallback(() => {
-    if (userRef.current) {
-      updateLastActivity();
-      setupSessionTimer();
-    }
-  }, [setupSessionTimer]);
 
   /**
    * One attempt. Returns whether the profile query *answered* — with a row or
@@ -323,6 +354,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(data ?? null);
       setProfileLoaded(true);
       answered = true;
+      // The session rule needs to know whether this is a platform account
+      // before it trusts a remembered session (see watchedRef).
+      if (watchedRef.current?.userId === userId) platformRef.current = data?.is_super_admin ?? false;
 
       // Account revocation must bite on every session, not only at sign-in.
       // signIn() calls checkProfileAccess, but a restored session and a session
@@ -457,16 +491,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (existingSession) {
-          if (isSessionExpired(existingSession)) {
-            await supabase.auth.signOut();
-            clearSessionData();
+          // Decided twice: before the profile, ending only what both the
+          // company and the platform reading end, and again once the profile
+          // says which one applies — before the spinner goes, so an ended
+          // session never flashes the app. Opening the page is activity, and
+          // is recorded only after the second decision kept the session.
+          watchSession(existingSession);
+          if (endsByPolicy()) {
+            await policySignOutRef.current?.();
             setLoading(false);
           } else {
-            updateLastActivity();
             setSession(existingSession);
             setUser(existingSession.user);
-            setupSessionTimer();
             await loadUserProfile(existingSession.user.id);
+            if (endsByPolicy()) await policySignOutRef.current?.();
+            else sessionWatch.activity();
             setLoading(false);
           }
         } else {
@@ -480,17 +519,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
         (async () => {
           if (session?.user) {
-            updateLastActivity();
-            setupSessionTimer();
+            // A sign-in for an account the watch was not looking at — here,
+            // or in another tab, which supabase-js relays as SIGNED_IN — starts
+            // the clock. Every other event is not activity and is only checked:
+            // a token refresh, the SIGNED_IN supabase-js announces again for
+            // the same session when a tab becomes visible, the initial one
+            // after a restore. Counting those, as before, revived a session
+            // the rule had already ended.
+            const newAccount = watchedRef.current?.userId !== session.user.id;
+            watchSession(session);
+            if (event === 'SIGNED_IN' && newAccount) sessionWatch.signedIn();
+            else if (sessionWatch.check()?.decision === 'end') return;
             setSession(session);
             setUser(session.user);
             await loadUserProfile(session.user.id);
+            // Again with the profile known: a platform account is not remembered.
+            sessionWatch.check();
           } else {
             clearSessionData();
-            if (sessionTimerRef.current) {
-              clearTimeout(sessionTimerRef.current);
-              sessionTimerRef.current = null;
-            }
           }
         })();
       });
@@ -503,18 +549,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       if (subscription) subscription.unsubscribe();
-      if (sessionTimerRef.current) clearTimeout(sessionTimerRef.current);
+      sessionWatch.stop();
     };
   }, []);
 
   useEffect(() => {
     if (!user) return;
-    const events = ['mousedown', 'keypress', 'touchstart', 'click'];
-    events.forEach(event => document.addEventListener(event, handleUserActivity, true));
-    return () => {
-      events.forEach(event => document.removeEventListener(event, handleUserActivity, true));
+    // Capture and passive: a scroll inside any panel reaches the document in the
+    // capture phase, and nothing here ever delays a scroll or a touch.
+    const options: AddEventListenerOptions = { capture: true, passive: true };
+    const onActivity = () => sessionWatch.activity();
+    // Coming back to the tab counts too. The watch checks the rule first, so a
+    // laptop that slept past the deadline is signed out here, not revived.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sessionWatch.activity();
     };
-  }, [user, handleUserActivity]);
+    ACTIVITY_EVENTS.forEach(event => document.addEventListener(event, onActivity, options));
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      ACTIVITY_EVENTS.forEach(event => document.removeEventListener(event, onActivity, options));
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user, sessionWatch]);
 
   // ─── Google sessions (plan step 1.6) ──────────────────────────────────────
   //
@@ -544,6 +600,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // the press it recorded has been answered.
     if (intent) setGoogleSignInIntent(intent);
     consumeGoogleSignInIntent();
+    // "Angemeldet bleiben" came across the redirect in the marker, and this is
+    // the one place it is read. A fresh press decides the mode either way; a
+    // Google session restored with no marker keeps the mode it has.
+    if (intent) recordRememberChoice(browserClockStore(), user.id, intent.remember === true, Date.now());
 
     let cancelled = false;
 
@@ -591,7 +651,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // above is what keeps this to one run per session.
   }, [loading, user, session, profile]);
 
-  const signIn = async (email: string, password: string): Promise<{ error: any; blockReason?: BlockReason }> => {
+  const signIn = async (
+    email: string,
+    password: string,
+    options: SignInOptions = {},
+  ): Promise<{ error: any; blockReason?: BlockReason }> => {
     if (!isSupabaseConfigured) {
       return { error: { message: 'Supabase is not configured' } };
     }
@@ -601,6 +665,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // After successful Supabase auth, check profile/company status
       if (data.user) {
+        // The sign-in decides the mode. A blocked account below is signed
+        // straight out again, which forgets the choice with the session.
+        recordRememberChoice(browserClockStore(), data.user.id, options.remember === true, Date.now());
         const blockReason = await checkProfileAccess(data.user.id);
         // A company waiting for approval, or rejected, is not a reason to end
         // the session: App renders PendingApprovalPage or RejectedPage for it.
@@ -625,11 +692,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signOut = async () => {
-    if (sessionTimerRef.current) {
-      clearTimeout(sessionTimerRef.current);
-      sessionTimerRef.current = null;
-    }
+  /**
+   * `global` is the Abmelden button and every sign-out a screen asks for, as
+   * before. `local` is a session the rule ended (idle, or the 30 days over):
+   * it revokes this browser's session only. Until 01.12.2026 those were global
+   * too, so one browser left idle for 20 minutes revoked the same account's
+   * sessions on every other device — a phone included, which a remembered
+   * session would not survive.
+   */
+  const signOutWithScope = async (scope: 'global' | 'local') => {
+    sessionWatch.stop();
 
     if (!isSupabaseConfigured) {
       clearSessionData();
@@ -673,7 +745,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     try {
-      const { error } = await supabase.auth.signOut();
+      const { error } = await (scope === 'local' ? supabase.auth.signOut({ scope: 'local' }) : supabase.auth.signOut());
       if (error) {
         console.error('Sign out failed:', error);
         dropLocalSession();
@@ -684,7 +756,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const signOut = () => signOutWithScope('global');
+
+  // The timer, a click and the restore path can all decide at once; one sign-out is enough.
+  const policySignOutInFlight = useRef(false);
+  const endSessionByPolicy = async () => {
+    if (policySignOutInFlight.current) return;
+    policySignOutInFlight.current = true;
+    try {
+      await signOutWithScope('local');
+    } finally {
+      policySignOutInFlight.current = false;
+    }
+    // The restore path decides before the listener exists, so no SIGNED_OUT
+    // reaches clearSessionData there; doing it here as well is harmless.
+    clearSessionData();
+  };
+
   signOutRef.current = signOut;
+  policySignOutRef.current = endSessionByPolicy;
 
   const companyId = profile?.company_id ?? null;
   const isSuperAdmin = profile?.is_super_admin ?? false;

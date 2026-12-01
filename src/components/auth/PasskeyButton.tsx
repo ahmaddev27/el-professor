@@ -3,6 +3,7 @@ import { KeyRound } from 'lucide-react';
 import { passkeyMessageKey } from '../../lib/passkeyClient';
 import { signInWithPasskey } from '../../lib/passkeyFlows';
 import { usePasskeysEnabled } from '../../hooks/usePasskeysEnabled';
+import { browserClockStore, recordRememberChoice } from '../../lib/sessionWatch';
 import { Button } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
@@ -43,11 +44,13 @@ import type { TranslationKey } from '../../i18n';
 interface PasskeyButtonProps {
   /** Shows the "or" rule above the button. */
   divider?: boolean;
+  /** "Angemeldet bleiben" on the sign-in screen, recorded once the ceremony succeeds. */
+  remember?: boolean;
   /** Where the screen shows a refusal. */
   onError?: (message: TranslationKey) => void;
 }
 
-const PasskeyButton: React.FC<PasskeyButtonProps> = ({ divider = false, onError }) => {
+const PasskeyButton: React.FC<PasskeyButtonProps> = ({ divider = false, remember = false, onError }) => {
   const { t } = useTranslation();
   const enabled = usePasskeysEnabled();
   const [busy, setBusy] = useState(false);
@@ -62,6 +65,9 @@ const PasskeyButton: React.FC<PasskeyButtonProps> = ({ divider = false, onError 
       onError?.(passkeyMessageKey(result.failure));
       return;
     }
+    // The sign-in decides the mode (`sessionPolicy.ts`), as a password one
+    // does: the box on the same screen applies to the passkey too.
+    recordRememberChoice(browserClockStore(), result.value.userId, remember, Date.now());
     // The session is installed. AuthContext's listener swaps the public router
     // for the authenticated one and SignInRoute decides where it lands, so
     // there is deliberately no navigate() here — one issued across that swap

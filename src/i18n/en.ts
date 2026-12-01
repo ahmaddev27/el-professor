@@ -7597,4 +7597,8 @@ export const en: PartialDictionary = {
   'simrides.cal.result.tariffMeasured':    'Tariff from {count} real trips, {from} to {to}',
   'simrides.cal.result.tariffNotRead':     'Tariff: standard (real trips not read)',
   'simrides.cal.result.tariffTooFew':      'Tariff: standard (too few real trips: {count})',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'auth.rememberMe':     'Stay signed in',
+  'auth.rememberMeHint': 'Only on your own device: up to 30 days, until you sign out.',
 };

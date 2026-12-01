@@ -7671,4 +7671,8 @@ export const de = {
   'simrides.cal.result.tariffMeasured':    'Tarif aus {count} echten Fahrten, {from} bis {to}',
   'simrides.cal.result.tariffNotRead':     'Tarif: Standard (echte Fahrten nicht gelesen)',
   'simrides.cal.result.tariffTooFew':      'Tarif: Standard (zu wenige echte Fahrten: {count})',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'auth.rememberMe':     'Angemeldet bleiben',
+  'auth.rememberMeHint': 'Nur auf Ihrem eigenen Gerät: bis zu 30 Tage, bis Sie sich abmelden.',
 } as const;
