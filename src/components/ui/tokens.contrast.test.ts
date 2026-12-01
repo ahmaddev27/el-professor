@@ -139,7 +139,8 @@ const PAIRS: Array<{ fg: string; bg: string; min: number }> = [
     { fg, bg: 'overlay', min: TEXT },
     { fg, bg: `${fg}-soft`, min: TEXT },
   ]),
-  ...['canvas', 'sheet', 'raised', 'overlay', 'field'].flatMap(bg => [
+  // 'solid' carries the signup plan card's popular badge, whose brand edge sits on it.
+  ...['canvas', 'sheet', 'raised', 'overlay', 'field', 'solid'].flatMap(bg => [
     { fg: 'line-strong', bg, min: NON_TEXT },
     { fg: 'focus', bg, min: NON_TEXT },
     { fg: 'brand', bg, min: NON_TEXT },
