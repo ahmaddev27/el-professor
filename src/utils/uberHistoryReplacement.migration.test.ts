@@ -31,7 +31,7 @@ const checkBlock = own.slice(own.indexOf('DO $check$'));
 const NEW_REPORT_KEYS = [
   'multi_day_held_sum_differs', 'sum_differs_stored_cents', 'sum_differs_uber_cents',
   'changed_driver_days', 'changed_cents_before', 'changed_cents_after', 'largest_drop_cents',
-  'driver_days_kept_reported_empty',
+  'driver_days_kept_reported_empty', 'driver_days_kept_type_missing',
 ];
 
 describe('what the replacement part creates', () => {
@@ -125,7 +125,7 @@ describe('the guard in the write block', () => {
   });
 
   it('compares per span and per key, and fails closed on a field it cannot read', () => {
-    for (const answer of ["'span_sum'", "'key_sum'", "'day_not_replaced'", "'malformed'"]) {
+    for (const answer of ["'span_sum'", "'key_sum'", "'day_not_replaced'", "'type_not_replaced'", "'malformed'"]) {
       expect(helper, answer).toContain(answer);
     }
     expect(helper).toContain("USING ERRCODE = '22023'");
@@ -141,7 +141,22 @@ describe('the selection never chooses what the guard refuses', () => {
 
   it('clears a stored day only when Uber gave that driver-day a figure', () => {
     expect(fold(week)).toContain(
-      'WHERE p.reported AND EXISTS (SELECT 1 FROM inc n WHERE n.key = p.key AND n.day = p.day) AND (');
+      'WHERE p.reported AND EXISTS (SELECT 1 FROM inc n WHERE n.key = p.key AND n.day = p.day) AND NOT EXISTS');
+  });
+
+  it('keeps a stored day that would lose a type with a figure, in the change, the weekly sum and the rebuild', () => {
+    const folded = fold(week);
+    expect(folded).toContain(
+      'HAVING sum(s.amount) IS DISTINCT FROM 0 AND NOT EXISTS (SELECT 1 FROM inc n WHERE n.key = s.key AND n.day = s.day AND n.type = s.type)');
+    expect(folded).toContain('AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = p.key AND t.day = p.day) AND (');
+    expect(folded).toContain('AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = c.key AND t.day = w.day)');
+    expect(folded).toContain('AND NOT EXISTS (SELECT 1 FROM dkeys x JOIN tmiss_all t ON t.key = x.key WHERE x.driver_id = c.driver_id) AS rebuilt');
+  });
+
+  it('lets the guard refuse a type with a figure that got no row of its own type, and let a zero type go', () => {
+    const folded = fold(helper);
+    expect(folded).toContain(
+      'HAVING sum(g.cents) <> 0 AND NOT EXISTS (SELECT 1 FROM ins n WHERE n.key = g.key AND n.day = g.day AND n.type = g.type)) THEN \'type_not_replaced\'');
   });
 });
 
@@ -180,6 +195,8 @@ describe('the self-check', () => {
   });
 
   it('probes the guard\'s rule with a case for every answer', () => {
-    for (const answer of ['span_sum', 'key_sum', 'day_not_replaced', 'malformed']) expect(checkBlock).toContain(answer);
+    for (const answer of ['span_sum', 'key_sum', 'day_not_replaced', 'type_not_replaced', 'malformed']) {
+      expect(checkBlock).toContain(answer);
+    }
   });
 });

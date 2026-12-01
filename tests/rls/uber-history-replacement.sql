@@ -21,6 +21,14 @@
 --    7010  a hand-typed copy beside a reported day with no figure: held
 --    7011  a weekly row beside a kept one, matched on the days the kept one
 --          leaves: converts
+--    7012  a stored day holding a tip Uber's day does not hold: the day is
+--          kept, its rows untouched, and counted
+--    7013  a stored day whose tip sums to 0, which Uber's day does not hold:
+--          the zero type goes and the day is replaced
+--    7014  a weekly row over a day that would lose a type: the day replaces
+--          nothing, so the row is held by the sum rule, and so is the day
+--    7015  a hand-typed copy beside a day that would lose a type: the week
+--          is not rebuilt, so the copy and the day both stay
 --
 --  Then the guard is shown firing: the week function's text is changed so the
 --  selection chooses what the guard refuses, apply is refused with
@@ -228,11 +236,16 @@ BEGIN
     ('2e000000-0000-4000-8000-0000000007a8', co_r, 'Overlap Olga'),
     ('2e000000-0000-4000-8000-0000000007a9', co_r, 'Held Hanna'),
     ('2e000000-0000-4000-8000-0000000007aa', co_r, 'Hollow Hugo'),
-    ('2e000000-0000-4000-8000-0000000007ab', co_r, 'Kept Karl');
+    ('2e000000-0000-4000-8000-0000000007ab', co_r, 'Kept Karl'),
+    ('2e000000-0000-4000-8000-0000000007ac', co_r, 'Tip Tina'),
+    ('2e000000-0000-4000-8000-0000000007ad', co_r, 'Zero Zack'),
+    ('2e000000-0000-4000-8000-0000000007ae', co_r, 'Under Uwe'),
+    ('2e000000-0000-4000-8000-0000000007af', co_r, 'Copy Cora');
   INSERT INTO partner_driver_links (company_id, partner, external_driver_id, driver_id, status, linked_at)
   SELECT co_r, 'reidey', k, ('2e000000-0000-4000-8000-0000000007a' || s)::uuid, 'linked', now()
     FROM (VALUES ('7001', '1'), ('7002', '2'), ('7003', '3'), ('7004', '4'), ('7005', '5'), ('7006', '6'),
-                 ('7007', '7'), ('7008', '8'), ('7009', '9'), ('7010', 'a'), ('7011', 'b')) v(k, s);
+                 ('7007', '7'), ('7008', '8'), ('7009', '9'), ('7010', 'a'), ('7011', 'b'),
+                 ('7012', 'c'), ('7013', 'd'), ('7014', 'e'), ('7015', 'f')) v(k, s);
 
   -- Stored Uber rows.
   INSERT INTO _rp_ids VALUES
@@ -254,12 +267,22 @@ BEGIN
     ('hanna_u', _rp_inc(co_r, '7009', 'Held Hanna', 'umsatz', 30.00, m0, m0 + 6)),
     ('hugo_2',  _rp_inc(co_r, '7010', 'Hollow Hugo', 'umsatz', 8.00, m0 + 2, m0 + 2)),
     ('karl_a',  _rp_inc(co_r, '7011', 'Kept Karl', 'umsatz', 6.00, m0 - 3, m0 + 3)),
-    ('karl_b',  _rp_inc(co_r, '7011', 'Kept Karl', 'umsatz', 20.00, m0 + 2, m0 + 6));
+    ('karl_b',  _rp_inc(co_r, '7011', 'Kept Karl', 'umsatz', 20.00, m0 + 2, m0 + 6)),
+    ('tina_u',  _rp_inc(co_r, '7012', 'Tip Tina', 'umsatz', 9.00, m0 + 1, m0 + 1)),
+    ('tina_t',  _rp_inc(co_r, '7012', 'Tip Tina', 'trinkgeld', 2.00, m0 + 1, m0 + 1)),
+    ('zack_u',  _rp_inc(co_r, '7013', 'Zero Zack', 'umsatz', 9.00, m0 + 1, m0 + 1)),
+    ('zack_t',  _rp_inc(co_r, '7013', 'Zero Zack', 'trinkgeld', 0.00, m0 + 1, m0 + 1)),
+    ('uwe_w',   _rp_inc(co_r, '7014', 'Under Uwe', 'umsatz', 20.00, m0, m0 + 6)),
+    ('uwe_1u',  _rp_inc(co_r, '7014', 'Under Uwe', 'umsatz', 4.00, m0 + 1, m0 + 1)),
+    ('uwe_1t',  _rp_inc(co_r, '7014', 'Under Uwe', 'trinkgeld', 3.00, m0 + 1, m0 + 1)),
+    ('cora_2u', _rp_inc(co_r, '7015', 'Copy Cora', 'umsatz', 5.00, m0 + 2, m0 + 2)),
+    ('cora_2t', _rp_inc(co_r, '7015', 'Copy Cora', 'trinkgeld', 1.00, m0 + 2, m0 + 2));
 
   -- Hand-typed rows, each equal to Uber's staged week for that driver.
   INSERT INTO _rp_ids VALUES
     ('hanna_hand', _rp_hand(co_r, 'Held Hanna', 'umsatz', 20.00, w1)),
-    ('hugo_hand',  _rp_hand(co_r, 'Hollow Hugo', 'umsatz', 7.00, w1));
+    ('hugo_hand',  _rp_hand(co_r, 'Hollow Hugo', 'umsatz', 7.00, w1)),
+    ('cora_hand',  _rp_hand(co_r, 'Copy Cora', 'umsatz', 6.00, w1));
 
   -- What Reidey says, day by day. 7005 and 7010 are reported with no figure
   -- on m0 and m0 + 2.
@@ -272,8 +295,9 @@ BEGIN
        _rp_row('7006', 'umsatz', '20.00', m0),
        _rp_row('7007', 'umsatz', '10.00', m0),
        _rp_row('7008', 'umsatz', '5.00', m0),
-       _rp_row('7009', 'umsatz', '10.00', m0)),
-     '["7001", "7002", "7003", "7004", "7005", "7006", "7007", "7008", "7009"]'),
+       _rp_row('7009', 'umsatz', '10.00', m0),
+       _rp_row('7014', 'umsatz', '10.00', m0)),
+     '["7001", "7002", "7003", "7004", "7005", "7006", "7007", "7008", "7009", "7014"]'),
     (co_r, m0 + 1, jsonb_build_array(
        _rp_row('7001', 'umsatz', '10.00', m0 + 1), _rp_row('7001', 'trinkgeld', '1.00', m0 + 1),
        _rp_row('7002', 'umsatz', '10.00', m0 + 1),
@@ -282,13 +306,17 @@ BEGIN
        _rp_row('7005', 'umsatz', '11.00', m0 + 1),
        _rp_row('7007', 'umsatz', '10.00', m0 + 1),
        _rp_row('7008', 'umsatz', '5.00', m0 + 1),
-       _rp_row('7009', 'umsatz', '10.00', m0 + 1)),
-     '["7001", "7002", "7003", "7004", "7005", "7007", "7008", "7009"]'),
+       _rp_row('7009', 'umsatz', '10.00', m0 + 1),
+       _rp_row('7012', 'umsatz', '10.00', m0 + 1),
+       _rp_row('7013', 'umsatz', '10.00', m0 + 1),
+       _rp_row('7014', 'umsatz', '10.00', m0 + 1)),
+     '["7001", "7002", "7003", "7004", "7005", "7007", "7008", "7009", "7012", "7013", "7014"]'),
     (co_r, m0 + 2, jsonb_build_array(
        _rp_row('7001', 'umsatz', '10.00', m0 + 2), _rp_row('7001', 'trinkgeld', '1.00', m0 + 2),
        _rp_row('7008', 'umsatz', '5.00', m0 + 2),
-       _rp_row('7011', 'umsatz', '10.00', m0 + 2)),
-     '["7001", "7008", "7010", "7011"]'),
+       _rp_row('7011', 'umsatz', '10.00', m0 + 2),
+       _rp_row('7015', 'umsatz', '6.00', m0 + 2)),
+     '["7001", "7008", "7010", "7011", "7015"]'),
     (co_r, m0 + 3, jsonb_build_array(
        _rp_row('7007', 'umsatz', '10.00', m0 + 3),
        _rp_row('7008', 'umsatz', '5.00', m0 + 3),
@@ -377,6 +405,21 @@ BEGIN
       '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500}]',
       '[{"key":"j","day":"2026-11-23","type":"umsatz","amount":5.00}]')),
     'day_not_replaced');
+  PERFORM _rp_rec('a removed day''s tip with a figure that got no tip row: type_not_replaced',
+    _rp_call('owner', format(v_sql, '[]',
+      '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500},{"key":"k","day":"2026-11-23","type":"trinkgeld","cents":200}]',
+      '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":5.00}]')),
+    'type_not_replaced');
+  PERFORM _rp_rec('a removed day''s type that sums to 0 may go: no problem',
+    _rp_call('owner', format(v_sql, '[]',
+      '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500},{"key":"k","day":"2026-11-23","type":"trinkgeld","cents":200},{"key":"k","day":"2026-11-23","type":"trinkgeld","cents":-200}]',
+      '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":6.00}]')),
+    'ok');
+  PERFORM _rp_rec('a tip row of another day does not stand in: type_not_replaced',
+    _rp_call('owner', format(v_sql, '[]',
+      '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500},{"key":"k","day":"2026-11-23","type":"trinkgeld","cents":200}]',
+      '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":5.00},{"key":"k","day":"2026-11-24","type":"trinkgeld","amount":2.00}]')),
+    'type_not_replaced');
   PERFORM _rp_rec('a field the comparison cannot read: malformed',
     _rp_call('owner', format(v_sql,
       '[{"key":"k","s":"2026-11-23","e":"2026-11-29","type":"umsatz"}]', '[]',
@@ -397,35 +440,38 @@ BEGIN
   v_r := _rp_report(co_r);
   PERFORM _rp_rec('the plan waits for the yes', _rp_jx(v_r, 'phase'), 'wait_approval');
   PERFORM _rp_rec('weekly rows held because Uber''s days do not sum to them',
-    _rp_jx(v_r, 'multi_day_held_sum_differs'), '8');
+    _rp_jx(v_r, 'multi_day_held_sum_differs'), '9');
   PERFORM _rp_rec('their stored and Uber''s cents, in total',
-    _rp_jx(v_r, 'sum_differs_stored_cents') || ' ' || _rp_jx(v_r, 'sum_differs_uber_cents'), '15500 13200');
+    _rp_jx(v_r, 'sum_differs_stored_cents') || ' ' || _rp_jx(v_r, 'sum_differs_uber_cents'), '17500 14200');
   PERFORM _rp_rec('their stored cents per type',
     _rp_jx(v_r, 'preview.cents_sum_differs_stored.umsatz') || ' ' || _rp_jx(v_r, 'preview.cents_sum_differs_stored.aktionen') || ' '
       || _rp_jx(v_r, 'preview.cents_sum_differs_stored.trinkgeld') || ' ' || _rp_jx(v_r, 'preview.cents_sum_differs_stored.bargeld'),
-    '15000 0 0 500');
+    '17000 0 0 500');
   PERFORM _rp_rec('Uber''s cents per type over the same days',
     _rp_jx(v_r, 'preview.cents_sum_differs_uber.umsatz') || ' ' || _rp_jx(v_r, 'preview.cents_sum_differs_uber.aktionen') || ' '
       || _rp_jx(v_r, 'preview.cents_sum_differs_uber.trinkgeld') || ' ' || _rp_jx(v_r, 'preview.cents_sum_differs_uber.bargeld'),
-    '13000 0 200 0');
+    '14000 0 200 0');
   PERFORM _rp_rec('driver-weeks held by the sum rule',
-    _rp_jx(v_r, 'preview.driver_weeks_sum_differs'), '5');
+    _rp_jx(v_r, 'preview.driver_weeks_sum_differs'), '6');
   PERFORM _rp_rec('weekly rows converted: the exact match and the one beside a kept row',
     _rp_jx(v_r, 'preview.multi_day_converted'), '3');
   PERFORM _rp_rec('a day reported with no figure is kept and counted',
     _rp_jx(v_r, 'driver_days_kept_reported_empty'), '1');
+  PERFORM _rp_rec('a day that would lose a type with a figure is kept and counted',
+    _rp_jx(v_r, 'driver_days_kept_type_missing'), '1');
   PERFORM _rp_rec('the changed days and their cents before and after',
     _rp_jx(v_r, 'changed_driver_days') || ' ' || _rp_jx(v_r, 'changed_cents_before') || ' ' || _rp_jx(v_r, 'changed_cents_after'),
-    '3 9900 6100');
+    '4 10800 7100');
   PERFORM _rp_rec('the largest fall is the largest of the weeks'', not their sum',
     _rp_jx(v_r, 'largest_drop_cents') || ' ' || _rp_jx(v_r, 'preview.largest_drop_cents'), '3000 3000');
   PERFORM _rp_rec('the two hand-typed copies are held, not removed',
     _rp_jx(v_r, 'hand_held.not_rebuilt.groups') || ' ' || _rp_jx(v_r, 'hand_held.not_rebuilt.cents') || ' '
       || _rp_jx(v_r, 'hand_copy_rows'),
-    '2 2700 0');
+    '3 3300 0');
   PERFORM _rp_rec('the report names no driver, no key and no row',
     (SELECT count(*)::text FROM unnest(ARRAY['Erik', 'Mia', 'Ella', 'Lars', 'Emil', 'Dora', 'Sven', 'Olga', 'Hanna',
-                                             'Hugo', 'Karl', '7001', '7005', '7008', '7011', '2e000000']) w
+                                             'Hugo', 'Karl', 'Tina', 'Zack', 'Uwe', 'Cora', '7001', '7005', '7008',
+                                             '7011', '7012', '7015', '2e000000']) w
       WHERE strpos(v_r, w) > 0), '0');
   PERFORM _rp_rec('the report wrote nothing',
     (SELECT count(*)::text FROM income i JOIN _rp_snap s ON s.id = i.id WHERE to_jsonb(i) = s.j)
@@ -456,11 +502,29 @@ BEGIN
   PERFORM _rp_rec('mutation b moved nothing', v_out, v_n);
   PERFORM _rp_rec('mutation b undone', _rp_restore(), 'true');
 
+  -- (c) A day that would lose a type chosen for replacing.
+  PERFORM _rp_rec('mutation c: a day that would lose a type is chosen',
+    _rp_mutate(E'       AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = p.key AND t.day = p.day)\n', ''), 'mutated');
+  PERFORM _rp_rec('the guard refuses it: type_not_replaced, the week rolled back',
+    _rp_apply(co_r), 'ERR P0001 replacement_mismatch: a replacement did not match what it replaced (type_not_replaced)');
+  EXECUTE v_same INTO v_out;
+  PERFORM _rp_rec('mutation c moved nothing', v_out, v_n);
+  PERFORM _rp_rec('mutation c undone', _rp_restore(), 'true');
+
+  -- (d) A day that would lose a type counted towards a weekly row's sum.
+  PERFORM _rp_rec('mutation d: a weekly row is summed over a day that would lose a type',
+    _rp_mutate(E'       AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = c.key AND t.day = w.day)\n', ''), 'mutated');
+  PERFORM _rp_rec('the guard refuses it: span_sum, the week rolled back',
+    _rp_apply(co_r), 'ERR P0001 replacement_mismatch: a replacement did not match what it replaced (span_sum)');
+  EXECUTE v_same INTO v_out;
+  PERFORM _rp_rec('mutation d moved nothing', v_out, v_n);
+  PERFORM _rp_rec('mutation d undone', _rp_restore(), 'true');
+
   -- (a, span) Every weekly row declared a match.
   PERFORM _rp_rec('mutation a-span: every weekly row declared a match',
     _rp_mutate('NOT EXISTS (SELECT 1 FROM mtype t WHERE t.key = c.key AND t.stored IS DISTINCT FROM t.uber) AS ok',
                'true AS ok'), 'mutated');
-  PERFORM _rp_rec('the guard refuses it: span_sum, the week rolled back',
+  PERFORM _rp_rec('the guard refuses every weekly row declared a match: span_sum, the week rolled back',
     _rp_apply(co_r), 'ERR P0001 replacement_mismatch: a replacement did not match what it replaced (span_sum)');
   EXECUTE v_same INTO v_out;
   PERFORM _rp_rec('mutation a-span moved nothing, the hand-typed copies included', v_out || ' '
@@ -502,10 +566,10 @@ BEGIN
   INSERT INTO _rp_applied VALUES (1, v_w);
 
   PERFORM _rp_rec('what week one did: converted, deleted, inserted',
-    (v_w->>'multi_day_converted') || ' ' || (v_w->>'rows_deleted') || ' ' || (v_w->>'rows_inserted'), '3 5 10');
+    (v_w->>'multi_day_converted') || ' ' || (v_w->>'rows_deleted') || ' ' || (v_w->>'rows_inserted'), '3 7 11');
   PERFORM _rp_rec('what week one kept, by reason',
     (v_w#>>'{multi_day_kept,sum_differs}') || ' ' || (v_w#>>'{multi_day_kept,manual_rows}') || ' '
-      || (v_w#>>'{multi_day_kept,span_not_staged}'), '8 1 1');
+      || (v_w#>>'{multi_day_kept,span_not_staged}'), '9 1 1');
 
   PERFORM _rp_rec('the exact match: both weekly rows out, six day rows in',
     (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id WHERE k.label IN ('erik_u', 'erik_t')) || ' '
@@ -516,8 +580,9 @@ BEGIN
     '0 trinkgeld=3/3.00,umsatz=3/30.00');
   PERFORM _rp_rec('every weekly row the sum rule held is the very row it was',
     (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id JOIN _rp_snap s ON s.id = i.id
-      WHERE k.label IN ('mia_u', 'ella_u', 'lars_u', 'lars_b', 'sven_a', 'sven_b', 'olga_a', 'olga_b') AND to_jsonb(i) = s.j),
-    '8');
+      WHERE k.label IN ('mia_u', 'ella_u', 'lars_u', 'lars_b', 'sven_a', 'sven_b', 'olga_a', 'olga_b', 'uwe_w')
+        AND to_jsonb(i) = s.j),
+    '9');
   PERFORM _rp_rec('a held driver-span gets none of Uber''s day rows',
     (SELECT count(*)::text FROM income WHERE company_id = co_r AND source = 'uber'
         AND source_period_start = source_period_end AND source_driver_key IN ('7002', '7003', '7004', '7007', '7008')
@@ -540,6 +605,28 @@ BEGIN
     (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id JOIN _rp_snap s ON s.id = i.id
       WHERE k.label IN ('hugo_2', 'hugo_hand') AND to_jsonb(i) = s.j) || ' '
       || (SELECT count(*)::text FROM income WHERE company_id = co_r AND source_driver_key = '7010'), '2 1');
+  PERFORM _rp_rec('a day that would lose a type with a figure: its rows the very rows they were, nothing written',
+    (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id JOIN _rp_snap s ON s.id = i.id
+      WHERE k.label IN ('tina_u', 'tina_t') AND to_jsonb(i) = s.j) || ' '
+      || (SELECT count(*)::text FROM income WHERE company_id = co_r AND source_driver_key = '7012'),
+    '2 2');
+  PERFORM _rp_rec('the week counts that day as kept for a missing type',
+    v_w->>'driver_days_kept_type_missing', '1');
+  PERFORM _rp_rec('a type summing to 0 goes, and the day is replaced by Uber''s',
+    (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id WHERE k.label IN ('zack_u', 'zack_t')) || ' '
+      || (SELECT string_agg(type || '=' || amount::text, ',' ORDER BY type)
+            FROM income WHERE company_id = co_r AND source_driver_key = '7013'),
+    '0 umsatz=10.00');
+  PERFORM _rp_rec('a weekly row over a day that would lose a type is held, and so is the day',
+    (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id JOIN _rp_snap s ON s.id = i.id
+      WHERE k.label IN ('uwe_w', 'uwe_1u', 'uwe_1t') AND to_jsonb(i) = s.j) || ' '
+      || (SELECT count(*)::text FROM income WHERE company_id = co_r AND source_driver_key = '7014'),
+    '3 3');
+  PERFORM _rp_rec('a hand-typed copy beside a day that would lose a type stays, and so does the day',
+    (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id JOIN _rp_snap s ON s.id = i.id
+      WHERE k.label IN ('cora_2u', 'cora_2t', 'cora_hand') AND to_jsonb(i) = s.j) || ' '
+      || (SELECT count(*)::text FROM income WHERE company_id = co_r AND source_driver_key = '7015'),
+    '3 2');
   PERFORM _rp_rec('nothing was archived',
     (SELECT count(*)::text FROM app_private.uber_history_hand_archive WHERE company_id = co_r), '0');
   PERFORM _rp_rec('beside a kept weekly row: the kept row stays, the other converts on the days it leaves',
@@ -551,10 +638,11 @@ BEGIN
     format('1 0 %s=10.00,%s=10.00', m0 + 4, m0 + 5));
   PERFORM _rp_rec('week one''s changed days, cents before and after, and its largest fall',
     (v_w->>'changed_days') || ' ' || (v_w#>>'{cents_changed_before,umsatz}') || ' ' || (v_w#>>'{cents_changed_after,umsatz}')
-      || ' ' || (v_w->>'largest_drop_cents'), '2 5900 3100 3000');
+      || ' ' || (v_w->>'largest_drop_cents'), '3 6800 4100 3000');
   PERFORM _rp_rec('the week''s answer names no driver, no key and no row',
     (SELECT count(*)::text FROM unnest(ARRAY['Erik', 'Mia', 'Ella', 'Lars', 'Emil', 'Dora', 'Sven', 'Olga', 'Hanna',
-                                             'Hugo', 'Karl', '7001', '7005', '7008', '7011', '2e000000']) w
+                                             'Hugo', 'Karl', 'Tina', 'Zack', 'Uwe', 'Cora', '7001', '7005', '7008',
+                                             '7011', '7012', '7015', '2e000000']) w
       WHERE strpos(v_r, w) > 0), '0');
 END $$;
 
@@ -585,9 +673,11 @@ BEGIN
     (SELECT sum((res#>>'{multi_day_kept,sum_differs}')::int)::text || ' ' || sum((res->>'changed_days')::int)::text || ' '
             || sum((res#>>'{cents_changed_before,umsatz}')::bigint)::text || ' ' || sum((res#>>'{cents_changed_after,umsatz}')::bigint)::text || ' '
             || max((res->>'largest_drop_cents')::bigint)::text || ' ' || sum((res->>'driver_days_kept_reported_empty')::int)::text
+            || ' ' || sum((res->>'driver_days_kept_type_missing')::int)::text
        FROM _rp_applied WHERE n > 0),
     (v_pv->>'multi_day_held_sum_differs') || ' ' || (v_pv->>'changed_driver_days') || ' ' || (v_pv->>'changed_cents_before') || ' '
-      || (v_pv->>'changed_cents_after') || ' ' || (v_pv->>'largest_drop_cents') || ' ' || (v_pv->>'driver_days_kept_reported_empty'));
+      || (v_pv->>'changed_cents_after') || ' ' || (v_pv->>'largest_drop_cents') || ' ' || (v_pv->>'driver_days_kept_reported_empty')
+      || ' ' || (v_pv->>'driver_days_kept_type_missing'));
   PERFORM _rp_rec('the preview was what the weeks then did: rows and cents',
     (SELECT sum((res->>'rows_deleted')::int)::text || '/' || sum((res->>'rows_inserted')::int)::text || '/'
             || sum((res#>>'{cents_deleted,umsatz}')::bigint)::text || '/' || sum((res#>>'{cents_inserted,umsatz}')::bigint)::text
@@ -596,8 +686,9 @@ BEGIN
       || (v_pv#>>'{preview,cents_deleted,umsatz}') || '/' || (v_pv#>>'{preview,cents_inserted,umsatz}'));
   PERFORM _rp_rec('after everything, every row the rules held is the very row it was',
     (SELECT count(*)::text FROM income i JOIN _rp_ids k ON k.id = i.id JOIN _rp_snap s ON s.id = i.id
-      WHERE k.label NOT IN ('erik_u', 'erik_t', 'emil_1', 'dora_0', 'dora_7', 'karl_b') AND to_jsonb(i) = s.j),
-    (SELECT (count(*) - 6)::text FROM _rp_ids));
+      WHERE k.label NOT IN ('erik_u', 'erik_t', 'emil_1', 'dora_0', 'dora_7', 'karl_b', 'zack_u', 'zack_t')
+        AND to_jsonb(i) = s.j),
+    (SELECT (count(*) - 8)::text FROM _rp_ids));
   PERFORM _rp_rec('the week function is the migration''s own text',
     (pg_get_functiondef('app_private.uber_history_week(uuid, date, boolean)'::regprocedure) = (SELECT def FROM _rp_def))::text,
     'true');

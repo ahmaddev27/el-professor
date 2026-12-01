@@ -38,6 +38,9 @@ describe('parseUberHistoryReport', () => {
     const fraction = validReport();
     (fraction.view.replaced as { cents_deleted: unknown }).cents_deleted = 1.5;
     expect(parseUberHistoryReport(fraction).kind).toBe('failed');
+    const noTypeCount = validReport();
+    delete (noTypeCount.view as Record<string, unknown>).kept_type_missing;
+    expect(parseUberHistoryReport(noTypeCount).kind).toBe('failed');
     const badKey = validReport();
     delete (badKey.view.hand_held as Record<string, unknown>).differs;
     expect(parseUberHistoryReport(badKey).kind).toBe('failed');

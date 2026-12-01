@@ -174,9 +174,14 @@ export function classifyProbe(answer: EarningsAnswer): ProbeClass {
 /**
  * Refused days in a row after which a company's run stages nothing more.
  * `uber_error` also carries Uber's rate limit (429), so even the allow-list
- * above can come back the same for every day of a batch. The days already
- * staged stay incomplete and are asked again later; the rest wait for the next
- * run.
+ * above can come back the same for every day of a batch.
+ *
+ * A day refused before the breaker opens is staged incomplete, and in this
+ * release it stays incomplete: the database's `next_stage_days` offers only
+ * days not yet staged, so it is never asked again, and every week holding it
+ * stays held (an incomplete day moves nothing). The days after the breaker
+ * opened are not staged and are asked on the next run. Re-asking incomplete
+ * days is the next change, and it is the one that ends this.
  */
 export const REFUSED_DAYS_IN_A_ROW_LIMIT = 3;
 

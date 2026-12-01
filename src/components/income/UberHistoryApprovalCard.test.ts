@@ -79,6 +79,16 @@ describe('the Uber history approval card', () => {
     expect(text).not.toContain('inc.uberHistory.approval.held.manual_rows');
     expect(text).toContain('inc.uberHistory.approval.hand.held.no_uber');
     expect(text).not.toContain('inc.uberHistory.approval.hand.held.differs');
+    expect(text).not.toContain('inc.uberHistory.approval.held.typeMissing');
+  });
+
+  it('names the driver-days kept because Uber no longer reports a stored figure', async () => {
+    const report = validReport();
+    report.view.kept_type_missing = 3;
+    world.report = report;
+    const text = textOf(await mount());
+    expect(text).toContain('inc.uberHistory.approval.held.typeMissing');
+    expect(text).toContain('"count":"3"');
   });
 
   it('lists the weeks only on request', async () => {

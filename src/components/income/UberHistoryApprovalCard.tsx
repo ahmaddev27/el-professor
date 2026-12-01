@@ -157,7 +157,7 @@ function ReplacedBlock({ view }: { view: UberHistoryView }) {
 function HeldBlock({ view }: { view: UberHistoryView }) {
   const { t } = useTranslation();
   const held = HELD_WEEKLY_KEYS.filter(key => view.heldWeeklyRows[key] > 0);
-  const extra = view.daysIncomplete > 0 || view.keptReportedEmpty > 0;
+  const extra = view.daysIncomplete > 0 || view.keptReportedEmpty > 0 || view.keptTypeMissing > 0;
   if (held.length === 0 && !extra) return null;
   return (
     <Block title={t('inc.uberHistory.approval.held.title')}>
@@ -176,6 +176,7 @@ function HeldBlock({ view }: { view: UberHistoryView }) {
       ))}
       {view.daysIncomplete > 0 && <li>{t('inc.uberHistory.approval.held.incompleteDays', { count: count(view.daysIncomplete) })}</li>}
       {view.keptReportedEmpty > 0 && <li>{t('inc.uberHistory.approval.held.reportedEmpty', { count: count(view.keptReportedEmpty) })}</li>}
+      {view.keptTypeMissing > 0 && <li>{t('inc.uberHistory.approval.held.typeMissing', { count: count(view.keptTypeMissing) })}</li>}
     </Block>
   );
 }

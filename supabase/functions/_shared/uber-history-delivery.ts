@@ -114,6 +114,7 @@ const REPORT_NUMBERS = [
   'multi_day_held_sum_differs', 'sum_differs_stored_cents', 'sum_differs_uber_cents',
   'changed_driver_days', 'changed_cents_before', 'changed_cents_after', 'largest_drop_cents',
   'driver_days_kept_reported_empty',
+  'driver_days_kept_type_missing',
 ] as const;
 const PREVIEW_NUMBERS = ['rows_deleted', 'rows_inserted', 'multi_day_converted'] as const;
 

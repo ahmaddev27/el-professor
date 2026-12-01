@@ -7621,4 +7621,7 @@ export const en: PartialDictionary = {
   'inc.uberHistory.approval.weeks.replaced': 'Replaced',
   'inc.uberHistory.approval.weeks.show':   'Show weeks one by one ({count})',
   'inc.uberHistory.approval.weeks.week':   'Week',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.uberHistory.approval.held.typeMissing': 'driver-days with a stored figure Uber no longer reports for that day (kept): {count}',
 };

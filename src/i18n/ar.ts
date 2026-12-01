@@ -7304,4 +7304,5 @@ export const ar: PartialDictionary = {
   'inc.uberHistory.approval.weeks.replaced': 'مستبدل',
   'inc.uberHistory.approval.weeks.show': 'عرض الأسابيع واحدًا واحدًا ({count})',
   'inc.uberHistory.approval.weeks.week': 'الأسبوع',
+  'inc.uberHistory.approval.held.typeMissing': 'أيام سائقين فيها رقم مخزَّن لم تعد أوبر تُبلغ عنه لذلك اليوم (تبقى كما هي): {count}',
 };

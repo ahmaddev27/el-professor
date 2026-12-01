@@ -300,7 +300,7 @@ BEGIN
     '1 1 3 3000 3000');
   PERFORM _ca_rec('waiting: every closed key is present',
     (r::jsonb #> '{view}' ?& ARRAY['from','to','days_total','days_incomplete','replaced','held_weekly_rows',
-       'sum_differs','changed_days','kept_reported_empty','hand_copies','hand_held','weeks'])::text
+       'sum_differs','changed_days','kept_reported_empty','kept_type_missing','hand_copies','hand_held','weeks'])::text
       || ' ' || (SELECT count(*) FROM jsonb_object_keys(r::jsonb #> '{view,hand_held}'))
       || ' ' || (SELECT count(*) FROM jsonb_object_keys(r::jsonb #> '{view,held_weekly_rows}')),
     'true 9 6');

@@ -54,6 +54,8 @@ export interface UberHistoryView {
   sumDiffers: { storedCents: number; uberCents: number };
   changedDays: { count: number; centsBefore: number; centsAfter: number; largestDropCents: number };
   keptReportedEmpty: number;
+  /** Driver-days kept because Uber's day lacks a type the stored day holds with a figure. */
+  keptTypeMissing: number;
   handCopies: RowsAndCents;
   handHeld: Record<HandHeldKey, RowsAndCents>;
   weeks: UberHistoryWeek[];
@@ -129,7 +131,7 @@ export function parseUberHistoryView(source: unknown): UberHistoryView | null {
   if (!isObj(source)) return null;
   const from = isoDay(source.from);
   const to = isoDay(source.to);
-  const days = readInts(source, ['days_total', 'days_incomplete', 'kept_reported_empty'] as const);
+  const days = readInts(source, ['days_total', 'days_incomplete', 'kept_reported_empty', 'kept_type_missing'] as const);
   const replaced = readInts(source.replaced, ['weekly_rows', 'rows_deleted', 'rows_inserted', 'cents_deleted', 'cents_inserted'] as const);
   const held = readInts(source.held_weekly_rows, HELD_WEEKLY_KEYS);
   const sums = readInts(source.sum_differs, ['stored_cents', 'uber_cents'] as const);
@@ -153,6 +155,7 @@ export function parseUberHistoryView(source: unknown): UberHistoryView | null {
       largestDropCents: changed.largest_drop_cents,
     },
     keptReportedEmpty: days.kept_reported_empty,
+    keptTypeMissing: days.kept_type_missing,
     handCopies: copies,
     handHeld,
     weeks,

@@ -7695,4 +7695,7 @@ export const de = {
   'inc.uberHistory.approval.weeks.replaced': 'Ersetzt',
   'inc.uberHistory.approval.weeks.show':   'Wochen einzeln ansehen ({count})',
   'inc.uberHistory.approval.weeks.week':   'Woche',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.uberHistory.approval.held.typeMissing': 'Fahrer-Tage mit einer gespeicherten Zahl, die Uber für diesen Tag nicht mehr meldet (bleiben erhalten): {count}',
 } as const;

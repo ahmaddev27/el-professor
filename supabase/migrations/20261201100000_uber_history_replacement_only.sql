@@ -5,7 +5,7 @@
 --  The owner's rule: every Uber row the history rebuild removes must be on
 --  Uber's side and pulled from it, so what happens is a replacement and not a
 --  deletion, and it happens only when it is certain. Before this migration
---  three paths could remove more than they put back:
+--  four paths could remove more than they put back:
 --
 --    1. A multi-day row (the old weekly import) was converted to day rows when
 --       every day of its span was staged, fresh and reported at least once.
@@ -13,7 +13,10 @@
 --       did not report, or a type Uber did not send, simply vanished.
 --    2. A single-day row on a day Uber reported the driver with no figure was
 --       deleted and nothing was written in its place.
---    3. Nothing checked, after the writes, that the deletes and the inserts
+--    3. A changed single-day row was replaced when Uber's day held any row of
+--       the key: a type the stored day held with a figure and Uber's day did
+--       not hold was deleted with nothing in its place.
+--    4. Nothing checked, after the writes, that the deletes and the inserts
 --       matched.
 --
 --  What this migration changes, all inside app_private.uber_history_week:
@@ -29,13 +32,23 @@
 --       stay and are counted (`driver_days_kept_reported_empty`). Such a day
 --       also means the driver's week is not rebuilt, so no hand-typed copy of
 --       it is removed.
---    3. The guard. Each Uber delete is preceded by a read of what it removes,
+--    3. A stored day is replaced only when Uber's staged day holds every type
+--       the stored day holds with a figure (a sum that is not 0). A stored type
+--       summing to 0 may go, because Uber omits a type with no figure.
+--       Otherwise the day is kept exactly as in rule 2: nothing of that
+--       driver-day is deleted or written, it is counted
+--       (`driver_days_kept_type_missing`), and the driver's week is not
+--       rebuilt. A weekly row over such a day is compared without that day,
+--       so it is held by rule 1 instead of being converted around a kept day.
+--    4. The guard. Each Uber delete is preceded by a read of what it removes,
 --       by its own bounds and under a row lock. After the inserts the week
 --       raises `replacement_mismatch` and rolls back unless every removed
 --       multi-day row is matched to the cent by inserted rows of its key and
 --       type over its span and over all of its key's spans, every removed
 --       single-day row has at least one inserted row of its key and day,
---       every key that lost a row gained one, and every count is its list's.
+--       every type such a day held with a figure has an inserted row of that
+--       type, every key that lost a row gained one, and every count is its
+--       list's.
 --       The rule lives in app_private.uber_history_replacement_problem, a pure
 --       function of the three lists, so the kit probes each term directly.
 --       The selection above is built so that it never chooses what the guard
@@ -61,6 +74,8 @@
 --                     exact span against inserted cents of its key on its days
 --   key_sum           the same over all of a key's removed spans together
 --   day_not_replaced  a removed single-day row whose key and day got no row
+--   type_not_replaced a type of a removed day whose removed rows do not sum to
+--                     0 and whose key and day got no row of that type
 -- A key that lost rows and gained none fails span_sum or day_not_replaced.
 -- A type on one side only is a mismatch: its sum is NULL on the other side.
 -- p_gone_multi: [{key, s, e, type, cents}], p_gone_day: [{key, day, type,
@@ -133,6 +148,14 @@ BEGIN
       SELECT 1 FROM gd g
        WHERE NOT EXISTS (SELECT 1 FROM ins n WHERE n.key = g.key AND n.day = g.day))
       THEN 'day_not_replaced'
+    -- A type with a figure is replaced by its own type. A type summing to 0
+    -- may go, because Uber omits a type with no figure.
+    WHEN EXISTS (
+      SELECT 1 FROM gd g
+       GROUP BY g.key, g.day, g.type
+      HAVING sum(g.cents) <> 0
+         AND NOT EXISTS (SELECT 1 FROM ins n WHERE n.key = g.key AND n.day = g.day AND n.type = g.type))
+      THEN 'type_not_replaced'
   END INTO v_problem;
   RETURN v_problem;
 END $fn$;
@@ -302,6 +325,21 @@ BEGIN
        AND (EXISTS (SELECT 1 FROM rep r WHERE r.key = k.key AND r.day = d.day)
             OR EXISTS (SELECT 1 FROM sday s WHERE s.key = k.key AND s.day = d.day))
   ),
+  -- 20261201100000: a driver-day whose stored rows hold a type with a figure
+  -- that Uber's staged day for the key does not hold. Replacing it would
+  -- delete that figure with nothing in its place, so the day is kept. A
+  -- stored type summing to 0 may go, because Uber omits a type with no
+  -- figure; a sum that cannot be read is not 0, so it keeps the day.
+  tmiss_all AS (
+    SELECT DISTINCT s.key, s.day
+      FROM sday s JOIN kl k ON k.key = s.key
+     WHERE k.linked
+       AND EXISTS (SELECT 1 FROM rep r WHERE r.key = s.key AND r.day = s.day)
+       AND EXISTS (SELECT 1 FROM inc n WHERE n.key = s.key AND n.day = s.day)
+     GROUP BY s.key, s.day, s.type
+    HAVING sum(s.amount) IS DISTINCT FROM 0
+       AND NOT EXISTS (SELECT 1 FROM inc n WHERE n.key = s.key AND n.day = s.day AND n.type = s.type)
+  ),
   -- 20261201100000: a multi-day row is replaced only by Uber's days that sum
   -- to it. The days a multi-day row being kept covers stay as they are.
   kcov0 AS (
@@ -314,13 +352,18 @@ BEGIN
     SELECT m.key, m.s, m.e, m.type, m.amount FROM mrsn m WHERE m.reason IS NULL
   ),
   -- The days that would replace them: inside a candidate's span, not covered
-  -- by a kept row, reported for the key, and holding at least one figure.
+  -- by a kept row, reported for the key, holding at least one figure, and not
+  -- a day kept because its stored rows would lose a type. Such a day replaces
+  -- nothing, so a weekly row over it is held unless the other days alone sum
+  -- to it; were the day counted here, the row would convert and the guard
+  -- would refuse the week on every run.
   mday AS (
     SELECT DISTINCT c.key, w.day
       FROM mcand c JOIN rdays w ON w.day BETWEEN c.s AND c.e
      WHERE NOT EXISTS (SELECT 1 FROM kcov0 k WHERE k.key = c.key AND k.day = w.day)
        AND EXISTS (SELECT 1 FROM rep r WHERE r.key = c.key AND r.day = w.day)
        AND EXISTS (SELECT 1 FROM inc n WHERE n.key = c.key AND n.day = w.day)
+       AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = c.key AND t.day = w.day)
   ),
   -- Compared per span and per key: two spans whose errors cancel fail on the
   -- span, two overlapping spans that each match fail on the key.
@@ -424,6 +467,8 @@ BEGIN
            AND NOT EXISTS (SELECT 1 FROM dkeys x JOIN mok k ON k.key = x.key
                             WHERE x.driver_id = c.driver_id AND k.ok IS NOT TRUE)
            AND NOT EXISTS (SELECT 1 FROM dkeys x JOIN rempty_all r ON r.key = x.key
+                            WHERE x.driver_id = c.driver_id)
+           AND NOT EXISTS (SELECT 1 FROM dkeys x JOIN tmiss_all t ON t.key = x.key
                             WHERE x.driver_id = c.driver_id) AS rebuilt
       FROM hgc c
      WHERE c.driver_id IS NOT NULL
@@ -494,11 +539,13 @@ BEGIN
       FROM fresh f
      WHERE NOT EXISTS (SELECT 1 FROM kept_cov c WHERE c.key = f.key AND c.day = f.day)
   ),
-  -- 20261201100000: a day Uber reported with no figure is never cleared.
+  -- 20261201100000: a day Uber reported with no figure is never cleared, and
+  -- neither is a day whose stored rows would lose a type with a figure.
   chg AS (
     SELECT p.key, p.day FROM pairs p
      WHERE p.reported
        AND EXISTS (SELECT 1 FROM inc n WHERE n.key = p.key AND n.day = p.day)
+       AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = p.key AND t.day = p.day)
        AND (
            p.conv
         OR EXISTS (SELECT s.type, s.amount, s.trip_count FROM sday s WHERE s.key = p.key AND s.day = p.day
@@ -590,6 +637,9 @@ BEGIN
                  WHERE p.reported
                    AND NOT EXISTS (SELECT 1 FROM inc n WHERE n.key = p.key AND n.day = p.day)
                    AND EXISTS (SELECT 1 FROM sday s WHERE s.key = p.key AND s.day = p.day)),
+              'driver_days_kept_type_missing', (
+                SELECT count(*) FROM pairs p
+                  JOIN tmiss_all t ON t.key = p.key AND t.day = p.day),
               'changed_days', (
                 SELECT count(*) FROM chg c
                  WHERE EXISTS (SELECT 1 FROM sday s WHERE s.key = c.key AND s.day = c.day)),
@@ -846,6 +896,7 @@ BEGIN
                               FROM jsonb_each(coalesce(v_sum->'cents_changed_after', '{}'::jsonb)) e),
     'largest_drop_cents', v_drop,
     'driver_days_kept_reported_empty', coalesce((v_sum->>'driver_days_kept_reported_empty')::bigint, 0),
+    'driver_days_kept_type_missing', coalesce((v_sum->>'driver_days_kept_type_missing')::bigint, 0),
     'preview', v_sum,
     'weeks', v_weeks);
 END $fn$;
@@ -976,8 +1027,11 @@ BEGIN
      OR strpos(v_src, 'WHEN kd.sumd THEN ''sum_differs''') = 0
      OR strpos(v_src, 'WHERE x.driver_id = c.driver_id AND k.ok IS NOT TRUE)') = 0
      OR strpos(v_src, 'AND NOT EXISTS (SELECT 1 FROM dkeys x JOIN rempty_all r ON r.key = x.key') = 0
-     OR strpos(v_src, 'WHERE p.reported AND EXISTS (SELECT 1 FROM inc n WHERE n.key = p.key AND n.day = p.day) AND (') = 0 THEN
-    RAISE EXCEPTION 'replacement self-check 5: the sum rule, the reported-empty rule or a fail-closed form is gone';
+     OR strpos(v_src, 'WHERE p.reported AND EXISTS (SELECT 1 FROM inc n WHERE n.key = p.key AND n.day = p.day) AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = p.key AND t.day = p.day) AND (') = 0
+     OR strpos(v_src, 'HAVING sum(s.amount) IS DISTINCT FROM 0 AND NOT EXISTS (SELECT 1 FROM inc n WHERE n.key = s.key AND n.day = s.day AND n.type = s.type)') = 0
+     OR strpos(v_src, 'AND NOT EXISTS (SELECT 1 FROM tmiss_all t WHERE t.key = c.key AND t.day = w.day)') = 0
+     OR strpos(v_src, 'AND NOT EXISTS (SELECT 1 FROM dkeys x JOIN tmiss_all t ON t.key = x.key') = 0 THEN
+    RAISE EXCEPTION 'replacement self-check 5: the sum rule, the reported-empty rule, the type rule or a fail-closed form is gone';
   END IF;
 
   -- 6. No other uber_history function deletes income, none truncates, and
@@ -1009,7 +1063,8 @@ BEGIN
      OR strpos(v_src, '''changed_cents_before''') = 0
      OR strpos(v_src, '''changed_cents_after''') = 0
      OR strpos(v_src, '''largest_drop_cents'', v_drop') = 0
-     OR strpos(v_src, '''driver_days_kept_reported_empty''') = 0 THEN
+     OR strpos(v_src, '''driver_days_kept_reported_empty''') = 0
+     OR strpos(v_src, '''driver_days_kept_type_missing''') = 0 THEN
     RAISE EXCEPTION 'replacement self-check 7: the report lost its hand-typed line, its dry run or a new figure';
   END IF;
 
@@ -1037,6 +1092,14 @@ BEGIN
        '[]', '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500},{"key":"k","day":"2026-11-24","type":"umsatz","cents":500}]',
        '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":5.00}]',
        'day_not_replaced'),
+      ('a type with a figure not replaced by its own type',
+       '[]', '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500},{"key":"k","day":"2026-11-23","type":"trinkgeld","cents":200}]',
+       '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":5.00}]',
+       'type_not_replaced'),
+      ('a type summing to 0 that goes',
+       '[]', '[{"key":"k","day":"2026-11-23","type":"umsatz","cents":500},{"key":"k","day":"2026-11-23","type":"trinkgeld","cents":0}]',
+       '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":6.00}]',
+       NULL),
       ('a field missing',
        '[{"key":"k","s":"2026-11-23","type":"umsatz","cents":3000}]', '[]',
        '[{"key":"k","day":"2026-11-23","type":"umsatz","amount":30.00}]',
@@ -1152,6 +1215,7 @@ BEGIN
       'cents_after', coalesce((p_report->>'changed_cents_after')::bigint, 0),
       'largest_drop_cents', coalesce((p_report->>'largest_drop_cents')::bigint, 0)),
     'kept_reported_empty', coalesce((p_report->>'driver_days_kept_reported_empty')::bigint, 0),
+    'kept_type_missing', coalesce((p_report->>'driver_days_kept_type_missing')::bigint, 0),
     'hand_copies', jsonb_build_object(
       'rows', coalesce((p_report->>'hand_copy_rows')::bigint, 0),
       'cents', coalesce((p_report->>'hand_copy_cents')::bigint, 0)),
@@ -1380,7 +1444,7 @@ BEGIN
   -- 8. The view answers counts only, every closed key present.
   v_r1 := app_private.uber_history_company_view('{}'::jsonb);
   IF NOT (v_r1 ?& ARRAY['from','to','days_total','days_incomplete','replaced','held_weekly_rows','sum_differs',
-                        'changed_days','kept_reported_empty','hand_copies','hand_held','weeks'])
+                        'changed_days','kept_reported_empty','kept_type_missing','hand_copies','hand_held','weeks'])
      OR jsonb_array_length(v_r1->'weeks') <> 0
      OR (SELECT count(*) FROM jsonb_object_keys(v_r1->'hand_held')) <> 9
      OR (SELECT count(*) FROM jsonb_object_keys(v_r1->'held_weekly_rows')) <> 6 THEN
