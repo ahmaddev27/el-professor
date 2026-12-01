@@ -9,7 +9,7 @@ import { extractReceiptData, extractClusterLines, OcrResult, formatAmountDE } fr
 import { readOdometer } from '../utils/odometerRead';
 import { useTranslation } from '../contexts/LanguageContext';
 import { localReceiptNumber, nextReceiptNumber } from '../lib/receiptNumber';
-import type { TranslationKey } from '../i18n';
+import { transitionArrow, type TranslationKey } from '../i18n';
 import { selectableDrivers } from '../utils/driverStatus';
 import {
   EMPTY_DETAILS,
@@ -91,7 +91,7 @@ const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onConfirmValues,
 }) => {
   const { success: showSuccess, error: showError } = useToast();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const dateInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dropZoneRef = useRef<HTMLDivElement>(null);
@@ -1110,12 +1110,12 @@ const ReceiptModal: React.FC<ReceiptModalProps> = ({
                             {/* The stored values verbatim: the log holds the
                                 column's own text, and reformatting an audit
                                 value is how a helper disagrees with it. */}
-                            <span className="line-through opacity-70">
+                            <span className="line-through opacity-70 [unicode-bidi:isolate]">
                               {entry.oldValue === null || entry.oldValue.trim() === ''
                                 ? t('rec.history.emptyValue') : entry.oldValue}
                             </span>
-                            {' → '}
-                            <span className="text-fg">
+                            {` ${transitionArrow(language)} `}
+                            <span className="text-fg [unicode-bidi:isolate]">
                               {entry.newValue === null || entry.newValue.trim() === ''
                                 ? t('rec.history.emptyValue') : entry.newValue}
                             </span>

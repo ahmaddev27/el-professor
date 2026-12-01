@@ -757,7 +757,7 @@ function DoneStep({ flow, company }: { flow: GehaltsquittungFlow; company: Compa
             </Button>
             {receipt.signed_copy_path ? (
               <Button variant="ghost" onClick={() => void viewCopy()}>
-                <ExternalLink aria-hidden />
+                <ExternalLink aria-hidden className="rtl:-scale-x-100" />
                 {t('gq.action.view')}
               </Button>
             ) : null}

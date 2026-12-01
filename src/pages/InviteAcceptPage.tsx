@@ -96,7 +96,7 @@ const InviteAcceptPage: React.FC = () => {
             loading={signingOut}
             className="w-full"
           >
-            {!signingOut && <LogOut aria-hidden />}
+            {!signingOut && <LogOut aria-hidden className="rtl:-scale-x-100" />}
             <span>{t('invite.accept.signOutContinue')}</span>
           </Button>
         </div>

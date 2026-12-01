@@ -751,7 +751,7 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
         <div className="flex flex-wrap items-center gap-2">
           {isOperational && canOpenCompany && (
             <Button onClick={() => onEnterCompany(company)}>
-              <ExternalLink size={14} />{t('sa.companies.openAsCompany')}
+              <ExternalLink size={14} className="rtl:-scale-x-100" />{t('sa.companies.openAsCompany')}
             </Button>
           )}
           {isOperational && canLifecycle && (
@@ -1402,7 +1402,7 @@ export default function CompaniesPage() {
                               <Edit2 size={14} />
                             </Button>
                             <Button variant="ghost" size="icon-sm" className="text-brand-text hover:text-brand-text [&[hidden]]:hidden" hidden={!canOpenCompany} onClick={() => { void handleEnterCompany(company); }} title={t('sa.companies.openAsCompany')} aria-label={t('sa.companies.openAsCompany')}>
-                              <ExternalLink size={14} />
+                              <ExternalLink size={14} className="rtl:-scale-x-100" />
                             </Button>
                           </>
                         )}

@@ -31,7 +31,7 @@ import { supabase } from '../lib/supabase';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { useTranslation } from '../contexts/LanguageContext';
-import type { TranslationKey } from '../i18n';
+import { transitionArrow, type TranslationKey } from '../i18n';
 import MonatsplanungDriverPool, { type PlanningDriver } from '../components/MonatsplanungDriverPool';
 import MonthlyPlanDocumentsStep from '../components/MonthlyPlanDocumentsStep';
 import { DEFAULT_VEHICLE_SWITCH_BUFFER_MINUTES } from '../utils/monatsplanungPhase3';
@@ -471,7 +471,7 @@ function deviationText(value: number | null | undefined): string {
 export default function MonthlyPlanPage() {
   const { effectiveCompanyId: companyId } = useSuperAdmin();
   const { can } = useCompanyScope();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
 
   const [step, setStep] = useState<PlanStep>(1);
 
@@ -2073,9 +2073,9 @@ export default function MonthlyPlanPage() {
                             walking the eight steps on staging, not by reading. */}
                         <span className="tabular-nums">{blockLabel(c.blockId)}</span>
                         {': '}
-                        {driverNameOf(c.from) ?? t('mplan.regen.unassigned')}
-                        {' → '}
-                        <span className="font-medium">
+                        <bdi>{driverNameOf(c.from) ?? t('mplan.regen.unassigned')}</bdi>
+                        {` ${transitionArrow(language)} `}
+                        <span className="font-medium [unicode-bidi:isolate]">
                           {driverNameOf(c.to) ?? t('mplan.regen.unassigned')}
                         </span>
                       </li>

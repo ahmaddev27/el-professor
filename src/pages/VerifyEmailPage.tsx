@@ -96,7 +96,7 @@ const VerifyEmailPage: React.FC = () => {
           <NoticeBox tone="success" announce>{t('signup.verify.verifiedLogin')}</NoticeBox>
           <Button asChild size="lg" className="w-full">
             <Link to="/login" replace>
-              <LogIn aria-hidden />
+              <LogIn aria-hidden className="rtl:-scale-x-100" />
               <span>{t('auth.signIn')}</span>
             </Link>
           </Button>
@@ -139,7 +139,7 @@ const VerifyEmailPage: React.FC = () => {
           </div>
         </Field>
         <Button type="submit" size="lg" disabled={sending || !email.trim()} loading={sending} className="mt-1 w-full">
-          {!sending && <Send aria-hidden />}
+          {!sending && <Send aria-hidden className="rtl:-scale-x-100" />}
           <span>{t('signup.verify.sendCode')}</span>
         </Button>
       </form>

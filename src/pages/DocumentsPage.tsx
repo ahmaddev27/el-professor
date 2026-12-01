@@ -484,7 +484,7 @@ const DocumentsPage: React.FC = () => {
           aria-label={t('doc.openRecordAria', { driver: rec.driver_name })}
           onClick={() => handleOpen(rec)}
         >
-          <ExternalLink aria-hidden />
+          <ExternalLink aria-hidden className="rtl:-scale-x-100" />
         </Button>
       </Tooltip>
       <Tooltip content={t('doc.exportPdf')}>
@@ -568,7 +568,7 @@ const DocumentsPage: React.FC = () => {
                     'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
                   )}
                 >
-                  <Chevron aria-hidden className="size-4 shrink-0 text-fg-muted" />
+                  <Chevron aria-hidden className="size-4 shrink-0 text-fg-muted rtl:-scale-x-100" />
                   <span className="text-[15px] font-semibold text-fg">{group.label}</span>
                   <Badge tone="brand">
                     {tPlural({ one: 'doc.entryCount.one', other: 'doc.entryCount.other' }, group.records.length)}

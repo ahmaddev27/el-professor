@@ -216,7 +216,7 @@ const SignupPage: React.FC = () => {
                     <NoticeBox tone="success" announce>{t('signup.verify.verifiedLogin')}</NoticeBox>
                     <Button asChild size="lg" className="w-full">
                       <Link to="/login" replace>
-                        <LogIn size={15} aria-hidden="true" />
+                        <LogIn size={15} aria-hidden="true" className="rtl:-scale-x-100" />
                         <span>{t('auth.signIn')}</span>
                       </Link>
                     </Button>
