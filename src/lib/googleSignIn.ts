@@ -63,6 +63,13 @@ export interface GoogleSignInIntent {
   startedAt: number;
   /** Only the signup screen has one; every other origin stores null. */
   selection: GoogleSignInSelection | null;
+  /**
+   * "Angemeldet bleiben" was ticked when the button was pressed. Present only
+   * when true. The marker is the one thing that survives the redirect, and the
+   * box's state would otherwise be lost with the page; AuthContext reads it
+   * once, where it settles the Google session (`sessionPolicy.ts`).
+   */
+  remember?: true;
 }
 
 const PLANS: readonly Plan[] = ['basic', 'advanced', 'premium'];
@@ -122,7 +129,13 @@ export function parseGoogleSignInIntent(raw: string | null, nowMs: number): Goog
   const age = nowMs - startedAt;
   if (age < 0 || age > GOOGLE_INTENT_MAX_AGE_MS) return null;
 
-  return { from: from as GoogleSignInOrigin, startedAt, selection: parseSelection(body.selection) };
+  return {
+    from: from as GoogleSignInOrigin,
+    startedAt,
+    selection: parseSelection(body.selection),
+    // Anything but a literal true is "not ticked": the safe reading.
+    ...(body.remember === true ? { remember: true as const } : {}),
+  };
 }
 
 /** Records that this tab is leaving for Google. Replaces any earlier marker. */
@@ -130,8 +143,9 @@ export function markGoogleSignInIntent(
   from: GoogleSignInOrigin,
   selection: GoogleSignInSelection | null = null,
   nowMs: number = Date.now(),
+  remember: boolean = false,
 ): void {
-  const intent: GoogleSignInIntent = { from, startedAt: nowMs, selection };
+  const intent: GoogleSignInIntent = { from, startedAt: nowMs, selection, ...(remember ? { remember: true as const } : {}) };
   try {
     markerStorage()?.setItem(GOOGLE_INTENT_STORAGE_KEY, JSON.stringify(intent));
   } catch {
@@ -192,6 +206,8 @@ export type GoogleSignInStart = { ok: true } | { ok: false; message: Translation
 
 export interface StartGoogleSignInOptions {
   selection?: GoogleSignInSelection | null;
+  /** "Angemeldet bleiben", carried across the redirect in the marker. */
+  remember?: boolean;
   /** Injected by the tests; production takes the app's own client and origin. */
   client?: OAuthCapableClient;
   appOrigin?: string;
@@ -211,7 +227,7 @@ export async function startGoogleSignIn(
   options: StartGoogleSignInOptions = {},
 ): Promise<GoogleSignInStart> {
   const now = options.now ?? Date.now();
-  markGoogleSignInIntent(from, options.selection ?? null, now);
+  markGoogleSignInIntent(from, options.selection ?? null, now, options.remember === true);
 
   try {
     let client = options.client;

@@ -7268,6 +7268,8 @@ export const ar: PartialDictionary = {
   'simrides.cal.result.tariffMeasured': 'التعرفة (Tarif) محسوبة من {count} رحلة حقيقية، من {from} إلى {to}',
   'simrides.cal.result.tariffNotRead': 'التعرفة (Tarif): القيم المعيارية (لم تُقرأ الرحلات الحقيقية)',
   'simrides.cal.result.tariffTooFew': 'التعرفة (Tarif): القيم المعيارية (عدد الرحلات الحقيقية غير كافٍ: {count})',
+  'auth.rememberMe': 'البقاء مسجلاً للدخول',
+  'auth.rememberMeHint': 'فقط على جهازك الخاص: حتى 30 يومًا، إلى أن تسجّل الخروج.',
   'admin.dir.status.deactivated': 'معطّل',
   'admin.dir.status.suspended': 'موقوف',
   'overview.status.archived': 'مؤرشف',
