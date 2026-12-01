@@ -67,7 +67,7 @@ export interface RevenueBreakdown {
    * stating because it is the one place two numbers could have become one. The
    * generator has always drawn a cancelled ride's `Fahrpreis` from its own
    * `CANCELLATION_FEES` (6, 7.2 or 7.5 EUR) — a quantity that predates this
-   * audit and that `figures.ts` zeroes again in the income-driven mode. The
+   * audit. The
    * audit's section 3 fee is a different quantity: a tenant setting, held in
    * `cancellationFeeCents`, in a field of its own.
    *

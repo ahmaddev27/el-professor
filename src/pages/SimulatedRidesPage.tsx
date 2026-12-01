@@ -46,9 +46,8 @@ import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
  * BEFORE a ride is placed: a read that fails stops the run, because a missing
  * note is not "no note", and a routing service that cannot answer stops it too
  * unless the operator ticks the one box that says the estimate is wanted. The
- * rides are labelled SIMULIERT in every file. The income-driven weeks mode and
- * its import were removed on the owner's word of 01.12.2026, and the database
- * refuses a new simulated import (20261201130000).
+ * rides are labelled SIMULIERT in every file. The database refuses a new simulated import
+ * (20261201130000), so nothing here writes a Fahrtenbuch.
  */
 type Phase = 'idle' | 'events' | 'pool' | 'verify' | 'route' | 'generating' | 'ready';
 

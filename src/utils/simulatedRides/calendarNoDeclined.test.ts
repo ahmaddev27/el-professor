@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
+import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
+import { DEFAULT_CALENDAR_FORM, parseCalendarForm } from './calendarForm';
+import { calendarMonthInput } from './calendarRun';
 import type { GeoPoint, PoolAddress } from './types';
 
 // Invented data only (public repository).
@@ -34,7 +37,7 @@ const DROPPED_KEYS = new Set(['declined', 'declinedFeeCents']);
 // Everything a calendar month draws or prices, leaving out the provenance (its
 // settings echo changed with the removed fields, and the run id hashes it).
 const fingerprint = (r: FullMonthResult): string => createHash('sha256').update(JSON.stringify({
-  rides: r.month.rides, shifts: r.month.shifts, days: r.days, revenue: r.revenue,
+  rides: (r.month.rides as { status: string }[]).filter(x => x.status !== 'declined'), shifts: r.month.shifts, days: r.days, revenue: r.revenue,
   violations: r.violations, refusals: r.refusals,
 }, (key, value) => (DROPPED_KEYS.has(key) ? undefined : value))).digest('hex');
 
@@ -57,5 +60,47 @@ describe('a calendar month holds no declined order', () => {
       expect((r.month.rides as { status: string }[]).some(x => x.status === 'declined')).toBe(false);
       expect(r.month.rides.some(x => (x.tripId ?? '').startsWith('AB'))).toBe(false);
     }
+  });
+});
+
+// The path the screen takes: DEFAULT_CALENDAR_FORM through calendarRun.ts. That form
+// had the declined switch ON (fee 6,00) until 01.12.2026, so on the old code this
+// path drew declined orders that the settings-off path above never did.
+describe('the screen\'s default form draws the same completed and cancelled rides as before', () => {
+  // Obtained on commit 8b5cf69 (the code before the declined path went) in a separate
+  // worktree with its own `npm ci`: the same args below, the old code's declined rides
+  // (3 of 329 for this seed) filtered out of the rides, and the declined counters
+  // dropped. Everything else, ride ids included, was compared as it came.
+  const UI_PINNED = 'af23f30cf612513a5bc732091b0d0c01a02166a78dd9b72e5e7bb18c9dcdbc13';
+  const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const facts = (id: string): DriverPlanningFacts => ({ id,
+    status: null, employment_type: null, allowed_weekdays: null, planning_enabled: true, work_window_start: null,
+    work_window_end: null, is_full_day_available: null, planning_min_salary: 600, planning_max_salary: 1200,
+    planning_hourly_rate: 13, salary_ratio: null, planning_target_salary: null, target_monthly_hours: null, max_monthly_hours: null,
+  });
+
+  function uiRun(seed: number): FullMonthResult {
+    const form = parseCalendarForm(DEFAULT_CALENDAR_FORM);
+    if (!form.ok) throw new Error('the default calendar form must parse');
+    const out = generateFullMonth(calendarMonthInput({
+      year: 2026, month: 9, seed, tenantId: 'company-a',
+      base: { point: BASE, source: 'saved_point', label: 'Betriebssitz' },
+      cars: [{ id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TA1', tuev: null }],
+      carIds: ['11111111-1111-4111-8111-111111111111'],
+      drivers: [{ id: ID_A, name: 'Fahrer Alpha' }, { id: ID_B, name: 'Fahrer Beta' }],
+      events: { notes: new Map(), facts: new Map([[ID_A, facts(ID_A)], [ID_B, facts(ID_B)]]), checks: [], unavailability: [], uber: null, realTrips: null, simulation: null },
+      sourcing: { points: POOL, travel: undefined, provenance: null, estimate: true }, form,
+    }));
+    if (!out.ok) throw new Error(`generation refused: ${JSON.stringify(out.failure)}`);
+    return out.result;
+  }
+
+  it('is byte-identical to the default-form month the code drew before the removal', () => {
+    expect(fingerprint(uiRun(4711))).toBe(UI_PINNED);
+  });
+
+  it('the pin can fail: another seed gives another fingerprint', () => {
+    expect(fingerprint(uiRun(4712))).not.toBe(UI_PINNED);
   });
 });

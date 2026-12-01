@@ -5,7 +5,7 @@ The fixtures are the payloads the browser builds for an invented month
 operational report (external audit round 6). Everything below is computed
 from the reopened bytes alone; the only numbers taken from outside the files
 are the generator's counts in the sidecar, used where a file cannot know them
-(how many route checks there were, how many orders were declined).
+(how many route checks there were).
 """
 import calendar
 import io
@@ -26,7 +26,7 @@ SHEETS = [
     "H Ereignisse", "H2 Schichtentscheidungen", "I Quelle und Einstellungen", "SIMULIERT",
 ]
 OPERATIONAL_SHEETS = [
-    "L Leerfahrten", "M Abgelehnt intern", "N Interne Einnahmen", "O Schichtplanung",
+    "L Leerfahrten", "O Schichtplanung",
     "I Quelle und Einstellungen", "SIMULIERT",
 ]
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
@@ -95,9 +95,8 @@ def fares(book):
     return rides, sum(cents(r["Fahrpreis (EUR)"]) for r in rides if r["Status"] == "abgeschlossen")
 
 
-def test_zero_declined_rows_in_the_fahrtenbuch_report(book, expected):
-    """The owner's final rule of round 6: no declined order is a row, a count or a fee of the book."""
-    assert expected["declinedCount"] > 0
+def test_no_declined_row_in_the_fahrtenbuch_report(book):
+    """No declined order is a row of the book: the generator makes none since 01.12.2026."""
     rides, _ = fares(book)
     assert {r["Status"] for r in rides} <= {"abgeschlossen", "storniert"}
     for sheet in book.worksheets:
@@ -192,8 +191,7 @@ def test_f_states_the_verdict_apart_from_generation(book, expected):
     verify = {r["Posten"]: r for r in checks if r["Abschnitt"] == "Pruefung fuer den Export"}
     assert verify["Exportstatus"]["Wert / Summe der Teile"] == expected["verdict"]
     assert verify["Erzeugung"]["Wert / Summe der Teile"].startswith("erzeugt")
-    assert "Keine abgelehnten Auftraege im Fahrtenbuch-Bericht" in verify
-    assert verify["Keine abgelehnten Auftraege im Fahrtenbuch-Bericht"]["Ergebnis"] == "bestanden"
+    assert "Keine abgelehnten Auftraege im Fahrtenbuch-Bericht" not in verify
     assert expected["verdict"] in expected["fileName"]
 
 
@@ -244,18 +242,9 @@ def test_legs_point_at_rides_of_the_fahrtenbuch_and_are_none_of_them(book, ops):
         assert nxt["Kennzeichen"] == leg["Kennzeichen"] and nxt["Fahrer-ID"] == leg["Fahrer-ID"] and nxt["Schicht"] == leg["Schicht"]
 
 
-def test_declined_orders_live_only_in_the_operational_report_with_their_fee(ops, expected):
-    _, declined = table(ops, "M Abgelehnt intern")
-    assert len(declined) == expected["declinedCount"] > 0
-    fee = expected["declinedFeeUnitCents"]
-    assert all(cents(r["Ablehnungsgebuehr intern (EUR)"]) == fee for r in declined)
-    assert all(r["Gebuehrenregel"] == "idle_in_shift" and "nicht im Fahrtenbuch" in r["Hinweis"] for r in declined)
-    _, revenue = table(ops, "N Interne Einnahmen")
-    total = next(r for r in revenue if r["Posten"] == "Abgelehnte Auftraege gesamt")
-    assert total["Anzahl"] == len(declined)
-    assert cents(total["Betrag (EUR)"]) == len(declined) * fee == expected["declinedFeeCents"]
-    per_driver = [r for r in revenue if r["Posten"] == "Ablehnungsgebuehren je Fahrer"]
-    assert sum(cents(r["Betrag (EUR)"]) for r in per_driver) == expected["declinedFeeCents"]
+def test_the_operational_report_has_no_declined_or_internal_revenue_sheet(ops):
+    assert "M Abgelehnt intern" not in ops.sheetnames
+    assert "N Interne Einnahmen" not in ops.sheetnames
 
 
 def test_scheduling_lists_every_shift_within_its_limits(ops):
