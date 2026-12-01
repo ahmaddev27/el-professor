@@ -7673,5 +7673,16 @@ export const de = {
   'simrides.cal.result.tariffTooFew':      'Tarif: Standard (zu wenige echte Fahrten: {count})',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'admin.dir.status.deactivated':          'Deaktiviert',
+  'admin.dir.status.suspended':            'Gesperrt',
+  'imp.trips.status.planned_reassignment': 'Zugewiesen (Monatsplanung)',
+  'overview.status.archived':              'Archiviert',
+  'overview.status.deleted':               'Gelöscht',
+  'sa.subs.subscriptionStatus.active':     'Aktiv',
+  'sa.subs.subscriptionStatus.paused':     'Pausiert',
+  'shell.role.admin':                      'Administrator',
+  'shell.role.editor':                     'Bearbeiter',
+  'shell.role.supervisor':                 'Supervisor',
+  'shell.role.viewer':                     'Betrachter',
   'common.transition': '{from} → {to}',
 } as const;

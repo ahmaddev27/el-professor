@@ -7599,5 +7599,16 @@ export const en: PartialDictionary = {
   'simrides.cal.result.tariffTooFew':      'Tariff: standard (too few real trips: {count})',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'admin.dir.status.deactivated':          'Deactivated',
+  'admin.dir.status.suspended':            'Suspended',
+  'imp.trips.status.planned_reassignment': 'Assigned (Monatsplanung)',
+  'overview.status.archived':              'Archived',
+  'overview.status.deleted':               'Deleted',
+  'sa.subs.subscriptionStatus.active':     'Active',
+  'sa.subs.subscriptionStatus.paused':     'Paused',
+  'shell.role.admin':                      'Administrator',
+  'shell.role.editor':                     'Editor',
+  'shell.role.supervisor':                 'Supervisor',
+  'shell.role.viewer':                     'Viewer',
   'common.transition': '{from} → {to}',
 };

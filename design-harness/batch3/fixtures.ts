@@ -247,7 +247,8 @@ function buildTrips(spec: ImportSpec): BuiltTrips {
               Zieladresse: to,
               Fahrpreis: canceled ? '0,00' : price.toFixed(2).replace('.', ','),
             },
-            plausibility_status: canceled ? 'canceled' : 'ok',
+            // What applying a month plan writes on every trip of the run that is not cancelled.
+            plausibility_status: canceled ? 'canceled' : onRun ? 'planned_reassignment' : 'ok',
             is_canceled: canceled,
             source_status: canceled ? 'Storniert' : 'Abgeschlossen',
             assignment_reason: null,
