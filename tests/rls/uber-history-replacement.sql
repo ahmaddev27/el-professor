@@ -215,7 +215,7 @@ BEGIN
   INSERT INTO companies (id, name, slug, approval_status, status, plan, subscription_status) VALUES
     (co_r, 'Test R (replacement)', 'test-r-replacement', 'approved', 'active', 'basic', 'active');
   INSERT INTO app_private.partner_credentials (company_id, partner, key_hash, sealed_token) VALUES
-    (co_r, 'reidey', md5('replacement-r') || md5('r'), 'v1.replacement');
+    (co_r, 'reidey', md5('replacement-r') || md5('r'), 'v1.replacement.run');
 
   INSERT INTO drivers (id, company_id, name) VALUES
     ('2e000000-0000-4000-8000-0000000007a1', co_r, 'Exact Erik'),
