@@ -22,6 +22,7 @@ import type { TranslationKey } from '../i18n';
 import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
 import { selectableDrivers } from '../utils/driverStatus';
 import { PoolError, buildAddressPool, readCachedPool, writeCachedPool, type AddressPool } from '../utils/simulatedRides/addressPool';
+import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
 import { calendarMonthInput, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing } from '../utils/simulatedRides/calendarRun';
@@ -127,7 +128,8 @@ export default function SimulatedRidesPage() {
 
   const [monthKey, setMonthKey] = useState(defaultMonthKey);
   const [city, setCity] = useState('');
-  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2_000_000_000));
+  // Offered to the settings panel when a company first switches to a random share; a run draws its own.
+  const [suggestedSeed] = useState(() => drawRunSeed());
   const [cars, setCars] = useState<CarOption[]>([]);
   const [drivers, setDrivers] = useState<CompanyDriver[]>([]);
   const [carIds, setCarIds] = useState<string[]>([]);
@@ -314,7 +316,7 @@ export default function SimulatedRidesPage() {
       setPhase('generating');
       await nextTick();
       const outcome = generateFullMonth(calendarMonthInput({
-        ...period, seed, tenantId: companyId,
+        ...period, seed: drawRunSeed(), tenantId: companyId,
         base: { point: origin, source: located.source, label: located.label },
         cars, carIds, drivers, events, sourcing, form: parsed,
       }));
@@ -354,8 +356,8 @@ export default function SimulatedRidesPage() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4">
           <SimulationSettingsPanel settings={simulationSettings} loadFailed={simulationSettingsFailed}
-            canEdit={canEditSimulationSettings} saving={savingSimulationSettings} period={period}
-            suggestedSeed={seed} onSave={values => { void saveSettings(values); }} />
+            canEdit={canEditSimulationSettings} saving={savingSimulationSettings}
+            suggestedSeed={suggestedSeed} onSave={values => { void saveSettings(values); }} />
           <hr className="m-0 border-0 border-t border-line" />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('simrides.field.month')} hint={t('simrides.field.monthHint')}>
@@ -365,26 +367,18 @@ export default function SimulatedRidesPage() {
               <Input value={city} onChange={e => setCity(e.target.value)} disabled={busy} />
             </Field>
           </div>
-          <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-2 border-0 p-0" disabled={busy}>
+          <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 border-0 p-0 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4" disabled={busy}>
             <legend className="mb-1 text-[13px] font-medium text-fg-muted">{t('simrides.field.cars')}</legend>
-            {cars.length === 0 ? <p className="text-sm text-fg-subtle">{t('simrides.noCars')}</p> : null}
+            {cars.length === 0 ? <p className="col-span-full text-sm text-fg-subtle">{t('simrides.noCars')}</p> : null}
             {cars.map(car => (
-              <label key={car.id} className="flex cursor-pointer items-start gap-3 text-sm text-fg">
+              <label key={car.id} className="flex min-w-0 cursor-pointer items-start gap-3 text-sm text-fg">
                 <input type="checkbox" className={checkboxClass} checked={carIds.includes(car.id)} onChange={() => setCarIds(list => toggled(list, car.id))} />
-                <span>{car.plate}</span>
+                <span className="min-w-0 break-words">{car.plate}</span>
               </label>
             ))}
           </fieldset>
           <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
             disabled={busy} errorField={formError} />
-          <details className="text-sm text-fg-muted">
-            <summary className="cursor-pointer">{t('simrides.field.advanced')}</summary>
-            <div className="mt-3 max-w-xs">
-              <Field label={t('simrides.field.seed')} hint={t('simrides.field.seedHint')}>
-                <Input type="number" min={0} value={seed} onChange={e => setSeed(Math.max(0, Math.floor(Number(e.target.value)) || 0))} disabled={busy} />
-              </Field>
-            </div>
-          </details>
           {routingFailed ? (
             <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
               <input type="checkbox" className={checkboxClass} checked={allowEstimate} onChange={e => setAllowEstimate(e.target.checked)} disabled={busy} />

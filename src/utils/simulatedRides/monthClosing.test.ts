@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { toCents } from '../money';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
+import { resolveShareRate, type ShareSetting } from './monthlyRate';
+import { shareSettingForRun } from './calendarRun';
 import { SIMULATED_SHEET_NAME, findSimulationMarker } from './marker';
 import {
   AUDITOR_SHEET_NAME,
@@ -578,5 +580,45 @@ describe('the closing cannot be taken back in as a real Fahrtenbuch', () => {
     for (const sheet of closing.payload.sheets) {
       expect(first(book(sheet.rows as unknown[][])), sheet.name).not.toBeNull();
     }
+  });
+});
+
+// ── The seed on the page and the seed used are one number (01.12.2026) ─────────
+// The screen has no seed field: each click draws a run seed, calendarRun hands
+// it to a random share (shareSettingForRun), and every report prints it. These
+// pin that the printed seed is the used seed, for both streams.
+describe('the run seed is the one printed and the one the share drew from', () => {
+  const RUN_SEED = 1_234_567_891;
+  const STORED_SEED = 42;
+  const allRows = (result: FullMonthResult): Rows =>
+    buildMonthClosing(result).payload.sheets.flatMap(s => s.rows as Rows);
+  const dayParts = (day: string) => ({ year: +day.slice(0, 4), month: +day.slice(5, 7), day: +day.slice(8, 10) });
+
+  for (const scope of ['month', 'day'] as const) {
+    it(`scope ${scope}: Seed rows, the share line and every day's rate carry the run seed, not the stored one`, () => {
+      const stored: ShareSetting = { mode: 'random', scope, seed: STORED_SEED };
+      const shareSetting = shareSettingForRun(stored, RUN_SEED);
+      expect(shareSetting).toEqual({ mode: 'random', scope, seed: RUN_SEED });
+      const result = run({ seed: RUN_SEED, shareSetting });
+      const rows = allRows(result);
+      const seedRows = rows.filter(r => r[2] === 'Seed');
+      expect(seedRows.length).toBeGreaterThan(0);
+      for (const r of seedRows) expect(r[3]).toBe(RUN_SEED);
+      const shareLine = rows.find(r => r[2] === 'Einstellung');
+      expect(String(shareLine?.[3])).toContain(`Seed ${RUN_SEED}`);
+      expect(String(shareLine?.[3])).not.toContain(`Seed ${STORED_SEED}`);
+      const days = result.financial.days.filter(d => d.rateBasisPoints !== null);
+      expect(days.length).toBeGreaterThan(0);
+      for (const d of days) {
+        const expected = resolveShareRate({ mode: 'random', scope, seed: RUN_SEED }, dayParts(d.day)).rateBasisPoints;
+        expect(d.rateBasisPoints).toBe(expected);
+      }
+    });
+  }
+
+  it('a fixed or missing setting passes through shareSettingForRun unchanged', () => {
+    const fixed: ShareSetting = { mode: 'fixed', percent: 31 };
+    expect(shareSettingForRun(fixed, RUN_SEED)).toBe(fixed);
+    expect(shareSettingForRun(null, RUN_SEED)).toBeNull();
   });
 });

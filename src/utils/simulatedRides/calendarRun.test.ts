@@ -69,3 +69,18 @@ describe('savedBasePoint', () => {
     expect(savedBasePoint(null)).toBeNull();
   });
 });
+
+describe('calendarMonthInput: a random share draws from the run seed (01.12.2026)', () => {
+  const simulation = (shareSetting: unknown) => events({ simulation: { shareSetting, returnToBase: false, stored: true, updatedAt: null } as never });
+
+  it('a stored random setting is handed to the generator with the run seed, not its stored seed', () => {
+    const input = calendarMonthInput(args({ seed: 987654, events: simulation({ mode: 'random', scope: 'month', seed: 42 }) }));
+    expect(input.seed).toBe(987654);
+    expect(input.shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 987654 });
+  });
+
+  it('a fixed setting and no setting are untouched by the run seed', () => {
+    expect(calendarMonthInput(args({ seed: 987654, events: simulation({ mode: 'fixed', percent: 33 }) })).shareSetting).toEqual({ mode: 'fixed', percent: 33 });
+    expect(calendarMonthInput(args({ seed: 987654 })).shareSetting).toBeNull();
+  });
+});
