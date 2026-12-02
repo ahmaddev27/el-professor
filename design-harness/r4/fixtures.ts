@@ -17,11 +17,14 @@ import { SEED_PLAN_FEATURES, SEED_PRICE_BOOK } from '../../src/lib/appConfigSeed
 
 export type R4Screen =
   | 'r4-dashboard' | 'r4-companies' | 'r4-billing' | 'r4-team' | 'r4-audit'
-  | 'r4-directories' | 'r4-settings' | 'r4-plans' | 'r4-abnahme';
+  | 'r4-directories' | 'r4-settings' | 'r4-plans' | 'r4-abnahme'
+  // Panel r1 (02.12.2026): the pages the reorganisation added.
+  | 'r4-approvals' | 'r4-codes' | 'r4-company';
 
 const SCREENS: readonly string[] = [
   'r4-dashboard', 'r4-companies', 'r4-billing', 'r4-team', 'r4-audit',
   'r4-directories', 'r4-settings', 'r4-plans', 'r4-abnahme',
+  'r4-approvals', 'r4-codes', 'r4-company',
 ];
 const requested = new URLSearchParams(window.location.search).get('screen');
 export const r4Screen: R4Screen | null = SCREENS.includes(requested ?? '') ? (requested as R4Screen) : null;

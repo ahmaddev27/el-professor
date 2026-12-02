@@ -49,6 +49,7 @@ import { STATUS_LABEL as OVERVIEW_STATUS_LABEL } from '../pages/OverviewPage';
 import { STATUS_OPTIONS as DIRECTORY_STATUS_OPTIONS } from '../pages/PlatformDirectoriesPage';
 import { FEATURE_LABEL_KEY } from '../pages/PlatformPlansPage';
 import { BILLING_STATUS_BADGE, BILLING_STATUS_LABEL_KEYS } from '../pages/SubscriptionBillingPage';
+import { APPROVAL_LOOK, STATUS_CFG as PLATFORM_COMPANY_STATUS, SUBSCRIPTION_LOOK } from '../components/admin/platformCompanyLook';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path: string): string => readFileSync(fileURLToPath(new URL(path, ROOT)), 'utf8');
@@ -238,6 +239,29 @@ describe('every stored code has a word', () => {
     const copy: Record<string, string> = { ...OVERVIEW_STATUS_LABEL };
     delete copy.archived;
     expect(missingFrom(Object.keys(copy), domainOf('companies_status_check'))).toEqual(['archived']);
+  });
+
+  // The platform's company page (panel r1, 02.12.2026) badges the three
+  // company columns the list reads; the approval and subscription maps are
+  // new with it.
+  it('platform company page: companies.status, approval_status and subscription_status', () => {
+    expect(missingFrom(Object.keys(PLATFORM_COMPANY_STATUS), domainOf('companies_status_check'))).toEqual([]);
+    expect(missingFrom(Object.keys(APPROVAL_LOOK), domainOf('companies_approval_status_check'))).toEqual([]);
+    expect(missingFrom(Object.keys(SUBSCRIPTION_LOOK), domainOf('companies_subscription_status_check'))).toEqual([]);
+  });
+
+  it('the approval and subscription domains are the ones 20260919150000 narrowed', () => {
+    expect(domainOf('companies_approval_status_check')).toEqual(['pending', 'approved', 'rejected']);
+    expect(domainOf('companies_subscription_status_check')).toEqual(['inactive', 'active', 'expired']);
+  });
+
+  it('control: the approval map without rejected, and the subscription map without expired, are caught', () => {
+    const approval: Record<string, unknown> = { ...APPROVAL_LOOK };
+    delete approval.rejected;
+    expect(missingFrom(Object.keys(approval), domainOf('companies_approval_status_check'))).toEqual(['rejected']);
+    const subscription: Record<string, unknown> = { ...SUBSCRIPTION_LOOK };
+    delete subscription.expired;
+    expect(missingFrom(Object.keys(subscription), domainOf('companies_subscription_status_check'))).toEqual(['expired']);
   });
 
   it('Mein Konto and the user menu: every system role', () => {
