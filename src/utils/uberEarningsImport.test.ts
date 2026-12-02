@@ -8,11 +8,17 @@ import {
   parseCents,
   parseEarningsBody,
   splitIntoBusinessWeeks,
+  bookedEarnerName,
+  isUnmatchedKey,
+  uberKeyOfUuid,
+  unmatchedIncomeKey,
+  type UnmatchedEarner,
 } from '../../supabase/functions/_shared/uber-earnings-core';
 import {
   blockingEarners,
   buildImportRows,
   canConfirmImport,
+  earnerDriverDays,
   findExistingIncome,
   findUnlinked,
   groupByBusinessMonth,
@@ -23,6 +29,7 @@ import {
   readPullAnswer,
   skippedFigureLabel,
   skippedFigures,
+  splitEarners,
   summarizeByDriver,
   weekNumberOf,
   type WeekEarnings,
@@ -142,7 +149,44 @@ describe('unmatched earners and the 31-day cap', () => {
   it('reads meta.unmatched by name, with no money', () => {
     const b = { ...body([driverWire()]), meta: { driver_count: 1, unmatched: [{ name: 'Nora Vogt', uber_driver_uuid: 'u-9', trips: 12 }] } };
     const r = parseEarningsBody(b, '2026-10-06', '2026-10-12');
-    expect(r.ok && r.value.unmatched).toEqual([{ name: 'Nora Vogt', uberDriverUuid: 'u-9', trips: 12 }]);
+    expect(r.ok && r.value.unmatched).toEqual([{
+      name: 'Nora Vogt', uberDriverUuid: 'u-9', trips: 12,
+      fareCents: null, promotionCents: null, tipsCents: null, cashCents: null,
+    }]);
+  });
+  it('reads Reidey\'s newer answer, with the four figures in the drivers\' format (02.12.2026)', () => {
+    const earner = { name: 'Former Driver', uber_driver_uuid: 'U-9', trips: 67, fare: '50.00', promotion: '0.00', tips: '1.50', cash: '12.00' };
+    const r = parseEarningsBody({ ...body([]), meta: { unmatched: [earner] } }, '2026-10-06', '2026-10-12');
+    expect(r.ok && r.value.unmatched).toEqual([{
+      name: 'Former Driver', uberDriverUuid: 'U-9', trips: 67,
+      fareCents: 5000, promotionCents: 0, tipsCents: 150, cashCents: 1200,
+    }]);
+    const signed = { ...earner, fare: '-3.10' };
+    const s = parseEarningsBody({ ...body([]), meta: { unmatched: [signed] } }, '2026-10-06', '2026-10-12');
+    expect(s.ok && s.value.unmatched[0].fareCents).toBe(-310);
+  });
+  it('four figures or none: a missing one, a null, a number or a comma refuses the whole answer', () => {
+    const full = { name: 'Former Driver', uber_driver_uuid: 'u-9', trips: 1, fare: '5.00', promotion: '0.00', tips: '0.00', cash: '0.00' };
+    const three = Object.fromEntries(Object.entries(full).filter(([k]) => k !== 'cash'));
+    for (const bad of [three, { ...full, tips: null }, { ...full, fare: 5 }, { ...full, fare: '5,00' }, { name: 'Former Driver', fare: '5.00' }]) {
+      const b = { ...body([]), meta: { unmatched: [bad] } };
+      expect(parseEarningsBody(b, '2026-10-06', '2026-10-12'), JSON.stringify(bad)).toEqual({ ok: false, problem: 'unmatched_invalid' });
+    }
+  });
+  it('an earner is booked without a driver only with figures, a name and a usable uuid', () => {
+    const money = { fareCents: 100, promotionCents: 0, tipsCents: 0, cashCents: 0 };
+    const none = { fareCents: null, promotionCents: null, tipsCents: null, cashCents: null };
+    const e = (over: Record<string, unknown>) => ({ name: 'Former Driver', uberDriverUuid: 'ABC-1', trips: 1, ...money, ...over });
+    expect(unmatchedIncomeKey(e({}))).toBe('uber:abc-1');
+    expect(unmatchedIncomeKey(e(none))).toBeNull();
+    expect(unmatchedIncomeKey(e({ uberDriverUuid: null }))).toBeNull();
+    expect(unmatchedIncomeKey(e({ uberDriverUuid: 'abc/1' }))).toBeNull();
+    expect(unmatchedIncomeKey(e({ uberDriverUuid: 'a'.repeat(65) }))).toBeNull();
+    expect(unmatchedIncomeKey(e({ name: '   ' }))).toBeNull();
+    expect(unmatchedIncomeKey(e({ name: 'x'.repeat(101) }))).toBeNull();
+    expect(bookedEarnerName('  Former Driver  ')).toBe('Former Driver');
+    expect(isUnmatchedKey('uber:abc-1')).toBe(true);
+    expect(isUnmatchedKey('139')).toBe(false);
   });
   it('an absent list is none; a malformed one refuses the whole answer', () => {
     expect(parseEarningsBody(body([]), '2026-10-06', '2026-10-12')).toMatchObject({ ok: true, value: { unmatched: [] } });
@@ -151,13 +195,21 @@ describe('unmatched earners and the 31-day cap', () => {
     const bad2 = { ...body([]), meta: { unmatched: 'x' } };
     expect(parseEarningsBody(bad2, '2026-10-06', '2026-10-12')).toEqual({ ok: false, problem: 'unmatched_invalid' });
   });
-  it('both causes are named, unmatched first, and either one blocks', () => {
+  it('every cause is named, unmatched first, and any one blocks', () => {
     const list = blockingEarners(
       [{ externalDriverId: '7', name: 'Linked Nowhere' }],
-      [{ name: 'Not At Reidey', uberDriverUuid: null, trips: null }],
+      [
+        { name: 'Not At Reidey', uberDriverUuid: null, trips: null, reason: 'unmatched' },
+        { name: 'Twice Listed', uberDriverUuid: 'u-2', trips: 1, reason: 'contradictory' },
+        { name: 'Two Names', uberDriverUuid: 'u-3', trips: 2, reason: 'split_across_days' },
+      ],
+      [{ name: 'Driver Day', day: '2026-10-07' }],
     );
     expect(list).toEqual([
       { name: 'Not At Reidey', kind: 'unmatched_at_reidey', externalDriverId: null },
+      { name: 'Twice Listed', kind: 'unmatched_contradictory', externalDriverId: null },
+      { name: 'Two Names', kind: 'unmatched_split', externalDriverId: null },
+      { name: 'Driver Day', kind: 'unmatched_driver_day', externalDriverId: null, day: '2026-10-07' },
       { name: 'Linked Nowhere', kind: 'unlinked_here', externalDriverId: '7' },
     ]);
     expect(blockingEarners([], [])).toEqual([]);
@@ -485,5 +537,194 @@ describe('a day as an import piece', () => {
     expect(dayRow!.week).toBe(weekRow!.week);
     expect(dayRow!.description).toBe(weekRow!.description);
     expect(weekRow!.period_end).toBe('2026-10-11');
+  });
+});
+
+describe('an earner Reidey cannot place is booked without a driver (02.12.2026)', () => {
+  const D = '2026-10-07';
+  const earner = (over: Partial<UnmatchedEarner> = {}): UnmatchedEarner => ({
+    name: ' Former Driver ', uberDriverUuid: 'ABC-1', trips: 4,
+    fareCents: 5000, promotionCents: 0, tipsCents: 150, cashCents: 1200, ...over,
+  });
+  const NONE = { fareCents: null, promotionCents: null, tipsCents: null, cashCents: null };
+  const dayOf = (day: string, drivers: Record<string, unknown>[], unmatched?: UnmatchedEarner[]): WeekEarnings => {
+    const w = week(day, day, mondayOf(day), drivers);
+    return unmatched === undefined ? w : { ...w, unmatched };
+  };
+
+  it('a uuid key is read only from a string that is a uuid', () => {
+    expect(uberKeyOfUuid('ABC-1')).toBe('uber:abc-1');
+    expect(uberKeyOfUuid(undefined)).toBeNull();
+    expect(uberKeyOfUuid(null)).toBeNull();
+    expect(uberKeyOfUuid('')).toBeNull();
+  });
+
+  it('readPullAnswer: Reidey\'s newer answer carries each day\'s earners with their figures', () => {
+    const w = dayOf(D, [driverWire()]);
+    const priced = { name: 'Former Driver', uberDriverUuid: 'abc-1', trips: 4, fareCents: 5000, promotionCents: 0, tipsCents: 150, cashCents: 1200 };
+    const answer = {
+      ok: true, links: {}, unmatched: [priced],
+      weeks: [{ ...w.segment, drivers: w.drivers, unmatched: [priced] }],
+    };
+    const read = readPullAnswer(answer)!;
+    expect(read.weeks[0].unmatched).toEqual([priced]);
+    expect(read.unmatched).toEqual([priced]);
+    // A driver's uuid is kept, so its rows can take an earlier booking along.
+    expect(read.weeks[0].drivers[0].uberDriverUuid).toBe('u-1');
+  });
+
+  it('readPullAnswer: the older answer has no day list and earners without figures', () => {
+    const w = dayOf(D, [driverWire()]);
+    const answer = { ok: true, links: {}, weeks: [{ ...w.segment, drivers: w.drivers }], unmatched: [{ name: 'X', uberDriverUuid: 'u-2', trips: 2 }] };
+    const read = readPullAnswer(answer)!;
+    expect('unmatched' in read.weeks[0]).toBe(false);
+    expect(read.unmatched).toEqual([{ name: 'X', uberDriverUuid: 'u-2', trips: 2, ...NONE }]);
+  });
+
+  it('readPullAnswer: three figures of four, or a decimal, refuse the whole answer', () => {
+    const w = dayOf(D, [driverWire()]);
+    const base = { ok: true, links: {}, weeks: [{ ...w.segment, drivers: w.drivers }] };
+    for (const bad of [
+      { name: 'X', fareCents: 1, promotionCents: 0, tipsCents: 0 },
+      { name: 'X', fareCents: 1.5, promotionCents: 0, tipsCents: 0, cashCents: 0 },
+      { name: ' ', fareCents: 1, promotionCents: 0, tipsCents: 0, cashCents: 0 },
+    ]) {
+      expect(readPullAnswer({ ...base, unmatched: [bad] }), JSON.stringify(bad)).toBeNull();
+      expect(readPullAnswer({ ...base, weeks: [{ ...base.weeks[0], unmatched: [bad] }] }), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('splitEarners: a priced, named earner with a uuid on one day is booked', () => {
+    const { booked, unbooked } = splitEarners([dayOf(D, [driverWire()], [earner()])]);
+    expect(unbooked).toEqual([]);
+    expect(booked).toHaveLength(1);
+    expect(booked[0].earner).toMatchObject({ key: 'uber:abc-1', name: 'Former Driver' });
+  });
+
+  it('splitEarners: no figures, no uuid or a longer stretch is the old gap', () => {
+    const week7 = { ...week('2026-10-06', '2026-10-11', '2026-10-05', [driverWire()]), unmatched: [earner()] };
+    const { booked, unbooked } = splitEarners([
+      dayOf(D, [], [earner({ ...NONE, name: 'No Figures', uberDriverUuid: 'u-5' })]),
+      dayOf('2026-10-08', [], [earner({ name: 'No Uuid', uberDriverUuid: null })]),
+    ]);
+    expect(booked).toEqual([]);
+    expect(unbooked.map(u => [u.name, u.reason])).toEqual([['No Figures', 'unmatched'], ['No Uuid', 'unmatched']]);
+    expect(splitEarners([week7]).unbooked.map(u => u.reason)).toEqual(['unmatched']);
+  });
+
+  it('splitEarners: a uuid listed twice, or on one of the day\'s drivers, contradicts', () => {
+    const twice = splitEarners([dayOf(D, [], [earner(), earner({ name: 'Other' })])]);
+    expect(twice.booked).toEqual([]);
+    expect(new Set(twice.unbooked.map(u => u.reason))).toEqual(new Set(['contradictory']));
+    const placed = splitEarners([dayOf(D, [driverWire({ uber_driver_uuid: 'abc-1' })], [earner()])]);
+    expect(placed.booked).toEqual([]);
+    expect(placed.unbooked.map(u => u.reason)).toEqual(['contradictory']);
+  });
+
+  it('splitEarners: a uuid a driver carries on another day, or two names, is split across days', () => {
+    const onDriver = splitEarners([
+      dayOf(D, [], [earner()]),
+      dayOf('2026-10-08', [driverWire({ uber_driver_uuid: 'abc-1' })]),
+    ]);
+    expect(onDriver.booked).toEqual([]);
+    expect(onDriver.unbooked.map(u => u.reason)).toEqual(['split_across_days']);
+    const twoNames = splitEarners([
+      dayOf(D, [], [earner()]),
+      dayOf('2026-10-08', [], [earner({ name: 'Renamed' })]),
+    ]);
+    expect(twoNames.booked).toEqual([]);
+    expect(twoNames.unbooked.every(u => u.reason === 'split_across_days')).toBe(true);
+  });
+
+  it('splitEarners: an earner only the older answer\'s joined list names is the gap', () => {
+    const listed = [earner({ ...NONE, name: 'Old Edge', uberDriverUuid: null })];
+    expect(splitEarners([dayOf(D, [driverWire()])], listed).unbooked)
+      .toEqual([{ name: 'Old Edge', uberDriverUuid: null, trips: 4, reason: 'unmatched' }]);
+  });
+
+  it('buildImportRows: the earner\'s rows carry its key and name, one day each', () => {
+    const rows = buildImportRows([dayOf(D, [], [earner()])]);
+    expect(rows.map(r => [r.external_driver_id, r.driver_name, r.type, r.amount, r.period_start, r.period_end]))
+      .toEqual([
+        ['uber:abc-1', 'Former Driver', 'umsatz', '50.00', D, D],
+        ['uber:abc-1', 'Former Driver', 'trinkgeld', '1.50', D, D],
+        ['uber:abc-1', 'Former Driver', 'bargeld', '12.00', D, D],
+      ]);
+    expect(rows.every(r => r.uber_driver_uuid === undefined)).toBe(true);
+  });
+
+  it('buildImportRows: a driver\'s rows carry its uuid only when it is unambiguous', () => {
+    const one = buildImportRows([dayOf(D, [driverWire({ uber_driver_uuid: 'U-1' })])]);
+    expect(one.every(r => r.uber_driver_uuid === 'u-1' && r.driver_name === undefined)).toBe(true);
+    const two = buildImportRows([
+      dayOf(D, [driverWire({ uber_driver_uuid: 'u-1' })]),
+      dayOf('2026-10-08', [driverWire({ uber_driver_uuid: 'u-2' })]),
+    ]);
+    expect(two.every(r => r.uber_driver_uuid === undefined)).toBe(true);
+    // Only the days Reidey named the uuid on: a day sent without it takes nothing along.
+    const gap = buildImportRows([
+      dayOf(D, [driverWire({ uber_driver_uuid: 'u-1' })]),
+      dayOf('2026-10-08', [driverWire({ uber_driver_uuid: null })]),
+    ]);
+    expect(gap.filter(r => r.period_start === D).every(r => r.uber_driver_uuid === 'u-1')).toBe(true);
+    expect(gap.filter(r => r.period_start === '2026-10-08').every(r => r.uber_driver_uuid === undefined)).toBe(true);
+    const shared = buildImportRows([dayOf(D, [driverWire({ uber_driver_uuid: 'u-1' }), driverWire({ driver_id: 140, uber_driver_uuid: 'u-1' })])]);
+    expect(shared.every(r => r.uber_driver_uuid === undefined)).toBe(true);
+  });
+
+  it('earnerDriverDays: a stored driver row on the earner\'s day the payload does not cover', () => {
+    const rows = buildImportRows([dayOf(D, [], [earner()])]);
+    const stored = (over: Partial<import('./uberEarningsImport').StoredUberRow>) => ({
+      source_driver_key: '139', source_period_start: D, source_period_end: D, date: D, ...over,
+    });
+    expect(earnerDriverDays(rows, [stored({})])).toEqual([{ name: 'Former Driver', day: D }]);
+    expect(earnerDriverDays(rows, [stored({ source_period_start: '2026-10-06', source_period_end: '2026-10-11', date: '2026-10-06' })]))
+      .toEqual([{ name: 'Former Driver', day: D }]);
+    expect(earnerDriverDays(rows, [stored({ source_driver_key: 'uber:abc-1' })])).toEqual([]);
+    expect(earnerDriverDays(rows, [stored({ date: '2026-10-08', source_period_start: '2026-10-08', source_period_end: '2026-10-08' })])).toEqual([]);
+    const withDriver = buildImportRows([dayOf(D, [driverWire()], [earner()])]);
+    expect(earnerDriverDays(withDriver, [stored({})])).toEqual([]);
+  });
+
+  it('findExistingIncome: an earner\'s earlier import by its key, typed rows by its name', () => {
+    const w = dayOf(D, [], [earner()]);
+    const row = (over: Partial<import('./uberEarningsImport').ExistingIncome>) => ({
+      driver_name: 'Former Driver', date: D, type: 'umsatz', amount: 1, source: null,
+      source_period_start: null, source_period_end: null, ...over,
+    });
+    expect(findExistingIncome([w], {}, [
+      row({}),
+      row({ source: 'uber', source_driver_key: 'uber:abc-1', source_period_start: D, source_period_end: D }),
+      row({ source: 'uber', source_driver_key: 'uber:other', source_period_start: D, source_period_end: D }),
+    ])).toEqual([{ driverName: 'Former Driver', segment: w.segment, manualCount: 1, importedCount: 1 }]);
+  });
+
+  it('findExistingIncome: an earner\'s booking is not a linked driver\'s earlier import', () => {
+    const w = dayOf(D, [driverWire()]);
+    const links = { '139': { driverId: 'd-1', driverName: 'Nora Vogt' } };
+    const booked = {
+      driver_name: 'Nora Vogt', date: D, type: 'umsatz', amount: 1, source: 'uber',
+      source_driver_key: 'uber:abc-1', source_period_start: D, source_period_end: D,
+    };
+    expect(findExistingIncome([w], links, [booked])).toEqual([]);
+  });
+
+  it('the preview gives the earner a line of its own, without a driver', () => {
+    const weeks = [dayOf(D, [driverWire()], [earner()]), dayOf('2026-10-08', [], [earner({ fareCents: 1000, cashCents: -50 })])];
+    const lines = summarizeByDriver(weeks, {});
+    const line = lines.find(l => l.externalDriverId === 'uber:abc-1')!;
+    expect(line).toMatchObject({
+      uberName: 'Former Driver', ourName: null, withoutDriver: true,
+      fareCents: 6000, tipsCents: 300, cashCents: 1200, trips: 8,
+    });
+    expect(lines.find(l => l.externalDriverId === '139')?.withoutDriver).toBe(false);
+    const months = groupByBusinessMonth(weeks, {});
+    expect(JSON.stringify(months)).toContain('uber:abc-1');
+  });
+
+  it('a negative cash figure of an earner is listed, never a row', () => {
+    const weeks = [dayOf(D, [], [earner({ cashCents: -50 })])];
+    expect(skippedFigures(weeks)).toEqual([expect.objectContaining({ name: 'Former Driver', type: 'bargeld', cents: -50, day: D })]);
+    expect(buildImportRows(weeks).some(r => r.type === 'bargeld')).toBe(false);
   });
 });

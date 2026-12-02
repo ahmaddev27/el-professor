@@ -35,6 +35,7 @@ const IMPORT_HINT_KEYS: Record<string, TranslationKey> = {
   not_authorized: 'inc.uber.err.notAuthorized',
   platform_session_not_allowed: 'inc.uber.err.platformSession',
   driver_not_linked: 'inc.uber.err.driverNotLinked',
+  unmatched_day_has_driver_rows: 'inc.uber.err.unmatchedDayHasDriverRows',
   already_imported: 'inc.uber.err.alreadyImported',
   invalid_request: 'inc.uber.err.invalidRows',
   invalid_period: 'inc.uber.err.invalidRows',

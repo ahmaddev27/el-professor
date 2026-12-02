@@ -49,15 +49,94 @@ export interface UberDriverEarnings {
 }
 
 /**
- * An earner Uber reports whom Reidey cannot resolve to one of its own drivers.
- * Reidey sends no money for them on purpose, so there is nothing to attribute
- * and nothing to import: they exist here to be NAMED, because an earner nobody
- * can be paid from is a reason to stop the import, not to skip them quietly.
+ * An earner Uber reports whom Reidey cannot resolve to one of its own drivers:
+ * typically a driver who left and was deleted on both sides, whose earnings are
+ * still in Uber's history.
+ *
+ * Until 02.12.2026 Reidey sent no money for them, and they existed here only to
+ * be NAMED (a recorded gap). Since then Reidey's answer may carry their four
+ * figures in the drivers' own string format, and the owner's rule is that those
+ * earnings are booked as income WITHOUT a driver ("ohne Fahrer"): the rows carry
+ * Reidey's name and the key `uber:<uuid>`, and no driver is ever created or
+ * linked for them (see `unmatchedIncomeKey`).
+ *
+ * The four figures come together or not at all: all four absent is Reidey's
+ * older answer and means "no money" (null); all four present must each parse
+ * like a driver's (signed, `parseCents(v, true)`); anything else refuses the
+ * whole body, because half a set of figures is a total that is wrong.
  */
 export interface UnmatchedEarner {
   name: string;
   uberDriverUuid: string | null;
   trips: number | null;
+  fareCents: number | null;
+  promotionCents: number | null;
+  tipsCents: number | null;
+  cashCents: number | null;
+}
+
+/** The four figures an unmatched earner carries, wire key and field. */
+const UNMATCHED_MONEY: ReadonlyArray<{
+  key: 'fare' | 'promotion' | 'tips' | 'cash';
+  field: 'fareCents' | 'promotionCents' | 'tipsCents' | 'cashCents';
+}> = [
+  { key: 'fare', field: 'fareCents' },
+  { key: 'promotion', field: 'promotionCents' },
+  { key: 'tips', field: 'tipsCents' },
+  { key: 'cash', field: 'cashCents' },
+];
+
+/** What `income.source_driver_key` holds for an earner booked without a driver. */
+export const UNMATCHED_KEY_PREFIX = 'uber:';
+
+/** An Uber driver uuid we accept as a key; the database holds the same rule. */
+const UBER_UUID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** The longest name the database stores for an earner (`btrim` length). */
+export const MAX_EARNER_NAME = 100;
+
+/**
+ * `uber:<uuid>`, lower-cased, or null when the uuid cannot be a key. The type
+ * test is not decoration: `RegExp.test(undefined)` reads the word "undefined",
+ * which this pattern accepts.
+ */
+export function uberKeyOfUuid(uuid: string | null | undefined): string | null {
+  return typeof uuid === 'string' && UBER_UUID.test(uuid) ? `${UNMATCHED_KEY_PREFIX}${uuid.toLowerCase()}` : null;
+}
+
+/** True for a key that names no driver of ours: `uber:<uuid>`. */
+export function isUnmatchedKey(key: string): boolean {
+  return key.startsWith(UNMATCHED_KEY_PREFIX);
+}
+
+/**
+ * The income key under which an unmatched earner is booked, or null when the
+ * earner stays a recorded gap: no money (Reidey's older answer), no uuid or one
+ * that cannot be a key, or a name that is empty or longer than the database
+ * stores once its spaces are trimmed (as SQL `btrim` trims them). A name is
+ * never invented.
+ */
+export function unmatchedIncomeKey(earner: UnmatchedEarner): string | null {
+  if (!hasMoney(earner)) return null;
+  if (bookedEarnerName(earner.name) === null) return null;
+  return uberKeyOfUuid(earner.uberDriverUuid);
+}
+
+/** Whether Reidey sent the earner's four figures (its newer answer). */
+export function hasMoney(earner: UnmatchedEarner): earner is UnmatchedEarner & {
+  fareCents: number; promotionCents: number; tipsCents: number; cashCents: number;
+} {
+  return UNMATCHED_MONEY.every(({ field }) => earner[field] !== null);
+}
+
+/**
+ * The name an earner is booked under: Reidey's, with the spaces at either end
+ * removed exactly as SQL `btrim` removes them, or null when nothing is left or
+ * more is left than the database stores. Never a name of our own.
+ */
+export function bookedEarnerName(name: string): string | null {
+  const trimmed = name.replace(/^ +| +$/g, '');
+  return trimmed === '' || Array.from(trimmed).length > MAX_EARNER_NAME ? null : trimmed;
 }
 
 export interface EarningsBody {
@@ -322,7 +401,10 @@ export function parseEarningsBody(
   return { ok: true, value: { drivers, unmatched: unmatched.value } };
 }
 
-/** meta.unmatched: absent means none; present must be exactly the agreed shape. */
+/**
+ * meta.unmatched: absent means none; present must be exactly the agreed shape,
+ * in either of Reidey's two answers (with or without the four figures).
+ */
 export function readUnmatched(raw: unknown): ParseOutcome<UnmatchedEarner[]> {
   if (raw === undefined || raw === null) return { ok: true, value: [] };
   if (!Array.isArray(raw)) return { ok: false, problem: 'unmatched_invalid' };
@@ -335,7 +417,27 @@ export function readUnmatched(raw: unknown): ParseOutcome<UnmatchedEarner[]> {
         || (trips !== null && (typeof trips !== 'number' || !Number.isSafeInteger(trips) || trips < 0))) {
       return { ok: false, problem: 'unmatched_invalid' };
     }
-    out.push({ name: r.name, uberDriverUuid: (r.uber_driver_uuid as string | null | undefined) ?? null, trips });
+    const money = readUnmatchedMoney(r);
+    if (!money) return { ok: false, problem: 'unmatched_invalid' };
+    out.push({
+      name: r.name, uberDriverUuid: (r.uber_driver_uuid as string | null | undefined) ?? null, trips, ...money,
+    });
   }
   return { ok: true, value: out };
+}
+
+type UnmatchedMoney = Pick<UnmatchedEarner, 'fareCents' | 'promotionCents' | 'tipsCents' | 'cashCents'>;
+
+/** All four figures, all four null when none was sent, or null for anything in between. */
+function readUnmatchedMoney(r: Record<string, unknown>): UnmatchedMoney | null {
+  const sent = UNMATCHED_MONEY.filter(({ key }) => r[key] !== undefined).length;
+  if (sent === 0) return { fareCents: null, promotionCents: null, tipsCents: null, cashCents: null };
+  if (sent !== UNMATCHED_MONEY.length) return null;
+  const money = { fareCents: 0, promotionCents: 0, tipsCents: 0, cashCents: 0 };
+  for (const { key, field } of UNMATCHED_MONEY) {
+    const cents = parseCents(r[key], true);
+    if (cents === null) return null;
+    money[field] = cents;
+  }
+  return money;
 }
