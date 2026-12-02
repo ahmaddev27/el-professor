@@ -477,6 +477,7 @@ DECLARE
   v_run text := _uu_open('2027-02-24', 1);
   v_unm text;
   v_hb  text;
+  v_note text;
 BEGIN
   v_unm := 'UPDATE uber_pull_runs SET unmatched = %L::jsonb WHERE id = %L RETURNING ''stored''';
   v_hb  := 'UPDATE uber_pull_runs SET held_back = %L::jsonb WHERE id = %L RETURNING ''stored''';
@@ -486,9 +487,11 @@ BEGIN
     _uu_note(v_run, '[{"name": "A", "trips": 1, "booked": "true"}]') || ' | ' ||
     _uu_note(v_run, '[{"name": "A", "trips": 1, "booked": null}]'),
     'ERR 22023 (no hint) | ERR 22023 (no hint) | ERR 22023 (no hint)');
+  -- Two statements: inside one, the read keeps the statement's snapshot
+  -- and never sees the note the call wrote.
+  v_note := _uu_note(v_run, '[{"name": "A", "trips": 1, "booked": true, "uber_driver_uuid": "x"}, {"name": "B"}]');
   PERFORM _uu_rec(702, 'it keeps a true mark and drops what it does not know',
-    _uu_note(v_run, '[{"name": "A", "trips": 1, "booked": true, "uber_driver_uuid": "x"}, {"name": "B"}]')
-    || ' ' || (SELECT unmatched::text FROM uber_pull_runs WHERE id = v_run::uuid),
+    v_note || ' ' || (SELECT unmatched::text FROM uber_pull_runs WHERE id = v_run::uuid),
     'true [{"name": "A", "trips": 1, "booked": true}, {"name": "B", "trips": null}]');
 
   PERFORM _uu_rec(703, 'the unmatched CHECK refuses a false mark, an id, a missing or mistyped member',
