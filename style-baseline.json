@@ -52,10 +52,6 @@
     "src/pages/StundennachweisPage.tsx": {
       "style": 72,
       "color": 30
-    },
-    "src/pages/SuperAdminDashboard.tsx": {
-      "style": 1,
-      "color": 0
     }
   }
 }

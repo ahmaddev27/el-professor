@@ -56,6 +56,8 @@ import PlatformAuditPage from './pages/PlatformAuditPage';
 import PlatformSettingsPage from './pages/PlatformSettingsPage';
 import PlatformPlansPage from './pages/PlatformPlansPage';
 import PlatformTeamPage from './pages/PlatformTeamPage';
+import PlatformApprovalsPage from './pages/PlatformApprovalsPage';
+import PlatformCodesPage from './pages/PlatformCodesPage';
 import PendingApprovalPage from './pages/PendingApprovalPage';
 import RejectedPage from './pages/RejectedPage';
 import CompanySuspendedPage from './pages/CompanySuspendedPage';
@@ -774,7 +776,14 @@ function App() {
               {isSuperAdmin && (
                 <Route path={ADMIN_BASE} element={<AdminLayout />}>
                   <Route index                   element={<SuperAdminDashboard />} />
-                  <Route path="companies"        element={<CompaniesPage />} />
+                  {/* The list, and one company whole (panel r1) at
+                      companies/<id>: one route with an optional segment, so
+                      going between the two keeps the page and its loaded list,
+                      and a reload, a bookmark and the back button keep the
+                      company. */}
+                  <Route path="companies/:companyId?" element={<CompaniesPage />} />
+                  <Route path="freigaben"        element={<PlatformApprovalsPage />} />
+                  <Route path="codes"            element={<PlatformCodesPage />} />
                   <Route path="billing"          element={<SubscriptionBillingPage />} />
                   <Route path="abnahme-diagnose" element={<AbnahmeDiagnosticPage />} />
                   {/* Each of these checks its own capability again, and every

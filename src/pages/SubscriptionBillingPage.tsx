@@ -122,7 +122,7 @@ const CONFIRM_KEYS: Record<'unpaid' | 'cancel' | 'delete', { title: TranslationK
   delete: { title: 'sa.subs.actionDelete', description: 'sa.subs.confirmDelete.description' },
 };
 
-function monthLabel(t: (key: TranslationKey) => string, month: number): string {
+export function monthLabel(t: (key: TranslationKey) => string, month: number): string {
   const key = MONTH_KEYS[month - 1];
   return key ? t(key) : '';
 }

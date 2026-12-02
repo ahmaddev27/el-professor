@@ -10,6 +10,8 @@ const PlatformDirectoriesPage = lazy(() => import('../../src/pages/PlatformDirec
 const PlatformSettingsPage = lazy(() => import('../../src/pages/PlatformSettingsPage'));
 const PlatformPlansPage = lazy(() => import('../../src/pages/PlatformPlansPage'));
 const AbnahmeDiagnosticPage = lazy(() => import('../../src/pages/AbnahmeDiagnosticPage'));
+const PlatformApprovalsPage = lazy(() => import('../../src/pages/PlatformApprovalsPage'));
+const PlatformCodesPage = lazy(() => import('../../src/pages/PlatformCodesPage'));
 import { supabase } from '../../src/lib/supabase';
 import { r4Screen } from './fixtures';
 
@@ -36,7 +38,9 @@ function WithOneRead({ children }: { children: React.ReactNode }) {
 export const R4_ROUTES = (
   <Route path="/admin" element={<AdminLayout />}>
     <Route index element={<S><SuperAdminDashboard /></S>} />
-    <Route path="companies" element={<S><CompaniesPage /></S>} />
+    <Route path="companies/:companyId?" element={<S><CompaniesPage /></S>} />
+    <Route path="freigaben" element={<S><PlatformApprovalsPage /></S>} />
+    <Route path="codes" element={<S><PlatformCodesPage /></S>} />
     <Route path="billing" element={<S><SubscriptionBillingPage /></S>} />
     <Route path="abnahme-diagnose" element={<S><WithOneRead><AbnahmeDiagnosticPage /></WithOneRead></S>} />
     <Route path="verzeichnisse" element={<S><PlatformDirectoriesPage /></S>} />
@@ -57,9 +61,18 @@ const ENTRY: Record<string, string> = {
   'r4-settings': '/admin/einstellungen',
   'r4-plans': '/admin/plaene',
   'r4-abnahme': '/admin/abnahme-diagnose',
+  'r4-approvals': '/admin/freigaben',
+  'r4-codes': '/admin/codes',
 };
+
+/** Panel r1: one company whole, Taxi Rheinblick (fixture n 1), on the tab `?tab=` names. */
+function companyEntry(): string {
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  return `/admin/companies/00000000-0000-4000-8000-000000000401${tab ? `?tab=${tab}` : ''}`;
+}
 
 /** Where the memory router starts on this batch's screens, or undefined on another's. */
 export function r4InitialEntry(): string | undefined {
+  if (r4Screen === 'r4-company') return companyEntry();
   return r4Screen ? ENTRY[r4Screen] : undefined;
 }
