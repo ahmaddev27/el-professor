@@ -244,6 +244,20 @@ BEGIN
      OR v_src ~* 'WHEN\s+OTHERS' THEN
     RAISE EXCEPTION '20261203120010 self-check 3: the lever must catch P0001 alone and raise any other again';
   END IF;
+  -- The HINTs it answers as a reason are exactly the triggers' three refusals,
+  -- in one list, followed by the re-raise. A fourth HINT added here would turn
+  -- some other trigger's refusal into a quiet answer.
+  IF strpos(v_src, 'IF v_hint IS NULL OR v_hint NOT IN (''support_session_required'', '
+                   '''support_session_other_company'', ''support_audit_unavailable'') THEN RAISE;') = 0
+     OR (SELECT count(*) FROM regexp_matches(v_src, 'NOT\s+IN\s*\(', 'gi')) <> 1
+     OR (SELECT array_agg(h ORDER BY h)
+           FROM (SELECT btrim(x, ' ''') AS h
+                   FROM regexp_split_to_table(
+                          (regexp_match(v_src, 'v_hint NOT IN \(([^)]*)\)'))[1], ',') AS x) AS l)
+        IS DISTINCT FROM ARRAY['support_audit_unavailable', 'support_session_other_company',
+                               'support_session_required']::text[] THEN
+    RAISE EXCEPTION '20261203120010 self-check 3: the lever must answer exactly the three trigger HINTs';
+  END IF;
   IF v_src ~* '(set_config|session_replication_role|disable\s+trigger|alter\s+table|\mset\s+local\M)' THEN
     RAISE EXCEPTION '20261203120010 self-check 3: the lever sets a setting or touches a trigger';
   END IF;
@@ -265,8 +279,11 @@ BEGIN
     RAISE EXCEPTION '20261203120010 self-check 4: a client role may write uber_pull_schedules';
   END IF;
 
-  -- 5. Both context triggers are still on the table, enabled, in their shape:
-  --    the statement-level refusal before, the row-level record after.
+  -- 5. Both context triggers are still on the table, enabled, in their exact
+  --    shape, pinned as 20261015130000 pins them: the statement-level refusal
+  --    BEFORE INSERT OR UPDATE OR DELETE (tgtype 30), and the row-level record
+  --    AFTER the same three events (tgtype 29) behind its WHEN gate on the
+  --    support-write flag. A record trigger recreated without UPDATE fails here.
   SELECT string_agg(w.name, ', ') INTO v_wrong
     FROM (VALUES ('refuse_read_only_context_write', 'app_private.refuse_read_only_context_write'),
                  ('record_support_write',           'app_private.record_support_write')) AS w(name, fn)
@@ -278,8 +295,10 @@ BEGIN
               AND t.tgenabled IN ('O', 'A')
               AND NOT t.tgisinternal
               AND CASE w.name
-                    WHEN 'refuse_read_only_context_write' THEN (t.tgtype & 1) = 0 AND (t.tgtype & 2) = 2
-                    ELSE (t.tgtype & 1) = 1 AND (t.tgtype & 2) = 0
+                    WHEN 'refuse_read_only_context_write' THEN t.tgtype = 30
+                    ELSE t.tgtype = 29
+                         AND t.tgqual IS NOT NULL
+                         AND pg_get_triggerdef(t.oid) ~ 'app_private\.support_write_context'
                   END);
   IF v_wrong IS NOT NULL THEN
     RAISE EXCEPTION '20261203120010 self-check 5: uber_pull_schedules lacks its context trigger(s): %', v_wrong;

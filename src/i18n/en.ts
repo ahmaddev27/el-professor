@@ -7775,7 +7775,7 @@ export const en: PartialDictionary = {
   'admin.ops.pause.reasonHint':        'The reason is stored in the platform log. If no support session is open, one is opened for this step.',
   'admin.ops.pause.reasonLabel':       'Reason',
   'admin.ops.pause.resume':            'Resume Uber pull',
-  'admin.ops.pause.resumeDescription': 'The company is pulled again from the next morning, including the last seven days.',
+  'admin.ops.pause.resumeDescription': 'The next pull run covers this company again, including the last seven days.',
   'admin.ops.pause.resumeTitle':       'Resume the Uber pull',
   'admin.ops.pause.resumed':           'The Uber pull is resumed.',
 };

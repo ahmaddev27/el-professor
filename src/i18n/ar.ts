@@ -7438,7 +7438,7 @@ export const ar: PartialDictionary = {
   'admin.ops.pause.reasonHint': 'يُحفظ السبب في سجل المنصة. إذا لم تكن هناك جلسة دعم مفتوحة، تُفتح واحدة لهذه الخطوة.',
   'admin.ops.pause.reasonLabel': 'السبب',
   'admin.ops.pause.resume': 'استئناف سحب Uber',
-  'admin.ops.pause.resumeDescription': 'سيُسحب لهذه الشركة مجددًا ابتداءً من صباح اليوم التالي، بما في ذلك آخر 7 أيام.',
+  'admin.ops.pause.resumeDescription': 'سيشمل السحب التالي هذه الشركة مجددًا، بما في ذلك آخر 7 أيام.',
   'admin.ops.pause.resumeTitle': 'استئناف سحب Uber',
   'admin.ops.pause.resumed': 'تم استئناف سحب Uber.',
 };
