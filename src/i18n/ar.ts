@@ -7441,4 +7441,7 @@ export const ar: PartialDictionary = {
   'admin.ops.pause.resumeDescription': 'سيشمل السحب التالي هذه الشركة مجددًا، بما في ذلك آخر 7 أيام.',
   'admin.ops.pause.resumeTitle': 'استئناف سحب Uber',
   'admin.ops.pause.resumed': 'تم استئناف سحب Uber.',
+  'bill.invoice.skip.invalid': '{company}: تعذّر إنشاء الفاتورة',
+  'bill.invoice.skip.noActiveSubscription': '{company}: لم يعد لديها اشتراك نشط، ولم تُنشأ فاتورة',
+  'bill.invoice.skip.other': '{company}: لم تُنشأ فاتورة ({reason})',
 };

@@ -2,7 +2,30 @@
 
 Last updated: **03.12.2026**
 
-- **03.12.2026 (latest) — panel R2: the platform panel tidied after the 03.12 audit** (branch `feat/panel-r2-tidy`, PR #442 into `staging`; browser only: no migration, no edge function, no host step, no `SCHEMA_EPOCH` change).
+- **03.12.2026 (latest) — panel R3: every platform write goes through an audited RPC** (branch `feat/panel-r3-audit-channel`, migration `20261203100000_panel_audit_channel.sql`; additive, so no `SCHEMA_EPOCH` change; the `platform-staff` edge function loses one route; no new function, no `PUBLIC_FUNCTIONS` / `FUNCTION_ENV` / compose line, no host step).
+  1. **What the 03.12 audit found.** Two panel screens still wrote tables directly. RLS refused the wrong caller, so nothing was open, but such a write left no platform audit row, and a refusal reached the screen as PostgREST's sentence instead of the database's.
+  2. **Referral codes.** `ReferralCodesManagement` now calls `platform_referral_code_save`, `_set_active` and `_delete` (`codes.manage`). They follow the discount-code trio of `20260916130000` rule for rule, with typed arguments. A row deleted in another tab answers `not_found`, and the screen says so and reloads.
+  3. **A month's invoices.** `GenerateInvoicesModal` makes one call, `platform_invoices_generate(month, year, company_ids)` (`billing.manage`), with the companies it showed.
+     - One transaction: skip a company already invoiced for the period, price through `app_private.invoice_quote_rows` (the rows `platform_invoice_quotes` now reads too), number under a per-year lock, insert.
+     - One audit row per click: counts, skips by reason, and at most 500 invoice ids with `invoice_ids_truncated`. `audit_write` refuses a value over 32768 bytes; 902 invoices were measured at 20158 bytes.
+     - **One change in what the operator sees:** a number another writer took between the draw and the insert used to count as "skipped". It is now reported as a numbering failure (`number_taken`), because that company got no invoice and a second run creates it.
+     - `invoiceDueDate()` and `fetchInvoicedCompanyIds()` are gone. The due-date clamp (billing day, 1 when unset, 1..28) moved into the RPC unchanged.
+  4. **`/set-role` is gone from `platform-staff`.** Nothing called it; the Team page calls `platform_staff_set_role` directly. Its action `platform_staff_role.set` left `app_private.platform_edge_audit_actions()`, which the migration restates with the other twelve rows unchanged (self-check 8). `deno check` of the function shows the same single pre-existing error before and after.
+  5. **The `trial` settings key** is stored and read by nothing since `20261015170000`, like `invoice`. CLAUDE.md now says so.
+  6. **Retire next release, not this one.** A rollback's browser writes directly, so these policies stay in this release:
+     - `super_admin_insert_referrals`, `super_admin_update_referrals`, `super_admin_delete_referrals` (`20260916110010`);
+     - `subscription_invoices_insert` (`20260917130000`).
+
+     The release after drops all four, in a migration whose self-check confirms no screen writes `referrals` or inserts `subscription_invoices` directly. The `super` cells in `tests/rls/matrix.sql` for those writes move to refused in the same commit. `subscription_invoices_insert` must not go while a direct invoice insert is still anywhere in `src/`.
+  7. **The plan source is not unified; this is the owner's decision.**
+     - `platform_subscription_assign(p_plan_id uuid)` and the billing page's "Abo zuweisen" picker read `public.subscription_plans`. The catalogue the panel edits and prices is `public.plans`.
+     - The two cannot be mapped mechanically. `subscription_plans` has no key column: it has `id`, a free-text `name`, `monthly_price`, `included_cars`, `drivers_per_car_limit` and `features_json`. `company_subscriptions.plan_id` is a foreign key to it, and the assign RPC copies `included_cars`, `drivers_per_car_limit` and `monthly_price` onto the subscription. `public.plans` is keyed by `slug` (`basic|advanced|premium`) and carries a per-car price instead.
+     - The brief allowed unifying only on the same closed key set. There is none to compare, so nothing changed.
+     - The read-only staging count (both tables, rows per name key, subscriptions per row) waits on the steering session. It is `staging-plan-source-read.sh` in the R3 report.
+     - The decision: retire `subscription_plans` and make `plan_id` a slug, which needs a mapping from each row's name to a slug and a decision on what `included_cars` / `drivers_per_car_limit` become; or keep both and label the picker as the legacy tariff.
+  8. **Kit:** `tests/rls/panel-audit-channel.sql`, 60 checks and 13 mutation controls. Five RPC lines were added to `matrix.sql` and four grants plus five role rows to `platform-rpcs.sql`.
+
+- **03.12.2026 — panel R2: the platform panel tidied after the 03.12 audit** (branch `feat/panel-r2-tidy`, PR #442 into `staging`; browser only: no migration, no edge function, no host step, no `SCHEMA_EPOCH` change).
   1. **Owner's question:** "the admin panel still needs tidying — are all permissions, pages, features and actions present and organised?" The audit answered: present, yes; organised, no.
   2. **One state control.**
      - The Lebenszyklus buttons on the company page's Aktionen tab are the only place a company's state changes. `CompanyStatusControl` is deleted, so the panel no longer calls `platform_company_set_status`.

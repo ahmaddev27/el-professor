@@ -7852,4 +7852,7 @@ export const de = {
   'admin.ops.pause.resumeDescription': 'Der nächste Abruf bezieht dieses Unternehmen wieder ein, einschließlich der letzten sieben Tage.',
   'admin.ops.pause.resumeTitle':       'Uber-Abruf fortsetzen',
   'admin.ops.pause.resumed':           'Der Uber-Abruf wird fortgesetzt.',
+  'bill.invoice.skip.invalid':             '{company}: Die Rechnung konnte nicht angelegt werden',
+  'bill.invoice.skip.noActiveSubscription': '{company}: kein aktives Abo mehr, keine Rechnung angelegt',
+  'bill.invoice.skip.other':               '{company}: keine Rechnung angelegt ({reason})',
 } as const;

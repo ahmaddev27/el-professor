@@ -7778,4 +7778,7 @@ export const en: PartialDictionary = {
   'admin.ops.pause.resumeDescription': 'The next pull run covers this company again, including the last seven days.',
   'admin.ops.pause.resumeTitle':       'Resume the Uber pull',
   'admin.ops.pause.resumed':           'The Uber pull is resumed.',
+  'bill.invoice.skip.invalid':             '{company}: the invoice could not be created',
+  'bill.invoice.skip.noActiveSubscription': '{company}: no active subscription any more, no invoice created',
+  'bill.invoice.skip.other':               '{company}: no invoice created ({reason})',
 };

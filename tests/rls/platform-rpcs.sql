@@ -241,6 +241,12 @@ INSERT INTO discount_codes (id, code, discount_type, discount_value, usage_mode,
 VALUES ('3b500000-0000-4000-8000-000000000001', 'PR-DISC', 'percentage', 5, 'once', 'multiple', true)
 ON CONFLICT (id) DO NOTHING;
 
+-- 20261203100000: a referral code for the referral trio. Referrals carry no
+-- company, so there is no "another company's row" to probe.
+INSERT INTO referrals (id, ref_code, name)
+VALUES ('3b600000-0000-4000-8000-000000000001', 'PR-REF', 'PR Referral')
+ON CONFLICT (id) DO NOTHING;
+
 -- ─── 1. grants ──────────────────────────────────────────────────────────────
 
 DO $$
@@ -263,6 +269,10 @@ BEGIN
       'public.platform_discount_code_save(uuid,jsonb)',
       'public.platform_discount_code_set_active(uuid,boolean)',
       'public.platform_discount_code_delete(uuid)',
+      'public.platform_referral_code_save(uuid,text,text,text,boolean)',
+      'public.platform_referral_code_set_active(uuid,boolean)',
+      'public.platform_referral_code_delete(uuid)',
+      'public.platform_invoices_generate(integer,integer,uuid[])',
       'public.platform_staff_add(uuid,text,text)',
       'public.platform_staff_disable(uuid)',
       'public.platform_staff_enable(uuid)',
@@ -348,6 +358,18 @@ BEGIN
      $q$SELECT platform_discount_code_set_active('3b500000-0000-4000-8000-000000000001', false)::text$q$, 'YNYNN'),
     ('platform_discount_code_delete',
      $q$SELECT platform_discount_code_delete('3b500000-0000-4000-8000-000000000001')::text$q$, 'YNYNN'),
+    -- 20261203100000 (panel R3): the referral trio on codes.manage, the
+    -- generator on billing.manage — owners and billing for both.
+    ('platform_referral_code_save(create)',
+     $q$SELECT platform_referral_code_save(NULL, 'PR-REF-NEW', 'PR New')::text$q$, 'YNYNN'),
+    ('platform_referral_code_save(update)',
+     $q$SELECT platform_referral_code_save('3b600000-0000-4000-8000-000000000001', NULL, 'PR Renamed')::text$q$, 'YNYNN'),
+    ('platform_referral_code_set_active(false)',
+     $q$SELECT platform_referral_code_set_active('3b600000-0000-4000-8000-000000000001', false)::text$q$, 'YNYNN'),
+    ('platform_referral_code_delete',
+     $q$SELECT platform_referral_code_delete('3b600000-0000-4000-8000-000000000001')::text$q$, 'YNYNN'),
+    ('platform_invoices_generate(11/2026, company A)',
+     $q$SELECT platform_invoices_generate(11, 2026, ARRAY['c0000000-0000-4000-8000-00000000000a']::uuid[])::text$q$, 'YNYNN'),
     -- staff.manage: owners only
     ('platform_staff_add(owner)',
      $q$SELECT platform_staff_add('3b000000-0000-4000-8000-000000000006', 'owner', 'pr')::text$q$, 'YNNNN'),
