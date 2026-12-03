@@ -4,7 +4,7 @@ import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { useTranslation } from '../contexts/LanguageContext';
 import { invoiceCompanyAddress } from '../lib/platformBilling';
-import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui';
+import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, LtrFigure } from './ui';
 
 // Month names are date formatting, which stays German in both UI languages
 // (see the header of src/i18n/index.ts).
@@ -108,11 +108,11 @@ export default function InvoiceDetailModal({ invoice, onClose, onDownloadPdf }: 
             {row(t('bill.invoice.plan'), planName)}
             {row(t('bill.invoice.period'), `${MONTHS_DE[invoice.invoice_month - 1]} ${invoice.invoice_year}`)}
             {row(t('bill.invoice.number'), invoice.invoice_number)}
-            {row(t('common.amount'), <span className="whitespace-nowrap text-base font-bold tabular-nums text-brand-text">{fmtEur(invoice.amount)}</span>)}
+            {row(t('common.amount'), <span className="whitespace-nowrap text-base font-bold tabular-nums text-brand-text"><LtrFigure>{fmtEur(invoice.amount)}</LtrFigure></span>)}
             {row(t('bill.invoice.paymentMethod'), t('bill.invoice.cashPayment'))}
             {row(t('bill.invoice.dueOn'), (() => { try { return format(new Date(invoice.due_date), 'dd.MM.yyyy'); } catch { return invoice.due_date; } })())}
             {isPaid && invoice.paid_at && row(t('bill.invoice.paidOn'), (() => { try { return format(new Date(invoice.paid_at), 'dd.MM.yyyy, HH:mm', { locale: de }); } catch { return invoice.paid_at; } })())}
-            {isPaid && invoice.cash_received_amount != null && row(t('bill.invoice.received'), <span className="whitespace-nowrap tabular-nums">{fmtEur(invoice.cash_received_amount)}</span>)}
+            {isPaid && invoice.cash_received_amount != null && row(t('bill.invoice.received'), <LtrFigure className="whitespace-nowrap tabular-nums">{fmtEur(invoice.cash_received_amount)}</LtrFigure>)}
             {invoice.receipt_note && row(t('bill.invoice.note'), invoice.receipt_note)}
           </div>
         </div>

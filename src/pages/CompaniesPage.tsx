@@ -33,9 +33,10 @@ import CompanyModulesCard from '../components/admin/CompanyModulesCard';
 import CompanyTariffCard from '../components/admin/CompanyTariffCard';
 import CompanyBillingTab from '../components/admin/CompanyBillingTab';
 import CompanyAuditTab from '../components/admin/CompanyAuditTab';
-import CompanyStatusControl from '../components/admin/CompanyStatusControl';
 import { APPROVAL_LOOK, COMPANY_LINK_CLASS, SUBSCRIPTION_LOOK, CodeBadge, PlanBadge } from '../components/admin/platformCompanyLook';
 import type { CompanyRow } from '../hooks/usePlatformCompanies';
+import { roleLabel } from './AccountPage';
+import { STATUS_OPTIONS as DIRECTORY_STATUS_OPTIONS } from './PlatformDirectoriesPage';
 import { useColumnPickerExport } from '../contexts/ExportPickerContext';
 import { buildCompaniesExport } from '../lib/panelExports';
 import { useExportChrome } from '../hooks/useExportChrome';
@@ -507,17 +508,22 @@ interface EditCompanyModalProps {
   onUpdated: (company: CompanyListItem) => void;
 }
 
-function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps) {
+export function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps) {
   const { showToast } = useToast();
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState<CompanyFormData>({
+  // No status here (panel r2): a company's state changes only through the
+  // Lebenszyklus buttons on its Aktionen tab. The dialog used to coerce any
+  // status but active/suspended/inactive to 'inactive', so saving the master
+  // data of an archived or deleted company quietly brought it back as inactive.
+  // `p_status: null` leaves companies.status as it is (`coalesce(p_status,
+  // status)` in platform_company_update, 20260916130000).
+  const [form, setForm] = useState<Omit<CompanyFormData, 'status'>>({
     name: company.name, slug: company.slug,
     legal_name: company.legal_name || '', email: company.email || '',
     phone: company.phone || '', address: company.address || '',
     city: company.city || '', postal_code: company.postal_code || '',
     country: company.country || 'Deutschland',
-    status: (['active','suspended','inactive'].includes(company.status) ? company.status : 'inactive') as any,
   });
 
   const handleSave = async (e: React.FormEvent) => {
@@ -531,7 +537,7 @@ function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps
         p_legal_name: form.legal_name.trim() || null, p_email: form.email.trim() || null,
         p_phone: form.phone.trim() || null, p_address: form.address.trim() || null,
         p_city: form.city.trim() || null, p_postal_code: form.postal_code.trim() || null,
-        p_country: form.country.trim() || 'Deutschland', p_status: form.status,
+        p_country: form.country.trim() || 'Deutschland', p_status: null,
       });
       showToast('success', t('sa.companies.toast.updated'));
       onUpdated(result.company as CompanyListItem);
@@ -552,14 +558,7 @@ function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('sa.companies.field.name')} className="sm:col-span-2"><Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required /></Field>
-            <Field label={t('sa.companies.field.slug')}><Input value={form.slug} onChange={e => setForm(f => ({ ...f, slug: e.target.value }))} required /></Field>
-            <Field label={t('common.status')}>
-              {/* `value` is the stored companies.status — only the label is translated. */}
-              <NativeSelect value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as any }))}>
-                <option value="active">{t('sa.status.active')}</option>
-                <option value="suspended">{t('sa.status.suspended')}</option><option value="inactive">{t('sa.status.inactive')}</option>
-              </NativeSelect>
-            </Field>
+            <Field label={t('sa.companies.field.slug')} className="sm:col-span-2"><Input value={form.slug} onChange={e => setForm(f => ({ ...f, slug: e.target.value }))} required /></Field>
             <Field label={t('sa.companies.field.legalName')} className="sm:col-span-2"><Input value={form.legal_name} onChange={e => setForm(f => ({ ...f, legal_name: e.target.value }))} /></Field>
             <Field label={t('sa.companies.field.email')}><Input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></Field>
             <Field label={t('sa.companies.field.phone')}><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></Field>
@@ -739,7 +738,17 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
   // again on every switch, and the add-user dialog keeps what was typed.
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab') ?? '';
-  const tab: CompanyTab = (COMPANY_TABS as readonly string[]).includes(requestedTab) ? requestedTab as CompanyTab : 'overview';
+  // A role with no action on a company (support, billing, read_only) gets no
+  // Aktionen tab at all rather than an empty one, and `?tab=actions` opens the
+  // overview for it.
+  // The danger zone offers a soft delete (lifecycle) to a company not yet marked,
+  // and the hard delete only to one that is (panel r2: a zone with no button in
+  // it is not drawn, and neither is a tab with nothing on it).
+  const canSoftDelete = company.status !== 'deleted' && canLifecycle;
+  const canHardDeleteNow = company.status === 'deleted' && canHardDelete;
+  const canAct = canLifecycle || canHardDeleteNow;
+  const tab: CompanyTab = (COMPANY_TABS as readonly string[]).includes(requestedTab) && (requestedTab !== 'actions' || canAct)
+    ? requestedTab as CompanyTab : 'overview';
   const [visited, setVisited] = useState<ReadonlySet<CompanyTab>>(() => new Set([tab]));
   useEffect(() => {
     setVisited(current => (current.has(tab) ? current : new Set(current).add(tab)));
@@ -760,7 +769,7 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
     { id: 'modules',  label: 'admin.company.tab.modules',  icon: Puzzle },
     { id: 'audit',    label: 'admin.company.tab.audit',    icon: ScrollText },
     { id: 'actions',  label: 'admin.company.tab.actions',  icon: SlidersHorizontal },
-  ];
+  ].filter(item => item.id !== 'actions' || canAct) as Array<{ id: CompanyTab; label: TranslationKey; icon: React.ElementType }>;
   const panel = (id: CompanyTab, children: React.ReactNode) => (
     <TabsContent value={id} forceMount className="space-y-5 data-[state=inactive]:hidden">
       {visited.has(id) ? children : null}
@@ -893,18 +902,16 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
             </div>
 
             {/* A company's own data (drivers, cars, rides, receipts, salaries) is
-                read only inside an open context (plan 3.4a). The page says so and
-                offers the context; it does not read any of it. */}
+                read only inside an open context (plan 3.4a). The page says so; it
+                does not read any of it. The context is opened from the header's
+                "Im Unternehmen öffnen" (panel r2: that and the list row are the
+                only two places), so this card names only why it cannot be. */}
             <div className="glass-card flex flex-wrap items-center justify-between gap-4 rounded-surface p-5">
               <div className="min-w-0 max-w-prose">
                 <h3 className="text-sm font-semibold text-fg">{t('admin.company.context.title')}</h3>
                 <p className="mt-1 text-sm text-fg-muted">{t('admin.company.context.body')}</p>
               </div>
-              {isOperational && canOpenCompany ? (
-                <Button variant="secondary" onClick={() => onEnterCompany(company)}>
-                  <ExternalLink size={14} className="rtl:-scale-x-100" />{t('admin.company.context.open')}
-                </Button>
-              ) : (
+              {!(isOperational && canOpenCompany) && (
                 <p className="text-xs text-fg-subtle">{t(isOperational ? 'admin.company.context.noRight' : 'admin.company.context.notOperational')}</p>
               )}
             </div>
@@ -957,10 +964,10 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
                       <td className="px-5 py-3 font-medium text-fg">{u.full_name || '—'}</td>
                       <td className="px-5 py-3 text-fg-muted">{u.email}</td>
                       <td className="px-5 py-3">
-                        <Badge tone={u.role === 'admin' ? 'critical' : 'neutral'}>{u.role}</Badge>
+                        <Badge tone={u.role === 'admin' ? 'critical' : 'neutral'}>{roleLabel(t, u.role)}</Badge>
                       </td>
                       <td className="px-5 py-3">
-                        <Badge tone={u.status === 'active' ? 'positive' : 'neutral'}>{u.status}</Badge>
+                        <Badge tone={u.status === 'active' ? 'positive' : 'neutral'}>{userStatusLabel(t, u.status)}</Badge>
                       </td>
                       <td className="whitespace-nowrap px-5 py-3 text-xs tabular-nums text-fg-subtle">{format(new Date(u.created_at), 'dd.MM.yyyy')}</td>
                     </tr>
@@ -987,19 +994,11 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
         {/* ── Aktionen ── */}
         {panel('actions', (
           <>
-            <div className="glass-card divide-y divide-line rounded-surface">
-              {isOperational && (
-                <ActionRow title={t('admin.company.actions.openTitle')} body={t('admin.company.actions.openBody')}>
-                  {canOpenCompany ? (
-                    <Button onClick={() => onEnterCompany(company)}>
-                      <ExternalLink size={14} className="rtl:-scale-x-100" />{t('sa.companies.openAsCompany')}
-                    </Button>
-                  ) : (
-                    <p className="text-xs text-fg-subtle">{t('admin.company.context.noRight')}</p>
-                  )}
-                </ActionRow>
-              )}
-
+            {/* Panel r2: one control for a company's state, the Lebenszyklus
+                buttons below (platform_company_lifecycle). The Betriebsstatus
+                dropdown (platform_company_set_status) and the edit dialog's status
+                field are gone, and "Im Unternehmen öffnen" lives in the header. */}
+            <div className="glass-card divide-y divide-line rounded-surface [&:empty]:hidden">
               {isOperational && canLifecycle && (
                 <ActionRow title={t('admin.company.actions.editTitle')} body={t('admin.company.actions.editBody')}>
                   <Button variant="secondary" onClick={() => onEdit(company)}>
@@ -1007,10 +1006,6 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
                   </Button>
                 </ActionRow>
               )}
-
-              <ActionRow title={t('admin.company.actions.statusTitle')} body={t('admin.company.actions.statusBody')}>
-                <CompanyStatusControl company={row} load={reload} />
-              </ActionRow>
 
               {canLifecycle && (
                 <ActionRow title={t('admin.company.actions.lifecycleTitle')} body={t('admin.company.actions.lifecycleBody')}>
@@ -1053,7 +1048,7 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
             </div>
 
             {/* Danger Zone */}
-            <div className="overflow-hidden rounded-surface border border-critical bg-critical-soft [&[hidden]]:hidden" hidden={!canLifecycle && !canHardDelete}>
+            <div className="overflow-hidden rounded-surface border border-critical bg-critical-soft [&[hidden]]:hidden" hidden={!canSoftDelete && !canHardDeleteNow}>
               <button
                 onClick={() => setDangerOpen(v => !v)}
                 className="flex w-full items-center justify-between px-5 py-4 text-start [@media(pointer:coarse)]:min-h-11"
@@ -1073,7 +1068,7 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
 
                   <div className="space-y-2">
                     {/* Soft delete */}
-                    {company.status !== 'deleted' && canLifecycle && (
+                    {canSoftDelete && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile border border-line bg-raised p-3">
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-fg">{t('sa.lifecycle.softDelete.confirm')}</p>
@@ -1086,7 +1081,7 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
                     )}
 
                     {/* Hard delete — only available when already soft-deleted */}
-                    {company.status === 'deleted' && canHardDelete && (
+                    {canHardDeleteNow && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile border-2 border-critical bg-critical-soft p-3">
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-critical">{t('sa.lifecycle.hardDelete.confirm')}</p>
@@ -1453,9 +1448,11 @@ export default function CompaniesPage() {
             >
               <Download size={16} />{t('admin.export.download')}
             </Button>
-            <Button onClick={() => setShowCreateModal(true)} className={canLifecycle ? 'flex' : 'hidden'}>
-              <Plus size={16} />{t('sa.companies.createButton')}
-            </Button>
+            {canLifecycle && (
+              <Button onClick={() => setShowCreateModal(true)}>
+                <Plus size={16} />{t('sa.companies.createButton')}
+              </Button>
+            )}
           </>
         }
       />
@@ -1507,11 +1504,18 @@ export default function CompaniesPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line bg-wash">
+                {/* Below `sm` the list is the company and its actions (panel r2): the
+                    status moves into the first cell and the other columns wait for
+                    a wider screen, so a name is no longer squeezed one word a line. */}
                 {([
-                  'sa.companies.col.company', 'common.status', 'sa.companies.col.emailCity',
-                  'sa.companies.users', 'sa.companies.created', null,
-                ] as const).map((h, i) => (
-                  <th key={i} className={TH_CLASS}>{h ? t(h) : ''}</th>
+                  ['sa.companies.col.company', 'ps-3 pe-1 sm:px-5'],
+                  ['common.status', 'hidden sm:table-cell'],
+                  ['sa.companies.col.emailCity', 'hidden md:table-cell'],
+                  ['sa.companies.users', 'hidden lg:table-cell'],
+                  ['sa.companies.created', 'hidden lg:table-cell'],
+                  [null, 'ps-1 pe-3 sm:px-5'],
+                ] as const).map(([h, hide], i) => (
+                  <th key={i} className={cn(TH_CLASS, hide)}>{h ? t(h) : ''}</th>
                 ))}
               </tr>
             </thead>
@@ -1523,33 +1527,34 @@ export default function CompaniesPage() {
                 return (
                   <tr key={company.id} className={cn('cursor-pointer border-b border-line hover:bg-sunken', dimmed && 'opacity-[.65]')}
                     onClick={() => setViewingCompany(company)}>
-                    <td className="px-5 py-4">
+                    <td className="py-4 ps-3 pe-1 sm:px-5">
                       <div className="flex items-center gap-3">
                         <div className={cn('flex size-9 shrink-0 items-center justify-center rounded-tile text-sm font-bold', isArchived ? 'bg-neutral-soft text-neutral' : 'bg-brand-soft text-brand-text')}>
                           {isArchived ? <Archive size={14} /> : company.name.charAt(0).toUpperCase()}
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <p className="font-semibold text-fg"><Link to={`${ADMIN_BASE}/companies/${company.id}`} onClick={e => e.stopPropagation()} className={COMPANY_LINK_CLASS}>{company.name}</Link></p>
                           <p className="text-xs text-fg-subtle">{company.slug}</p>
+                          <div className="mt-1.5 sm:hidden"><StatusBadge status={company.status as CompanyStatus} /></div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-4"><StatusBadge status={company.status as CompanyStatus} /></td>
-                    <td className="px-5 py-4">
+                    <td className="hidden px-5 py-4 sm:table-cell"><StatusBadge status={company.status as CompanyStatus} /></td>
+                    <td className="hidden px-5 py-4 md:table-cell">
                       <div className="text-fg-muted">
                         {company.email && <p>{company.email}</p>}
                         {company.city && <p className="text-xs text-fg-subtle">{company.city}</p>}
                       </div>
                     </td>
-                    <td className="px-5 py-4">
+                    <td className="hidden px-5 py-4 lg:table-cell">
                       <span className="flex items-center gap-1.5 text-sm tabular-nums text-fg-muted">
                         <Users size={13} />{(company as any).user_count ?? '–'}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-4 text-xs tabular-nums text-fg-subtle">
+                    <td className="hidden whitespace-nowrap px-5 py-4 text-xs tabular-nums text-fg-subtle lg:table-cell">
                       {format(new Date(company.created_at), 'dd.MM.yyyy')}
                     </td>
-                    <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
+                    <td className="py-4 ps-1 pe-3 sm:px-5" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
                         <Button variant="ghost" size="icon-sm" onClick={() => setViewingCompany(company)} title={t('sa.companies.details')} aria-label={t('sa.companies.details')}>
                           <Eye size={14} />
@@ -1604,6 +1609,24 @@ export default function CompaniesPage() {
 
 // ─── Presentation helpers (phase 5) ───────────────────────────────────────────
 // Module-level so the components above can use them; they only draw.
+
+/*
+  The Benutzer tab's two badges (panel r2; they printed the stored code, "admin",
+  "active"). The role goes through Mein Konto's `roleLabel`: a system role in
+  words, a role the company created by its own name. The status goes through the
+  platform directory's map, because this tab reads the same model
+  (platform_users_list) and that map covers user_profiles.status whole, which
+  storedCodeLabels.test.ts pins; UserManagement's three words would have drawn a
+  suspended or deactivated account as "Aktiv". A value the database does not know
+  yet reads as itself.
+*/
+const USER_STATUS_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = Object.fromEntries(
+  DIRECTORY_STATUS_OPTIONS.users.map((option): [string, TranslationKey] => [option.value, option.labelKey]),
+);
+const userStatusLabel = (t: (key: TranslationKey) => string, status: string): string => {
+  const key = USER_STATUS_LABEL_KEYS[status];
+  return key ? t(key) : status;
+};
 
 const SECTION_LABEL_CLASS = 'text-sm font-semibold uppercase tracking-wide text-fg-subtle';
 const TH_CLASS = 'whitespace-nowrap px-5 py-3 text-start text-[11px] font-semibold uppercase tracking-wide text-fg-subtle';

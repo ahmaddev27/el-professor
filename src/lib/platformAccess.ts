@@ -12,8 +12,22 @@
  * tells the app whether an account is worth asking about.
  */
 
+import type { TranslationKey } from '../i18n';
+
 export const PLATFORM_ROLES = ['owner', 'support', 'billing', 'read_only'] as const;
 export type PlatformRole = typeof PLATFORM_ROLES[number];
+
+/**
+ * A platform role's word. The panel's sidebar and Mein Konto both name the
+ * signed-in account's role with it (panel r2: Mein Konto said "Super Admin"
+ * for every platform account, whatever role it held).
+ */
+export const PLATFORM_ROLE_LABEL_KEYS: Readonly<Record<PlatformRole, TranslationKey>> = {
+  owner:     'admin.role.owner',
+  support:   'admin.role.support',
+  billing:   'admin.role.billing',
+  read_only: 'admin.role.read_only',
+};
 
 export const PLATFORM_CAPABILITIES = [
   'companies.read',

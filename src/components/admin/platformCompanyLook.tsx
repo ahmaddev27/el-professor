@@ -12,7 +12,26 @@ import type { Plan } from '../../hooks/usePlatformCompanies';
   company page now all draw them.
 */
 
-// Product tier names, not words — untranslated in both dictionaries.
+/*
+  A plan's word (panel r2). None of the components drawing it reads the plan
+  catalogue (public.plans), so the word comes from the dictionaries, through the
+  three keys the settings page and the announcements editor already use
+  (`admin.settings.plan.*`) rather than three new ones with the same text. A
+  plan the build does not know reads as its stored code.
+*/
+const PLAN_LABEL_KEYS: Record<Plan, TranslationKey> = {
+  basic:    'admin.settings.plan.basic',
+  advanced: 'admin.settings.plan.advanced',
+  premium:  'admin.settings.plan.premium',
+};
+function planLabel(t: (key: TranslationKey) => string, plan: string): string {
+  const key = PLAN_LABEL_KEYS[plan as Plan];
+  return key ? t(key) : plan;
+}
+
+// The untranslated tier names. Kept only for the home's figures strip
+// (SuperAdminDashboard.tsx, panel phase 2's file this release); everything else
+// draws `planLabel`.
 const PLAN_LABEL: Record<Plan, string> = { basic: 'Basic', advanced: 'Advanced', premium: 'Premium' };
 
 // Object keys are the values stored in `companies.status`, which drive RLS and
@@ -59,7 +78,8 @@ function StatusBadge({ status }: { status: CompanyStatus }) {
 }
 
 function PlanBadge({ plan }: { plan: Plan }) {
-  return <Badge tone={PLAN_TONE[plan] ?? 'neutral'}>{PLAN_LABEL[plan] ?? plan}</Badge>;
+  const { t } = useTranslation();
+  return <Badge tone={PLAN_TONE[plan] ?? 'neutral'}>{planLabel(t, plan)}</Badge>;
 }
 
 /*
@@ -91,6 +111,6 @@ function CodeBadge({ look, value }: { look: Record<string, { label: TranslationK
 const COMPANY_LINK_CLASS = 'rounded-chip underline-offset-2 hover:text-brand-text hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 export {
-  APPROVAL_LOOK, COMPANY_LINK_CLASS, PLAN_LABEL, STATUS_CFG, PLAN_TONE, PLAN_SELECT_CLASS, STATUS_SELECT_CLASS,
-  SUBSCRIPTION_LOOK, CodeBadge, StatusBadge, PlanBadge,
+  APPROVAL_LOOK, COMPANY_LINK_CLASS, PLAN_LABEL, PLAN_LABEL_KEYS, STATUS_CFG, PLAN_TONE, PLAN_SELECT_CLASS, STATUS_SELECT_CLASS,
+  SUBSCRIPTION_LOOK, CodeBadge, StatusBadge, PlanBadge, planLabel,
 };

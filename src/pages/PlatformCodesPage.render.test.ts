@@ -72,7 +72,7 @@ const tabs = (tree: ReactTestRenderer) => tree.root.findAll(node => node.type ==
 describe('the codes page', () => {
   it('opens on the activation codes, with the three tabs the home had', async () => {
     const tree = await render();
-    expect(tabs(tree).map(textOf)).toEqual(['Aktivierung', 'Rabattcodes', 'Empfehlungen']);
+    expect(tabs(tree).map(textOf)).toEqual(['Aktivierungscodes', 'Rabattcodes', 'Empfehlungscodes']);
     const text = textOf(tree.root);
     expect(text).toContain('MARKER-activation');
     expect(text).not.toContain('MARKER-discounts');
@@ -91,7 +91,7 @@ describe('the codes page', () => {
     await choose('Rabattcodes');
     expect(textOf(tree.root)).toContain('MARKER-discounts');
     expect(textOf(tree.root)).not.toContain('MARKER-activation');
-    await choose('Empfehlungen');
+    await choose('Empfehlungscodes');
     expect(textOf(tree.root)).toContain('MARKER-referrals');
     expect(world.mounted[world.mounted.length - 1]).toEqual({ name: 'referrals', props: { companies: world.companies, companiesKnown: true } });
   });

@@ -2091,7 +2091,7 @@ export const en: PartialDictionary = {
   'sa.companies.softDeleteNote':           'Fully deactivates the company. Data is retained for 30 days.',
   'sa.companies.statistics':               'Statistics',
   'sa.companies.stepOfTwo':                'Step {step} of 2',
-  'sa.companies.subtitle':                 'Super admin — {count} companies',
+  'sa.companies.subtitle':                 '{count} companies',
   'sa.companies.superAdminsOnly':          'Super admins only',
   'sa.companies.title':                    'Companies',
   'sa.companies.toast.adminCreated':       'Admin user created',
@@ -2173,11 +2173,11 @@ export const en: PartialDictionary = {
   'sa.dash.statusDistribution':            'Status distribution',
   'sa.dash.subtitle':                      'Real-time overview of every company and plan',
   'sa.dash.suspend':                       'Suspend',
-  'sa.dash.tab.activation':                'Activation',
+  'sa.dash.tab.activation':                'Activation codes',
   'sa.dash.tab.approvals':                 'Approvals',
   'sa.dash.tab.discounts':                 'Discount codes',
   'sa.dash.tab.overview':                  'Overview',
-  'sa.dash.tab.referrals':                 'Referrals',
+  'sa.dash.tab.referrals':                 'Referral codes',
   'sa.dash.title':                         'Platform overview',
   'sa.dash.toast.approvalSuspended':       '{name} suspended',
   'sa.dash.toast.approved':                '{name} approved',
@@ -7716,4 +7716,7 @@ export const en: PartialDictionary = {
   'inc.withoutDriverBadge':                'no driver',
   'settings.uberPull.runs.bookedWithoutDriver': 'Entered without a driver: {names}',
   'settings.uberPull.runs.heldDriverRows': '{name} skipped: this day holds Uber earnings of a driver Uber did not report',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'account.role.platformTeam': 'Platform team',
 };

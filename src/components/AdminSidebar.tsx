@@ -10,7 +10,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
-import type { PlatformCapability, PlatformRole } from '../lib/platformAccess';
+import { PLATFORM_ROLE_LABEL_KEYS, type PlatformCapability } from '../lib/platformAccess';
 import { cn } from './ui';
 import { RailTip, RailTipProvider, SidebarToggle, SHELL_SIDEBAR_ID, useSidebarRail } from './ui/sidebarRail';
 
@@ -97,12 +97,7 @@ export function visibleAdminNav(can: (capability: PlatformCapability) => boolean
   };
 }
 
-const ROLE_LABEL_KEYS: Record<PlatformRole, TranslationKey> = {
-  owner:     'admin.role.owner',
-  support:   'admin.role.support',
-  billing:   'admin.role.billing',
-  read_only: 'admin.role.read_only',
-};
+const ROLE_LABEL_KEYS = PLATFORM_ROLE_LABEL_KEYS;
 
 const AdminSidebar: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);

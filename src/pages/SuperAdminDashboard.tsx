@@ -19,7 +19,7 @@ import { ADMIN_BASE, TENANT_HOME } from '../lib/adminGate';
 import { useTranslation } from '../contexts/LanguageContext';
 import { usePlatformCompanies, type CompanyRow, type Plan } from '../hooks/usePlatformCompanies';
 import { COMPANY_LINK_CLASS, PLAN_LABEL, PLAN_TONE, STATUS_CFG } from '../components/admin/platformCompanyLook';
-import { Alert, Badge, Button, KpiCard, PageHeader, cn, formatDate, formatEuro } from '../components/ui';
+import { Alert, Badge, Button, KpiCard, LtrFigure, PageHeader, cn, formatDate, formatEuro } from '../components/ui';
 import type { TranslationKey } from '../i18n';
 
 /*
@@ -272,7 +272,7 @@ export default function SuperAdminDashboard() {
                     ] as const).map(([label, value]) => (
                       <div key={label} className="min-w-0">
                         <dt className="truncate text-xs text-fg-muted">{t(label)}</dt>
-                        <dd className="text-sm font-semibold tabular-nums text-fg">{value}</dd>
+                        <dd className="text-sm font-semibold tabular-nums text-fg"><LtrFigure>{value}</LtrFigure></dd>
                       </div>
                     ))}
                   </dl>
@@ -284,7 +284,7 @@ export default function SuperAdminDashboard() {
               )}
               {money.status === 'ok' && money.overdue.slice(0, QUEUE_PREVIEW_ROWS).map(inv => (
                 <QueueRow key={inv.id} to={companyPage(inv.company_id, 'billing')} name={inv.company_name || '–'}
-                  meta={<><span className="font-semibold tabular-nums text-fg">{formatEuro(inv.amount)}</span> · {t('admin.home.overdue.due', { date: formatDate(inv.due_date) })}</>} />
+                  meta={<><LtrFigure className="font-semibold tabular-nums text-fg">{formatEuro(inv.amount)}</LtrFigure> · {t('admin.home.overdue.due', { date: formatDate(inv.due_date) })}</>} />
               ))}
             </QueueCard>
           )}
