@@ -3,6 +3,8 @@ import { User, Mail, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Building2, Sh
 import { Alert, Button, Card, Input, PageHeader, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useSuperAdmin } from '../contexts/SuperAdminContext';
+import { PLATFORM_ROLE_LABEL_KEYS } from '../lib/platformAccess';
 import { useTranslation } from '../contexts/LanguageContext';
 import {
   formatOtpMessage,
@@ -81,6 +83,7 @@ export const roleLabel = (t: (key: TranslationKey) => string, role: string): str
 const AccountPage: React.FC = () => {
   const { t, tPlural } = useTranslation();
   const { user, profile, isSuperAdmin } = useAuth();
+  const { platformAccess } = useSuperAdmin();
   const passkeysOn = usePasskeysEnabled();
   const [tab, setTab] = useState<AccountTab>('profile');
 
@@ -352,7 +355,11 @@ const AccountPage: React.FC = () => {
             </p>
             <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-fg">
               <ShieldCheck size={14} className="text-brand-text" aria-hidden />
-              {isSuperAdmin ? t('account.role.superAdmin') : roleLabel(t, profile?.role ?? 'viewer')}
+              {/* A platform account reads its platform_whoami() role (panel r2), and
+                  "Plattform-Team" until that answer is in or when it is refused. */}
+              {isSuperAdmin
+                ? t(platformAccess.role ? PLATFORM_ROLE_LABEL_KEYS[platformAccess.role] : 'account.role.platformTeam')
+                : roleLabel(t, profile?.role ?? 'viewer')}
             </p>
           </div>
           <div className="sm:col-span-2">

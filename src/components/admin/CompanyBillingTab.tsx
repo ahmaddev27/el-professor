@@ -8,7 +8,7 @@ import { useSuperAdmin } from '../../contexts/SuperAdminContext';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
 import { BILLING_STATUS_BADGE, BILLING_STATUS_LABEL_KEYS, monthLabel } from '../../pages/SubscriptionBillingPage';
-import { Alert, Badge, Button, Card, EmptyState, formatEuro } from '../ui';
+import { Alert, Badge, Button, Card, EmptyState, LtrFigure, formatEuro, ltrFigureText } from '../ui';
 
 /*
   One company's subscriptions and invoices, on the company page (panel r1,
@@ -114,7 +114,7 @@ function CompanyBillingReads({ companyId }: { companyId: string }) {
                 {subscriptions.page.items.map(sub => (
                   <tr key={sub.id} className="border-b border-line last:border-b-0">
                     <td className={`${TD} font-medium text-fg`}>{sub.plan_name || '–'}</td>
-                    <td className={`${TD} whitespace-nowrap font-semibold tabular-nums text-fg`}>{formatEuro(sub.monthly_price)}</td>
+                    <td className={`${TD} whitespace-nowrap font-semibold tabular-nums text-fg`}><LtrFigure>{formatEuro(sub.monthly_price)}</LtrFigure></td>
                     <td className={TD}>{badge(sub.status)}</td>
                     <td className={`${TD} whitespace-nowrap tabular-nums text-fg-muted`}>{shortDate(sub.starts_at, 'dd.MM.yyyy')}</td>
                     <td className={`${TD} text-fg-muted`}>{t('sa.subs.dayOfMonth', { day: sub.billing_day })}</td>
@@ -136,8 +136,8 @@ function CompanyBillingReads({ companyId }: { companyId: string }) {
           {invoices.status === 'ok' && invoices.page.total > 0 && (
             <p className="text-xs tabular-nums text-fg-muted">
               {t('admin.company.billing.sums', {
-                amount: formatEuro(invoices.page.summary.filteredAmount),
-                collected: formatEuro(invoices.page.summary.filteredCollected),
+                amount: ltrFigureText(formatEuro(invoices.page.summary.filteredAmount)),
+                collected: ltrFigureText(formatEuro(invoices.page.summary.filteredCollected)),
               })}
             </p>
           )}
@@ -163,7 +163,7 @@ function CompanyBillingReads({ companyId }: { companyId: string }) {
                     <tr key={inv.id} className="border-b border-line last:border-b-0">
                       <td className={`${TD} whitespace-nowrap font-mono text-xs text-fg-subtle`}>{inv.invoice_number}</td>
                       <td className={`${TD} whitespace-nowrap text-fg-muted`}>{monthLabel(t, inv.invoice_month)} {inv.invoice_year}</td>
-                      <td className={`${TD} whitespace-nowrap font-semibold tabular-nums text-fg`}>{formatEuro(inv.amount)}</td>
+                      <td className={`${TD} whitespace-nowrap font-semibold tabular-nums text-fg`}><LtrFigure>{formatEuro(inv.amount)}</LtrFigure></td>
                       <td className={TD}>{badge(inv.status, inv.due_date)}</td>
                       <td className={`${TD} whitespace-nowrap tabular-nums text-fg-muted`}>{shortDate(inv.due_date, 'dd.MM.yy')}</td>
                       <td className={`${TD} whitespace-nowrap tabular-nums text-fg-muted`}>{inv.paid_at ? shortDate(inv.paid_at, 'dd.MM.yy HH:mm') : '–'}</td>

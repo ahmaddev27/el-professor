@@ -1,18 +1,17 @@
-import { useState, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useToast } from '../contexts/ToastContext';
 import {
-  CheckCircle, XCircle, ExternalLink, RefreshCw, Activity, ClipboardCheck, Gift,
+  CheckCircle, XCircle, RefreshCw, Activity, ClipboardCheck, Gift,
 } from 'lucide-react';
 import { callPlatformRpc } from '../lib/platformRpc';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
-import { contextRefusalMessage } from '../lib/supportSession';
-import { ADMIN_BASE, TENANT_HOME } from '../lib/adminGate';
+import { ADMIN_BASE } from '../lib/adminGate';
 import { useTranslation } from '../contexts/LanguageContext';
 import {
-  Alert, Badge, Button, Card, ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter,
+  Alert, Badge, Button, Card, Dialog, DialogContent, DialogDescription, DialogFooter,
   DialogHeader, DialogTitle, EmptyState, Field, PageHeader, cn,
 } from '../components/ui';
 import { controlFrameClass } from '../components/ui/Input';
@@ -21,54 +20,34 @@ import { COMPANY_LINK_CLASS, PlanBadge } from '../components/admin/platformCompa
 
 /*
   Freigaben, a page of its own (panel r1, 02.12.2026). It was a tab of the
-  panel's home; the queue, the table of every company's approval state, the
-  reject dialog and the suspend confirmation moved here unchanged, with the
-  handlers behind them.
+  panel's home; the queue, the table of every company's approval state and the
+  reject dialog moved here unchanged, with the handlers behind them.
 
   A page rather than a filter on Unternehmen: the company list filters on
   `companies.status`, and approval is `approval_status`, a different column
-  with its own actions (approve, reject, suspend, reactivate); and a page has
-  its own address, so the navigation can mark it and the topbar can name it,
-  which a filter state could not.
+  with its own actions; and a page has its own address, so the navigation can
+  mark it and the topbar can name it, which a filter state could not.
+
+  Approval decisions only (panel r2, 03.12.2026): Freischalten and Ablehnen.
+  Sperren (platform_company_set_approval 'suspend') and Reaktivieren
+  (platform_company_lifecycle) left this table for the Lebenszyklus buttons on
+  the company page's Aktionen tab, the one control for a company's state; and
+  "Im Unternehmen öffnen" lives on the company page's header and the list row
+  only. Each row's name still links to its company page.
 */
 
 export default function PlatformApprovalsPage() {
-  const { openCompany, platformCan } = useSuperAdmin();
+  const { platformCan } = useSuperAdmin();
   // What the platform role may do, from platform_whoami(). Actions a role lacks
-  // are hidden; the database refuses them regardless.
+  // are not drawn; the database refuses them regardless.
   const canLifecycle = platformCan('companies.lifecycle');
-  const canOpenCompany = platformCan('business.read');
   const { showToast } = useToast();
-  const navigate = useNavigate();
   const { t } = useTranslation();
-
-  // Entering a company opens a **read** context on it (plan 3.4b): since
-  // 20260917140000 the database answers a platform account with the context's
-  // company and nothing else, so navigating without one renders every tenant
-  // screen against rows it cannot read — and PlatformAccountGuard bounces it
-  // straight back. Writing needs the support session the bar offers inside the
-  // company; opening one here would ask for a justification before anyone knows
-  // whether one is needed.
-  //
-  // Declared *after* navigate and t, deliberately: a useCallback dependency
-  // array is evaluated where it is written, so naming either of them above its
-  // own const is a use-before-declaration. That was four errors — the exact
-  // four the ratchet caught — and a render-time ReferenceError on the panel's
-  // landing page, which no type error would have described.
-  const enterCompany = useCallback(async (company: any) => {
-    try {
-      await openCompany(company, 'view');
-      navigate(TENANT_HOME);
-    } catch (error) {
-      showToast('error', contextRefusalMessage(error, t));
-    }
-  }, [openCompany, navigate, showToast, t]);
 
   const { companies, companiesKnown, loading, refreshing, load } = usePlatformCompanies({ readCountsOnOpen: false });
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [rejectModal, setRejectModal] = useState<{ company: CompanyRow } | null>(null);
   const [rejectReason, setRejectReason] = useState('');
-  const [suspendConfirm, setSuspendConfirm] = useState<CompanyRow | null>(null);
 
   const handleApprove = async (company: CompanyRow) => {
     setApprovingId(company.id);
@@ -107,39 +86,6 @@ export default function PlatformApprovalsPage() {
     }
   };
 
-  const handleSuspendApproval = async (company: CompanyRow) => {
-    try {
-      await callPlatformRpc('platform_company_set_approval', { p_company_id: company.id, p_decision: 'suspend' });
-      showToast('success', t('sa.dash.toast.approvalSuspended', { name: company.name }));
-      load(true);
-    } catch (err: any) {
-      showToast('error', err.message || t('common.error'));
-    }
-  };
-
-  /**
-   * The way back from a suspension.
-   *
-   * Since 20260919150000 `platform_company_set_approval('suspend')` writes
-   * `companies.status`, so approval is not what was taken away and re-approving
-   * would leave the company suspended behind a green badge. This is the same
-   * RPC the lifecycle menu on CompaniesPage calls, which also lifts the
-   * `suspended` state from the company's users.
-   */
-  const handleReactivate = async (company: CompanyRow) => {
-    // approvingId is what the button's `disabled` reads; without setting it the
-    // busy state is dead and a double click fires two reactivate calls.
-    setApprovingId(company.id);
-    try {
-      await callPlatformRpc('platform_company_lifecycle', { p_company_id: company.id, p_action: 'reactivate' });
-      showToast('success', t('sa.companies.toast.reactivated', { name: company.name }));
-      load(true);
-    } catch (err: any) {
-      showToast('error', err.message || t('common.error'));
-    } finally {
-      setApprovingId(null);
-    }
-  };
   const pendingCompanies = companies.filter(c => c.approval_status === 'pending');
 
   // ── Presentation (panel r1) ───────────────────────────────────────────────
@@ -174,6 +120,12 @@ export default function PlatformApprovalsPage() {
         </Alert>
       )}
 
+        {/* A failed read with nothing read before is the Alert alone: an empty
+            queue and an empty table would claim there is nothing to decide. A
+            list kept from an earlier read is drawn under the Alert, which says
+            it is unconfirmed, and the queue's "no open requests" waits for a
+            read that succeeded (panel r2). */}
+        {(companiesKnown || companies.length > 0) && (
         <div className="space-y-4">
           <Card>
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
@@ -188,7 +140,7 @@ export default function PlatformApprovalsPage() {
               </div>
             </div>
             {pendingCompanies.length === 0 ? (
-              <EmptyState icon={CheckCircle} size="sm" title={t('sa.dash.noPendingRequests')} />
+              companiesKnown && <EmptyState icon={CheckCircle} size="sm" title={t('sa.dash.noPendingRequests')} />
             ) : (
               <div className="divide-y divide-line">
                 {pendingCompanies.map(c => (
@@ -213,7 +165,8 @@ export default function PlatformApprovalsPage() {
                         </span>
                       </div>
                     </div>
-                    <div className={`${canLifecycle ? 'flex' : 'hidden'} shrink-0 items-center gap-2`}>
+                    {canLifecycle && (
+                    <div className="flex shrink-0 items-center gap-2">
                       <Button
                         size="sm"
                         onClick={() => handleApprove(c)}
@@ -233,6 +186,7 @@ export default function PlatformApprovalsPage() {
                         {t('sa.dash.reject')}
                       </Button>
                     </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -251,9 +205,9 @@ export default function PlatformApprovalsPage() {
                   <tr className="border-b border-line bg-wash">
                     {([
                       'sa.dash.col.company', 'sa.dash.col.approval',
-                      'sa.dash.col.registered', 'sa.dash.col.referralCode', null,
+                      'sa.dash.col.registered', 'sa.dash.col.referralCode',
                     ] as const).map((h, i) => (
-                      <th key={i} className="whitespace-nowrap px-4 py-3 text-start text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">{h ? t(h) : ''}</th>
+                      <th key={i} className="whitespace-nowrap px-4 py-3 text-start text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">{t(h)}</th>
                     ))}
                   </tr>
                 </thead>
@@ -264,11 +218,9 @@ export default function PlatformApprovalsPage() {
                       Suspension is `companies.status` since 20260919150000
                       (plan 3.F step U1), and this table has no status column —
                       it renders one badge, from the approval status. So the
-                      badge asks the suspension first: without this a company
-                      suspended from this very table would go on reading green
-                      *Genehmigt*, keep offering *Sperren*, and lose its way
-                      back, because the reactivate button below was keyed on an
-                      `approval_status` value that no longer occurs.
+                      badge asks the suspension first: without this a suspended
+                      company would go on reading green *Genehmigt*. Lifting a
+                      suspension is the company page's Reaktivieren (panel r2).
                     */
                     const suspended = c.status === 'suspended';
                     const apTone = suspended || ap === 'rejected' ? 'critical'
@@ -294,33 +246,6 @@ export default function PlatformApprovalsPage() {
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <Badge tone={apTone}>{apLabel}</Badge>
-                            {canLifecycle && ap === 'approved' && !suspended && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                className="hover:text-critical"
-                                onClick={() => setSuspendConfirm(c)}
-                              >
-                                {t('sa.dash.suspend')}
-                              </Button>
-                            )}
-                            {/*
-                              The way back from a suspension is `reactivate`,
-                              not `approve`: approval is not what was taken
-                              away, and re-approving an already-approved company
-                              would leave it suspended with a green badge.
-                            */}
-                            {canLifecycle && suspended && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                className="text-positive"
-                                onClick={() => handleReactivate(c)}
-                                disabled={approvingId === c.id}
-                              >
-                                {approvingId === c.id ? '…' : t('sa.lifecycle.reactivate.confirm')}
-                              </Button>
-                            )}
                             {canLifecycle && !suspended && ap === 'rejected' && (
                               <Button
                                 size="sm"
@@ -360,17 +285,6 @@ export default function PlatformApprovalsPage() {
                             <span className="text-fg-subtle">—</span>
                           )}
                         </td>
-                        <td className="px-4 py-3">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="[&[hidden]]:hidden"
-                            aria-label={t('sa.dash.openCompany')}
-                            hidden={!canOpenCompany} onClick={() => { void enterCompany(c as any); }}
-                          >
-                            <ExternalLink aria-hidden className="rtl:-scale-x-100" />
-                          </Button>
-                        </td>
                       </tr>
                     );
                   })}
@@ -379,16 +293,8 @@ export default function PlatformApprovalsPage() {
             </div>
           </Card>
         </div>
+        )}
     </div>
-
-    <ConfirmDialog
-      open={suspendConfirm !== null}
-      onClose={() => setSuspendConfirm(null)}
-      onConfirm={() => { if (suspendConfirm) void handleSuspendApproval(suspendConfirm); }}
-      title={t('sa.lifecycle.suspend.title')}
-      description={suspendConfirm ? t('sa.dash.suspendConfirm.description', { name: suspendConfirm.name }) : ''}
-      confirmLabel={t('sa.lifecycle.suspend.confirm')}
-    />
 
     {/* ── Reject Modal ──────────────────────────────────────────────────────── */}
     {rejectModal && (

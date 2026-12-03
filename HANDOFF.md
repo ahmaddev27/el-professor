@@ -1,6 +1,53 @@
 # Handoff
 
-Last updated: **02.12.2026**
+Last updated: **03.12.2026**
+
+- **03.12.2026 (latest) — panel R2: the platform panel tidied after the 03.12 audit** (branch `feat/panel-r2-tidy`, PR #442 into `staging`; browser only: no migration, no edge function, no host step, no `SCHEMA_EPOCH` change).
+  1. **Owner's question:** "the admin panel still needs tidying — are all permissions, pages, features and actions present and organised?" The audit answered: present, yes; organised, no.
+  2. **One state control.**
+     - The Lebenszyklus buttons on the company page's Aktionen tab are the only place a company's state changes. `CompanyStatusControl` is deleted, so the panel no longer calls `platform_company_set_status`.
+     - The edit dialog has no status field and sends `p_status: null`. `platform_company_update` writes `coalesce(p_status, status)`; this was read before relying on it.
+     - The old coercion reset an archived or deleted company to `inactive` on every save.
+     - Freigaben keeps the approval decisions only.
+  3. **"Im Unternehmen öffnen"** is in the company page's header and the list row, and nowhere else.
+  4. **Hide, don't disable.** Across the panel's pages:
+     - the Aktionen tab and its danger zone;
+     - the create button;
+     - the tariff card, which shows words for a role without `billing.manage`;
+     - the module marks;
+     - the billing header buttons.
+
+     PR #442 lists each control with its reason.
+  5. **Words, not codes.**
+     - The Benutzer tab's role and status badges.
+     - The plan names.
+     - Mein Konto's platform role.
+     - `sa.companies.subtitle` without "Super Admin".
+     - The code tabs named in full.
+
+     The company shell's three "Super Admin" keys name the panel and the viewing mode, not a role, so they are unchanged; renaming them is a wording decision for the owner.
+  6. **Smaller fixes.**
+     - Freigaben's empty state appears only over a list that was read.
+     - The subscriptions tab loses its static "Zahlung" column.
+     - The Abnahme-Diagnose page asks `business.read` itself.
+     - `ManualSubscriptionModal` goes through `callPlatformRpc`.
+     - The code tables and the company list fold at 375 px.
+     - The tariff card prints the car count plainly, since no plan has a limit.
+  7. **Arabic money, the panel r1 entry's open item (10) below.**
+     - **Cause, measured in the harness with `?lang=ar`:** the space and the euro sign after the digits are neutrals, and the right-to-left line claims them.
+     - **Fix:** `LtrFigure` (`<bdi dir="ltr">`) at every panel amount. `ltrFigureText()` (LRI…PDI) for a figure inside a sentence. The isolate in four Arabic panel sentences whose sign is literal, as escapes.
+     - **Checked:** the harness's Arabic home measured 3 amounts, none flipped.
+     - **Not yet covered:** 28 Arabic sentences outside the panel with a literal `{x} €` or `{x} %`, and `KpiCard` in the company shell. That is one rule, probably in `translate()`, with an audit of which sentences reach an export.
+  8. **Proof:**
+     - 11 render test files, mutation-controlled.
+     - Typecheck 156 and styles 13 files, both at the baseline.
+     - 14 shots in `Docs/design/panel-r2/after/`, from one run of `design-harness/shots-panel-r2.mjs`.
+     - Per the steering follow-up of 03.12, the full suite ran in CI, not on the server.
+  9. **Rollback:** the previous browser calls `platform_company_set_status`, which stays. The keys no longer read by anything stay in the dictionaries, listed in PR #442.
+  10. **Next:**
+      - **R3:** the audit-channel items, the next brief for this session.
+      - **Phase 2:** the cards that need new audited read models; pro3's branch `feat/panel-phase2`.
+      - **Left as is:** `CreateCompanyModal` still sends a chosen first status, on purpose.
 
 - **02.12.2026 (latest) — an Uber earner Reidey cannot place is booked "ohne Fahrer" once Reidey sends its figures** (branch `feat/uber-unmatched-income`, one PR into `staging`; migration `20261202100000`; the edge functions change; no new function, so no `PUBLIC_FUNCTIONS`, `FUNCTION_ENV` or compose line; no host step; backward compatible, so `SCHEMA_EPOCH` stays 3)
   1. **Owner's words:** the earnings of drivers we deleted, who left us, are still in Uber's history; they must be pulled, without adding the drivers back. Until now such an earner reached us as a name and a trip count only, every day it appeared was recorded as a gap, and its money was never booked.
@@ -25,8 +72,8 @@ Last updated: **02.12.2026**
   6. **Proof:** `node design-harness/identity-panel-r1.mjs [repo] [base] [--negative]` → PROVEN against `origin/staging`, four negative controls caught. The three code managers, `CompanyModulesCard`, `ManualSubscriptionModal`, `AdminLayout`, `sidebarRail.tsx`, `navCrumb.ts` and the trees `supabase`, `tests`, `deploy`, `src/contexts`, `src/lib` (but `platformHome`), `src/utils`, `src/components/ui` are untouched.
   7. **Tests:** `AdminSidebar.render.test.ts` (7), `platformHome.test.ts` (6), `SuperAdminDashboard.render.test.ts` (8), `PlatformCodesPage.render.test.ts` (5), `CompaniesPage.companyPage.render.test.ts` (11), each mutation-controlled. Typecheck baseline 159 → 156; `SuperAdminDashboard.tsx` left `style-baseline.json` (13 files).
   8. **Shots:** `Docs/design/panel-r1/after/` (24, harness, 1280 and 375 touch; the home also dark and Arabic), `design-harness/shots-panel-r1.mjs`; the r4 harness routes now include `freigaben`, `codes` and `companies/:companyId?`.
-  9. **Panel phase 2 — built (03.12.2026, PR #441, see the entry at the top of this section).** The four cards this item listed are on the home, each from an audited read model on `business.read` (`metrics.read` was the other candidate; it stays unused because support does not hold it): pull failures and gaps (`platform_uber_pull_status_list`), unlinked earners and pending links as counts (the same model), history plans waiting for the company's yes (`platform_uber_history_list`: weeks, incomplete days and archived hand-copy groups, **no cents** — the changed-day figures stay in the company's own report, too heavy to run per row) and the Reidey connection (`platform_partner_connection_list`, never the credential or its hash). The company page reads all three through `platform_company_operations`. The pause lever is PR 2, inside a support session the panel opens itself.
-  10. **Open:** the owner's verdict on staging. Amounts in Arabic draw as "€ 308,00" (the euro sign before the figure) wherever an amount sits in Arabic text: the no-break space keeps the euro sign out of the number's run, so the bidi algorithm places it by the paragraph's direction. Not this PR's; left for a separate decision.
+  9. **Panel phase 2 — built (03.12.2026, PR #441, see the first entry under *Where things stand*).** The four cards this item listed are on the home, each from an audited read model on `business.read` (`metrics.read` was the other candidate; it stays unused because support does not hold it): pull failures and gaps (`platform_uber_pull_status_list`), unlinked earners and pending links as counts (the same model), history plans waiting for the company's yes (`platform_uber_history_list`: weeks, incomplete days and archived hand-copy groups, **no cents** — the changed-day figures stay in the company's own report, too heavy to run per row) and the Reidey connection (`platform_partner_connection_list`, never the credential or its hash). The company page reads all three through `platform_company_operations`. The pause lever is PR 2, inside a support session the panel opens itself.
+  10. **Open:** the owner's verdict on staging. Amounts in Arabic draw as "€ 308,00" (the euro sign before the figure) wherever an amount sits in Arabic text: the no-break space keeps the euro sign out of the number's run, so the bidi algorithm places it by the paragraph's direction. Not this PR's; left for a separate decision. **Fixed in the panel by panel R2 (03.12.2026, PR #442), see above.**
 - **01.12.2026 — session follow-ups: a sign-in that records no choice starts unremembered, a clock set back is fail-safe and written down, bidi isolates stay out of the Konflikte sheet** (branch `fix/session-followups`, from `4d79d57`; no migration, no host step, no production action)
   1. **A stale remembered end.** Cause, two gaps: only the password, passkey and Google paths record a choice, so a session installed by the OTP handoff, a reset or invitation link or `/einladung` kept an old `{until, user}` of the same account for up to 30 days; and the restore path (`initAuth`) calls `watchSession` before the listener subscribes, so a page opened from a mail link, whose session supabase-js reads from the address, is seen first by the restore path and honoured the old value, while the listener never saw a "new account". A first version compared the recorded moment with `last_sign_in_at`, which sets the browser's clock against the server's; replaced.
      - **Fix: the remembered end is bound to the GoTrue session.** `{until, user, session}` with `session` the `session_id` claim (`sessionIdOf`, `src/lib/sessionWatch.ts`; new per sign-in, constant through refreshes). `readRememberUntil(store, userId, sessionId)` is the rule: user and session must match and the id must be known, so restore, listener, timer and other tabs all get it. `recordRememberChoice(store, userId, sessionId, remember, now)` is called with the session of the password (`data.session.access_token`), passkey (`result.value.accessToken`) and Google (settle effect's session) sign-in; a ticked box with no id removes the value (fail-safe). `watchedRef` carries `sessionId`. `discardStaleRememberChoice(store, userId, sessionId)` is hygiene with the same exact match, called on the restore path before the rule is asked and on the listener's new-account `SIGNED_IN`.

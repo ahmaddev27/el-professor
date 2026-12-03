@@ -169,6 +169,10 @@ async function render(): Promise<ReactTestRenderer> {
  * `t` answers its key here, so the button is found by the label key itself.
  */
 async function selectPlansTab(tree: ReactTestRenderer): Promise<void> {
+  await selectTab(tree, 'sa.subs.tab.plans');
+}
+
+async function selectTab(tree: ReactTestRenderer, labelKey: string): Promise<void> {
   // The strings under a node, never JSON.stringify of its props: React's
   // children carry a provider whose `_context.Provider` closes a circle, and
   // stringifying them throws "Converting circular structure to JSON".
@@ -186,8 +190,8 @@ async function selectPlansTab(tree: ReactTestRenderer): Promise<void> {
   };
 
   const button = tree.root.findAll(node => node.type === 'button')
-    .find(node => strings(node.children).some(s => s.includes('sa.subs.tab.plans')));
-  if (!button) throw new Error('the Tarife tab button is not on the page');
+    .find(node => strings(node.children).some(s => s.includes(labelKey)));
+  if (!button) throw new Error(`the ${labelKey} tab button is not on the page`);
   await act(async () => { (button.props as { onClick: () => void }).onClick(); });
 }
 
@@ -368,6 +372,31 @@ describe('SubscriptionBillingPage', () => {
     expect(many).toContain('admin.common.next');
     // 250 rows at 100 a page: three pages, and the label says so.
     expect(many).toContain('admin.common.pageOf({"page":1,"pages":3})');
+  });
+
+  it('draws no Zahlung column on the subscriptions tab: the read model carries no payment method (D14)', async () => {
+    const tree = await render();
+    await selectTab(tree, 'sa.subs.tab.subscriptions');
+    const shown = text(tree);
+    // Control: the tab is open and its row is drawn.
+    expect(shown).toContain('sa.subs.col.pricePerMonth');
+    expect(shown).toContain('sa.subs.col.billingDay');
+    expect(shown).toContain('Taxi Nord GmbH');
+    expect(shown).not.toContain('sa.subs.col.payment');
+    expect(shown).not.toContain('sa.subs.paymentCash');
+  });
+
+  it('draws the header\'s plan link only for pricing.manage, and the two writes for billing.manage', async () => {
+    const all = text(await render());
+    for (const key of ['sa.subs.generateInvoices', 'sa.subs.assignSubscription', 'sa.subs.managePlans']) {
+      expect(all, key).toContain(key);
+    }
+
+    world.platformCan.mockImplementation((capability: string) => capability !== 'pricing.manage');
+    const billingOnly = text(await render());
+    expect(billingOnly).toContain('sa.subs.generateInvoices');
+    expect(billingOnly).toContain('sa.subs.assignSubscription');
+    expect(billingOnly).not.toContain('sa.subs.managePlans');
   });
 
   it('asks the invoice list for the picker’s month and year, and page one', async () => {

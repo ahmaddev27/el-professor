@@ -18,6 +18,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  *     draws no figure it cannot read;
  *   - capability-gated actions are not drawn for a role without them;
  *   - the list keeps its rows, and a row's name links to the page.
+ *
+ * Panel r2 (03.12.2026) added:
+ *   - one control for a company's state: the Lebenszyklus buttons. The
+ *     Betriebsstatus dropdown is gone, and the edit dialog has no status field
+ *     and sends `p_status: null`, so saving an archived company's master data
+ *     no longer brings it back as inactive;
+ *   - "Als Unternehmen öffnen" in the header and the list row only;
+ *   - a role with no action on a company gets no Aktionen tab;
+ *   - the users tab draws a role and a status as words, never as the code.
  */
 
 // Radix Tabs focuses through requestAnimationFrame, which the node environment lacks.
@@ -29,6 +38,7 @@ const world = vi.hoisted(() => ({
   fetchUsers: vi.fn(),
   mounted: [] as { name: string; props: Record<string, unknown> }[],
   pathname: '',
+  rpc: vi.fn(),
   search: '',
 }));
 
@@ -41,7 +51,19 @@ vi.mock('../lib/platformDirectoryClient', () => ({
   fetchCompanies: async () => ({ ok: true, total: 0, limit: 100, offset: 0, items: [] }),
   fetchUsers: world.fetchUsers,
 }));
-vi.mock('../lib/platformRpc', () => ({ callPlatformRpc: vi.fn(), PlatformRpcError: class extends Error {} }));
+vi.mock('../lib/platformRpc', () => ({ callPlatformRpc: world.rpc, PlatformRpcError: class extends Error {} }));
+vi.mock('../components/ui', async importOriginal => {
+  const original = await importOriginal<typeof import('../components/ui')>();
+  const pass = ({ children }: { children?: unknown }) => createElement('div', null, children as never);
+  return {
+    ...original,
+    // A Radix portal cannot be rendered by react-test-renderer: an open dialog
+    // draws its children inline, a closed one nothing.
+    Dialog: ({ open, children }: { open: boolean; children?: unknown }) =>
+      open ? createElement('div', null, children as never) : null,
+    DialogContent: pass, DialogHeader: pass, DialogFooter: pass, DialogTitle: pass, DialogDescription: pass,
+  };
+});
 vi.mock('../lib/supportSessionClient', () => ({ fetchPlatformAccess: vi.fn(), openCompanyContext: vi.fn() }));
 vi.mock('../lib/companyWriteSession', () => ({ withCompanyWriteSession: vi.fn() }));
 vi.mock('../lib/panelExports', () => ({ buildCompaniesExport: vi.fn() }));
@@ -72,10 +94,9 @@ vi.mock('../components/admin/CompanyModulesCard', () => ({ default: marker('modu
 vi.mock('../components/admin/CompanyTariffCard', () => ({ default: marker('tariff') }));
 vi.mock('../components/admin/CompanyBillingTab', () => ({ default: marker('billing') }));
 vi.mock('../components/admin/CompanyAuditTab', () => ({ default: marker('audit') }));
-vi.mock('../components/admin/CompanyStatusControl', () => ({ default: marker('status') }));
 vi.mock('../components/CompanyDeletionPreview', () => ({ CompanyDeletionPreview: marker('deletion') }));
 
-const { default: CompaniesPage } = await import('./CompaniesPage');
+const { default: CompaniesPage, EditCompanyModal } = await import('./CompaniesPage');
 
 const COMPANY_ID = '7f1c0000-0000-4000-8000-000000000001';
 const company = (over: Record<string, unknown> = {}) => ({
@@ -100,6 +121,7 @@ beforeEach(() => {
     items: [{ user_id: 'u1', email: 'admin@example.com', full_name: 'A. Admin', role: 'admin', status: 'active', created_at: '2026-10-01T00:00:00Z' }],
   });
   world.mounted = [];
+  world.rpc.mockReset();
 });
 
 function Spy() {
@@ -132,6 +154,11 @@ async function choose(tree: ReactTestRenderer, label: string) {
 }
 const buttonsNamed = (tree: ReactTestRenderer, label: string) =>
   tree.root.findAll(node => node.type === 'button' && textOf(node).includes(label));
+/** A button drawn and not hidden: `hidden` with `[&[hidden]]:hidden` is not drawn. */
+const shownButtonsLabelled = (tree: ReactTestRenderer, label: string) =>
+  tree.root.findAll(node => node.type === 'button' && !node.props.hidden
+    && (node.props['aria-label'] === label || textOf(node).includes(label)));
+const READ_ONLY = ['companies.read', 'business.read', 'audit.read'];
 
 describe('the company page', () => {
   it('draws the six tabs in order and opens on Übersicht, for no tab and for an unknown one', async () => {
@@ -169,14 +196,17 @@ describe('the company page', () => {
     for (const label of ['Aktiv', 'Freigeschaltet', 'Advanced', 'unbefristet']) expect(text).toContain(label);
   });
 
-  it('offers to open a context for the company\'s own data, and reads none of it', async () => {
+  it('opens the company from the header alone: the Übersicht card names why, and offers no second button', async () => {
     const tree = await open(`/admin/companies/${COMPANY_ID}`);
-    expect(buttonsNamed(tree, 'Kontext öffnen')).toHaveLength(1);
+    expect(buttonsNamed(tree, 'Als Unternehmen öffnen')).toHaveLength(1);
+    expect(buttonsNamed(tree, 'Kontext öffnen')).toHaveLength(0);
+    expect(textOf(tree.root)).toContain('Daten des Unternehmens');
   });
 
   it('says a role without business.read may not open one, and draws no button for it', async () => {
     world.capabilities = ['companies.read', 'billing.manage', 'audit.read'];
     const tree = await open(`/admin/companies/${COMPANY_ID}`);
+    expect(buttonsNamed(tree, 'Als Unternehmen öffnen')).toHaveLength(0);
     expect(buttonsNamed(tree, 'Kontext öffnen')).toHaveLength(0);
     expect(textOf(tree.root)).toContain('Ihre Rolle darf keinen Kontext öffnen.');
   });
@@ -194,22 +224,94 @@ describe('the company page', () => {
     expect(text).toContain('admin@example.com');
   });
 
+  it('draws a user\'s role and status as words, never as the stored code', async () => {
+    world.fetchUsers.mockResolvedValue({
+      ok: true, total: 2, limit: 100, offset: 0,
+      items: [
+        { user_id: 'u1', email: 'admin@example.com', full_name: 'A. Admin', role: 'admin', status: 'active', created_at: '2026-10-01T00:00:00Z' },
+        { user_id: 'u2', email: 'editor@example.com', full_name: 'E. Editor', role: 'editor', status: 'pending_invite', created_at: '2026-10-01T00:00:00Z' },
+      ],
+    });
+    const tree = await open(`/admin/companies/${COMPANY_ID}?tab=users`);
+    // An element whose whole text is the word, and none whose whole text is the code.
+    const exactly = (text: string) => tree.root.findAll(node => typeof node.type === 'string' && textOf(node) === text);
+    for (const word of ['Administrator', 'Editor', 'Aktiv']) expect(exactly(word).length, word).toBeGreaterThan(0);
+    for (const code of ['admin', 'active', 'pending_invite', 'editor']) expect(exactly(code), code).toHaveLength(0);
+  });
+
   it('draws the lifecycle and the danger zone only for a role that may use them', async () => {
     const owner = await open(`/admin/companies/${COMPANY_ID}?tab=actions`);
+    expect(selected(owner)).toEqual(['Aktionen']);
     expect(textOf(owner.root)).toContain('Lebenszyklus');
+    expect(textOf(owner.root)).toContain('Stammdaten bearbeiten');
     const ownerDanger = owner.root.findAll(node => node.type === 'div' && String(node.props.className).includes('[&[hidden]]:hidden') && textOf(node).includes('Gefahrenzone'));
     expect(ownerDanger.map(node => node.props.hidden)).toEqual([false]);
+  });
 
-    world.capabilities = ['companies.read', 'business.read', 'audit.read'];
+  it('gives a role with no action on a company no Aktionen tab, and ?tab=actions opens the overview', async () => {
+    world.capabilities = READ_ONLY;
     const readOnly = await open(`/admin/companies/${COMPANY_ID}?tab=actions`);
-    expect(textOf(readOnly.root)).not.toContain('Lebenszyklus');
-    const danger = readOnly.root.findAll(node => node.type === 'div' && String(node.props.className).includes('[&[hidden]]:hidden') && textOf(node).includes('Gefahrenzone'));
-    expect(danger.map(node => node.props.hidden)).toEqual([true]);
+    expect(tabs(readOnly).map(textOf)).toEqual(['Übersicht', 'Abo & Rechnungen', 'Benutzer', 'Module', 'Protokoll']);
+    expect(selected(readOnly)).toEqual(['Übersicht']);
+    const text = textOf(readOnly.root);
+    for (const absent of ['Lebenszyklus', 'Gefahrenzone', 'Stammdaten bearbeiten']) expect(text).not.toContain(absent);
+  });
+
+  it('keeps one control for the state: the Lebenszyklus buttons, with no Betriebsstatus and no open row', async () => {
+    const tree = await open(`/admin/companies/${COMPANY_ID}?tab=actions`);
+    const text = textOf(tree.root);
+    expect(text).not.toContain('Betriebsstatus');
+    // The old Aktionen row was titled exactly "Unternehmen öffnen".
+    expect(tree.root.findAll(node => typeof node.type === 'string' && textOf(node) === 'Unternehmen öffnen')).toHaveLength(0);
+    expect(tree.root.findAll(node => node.type === 'select')).toHaveLength(0);
+    // An active company is suspended or archived from here, and nothing else changes its state.
+    expect(buttonsNamed(tree, 'Sperren')).toHaveLength(1);
+    // The header's open button is the only one on the page.
+    expect(buttonsNamed(tree, 'Als Unternehmen öffnen')).toHaveLength(1);
+  });
+
+  it('edits the master data with no status field, and the save leaves the status alone (p_status null)', async () => {
+    world.capabilities = OWNER;
+    world.companies = [company({ status: 'suspended' })];
+    world.rpc.mockResolvedValue({ success: true, company: company({ status: 'suspended' }) });
+    const tree = await open(`/admin/companies/${COMPANY_ID}?tab=actions`);
+    const edit = buttonsNamed(tree, 'Bearbeiten');
+    expect(edit).toHaveLength(1);
+    await act(async () => { edit[0].props.onClick(); });
+    expect(textOf(tree.root)).toContain('Muster Taxi GmbH bearbeiten');
+    const form = tree.root.find(node => node.type === 'form');
+    expect(form.findAll(node => node.type === 'select')).toHaveLength(0);
+    expect(textOf(form)).not.toContain('Status');
+    await act(async () => { await form.props.onSubmit({ preventDefault() {} }); });
+    expect(world.rpc).toHaveBeenCalledTimes(1);
+    const [fn, args] = world.rpc.mock.calls[0];
+    expect(fn).toBe('platform_company_update');
+    expect(args).toMatchObject({ p_company_id: COMPANY_ID, p_name: 'Muster Taxi GmbH', p_status: null });
   });
 
   it('goes back to the list for an id the list does not hold', async () => {
     await open('/admin/companies/00000000-0000-4000-8000-00000000dead?tab=billing');
     expect(world.pathname).toBe('/admin/companies');
+  });
+});
+
+describe('the edit dialog for an archived company', () => {
+  it('has no status field, and its save sends p_status null rather than coercing archived to inactive', async () => {
+    world.rpc.mockResolvedValue({ success: true, company: company({ status: 'archived' }) });
+    const onUpdated = vi.fn();
+    let tree!: ReactTestRenderer;
+    await act(async () => {
+      tree = create(createElement(EditCompanyModal, {
+        company: company({ status: 'archived' }) as never, onClose: vi.fn(), onUpdated,
+      }));
+    });
+    const form = tree.root.find(node => node.type === 'form');
+    expect(form.findAll(node => node.type === 'select')).toHaveLength(0);
+    expect(textOf(form)).not.toContain('Status');
+    await act(async () => { await form.props.onSubmit({ preventDefault() {} }); });
+    expect(world.rpc.mock.calls[0][1]).toMatchObject({ p_status: null });
+    expect(world.rpc.mock.calls[0][1]).not.toMatchObject({ p_status: 'inactive' });
+    expect(onUpdated).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -221,5 +323,30 @@ describe('the company list', () => {
     expect(textOf(links[0])).toContain('Muster Taxi GmbH');
     // The list is not the company page: none of its six tabs is drawn.
     expect(tabs(tree).map(textOf)).not.toContain('Abo & Rechnungen');
+  });
+
+  it('draws a row\'s edit and open only for the role that may use them', async () => {
+    const owner = await open('/admin/companies');
+    expect(buttonsNamed(owner, 'Unternehmen erstellen')).toHaveLength(1);
+    expect(shownButtonsLabelled(owner, 'Bearbeiten')).toHaveLength(1);
+    expect(shownButtonsLabelled(owner, 'Als Unternehmen öffnen')).toHaveLength(1);
+
+    world.capabilities = ['companies.read', 'audit.read'];
+    const reader = await open('/admin/companies');
+    expect(shownButtonsLabelled(reader, 'Bearbeiten')).toHaveLength(0);
+    expect(shownButtonsLabelled(reader, 'Als Unternehmen öffnen')).toHaveLength(0);
+    // Creating a company is a lifecycle act too.
+    expect(buttonsNamed(reader, 'Unternehmen erstellen')).toHaveLength(0);
+  });
+
+  it('keeps a row on one line below sm: the status moves into the first cell', async () => {
+    const tree = await open('/admin/companies');
+    const statusHeader = tree.root.findAll(node => node.type === 'th' && textOf(node) === 'Status');
+    expect(statusHeader).toHaveLength(1);
+    expect(String(statusHeader[0].props.className)).toContain('hidden sm:table-cell');
+    const firstCell = tree.root.findAll(node => node.type === 'td')[0];
+    const narrowStatus = firstCell.findAll(node => String(node.props.className ?? '').includes('sm:hidden'));
+    expect(narrowStatus.length).toBeGreaterThan(0);
+    expect(textOf(narrowStatus[0])).toContain('Aktiv');
   });
 });

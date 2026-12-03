@@ -23,7 +23,7 @@ import { listPlans, type PlanCatalogue } from '../lib/platformPlansClient';
 import { Link } from 'react-router-dom';
 import { invoiceSellerFields } from '../lib/platformSettings';
 import {
-  Alert, Badge, Button, ConfirmDialog, EmptyState, Input, KpiCard, NativeSelect, cn, formatEuroCents,
+  Alert, Badge, Button, ConfirmDialog, EmptyState, Input, KpiCard, LtrFigure, NativeSelect, cn, formatEuroCents,
   type BadgeProps,
 } from '../components/ui';
 import { useColumnPickerExport } from '../contexts/ExportPickerContext';
@@ -700,32 +700,30 @@ export default function SubscriptionBillingPage() {
             {t('sa.subs.subtitle')}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            onClick={() => setShowGenerateModal(true)}
-            className={canBilling ? undefined : 'hidden'}
-          >
-            <FileText aria-hidden size={16} /> {t('sa.subs.generateInvoices')}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => setShowAssignModal(true)}
-            className={canBilling ? undefined : 'hidden'}
-          >
-            <Plus aria-hidden size={16} /> {t('sa.subs.assignSubscription')}
-          </Button>
-          <Link
-            to="/admin/plaene"
-            className={cn(
-              canPricing ? 'inline-flex' : 'hidden',
-              'h-10 items-center gap-2 rounded-control border border-line-strong bg-raised px-4 text-sm font-semibold text-fg transition-colors hover:bg-sunken',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [@media(pointer:coarse)]:h-11',
-            )}
-          >
-            <CreditCard aria-hidden size={16} /> {t('sa.subs.managePlans')}
-          </Link>
+        <div className="flex flex-wrap gap-2 [&:empty]:hidden">
+          {/* Panel r2: drawn only for the role that may use them, never a
+              class toggled to 'hidden'. */}
+          {canBilling && (
+            <>
+              <Button type="button" onClick={() => setShowGenerateModal(true)}>
+                <FileText aria-hidden size={16} /> {t('sa.subs.generateInvoices')}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setShowAssignModal(true)}>
+                <Plus aria-hidden size={16} /> {t('sa.subs.assignSubscription')}
+              </Button>
+            </>
+          )}
+          {canPricing && (
+            <Link
+              to="/admin/plaene"
+              className={cn(
+                'inline-flex h-10 items-center gap-2 rounded-control border border-line-strong bg-raised px-4 text-sm font-semibold text-fg transition-colors hover:bg-sunken',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [@media(pointer:coarse)]:h-11',
+              )}
+            >
+              <CreditCard aria-hidden size={16} /> {t('sa.subs.managePlans')}
+            </Link>
+          )}
         </div>
       </div>
 
@@ -740,8 +738,8 @@ export default function SubscriptionBillingPage() {
             { label: t('sa.subs.kpi.openInvoices'), value: invoiceSummary.openCount, icon: Clock },
             { label: t('sa.subs.kpi.paidThisMonth'), value: invoiceSummary.paidThisMonthCount, icon: CheckCircle },
             { label: t('sa.subs.invoiceStatus.overdue'), value: invoiceSummary.overdueCount, icon: AlertTriangle },
-            { label: t('sa.subs.kpi.expected'), value: fmtEur(invoiceSummary.filteredAmount), icon: TrendingUp },
-            { label: t('sa.subs.kpi.collected'), value: fmtEur(invoiceSummary.filteredCollected), icon: Banknote },
+            { label: t('sa.subs.kpi.expected'), value: <LtrFigure>{fmtEur(invoiceSummary.filteredAmount)}</LtrFigure>, icon: TrendingUp },
+            { label: t('sa.subs.kpi.collected'), value: <LtrFigure>{fmtEur(invoiceSummary.filteredCollected)}</LtrFigure>, icon: Banknote },
           ].map((kpi, i) => (
             <KpiCard key={i} label={kpi.label} value={kpi.value} icon={kpi.icon} />
           ))}
@@ -890,7 +888,7 @@ export default function SubscriptionBillingPage() {
                       {inv.invoice_number}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-fg">
-                      {fmtEur(inv.amount)}
+                      <LtrFigure>{fmtEur(inv.amount)}</LtrFigure>
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge status={inv.status} dueDate={inv.due_date} />
@@ -944,17 +942,20 @@ export default function SubscriptionBillingPage() {
                 <tr className="border-b border-line bg-wash">
                   {([
                     'sa.subs.col.company', 'sa.subs.col.plan', 'sa.subs.col.pricePerMonth',
-                    'common.status', 'sa.subs.col.start', 'sa.subs.col.payment',
+                    'common.status', 'sa.subs.col.start',
                     'sa.subs.col.billingDay',
                   ] as const).map((h, i) => (
                     <th key={i} className={thClass}>{t(h)}</th>
                   ))}
                 </tr>
               </thead>
+              {/* No "Zahlung" column (panel r2): it printed "Barzahlung" for every
+                  row, and the read model carries no payment method (D14), so
+                  the cell was a claim nothing read. */}
               <tbody>
                 {subscriptions.length === 0 ? (
                   <tr>
-                    <td colSpan={7}>
+                    <td colSpan={6}>
                       <EmptyState icon={CalendarDays} size="sm" title={problem ? t(problem) : t('sa.subs.noSubscriptions')} />
                     </td>
                   </tr>
@@ -967,16 +968,13 @@ export default function SubscriptionBillingPage() {
                       {sub.plan_name || '-'}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-fg">
-                      {fmtEur(sub.monthly_price)}
+                      <LtrFigure>{fmtEur(sub.monthly_price)}</LtrFigure>
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge status={sub.status} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums text-fg-muted">
                       {(() => { try { return format(new Date(sub.starts_at), 'dd.MM.yyyy'); } catch { return sub.starts_at; } })()}
-                    </td>
-                    <td className="px-4 py-3 text-fg-muted">
-                      {t('sa.subs.paymentCash')}
                     </td>
                     <td className="px-4 py-3 text-fg-muted">
                       {t('sa.subs.dayOfMonth', { day: sub.billing_day })}
@@ -1027,7 +1025,7 @@ export default function SubscriptionBillingPage() {
                   <Badge tone="critical">{t('sa.status.inactive')}</Badge>
                 )}
               </div>
-              <p className="whitespace-nowrap text-2xl font-bold tabular-nums text-brand-text">{formatEuroCents(plan.price_per_car_cents)}<span className="text-sm font-normal text-fg-subtle">{t('admin.plans.perCarSuffix')}</span></p>
+              <p className="whitespace-nowrap text-2xl font-bold tabular-nums text-brand-text"><LtrFigure>{formatEuroCents(plan.price_per_car_cents)}</LtrFigure><span className="text-sm font-normal text-fg-subtle">{t('admin.plans.perCarSuffix')}</span></p>
               <p className="text-sm text-fg-muted">
                 {t('admin.plans.field.features', { count: plan.features.length, total: catalogue.featureKeys.length })}
               </p>

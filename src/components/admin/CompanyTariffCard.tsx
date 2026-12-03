@@ -10,8 +10,8 @@ import type { PlatformInvoiceQuote } from '../../lib/platformBilling';
 import { calcPricing, fmt as fmtPrice } from '../../utils/pricing';
 import ManualSubscriptionModal from '../ManualSubscriptionModal';
 import type { CompanyRow, Plan } from '../../hooks/usePlatformCompanies';
-import { PLAN_LABEL, PLAN_SELECT_CLASS } from './platformCompanyLook';
-import { Button, Card, Input, NativeSelect } from '../ui';
+import { PLAN_LABEL_KEYS, PLAN_SELECT_CLASS, PlanBadge, planLabel } from './platformCompanyLook';
+import { Button, Card, Input, LtrFigure, NativeSelect } from '../ui';
 
 /*
   The tariff of one company: plan, billing cycle, the car allowance, what this
@@ -65,7 +65,7 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
   const handlePlanChange = async (company: CompanyRow, plan: Plan) => {
     try {
       await callPlatformRpc('platform_company_set_plan', { p_company_id: company.id, p_plan: plan });
-      showToast('success', t('sa.dash.toast.planChanged', { name: company.name, plan: PLAN_LABEL[plan] }));
+      showToast('success', t('sa.dash.toast.planChanged', { name: company.name, plan: planLabel(t, plan) }));
       load(true);
     } catch (err: any) {
       showToast('error', err.message || t('common.error'));
@@ -94,6 +94,12 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
   };
 
   // ── Presentation (panel r1) ──
+  // Panel r2: a role without billing.manage reads the tariff as words, not as
+  // three greyed controls it may not use (hide, don't disable). The car figure
+  // is the number the company stated, plainly: since 20261026110000 no plan has
+  // a vehicle limit (the invoice is quoted on the real fleet), so the old
+  // "Kontingent (kein Limit)" label and its "–/9" quota pair named a limit that
+  // does not exist, with a dash this page always drew (it reads no counts).
   return (
     <Card className="p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -114,20 +120,23 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
         <div className="min-w-0 space-y-1.5">
           <dt className="text-xs font-medium text-fg-subtle">{t('sa.dash.col.tariff')}</dt>
           <dd>
+            {canBilling ? (
             <NativeSelect
               value={c.plan ?? 'basic'}
-              disabled={!canBilling}
               onChange={e => handlePlanChange(c, e.target.value as Plan)}
               containerClassName="w-full"
               className={`text-sm font-semibold ${PLAN_SELECT_CLASS[c.plan ?? 'basic']}`}
               title={t('sa.dash.changeTariff')}
               aria-label={t('sa.dash.changeTariff')}
             >
-              {/* Product tier names — untranslated in both languages. */}
-              <option value="basic">Basic</option>
-              <option value="advanced">Advanced</option>
-              <option value="premium">Premium</option>
+              {/* `value` is the stored companies.plan; only the word is translated. */}
+              {(Object.keys(PLAN_LABEL_KEYS) as Plan[]).map(plan => (
+                <option key={plan} value={plan}>{t(PLAN_LABEL_KEYS[plan])}</option>
+              ))}
             </NativeSelect>
+            ) : (
+              <PlanBadge plan={c.plan ?? 'basic'} />
+            )}
           </dd>
         </div>
 
@@ -135,9 +144,9 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
         <div className="min-w-0 space-y-1.5">
           <dt className="text-xs font-medium text-fg-subtle">{t('sa.dash.col.billing')}</dt>
           <dd>
+            {canBilling ? (
             <NativeSelect
               value={c.billing_cycle}
-              disabled={!canBilling}
               onChange={e => handleBillingCycleChange(c, e.target.value as 'monthly' | 'yearly')}
               containerClassName="w-full"
               className="text-sm"
@@ -147,36 +156,33 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
               <option value="monthly">{t('sa.dash.cycle.monthly')}</option>
               <option value="yearly">{t('sa.dash.cycle.yearly')}</option>
             </NativeSelect>
+            ) : (
+              <p className="text-sm text-fg">{t(c.billing_cycle === 'yearly' ? 'sa.dash.cycle.yearly' : 'sa.dash.cycle.monthly')}</p>
+            )}
           </dd>
         </div>
 
-        {/* Fahrzeuge limit + aktive */}
+        {/* Fahrzeuge: the number the company stated */}
         <div className="min-w-0 space-y-1.5">
-          <dt className="text-xs font-medium text-fg-subtle">{t('sa.dash.carLimit')}</dt>
-          <dd className="flex items-center gap-2">
+          <dt className="text-xs font-medium text-fg-subtle">{t('sa.dash.col.cars')}</dt>
+          <dd>
+            {canBilling ? (
             <Input
               type="number"
               min={1}
               max={200}
               defaultValue={c.subscription_car_limit}
-              disabled={!canBilling}
               onBlur={e => {
                 const v = parseInt(e.target.value);
                 if (!isNaN(v) && v !== c.subscription_car_limit) handleCarLimitChange(c, v);
               }}
               className="w-24 shrink-0 text-center font-semibold"
-              title={t('sa.dash.carLimit')}
-              aria-label={t('sa.dash.carLimit')}
+              title={t('sa.dash.carsCount', { count: c.subscription_car_limit })}
+              aria-label={t('sa.dash.col.cars')}
             />
-            {/*
-              Both numbers stay: the fleet the invoice charges on the left, the
-              allowance on the right. The allowance limits nothing since
-              20261026110000, so neither is painted as a refusal.
-            */}
-            <span className="whitespace-nowrap text-xs tabular-nums text-fg-subtle"
-                  title={t('sa.dash.carsBilledHint')}>
-              {c.counts_known ? c.active_car_count : '–'}/{c.subscription_car_limit}
-            </span>
+            ) : (
+              <p className="text-sm tabular-nums text-fg">{t('sa.dash.carsCount', { count: c.subscription_car_limit })}</p>
+            )}
           </dd>
         </div>
 
@@ -217,7 +223,7 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
               return (
                 <div>
                   <p className="whitespace-nowrap text-sm font-semibold tabular-nums text-fg">
-                    {fmtPrice(monthly)} €<span className="font-normal text-fg-subtle">{t('sa.dash.perMonthShort')}</span>
+                    <LtrFigure>{fmtPrice(monthly)} €</LtrFigure><span className="font-normal text-fg-subtle">{t('sa.dash.perMonthShort')}</span>
                   </p>
                   {quote?.firstInvoice && (
                     <p className="text-xs text-fg-subtle">
@@ -226,7 +232,7 @@ export default function CompanyTariffCard({ company: c, load }: { company: Compa
                   )}
                   {c.billing_cycle === 'yearly' && (
                     <p className="whitespace-nowrap text-xs tabular-nums text-fg-subtle">
-                      {fmtPrice(bp.finalTotal)} €{t('sa.dash.perYearShort')}
+                      <LtrFigure>{fmtPrice(bp.finalTotal)} €</LtrFigure>{t('sa.dash.perYearShort')}
                     </p>
                   )}
                 </div>
