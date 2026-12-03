@@ -406,6 +406,8 @@ export interface FullMonthResult {
   revenue: RevenueBreakdown;
   constraints: ConstraintDecision[];
   constraintSummary: ConstraintLogSummary;
+  /** The conflict rows appended to `constraints` (a blocked day with imported trips, a block beside an obligatory note). Not in `constraintSummary`. */
+  constraintConflicts: number;
   refusals: CapacityRefusal[];
   provenance: Provenance;
   /** Rules checked by reading the result back. Empty means every rule held. */
@@ -803,10 +805,12 @@ export function generateFullMonth(
     asOfDate: period[0]?.day,
   });
 
-  const constraints = [
-    ...simulatorView(constraintLog, input.driverNotesMap),
-    ...conflictRows(driverPlans),
-  ];
+  // Sheet F's "Einschraenkungen geprueft" counts the events weighed, so it is
+  // summarised over the log's own rows; the conflict rows only follow them in
+  // sheet H and are counted on a line of their own.
+  const eventRows = simulatorView(constraintLog, input.driverNotesMap);
+  const conflicts = conflictRows(driverPlans);
+  const constraints = [...eventRows, ...conflicts];
 
   const days = summariseDays(period, month, refusals, settings);
   const driverIds = new Set(input.drivers.map(d => d.id));
@@ -879,7 +883,8 @@ export function generateFullMonth(
       days,
       revenue,
       constraints,
-      constraintSummary: summariseConstraintLog(constraints),
+      constraintSummary: summariseConstraintLog(eventRows),
+      constraintConflicts: conflicts.length,
       refusals,
       provenance,
       violations: [

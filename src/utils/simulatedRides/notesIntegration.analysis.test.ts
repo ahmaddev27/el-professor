@@ -6,6 +6,7 @@ import { wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { clipNotesToPeriod, noteVerdict } from './simulationConstraints';
 import { MIN_DAY_MINUTES, planDriverMonth, type DriverMonthInputs, type DriverPlanConfig } from './driverMonthPlan';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
+import { checksSheetRows } from './monthWorkbook';
 import type { GeoPoint, PoolAddress } from './types';
 
 /**
@@ -454,5 +455,16 @@ describe('the month: what reaches the generator and what it does with it', () =>
     expect(r.constraints.slice(-2).map(c => c.event)).toEqual(own.map(c => c.event));
     expect(r.provenance.inputs.structuredNotes).toBe(2);
     expect(r.driverPlans.find(p => p.driverId === ID_A)!.days.find(d => d.date === '2026-09-09')).toMatchObject({ status: 'real_trips', blockingNote: null });
+    // Sheet F counts the events weighed, never the conflict rows, and names the conflicts on a line of their own.
+    expect(r.constraintConflicts).toBe(2);
+    expect(r.constraintSummary.rows).toBe(r.constraints.length - 2);
+    const checks = checksSheetRows(r).map(row => row.slice(1, 3));
+    expect(checks).toContainEqual(['Einschraenkungen geprueft', r.constraints.length - 2]);
+    expect(checks).toContainEqual(['Konflikte zur Pruefung (Blatt H)', 2]);
+  });
+
+  it('a month with no conflict prints no conflict line in sheet F', () => {
+    expect(active.constraintConflicts).toBe(0);
+    expect(checksSheetRows(active).some(row => row[1] === 'Konflikte zur Pruefung (Blatt H)')).toBe(false);
   });
 });

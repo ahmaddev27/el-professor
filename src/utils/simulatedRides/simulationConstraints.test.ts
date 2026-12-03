@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StructuredNote } from '../monatsplanungPhase3';
-import { blocksInSimulation, clipNotesToPeriod, collapseDecisions, noteVerdict, vehicleVerdict, type ShiftDecision } from './simulationConstraints';
+import { blocksInSimulation, clipNotesToPeriod, collapseDecisions, noteTouchesPeriod, noteVerdict, vehicleVerdict, type ShiftDecision } from './simulationConstraints';
 import { effectOfNote } from '../constraintDecisionLog';
 
 const DRIVER = '22222222-2222-4222-8222-222222222201';
@@ -98,5 +98,28 @@ describe('clipNotesToPeriod (03.12.2026, m6)', () => {
     const outside = note({ id: 'd', start_date: '2026-03-01', end_date: '2026-03-05' });
     const out = clipNotesToPeriod(notes(noDates, noEnd, inverted, outside), '2026-10-01', '2026-10-31').get(DRIVER)!;
     expect(out[0]).toBe(noDates); expect(out[1]).toBe(noEnd); expect(out[2]).toBe(inverted); expect(out[3]).toBe(outside);
+  });
+  it('cuts across a year boundary to the day before and after the period', () => {
+    const out = clipNotesToPeriod(notes(note({ id: 'y', start_date: '2025-01-01', end_date: '2027-12-31' })), '2026-01-01', '2026-12-31').get(DRIVER)![0];
+    expect([out.start_date, out.end_date]).toEqual(['2025-12-31', '2027-01-01']);
+  });
+  it('keeps a timed note\'s clock times, so each day inside the period still means the same', () => {
+    const timed = note({ id: 't', is_full_day: false, start_date: '2025-01-01', end_date: '2027-01-01', start_time: '22:00', end_time: '02:00' });
+    const out = clipNotesToPeriod(notes(timed), '2026-10-01', '2026-10-31').get(DRIVER)![0];
+    expect([out.start_date, out.end_date, out.start_time, out.end_time, out.is_full_day]).toEqual(['2026-09-30', '2026-11-01', '22:00', '02:00', false]);
+  });
+});
+
+describe('noteTouchesPeriod (03.12.2026, m3)', () => {
+  const touches = (over: Partial<StructuredNote>) => noteTouchesPeriod(note(over), '2026-10-01', '2026-10-31');
+  it('counts a note that ends the day before the period or starts the day after it, and no further', () => {
+    expect(touches({ start_date: '2026-09-25', end_date: '2026-09-30' })).toBe(true);
+    expect(touches({ start_date: '2026-09-25', end_date: '2026-09-29' })).toBe(false);
+    expect(touches({ start_date: '2026-11-01', end_date: '2026-11-05' })).toBe(true);
+    expect(touches({ start_date: '2026-11-02', end_date: '2026-11-05' })).toBe(false);
+  });
+  it('reads a note with no end date as the one day it starts on', () => {
+    expect(touches({ start_date: '2026-10-15', end_date: null })).toBe(true);
+    expect(touches({ start_date: '2026-11-02', end_date: null })).toBe(false);
   });
 });
