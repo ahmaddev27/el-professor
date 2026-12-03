@@ -67,11 +67,13 @@ DECLARE
   c_tbl constant text := 'company_simulation_settings';
 BEGIN
   -- New columns exist
-  IF NOT EXISTS (SELECT 1 FROM pg_attribute a
-                  WHERE a.attrelid = format('public.%I', c_tbl)::regclass
-                    AND a.attname = 'study_mode' AND a.attnotnull
-                    AND pg_get_expr(d.adbin, d.adrelid) IS NOT DISTINCT FROM 'false'
-                  FROM pg_attrdef d WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum) THEN
+  -- Same shape as 20261127200000's check 6 (return_to_base): the default lives in
+  -- pg_attrdef, so it is a LEFT JOIN, and a missing column (no row) reads as a
+  -- failure through the COALESCE, never as a pass.
+  IF COALESCE((SELECT a.attnotnull IS NOT TRUE OR pg_get_expr(d.adbin, d.adrelid) IS DISTINCT FROM 'false'
+                 FROM pg_attribute a
+                 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                WHERE a.attrelid = format('public.%I', c_tbl)::regclass AND a.attname = 'study_mode'), true) THEN
     RAISE EXCEPTION 'simulation settings study self-check: study_mode column missing or not NOT NULL DEFAULT false';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_attribute a
