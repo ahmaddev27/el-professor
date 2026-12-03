@@ -3,17 +3,19 @@ import type { StructuredNote } from '../monatsplanungPhase3';
 import { noteExclusionIntervals } from '../driverNoteValidation';
 import { buildConstraintDecisionLog, effectOfNote } from '../constraintDecisionLog';
 import { wallTimeToInstant } from '../fahrtenbuchImportParser';
-import { noteVerdict } from './simulationConstraints';
+import { clipNotesToPeriod, noteVerdict } from './simulationConstraints';
 import { MIN_DAY_MINUTES, planDriverMonth, type DriverMonthInputs, type DriverPlanConfig } from './driverMonthPlan';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import type { GeoPoint, PoolAddress } from './types';
 
 /**
  * Task 01 (03.12.2026): how the simulator ("Fahrten simulieren", calendar month)
- * reads the Notizen. An ANALYSIS file. It changes no product code and pins what
- * the code does TODAY, including the gaps the report names. A test marked
- * `FINDING` asserts a behaviour the report calls a defect or a gap, so fixing it
- * flips that test on purpose.
+ * reads the Notizen. Written as an analysis file that pinned what the code did,
+ * including the gaps the report names; the fixes m1-m6 and m10 (same day,
+ * full-month/4.5.0) flipped the tests that pinned them, each renamed to say what
+ * is true now. A test still marked `FINDING` asserts a gap the owner has not
+ * approved a fix for (the notice day in UTC, the runtime zone, the car on a
+ * note), so fixing it flips that test on purpose.
  *
  * Every note, driver, plate and address below is invented. No real inspection
  * event is read, and nothing here aligns a simulated ride with a recorded one.
@@ -131,10 +133,10 @@ describe('case 3: a note with no structured time', () => {
     expect(day.reviewNotes).toEqual([{ id: 'n-notice', type: 'vacation' }]);
   });
 
-  it('FINDING: the decision log (sheet H) prints that notice-dated note as effect hard_block, which the simulator did not apply', () => {
+  it('the shared decision log still prints that notice-dated note as hard_block (the Monatsplanung rule); the simulator\'s sheet H does not (month block below)', () => {
     const n = note({ id: 'n-notice', driver_id: ID_A, note_type: 'vacation', note_date: '2026-09-15T07:00:00+00:00' });
     const [row] = buildConstraintDecisionLog({ drivers: [{ id: ID_A, name: 'Anna Beispiel' }], driverNotesMap: notesOf(n) });
-    expect(row).toMatchObject({ effect: 'hard_block', certainty: 'assumed_from_notice_date', windowFromNoticeDate: true, needsHumanReview: true });
+    expect(row).toMatchObject({ effect: 'hard_block', certainty: 'assumed_from_notice_date', windowFromNoticeDate: true, needsHumanReview: true, noteId: 'n-notice' });
     expect(dayOf(planDriverMonth(ANNA, planInputs({ notes: notesOf(n) })), '2026-09-15').status).toBe('planned');
   });
 
@@ -187,15 +189,18 @@ describe('case 5: a note outside the selected month', () => {
     expect(noteVerdict(ID_A, at('2026-09-30', 10), at('2026-09-30', 14), notes)).toEqual({ blocking: null, review: [] });
   });
 
-  it('FINDING: a confirmed absence longer than 367 days stops blocking after day 366 (NOTE_RANGE_DAY_CAP)', () => {
+  it('a confirmed absence longer than 367 days: the shared helper still stops after day 366 (Monatsplanung keeps it), the simulator clips the note to the month first and blocks September', () => {
     const long = note({ id: 'n-long', driver_id: ID_A, note_type: 'off', start_date: '2025-06-01', end_date: '2026-12-31' });
     const ivs = noteExclusionIntervals(long);
     expect(ivs).toHaveLength(367);
     expect(ivs[ivs.length - 1].end).toBe(new Date(2026, 5, 3).getTime()); // covered until 03.06.2026, not 31.12.2026
     expect(effectOfNote(long)).toMatchObject({ effect: 'hard_block', certainty: 'confirmed' });
-    // September 2026 lies inside the note's own range, and the driver is planned as if it did not exist.
+    // Raw, September is not covered; clipped to the period it is, with the certainty unchanged.
     expect(noteVerdict(ID_A, at('2026-09-08', 10), at('2026-09-08', 14), notesOf(long)).blocking).toBeNull();
-    expect(planDriverMonth(ANNA, planInputs({ notes: notesOf(long) }))).toEqual(PLAN_WITHOUT_NOTES());
+    const clipped = clipNotesToPeriod(notesOf(long), '2026-09-01', '2026-09-30');
+    expect(effectOfNote(clipped.get(ID_A)![0]).certainty).toBe('confirmed');
+    expect(noteVerdict(ID_A, at('2026-09-08', 10), at('2026-09-08', 14), clipped).blocking?.id).toBe('n-long');
+    expect(planDriverMonth(ANNA, planInputs({ notes: clipped })).days.filter(d => d.status === 'absent').length).toBeGreaterThan(15);
   });
 });
 
@@ -236,20 +241,32 @@ describe('case 7: constraints that contradict each other', () => {
     expect(rows.map(r => (r as { date: string }).date)).toEqual(['2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10', '2026-09-11']);
   });
 
-  it('FINDING: imported real trips on a confirmed sick day win silently — the day reads real_trips and no row names the note', () => {
+  it('imported real trips on a confirmed sick day are recorded as a discrepancy naming the note, and the day keeps its status', () => {
     const p = planDriverMonth(ANNA, planInputs({ notes: notesOf(sickWeek), realTripDays: new Map([[ID_A, new Set(['2026-09-08'])]]) }));
     const day = dayOf(p, '2026-09-08');
     expect(day.status).toBe('real_trips');
     expect(day.blockingNote).toBeNull();
-    expect(p.discrepancies).toEqual([]);
+    expect(p.discrepancies).toEqual([{ kind: 'real_trips_on_unavailable_day', date: '2026-09-08', noteId: 'n-sick', noteType: 'sick' }]);
   });
 
-  it('FINDING: a blocking note and an obligatory note on the same day are two separate log rows, and no row names the contradiction', () => {
+  it('a blocking note and an obligatory note on the same day are named as a conflict per day, and the block still wins', () => {
     const pin = note({ id: 'n-pin', driver_id: ID_A, note_type: 'general', note_planning_behavior: 'must_include_in_plan', start_date: '2026-09-08', end_date: '2026-09-08' });
     const notes = notesOf(sickWeek, pin);
-    expect(dayOf(planDriverMonth(ANNA, planInputs({ notes })), '2026-09-08').status).toBe('absent');
+    const p = planDriverMonth(ANNA, planInputs({ notes }));
+    expect(dayOf(p, '2026-09-08').status).toBe('absent');
+    expect(p.discrepancies.filter(d => d.kind === 'note_block_and_obligation')).toEqual([
+      { kind: 'note_block_and_obligation', date: '2026-09-08', blockingNoteId: 'n-sick', obligationNoteId: 'n-pin', blockingType: 'sick', obligationType: 'general' },
+    ]);
+    // The shared log still has the two separate rows; the conflict row is the simulator's own (month block).
     const log = buildConstraintDecisionLog({ drivers: [{ id: ID_A, name: 'Anna Beispiel' }], driverNotesMap: notes });
     expect(log.map(r => [r.event, r.effect])).toEqual([['sick', 'hard_block'], ['general', 'human_review']]);
+  });
+
+  it('two notes that cover different times of a day are no conflict', () => {
+    const part = note({ id: 'n-part', driver_id: ID_A, note_type: 'off', is_full_day: false, start_date: '2026-09-16', end_date: '2026-09-16', start_time: '08:00', end_time: '10:00' });
+    const pin = note({ id: 'n-pin', driver_id: ID_A, note_type: 'general', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-16', end_date: '2026-09-16', start_time: '13:00', end_time: '15:00' });
+    const p = planDriverMonth(ANNA, planInputs({ notes: notesOf(part, pin) }));
+    expect(p.discrepancies.filter(d => d.kind === 'note_block_and_obligation')).toEqual([]);
   });
 
   it('an obligatory note (blitzer, kontrolle, or a general note marked must_include) neither blocks nor flags a shift', () => {
@@ -260,9 +277,14 @@ describe('case 7: constraints that contradict each other', () => {
     expect(effectOfNote(kontrolle)).toMatchObject({ effect: 'human_review', certainty: 'reported' });
   });
 
-  it('FINDING: a note marked rejected (Prüfstatus) still blocks, because the status is never read', () => {
+  it('a note marked rejected (Prüfstatus) does not block: the day is planned and the note is review only', () => {
     const rejected = withExtra(note({ id: 'n-rej', driver_id: ID_A, start_date: '2026-09-08', end_date: '2026-09-08' }), { verification_status: 'rejected' });
-    expect(dayOf(planDriverMonth(ANNA, planInputs({ notes: notesOf(rejected) })), '2026-09-08').status).toBe('absent');
+    const day = dayOf(planDriverMonth(ANNA, planInputs({ notes: notesOf(rejected) })), '2026-09-08');
+    expect(day.status).toBe('planned');
+    expect(day.reviewNotes).toEqual([{ id: 'n-rej', type: 'sick' }]);
+    const v = noteVerdict(ID_A, at('2026-09-08', 10), at('2026-09-08', 14), notesOf(rejected));
+    expect(v.blocking).toBeNull();
+    expect(v.review.map(n => n.id)).toEqual(['n-rej']);
   });
 });
 
@@ -302,10 +324,10 @@ const DRIVERS: FullMonthDriver[] = [
   { id: ID_C, name: 'Fahrer Gamma', ...RANGE },
 ];
 
-function run(driverNotesMap: Map<string, StructuredNote[]>): FullMonthResult {
+function run(driverNotesMap: Map<string, StructuredNote[]>, extra: Partial<FullMonthInput> = {}): FullMonthResult {
   const input: FullMonthInput = {
     year: 2026, month: 9, base: BASE, pool: POOL, vehicles: VEHICLES, drivers: DRIVERS,
-    driverNotesMap, seed: 4711, shiftsPerVehicleDay: 3,
+    driverNotesMap, seed: 4711, shiftsPerVehicleDay: 3, ...extra,
   };
   const out = generateFullMonth(input);
   if (!out.ok) throw new Error(`generation refused: ${JSON.stringify(out.failure)}`);
@@ -355,9 +377,10 @@ describe('the month: what reaches the generator and what it does with it', () =>
     expect(inert.constraints.find(c => c.subjectId === ID_FOREIGN)).toMatchObject({ identityMatch: 'unresolved_id', effect: 'none' });
   });
 
-  it('FINDING: provenance counts every note handed in, including those that cannot touch the month', () => {
-    expect(inert.provenance.inputs.structuredNotes).toBe(5);
-    expect(inert.provenance.inputs.driversWithNotes).toBe(4); // the foreign driver included
+  it('provenance counts only the notes that matter to this month: a driver of the run, not neutral, dates touching it', () => {
+    // Of the five handed in, only the inspection event counts: the neutral, October and August notes and the other company's do not.
+    expect(inert.provenance.inputs.structuredNotes).toBe(1);
+    expect(inert.provenance.inputs.driversWithNotes).toBe(1);
   });
 
   it('a confirmed note keeps its driver off its days, records each day with the note id, and leaves the car on the road', () => {
@@ -382,5 +405,54 @@ describe('the month: what reaches the generator and what it does with it', () =>
     // Not vacuous: with seed 4711 the day is planned and exactly one shift lands on it, accepted with review.
     expect(day.plannedMinutes).toBeGreaterThan(0);
     expect(onDay).toHaveLength(1);
+  });
+
+  it('sheet H says what the simulator did: the notice-dated note is human_review with the simulator\'s reason, the confirmed one stays hard_block', () => {
+    const notice = active.constraints.find(c => c.noteId === 'n-notice')!;
+    expect(notice).toMatchObject({ effect: 'human_review', certainty: 'assumed_from_notice_date', needsHumanReview: true, windowFromNoticeDate: true,
+      reason: 'Zeitraum aus dem Eingangsdatum der Notiz abgeleitet - in der Simulation nicht sperrend, nur zur Prüfung' });
+    expect(active.constraints.find(c => c.noteId === 'n-car')).toMatchObject({ effect: 'hard_block', certainty: 'confirmed', needsHumanReview: false });
+    // The two other review rows are the vehicles' missing TÜV dates, not notes.
+    expect(active.constraintSummary).toMatchObject({ hardBlocks: 1, humanReview: 3 });
+  });
+
+  it('a long confirmed absence blocks the whole month in the simulator, and the read-back finds no shift inside it', () => {
+    const long = notesOf(note({ id: 'n-long', driver_id: ID_A, note_type: 'off', start_date: '2025-06-01', end_date: '2026-12-31' }));
+    const r = run(long);
+    expect(r.month.shifts.filter(s => s.driver.id === ID_A)).toEqual([]);
+    expect(r.violations).toEqual([]);
+    // Sheet H keeps the note's real dates.
+    expect(r.constraints.find(c => c.noteId === 'n-long')).toMatchObject({ windowStart: '2025-06-01', windowEnd: '2026-12-31', effect: 'hard_block' });
+  });
+
+  it('a rejected note: no block, a review row with code rejected_note, and sheet H says it is not blocking', () => {
+    const rejected = withExtra(note({ id: 'n-rej', driver_id: ID_B, start_date: '2026-09-01', end_date: '2026-09-30' }), { verification_status: 'rejected' });
+    const r = run(notesOf(rejected));
+    expect(r.refusals.some(x => x.reason === 'driver_blocked_by_note')).toBe(false);
+    const placed = r.decisions.filter(d => d.driverId === ID_B && d.outcome === 'accepted_with_review');
+    expect(placed.length).toBeGreaterThan(0);
+    for (const d of placed) {
+      expect(d).toMatchObject({ code: 'rejected_note', eventRef: 'n-rej', certainty: 'confirmed' });
+      expect(d.reason).toContain('als abgelehnt geprüft - nicht sperrend, bitte prüfen');
+    }
+    expect(r.constraints.find(c => c.noteId === 'n-rej')).toMatchObject({
+      effect: 'human_review', needsHumanReview: true, reason: 'Notiz als abgelehnt geprüft - in der Simulation nicht sperrend, bitte prüfen',
+    });
+  });
+
+  it('the two note conflicts reach sheet H as review rows after the log\'s own, and the plans stay as they were', () => {
+    const sick = note({ id: 'n-sick', driver_id: ID_A, start_date: '2026-09-07', end_date: '2026-09-11' });
+    const pin = note({ id: 'n-pin', driver_id: ID_A, note_type: 'general', note_planning_behavior: 'must_include_in_plan', start_date: '2026-09-08', end_date: '2026-09-08' });
+    const r = run(notesOf(sick, pin), { realTripDays: new Map([[ID_A, new Set(['2026-09-09'])]]) });
+    const own = r.constraints.filter(c => c.event.startsWith('conflict_'));
+    expect(own.map(c => [c.event, c.windowStart])).toEqual([['conflict_block_and_obligation', '2026-09-08'], ['conflict_real_trips_on_blocked_day', '2026-09-09']]);
+    expect(own.every(c => c.subjectId === ID_A && c.subjectLabel === 'Fahrer Alpha' && c.identityMatch === 'uuid' && c.source === 'driver_note'
+      && c.certainty === 'reported' && c.effect === 'human_review' && c.needsHumanReview)).toBe(true);
+    expect(own[1].reason).toBe('Bestätigte Notiz (sick) sperrt den Tag, aber es gibt importierte Fahrten - der Tag wird nicht simuliert, bitte prüfen');
+    expect(own[0].reason).toBe('Sperrende Notiz (sick) und Pflichtnotiz (general) überschneiden sich - die Simulation folgt der Sperre, bitte prüfen');
+    // They are appended after the log's rows, and they are no notes read.
+    expect(r.constraints.slice(-2).map(c => c.event)).toEqual(own.map(c => c.event));
+    expect(r.provenance.inputs.structuredNotes).toBe(2);
+    expect(r.driverPlans.find(p => p.driverId === ID_A)!.days.find(d => d.date === '2026-09-09')).toMatchObject({ status: 'real_trips', blockingNote: null });
   });
 });

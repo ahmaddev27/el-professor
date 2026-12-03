@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StructuredNote } from '../monatsplanungPhase3';
-import { collapseDecisions, noteVerdict, vehicleVerdict, type ShiftDecision } from './simulationConstraints';
+import { blocksInSimulation, clipNotesToPeriod, collapseDecisions, noteVerdict, vehicleVerdict, type ShiftDecision } from './simulationConstraints';
+import { effectOfNote } from '../constraintDecisionLog';
 
 const DRIVER = '22222222-2222-4222-8222-222222222201';
 const at = (iso: string) => new Date(iso).getTime();
@@ -63,5 +64,39 @@ describe('the decision rows', () => {
     const rows = collapseDecisions([row({}), row({}), row({ code: 'driver_blocked_by_note', eventRef: 'n1' }), row({ outcome: 'accepted' }), row({ outcome: 'accepted' })]);
     expect(rows.filter(r => r.outcome === 'excluded').map(r => [r.code, r.count])).toEqual([['driver_resting', 2], ['driver_blocked_by_note', 1]]);
     expect(rows.filter(r => r.outcome === 'accepted')).toHaveLength(2);
+  });
+});
+
+describe('blocksInSimulation (03.12.2026, m10)', () => {
+  const rej = (over: Partial<StructuredNote> = {}) => ({ ...note(over), verification_status: 'rejected' }) as StructuredNote;
+  it('blocks a confirmed exclude_from_plan note, also verified, unverified or of an unknown status', () => {
+    expect(blocksInSimulation(note({}))).toBe(true);
+    expect(blocksInSimulation({ ...note({}), verification_status: 'verified' } as StructuredNote)).toBe(true);
+    expect(blocksInSimulation({ ...note({}), verification_status: 'something_new' } as StructuredNote)).toBe(true);
+  });
+  it('does not block a rejected note, a notice-dated one or a must_include one', () => {
+    expect(blocksInSimulation(rej())).toBe(false);
+    expect(blocksInSimulation(note({ start_date: null, end_date: null }))).toBe(false);
+    expect(blocksInSimulation(note({ note_planning_behavior: 'must_include_in_plan' }))).toBe(false);
+  });
+});
+
+describe('clipNotesToPeriod (03.12.2026, m6)', () => {
+  const long = note({ id: 'long', start_date: '2025-06-01', end_date: '2026-12-31' });
+  it('clamps a long dated note to the period, keeps the certainty and mutates nothing', () => {
+    const input = notes(long);
+    const out = clipNotesToPeriod(input, '2026-10-01', '2026-10-31').get(DRIVER)![0];
+    expect([out.start_date, out.end_date]).toEqual(['2026-09-30', '2026-11-01']);
+    expect(effectOfNote(out).certainty).toBe('confirmed');
+    expect([long.start_date, long.end_date]).toEqual(['2025-06-01', '2026-12-31']);
+    expect(input.get(DRIVER)![0]).toBe(long);
+  });
+  it('passes through notes without both dates, with an inverted range, or outside the period', () => {
+    const noDates = note({ id: 'a', start_date: null, end_date: null });
+    const noEnd = note({ id: 'b', end_date: null });
+    const inverted = note({ id: 'c', start_date: '2026-10-09', end_date: '2026-10-02' });
+    const outside = note({ id: 'd', start_date: '2026-03-01', end_date: '2026-03-05' });
+    const out = clipNotesToPeriod(notes(noDates, noEnd, inverted, outside), '2026-10-01', '2026-10-31').get(DRIVER)!;
+    expect(out[0]).toBe(noDates); expect(out[1]).toBe(noEnd); expect(out[2]).toBe(inverted); expect(out[3]).toBe(outside);
   });
 });

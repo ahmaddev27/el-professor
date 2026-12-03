@@ -166,13 +166,22 @@ const PIN: Record<string, [number, string]> = {
   'C Summe je Fahrer': [5, '55af0f9fbbcf49922598434008f007ec07392352c792780eda1421809f0719f2'],
   'D Summe je Fahrzeug': [4, '0ae24545a5cf4630f8d231d4374adca5a42f18b62abad88bde01b8cb4b14f0db'],
   'E Stornierungen': [27, 'c74e30629e0560baf397bdd20731100f2ae001696ea92a991e67e2a1b83219f9'],
-  'F Pruefung und Grenzen': [53, '3eefce940359ecb5f2a27271b6beab4e5342c63234308b484c27d7ae69fcb680'],
+  'F Pruefung und Grenzen': [53, '953e6391abef2f61ada6bb0d0339dbda672d84c3c50bc9fbd14ec0b38a29d21d'],
   'G Routenpruefung': [724, 'a5ac54584bc84c1ed0b86d823d4df7c16393af53cf23a9e50735019e449736db'],
-  'H Ereignisse': [5, '2dfae1bb7deed9f04e70d248d30bb60308e90e6501b01a958862ebe127023726'],
+  'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
   'H2 Schichtentscheidungen': [105, 'e464001945c39f0a71a2727467760f39890698353d4960b29137848fe282d8ed'],
   'I Quelle und Einstellungen': [83, 'c7cb774b393bff6e9314c56ba1956489f193eacdca684171066f46efeb68cf3c'],
 };
 
+/**
+ * 03.12.2026 (full-month/4.5.0): the pins of sheets F and H moved, two cells
+ * in F and two in H. The fixture holds one blocking note with no window of its
+ * own; sheet H now prints it as `human_review` with the simulator's reason
+ * (was `hard_block`, the planner's), so F's "davon harte Sperren" reads 1 (was
+ * 2) and "davon manuelle Pruefung" reads 1 (was 0). Row counts are the same,
+ * and the other eight pins are untouched. Both hashes are the new actual
+ * values, taken after reading that diff.
+ */
 /**
  * 01.12.2026 (full-month/4.4.0): sheet I gained the fare tariff's lines, and
  * its run id and generator version moved with them, because both name what
