@@ -4,7 +4,7 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useAppConfig } from '../contexts/AppConfigContext';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
-import { Alert, Button, Field, Input, PageHeader, cn, formatEuroCents } from '../components/ui';
+import { Alert, Button, Field, Input, PageHeader, cn, formatEuroCents, ltrFigureText } from '../components/ui';
 import { MODULE_DEFINITIONS } from '../lib/companyModules';
 import {
   derivedMinPlan,
@@ -232,7 +232,7 @@ function PlansEditor() {
               </Field>
 
               <Field label={t('admin.plans.field.price')}
-                hint={cents === null ? undefined : t('admin.plans.field.priceHint', { amount: formatEuroCents(cents) })}
+                hint={cents === null ? undefined : t('admin.plans.field.priceHint', { amount: ltrFigureText(formatEuroCents(cents)) })}
                 error={cents === null ? t('admin.plans.field.priceInvalid') : undefined}>
                 {/* German decimal comma in both languages. */}
                 <Input value={texts[plan.slug] ?? ''} inputMode="decimal" placeholder="0,00"

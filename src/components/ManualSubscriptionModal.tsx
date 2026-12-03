@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { callPlatformRpc } from '../lib/platformRpc';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
@@ -63,7 +63,10 @@ export default function ManualSubscriptionModal({ company, onClose, onSaved }: P
   const handleSave = async () => {
     setSaving(true);
     try {
-      const { data } = await supabase.rpc('update_company_subscription_manual', {
+      // Through callPlatformRpc like every other platform write (panel r2): a
+      // refusal shows the database's own sentence, and a failed request its
+      // error, where the bare rpc call dropped `error` and said "save failed".
+      await callPlatformRpc('update_company_subscription_manual', {
         p_company_id:                company.id,
         p_subscription_status:       status,
         p_subscription_started_at:   startedAt ? new Date(startedAt).toISOString() : null,
@@ -71,8 +74,6 @@ export default function ManualSubscriptionModal({ company, onClose, onSaved }: P
         p_subscription_duration_type: durationType || null,
         p_reason:                    reason.trim() || null,
       });
-      const result = data as { success: boolean; error?: string };
-      if (!result?.success) throw new Error(result?.error ?? t('bill.saveFailed'));
       showToast('success', t('bill.subUpdated'));
       onSaved();
       onClose();

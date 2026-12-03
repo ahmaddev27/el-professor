@@ -87,7 +87,7 @@ function existingArabic() {
   const out = new Map();
   const src = readFileSync(AR, 'utf8');
   for (const m of src.matchAll(/^\s*'([^']+)':\s*'((?:[^'\\]|\\.)*)',?\s*$/gm)) {
-    out.set(m[1], m[2].replace(/\\(.)/g, (_, c) => UNESCAPES[c] ?? c));
+    out.set(m[1], m[2].replace(/\\u([0-9a-fA-F]{4})|\\(.)/g, (_, hex, c) => (hex ? String.fromCharCode(parseInt(hex, 16)) : UNESCAPES[c] ?? c)));
   }
   return out;
 }
@@ -111,7 +111,10 @@ const quote = (s) =>
     .replace(/'/g, "\\'")
     .replace(/\r/g, '\\r')
     .replace(/\n/g, '\\n')
-    .replace(/\t/g, '\\t')}'`;
+    .replace(/\t/g, '\\t')
+    // A bidi isolate is invisible in an editor and GitHub flags it in a diff, so
+    // it is written as an escape (panel r2: an amount isolated left to right).
+    .replace(/[\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)}'`;
 
 /** Rewrite ar.ts: its header kept, entries merged over the old ones, in de.ts order. */
 function writeArabic(updates, deOrder) {

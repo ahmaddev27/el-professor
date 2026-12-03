@@ -2124,7 +2124,7 @@ export const de = {
   'sa.companies.softDeleteNote':           'Deaktiviert das Unternehmen vollständig. Daten bleiben 30 Tage erhalten.',
   'sa.companies.statistics':               'Statistiken',
   'sa.companies.stepOfTwo':                'Schritt {step} von 2',
-  'sa.companies.subtitle':                 'Super Admin — {count} Unternehmen',
+  'sa.companies.subtitle':                 '{count} Unternehmen',
   'sa.companies.superAdminsOnly':          'Nur Super-Admins',
   'sa.companies.title':                    'Unternehmen',
   'sa.companies.toast.adminCreated':       'Admin-Benutzer erstellt',
@@ -2215,11 +2215,11 @@ export const de = {
   'sa.dash.statusDistribution':            'Status-Verteilung',
   'sa.dash.subtitle':                      'Echtzeit-Überblick über alle Unternehmen und Pläne',
   'sa.dash.suspend':                       'Sperren',
-  'sa.dash.tab.activation':                'Aktivierung',
+  'sa.dash.tab.activation':                'Aktivierungscodes',
   'sa.dash.tab.approvals':                 'Freischaltung',
   'sa.dash.tab.discounts':                 'Rabattcodes',
   'sa.dash.tab.overview':                  'Übersicht',
-  'sa.dash.tab.referrals':                 'Empfehlungen',
+  'sa.dash.tab.referrals':                 'Empfehlungscodes',
   'sa.dash.title':                         'Plattform-Übersicht',
   'sa.dash.toast.approvalSuspended':       '{name} gesperrt',
   'sa.dash.toast.approved':                '{name} freigeschaltet',
@@ -7785,4 +7785,7 @@ export const de = {
   'inc.withoutDriverBadge':                'ohne Fahrer',
   'settings.uberPull.runs.bookedWithoutDriver': 'Ohne Fahrer eingetragen: {names}',
   'settings.uberPull.runs.heldDriverRows': '{name} übersprungen: an diesem Tag stehen Uber-Umsätze eines Fahrers, den Uber nicht gemeldet hat',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'account.role.platformTeam': 'Plattform-Team',
 } as const;

@@ -44,7 +44,7 @@
  * around it.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { CheckCircle2, Lock, MinusCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { callPlatformRpc } from '../../lib/platformRpc';
 import {
@@ -206,23 +206,30 @@ export default function CompanyModulesCard({ companyId, canEdit }: CompanyModule
                 return (
                   <li key={definition.key} className="flex items-start gap-3 py-2.5">
                     <div className="flex h-5 w-5 shrink-0 items-center justify-center [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10">
-                      {definition.lockable ? (
+                      {/* Panel r2, hide don't disable: a role without
+                          companies.lifecycle gets no checkbox it cannot tick,
+                          only a mark; the line below says the state in words. */}
+                      {definition.lockable && canEdit ? (
                         <input
                           type="checkbox"
                           id={`module-${definition.key}`}
                           checked={enabled}
-                          disabled={!canEdit || saving !== null}
+                          disabled={saving !== null}
                           onChange={event => toggle(definition.key, event.target.checked)}
                           className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed disabled:opacity-50"
                         />
+                      ) : definition.lockable ? (
+                        enabled
+                          ? <CheckCircle2 size={14} className="text-positive" aria-hidden />
+                          : <MinusCircle size={14} className="text-fg-subtle" aria-hidden />
                       ) : (
                         <Lock size={14} className="text-fg-subtle" aria-hidden />
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <label
-                        htmlFor={definition.lockable ? `module-${definition.key}` : undefined}
-                        className={cn('text-[13px] font-medium text-fg', definition.lockable && 'cursor-pointer')}
+                        htmlFor={definition.lockable && canEdit ? `module-${definition.key}` : undefined}
+                        className={cn('text-[13px] font-medium text-fg', definition.lockable && canEdit && 'cursor-pointer')}
                       >
                         {t(definition.labelKey)}
                       </label>
