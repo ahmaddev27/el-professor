@@ -198,7 +198,7 @@ export default function SimulatedRidesPage() {
     return () => { live = false; };
   }, [companyId]);
 
-  const saveSettings = async (values: { shareSetting: ShareSetting | null; returnToBase: boolean }) => {
+  const saveSettings = async (values: { shareSetting: ShareSetting | null; returnToBase: boolean; studyMode: { enabled: boolean; targetUmsatzCents: number | null } }) => {
     if (!companyId) return;
     setSavingSimulationSettings(true);
     try {

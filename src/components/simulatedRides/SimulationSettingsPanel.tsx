@@ -34,7 +34,7 @@ export interface SimulationSettingsPanelProps {
   saving: boolean;
   /** A fresh seed to offer for a random draw. */
   suggestedSeed: number;
-  onSave: (values: { shareSetting: ShareSetting | null; returnToBase: boolean }) => void;
+  onSave: (values: { shareSetting: ShareSetting | null; returnToBase: boolean; studyMode: { enabled: boolean; targetUmsatzCents: number | null } }) => void;
 }
 
 export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving, suggestedSeed, onSave }: SimulationSettingsPanelProps) {
@@ -63,7 +63,7 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
 
   const save = () => {
     if (!parsed.ok) { setProblem(parsed.problem); return; }
-    onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase });
+    onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase, studyMode: draft.studyMode });
   };
 
   return (
@@ -114,6 +114,24 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
             <span className="block text-xs text-fg-subtle">{t('simrides.settings.returnToBaseHint')}</span>
           </span>
         </label>
+        <hr className="my-2 border-t border-line" />
+        <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
+          <input type="checkbox" className="mt-1 size-4 shrink-0 cursor-pointer accent-brand disabled:cursor-not-allowed"
+            checked={draft.studyMode.enabled} disabled={disabled} onChange={e => set({ studyMode: { ...draft.studyMode, enabled: e.target.checked } })} />
+          <span>
+            {t('simrides.settings.studyMode')}
+            <span className="block text-xs text-fg-subtle">{t('simrides.settings.studyModeHint')}</span>
+          </span>
+        </label>
+        {draft.studyMode.enabled && canEdit && (
+          <Field label={t('simrides.settings.studyTargetUmsatz')} id="simsettings-study-target" hint={t('simrides.settings.studyTargetUmsatzHint')}>
+            <input type="number" step="0.01" min="0" className="w-full"
+              value={draft.studyMode.targetUmsatzCents ? (draft.studyMode.targetUmsatzCents / 100).toFixed(2) : ''}
+              onChange={e => set({ studyMode: { ...draft.studyMode, targetUmsatzCents: e.target.value ? Math.round(Number(e.target.value) * 100) : null } })}
+              disabled={disabled}
+              placeholder={t('simrides.settings.studyTargetUmsatzPlaceholder')} />
+          </Field>
+        )}
         {canEdit ? (
           <div>
             <Button type="button" onClick={save} disabled={disabled}>

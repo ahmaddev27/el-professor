@@ -6,7 +6,7 @@ const form = parseCalendarForm(DEFAULT_CALENDAR_FORM);
 if (!form.ok) throw new Error('the default calendar form must parse');
 
 const events = (over: Partial<CalendarEvents> = {}): CalendarEvents => ({
-  notes: new Map(), facts: new Map(), checks: [], unavailability: [], uber: null, realTrips: null, tariffTrips: null, simulation: null, ...over,
+  notes: new Map(), facts: new Map(), checks: [], unavailability: [], uber: null, realTrips: null, tariffTrips: null, simulation: { shareSetting: null, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, stored: false, updatedAt: null }, ...over,
 });
 
 const args = (over: Partial<CalendarRunArgs> = {}): CalendarRunArgs => ({
@@ -41,7 +41,7 @@ describe('calendarMonthInput: the one place the screen and the script build the 
 
   it('the stored settings and their source are handed on as given', () => {
     const input = calendarMonthInput(args({
-      events: events({ simulation: { shareSetting: { mode: 'fixed', percent: 31 }, returnToBase: true, stored: false, updatedAt: null } }),
+      events: events({ simulation: { shareSetting: { mode: 'fixed', percent: 31 }, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null }, stored: false, updatedAt: null } }),
       settingsSource: 'script_arguments',
     }));
     expect(input.shareSetting).toEqual({ mode: 'fixed', percent: 31 });

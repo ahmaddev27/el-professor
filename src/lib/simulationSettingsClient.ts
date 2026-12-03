@@ -15,7 +15,7 @@ import type { ShareSetting, SharePercent, ShareScope } from '../utils/simulatedR
  */
 
 export const SIMULATION_SETTINGS_COLUMNS =
-  'id, company_id, share_mode, share_percent, share_scope, seed, return_to_base, updated_at';
+  'id, company_id, share_mode, share_percent, share_scope, seed, return_to_base, study_mode, study_target_umsatz_cents, updated_at';
 
 export interface SimulationSettingsRow {
   id: string;
@@ -25,6 +25,8 @@ export interface SimulationSettingsRow {
   share_scope: string | null;
   seed: number | null;
   return_to_base: boolean | null;
+  study_mode: boolean | null;
+  study_target_umsatz_cents: number | null;
   updated_at: string | null;
 }
 
@@ -37,6 +39,8 @@ export interface CompanySimulationSettings {
   shareSetting: ShareSetting | null;
   /** Off unless the company turned it on (D8): the spec forbids a universal return. */
   returnToBase: boolean;
+  /** Study mode: calibrate fares to target Umsatz (owner request 02.12.2026). */
+  studyMode: { enabled: boolean; targetUmsatzCents: number | null } | null;
   /** Whether a row exists at all. */
   stored: boolean;
   updatedAt: string | null;
@@ -45,6 +49,7 @@ export interface CompanySimulationSettings {
 export const NO_SIMULATION_SETTINGS: CompanySimulationSettings = Object.freeze({
   shareSetting: null,
   returnToBase: false,
+  studyMode: { enabled: false, targetUmsatzCents: null },
   stored: false,
   updatedAt: null,
 });
@@ -55,6 +60,7 @@ export function settingsFromRow(row: SimulationSettingsRow | null): CompanySimul
   return {
     shareSetting: shareSettingFromRow(row),
     returnToBase: row.return_to_base === true,
+    studyMode: { enabled: row.study_mode === true, targetUmsatzCents: row.study_target_umsatz_cents ?? null },
     stored: true,
     updatedAt: row.updated_at ?? null,
   };
@@ -81,11 +87,13 @@ export interface SimulationSettingsPayload {
   share_scope: ShareScope | null;
   seed: number | null;
   return_to_base: boolean;
+  study_mode: boolean;
+  study_target_umsatz_cents: number | null;
 }
 
 export function payloadFromSettings(
   companyId: string,
-  values: { shareSetting: ShareSetting | null; returnToBase: boolean },
+  values: { shareSetting: ShareSetting | null; returnToBase: boolean; studyMode: { enabled: boolean; targetUmsatzCents: number | null } },
 ): SimulationSettingsPayload {
   const s = values.shareSetting;
   return {
@@ -95,6 +103,8 @@ export function payloadFromSettings(
     share_scope: s && s.mode === 'random' ? s.scope : null,
     seed: s && s.mode === 'random' ? s.seed : null,
     return_to_base: values.returnToBase,
+    study_mode: values.studyMode.enabled,
+    study_target_umsatz_cents: values.studyMode.targetUmsatzCents,
   };
 }
 
@@ -121,7 +131,7 @@ export async function loadSimulationSettings(
  */
 export async function saveSimulationSettings(
   companyId: string,
-  values: { shareSetting: ShareSetting | null; returnToBase: boolean },
+  values: { shareSetting: ShareSetting | null; returnToBase: boolean; studyMode: { enabled: boolean; targetUmsatzCents: number | null } },
   client: SimulationSettingsClient,
 ): Promise<CompanySimulationSettings> {
   const { data, error } = await client

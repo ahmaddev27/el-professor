@@ -18,6 +18,9 @@ export const SIMULATED_NOTICE =
   'SIMULIERT – Diese Fahrten wurden vom Fahrtengenerator erzeugt. Es sind keine echten Fahrten. '
   + 'Nicht als Nachweis, Fahrtenbuch oder Lohngrundlage verwenden.';
 
+/** Study mode notice appended to SIMULATED_NOTICE when study mode is enabled. */
+export const STUDY_MODE_NOTICE = 'STUDIENMODUS – Fahrpreise auf Ziel-Umsatz kalibriert. Nicht für den Betrieb, nur fuer die Studie.';
+
 /** One line for a PDF margin: where the long notice does not fit. */
 export const SIMULATED_SHORT_NOTICE = 'SIMULIERT - keine echten Fahrten, kein Arbeitszeitnachweis, nicht verwenden';
 
