@@ -204,10 +204,11 @@ describe('COMPANY_WRITE_SESSION_REASONS', () => {
     }
   });
 
-  it('names the two flows, and says what each is for', () => {
+  it('names the three flows, and says what each is for', () => {
     expect(COMPANY_WRITE_SESSION_REASONS).toEqual({
       firstAdmin: 'Erster Administrator nach Anlage der Firma',
       addUser: 'Benutzer anlegen aus der Firmenliste',
+      uberPullPause: 'Uber-Abruf pausieren oder fortsetzen',
     });
   });
 });

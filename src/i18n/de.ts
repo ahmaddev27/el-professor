@@ -7836,4 +7836,20 @@ export const de = {
   'admin.ops.openLinks':                   'Nicht zugeordnet: {unlinked} · Vorschläge offen: {pending}',
   'admin.ops.pullDays':                    'Fehlgeschlagen: {failed} · mit Lücke: {gap}',
   'account.role.platformTeam': 'Plattform-Team',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'admin.home.ops.pull.openRunNote':   'Ein Abruf, der gerade läuft, zählt als fehlgeschlagen, bis er abgeschlossen ist.',
+  'admin.ops.pause.confirmPause':      'Pausieren',
+  'admin.ops.pause.confirmResume':     'Fortsetzen',
+  'admin.ops.pause.failedTitle':       'Der Abruf wurde nicht geändert',
+  'admin.ops.pause.pause':             'Uber-Abruf pausieren',
+  'admin.ops.pause.pauseDescription':  'Der morgendliche Abruf überspringt diese Firma, bis er fortgesetzt wird. Bereits importierte Daten bleiben unverändert.',
+  'admin.ops.pause.pauseTitle':        'Uber-Abruf pausieren',
+  'admin.ops.pause.paused':            'Der Uber-Abruf ist pausiert.',
+  'admin.ops.pause.reasonHint':        'Der Grund wird im Plattformprotokoll gespeichert. Falls keine Support-Sitzung offen ist, wird für diesen Schritt eine geöffnet.',
+  'admin.ops.pause.reasonLabel':       'Grund',
+  'admin.ops.pause.resume':            'Uber-Abruf fortsetzen',
+  'admin.ops.pause.resumeDescription': 'Die Firma wird ab dem nächsten Morgen wieder abgerufen, einschließlich der letzten sieben Tage.',
+  'admin.ops.pause.resumeTitle':       'Uber-Abruf fortsetzen',
+  'admin.ops.pause.resumed':           'Der Uber-Abruf wird fortgesetzt.',
 } as const;

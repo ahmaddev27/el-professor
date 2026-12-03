@@ -279,6 +279,7 @@ describe('the Reidey & Uber cards', () => {
     expect(strings(card(tree, 'queue-uber-pull'))).toContain('Lücke GmbH');
     expect(strings(card(tree, 'queue-uber-pull'))).not.toContain('Läuft GmbH');
     expect(links(card(tree, 'queue-uber-pull'))).toContain('/admin/companies/p1?tab=overview');
+    expect(strings(card(tree, 'queue-uber-pull'))).toContain('admin.home.ops.pull.openRunNote');
 
     expect(count(card(tree, 'queue-unlinked'))).toBe('1');
     expect(links(card(tree, 'queue-unlinked'))).toContain('/admin/companies/p2?tab=overview');
