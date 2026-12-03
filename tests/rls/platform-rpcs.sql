@@ -13,6 +13,10 @@
                    has no auth.uid() to be an actor, holds none either
     2. role x RPC  every RPC against every platform role and a company admin:
                    the capability decides, not the staff row's existence
+    2b. operations the four operations read models of 20261203120000 and the
+                   pause lever of 20261203120010: grants, and which role the
+                   capability lets through (the lever's sessions, write and
+                   audit rows are tests/rls/platform-uber-pull-pause.sql's)
     3. audit       exactly one row per call, with the caller as actor, its role,
                    the company it touched, and the values before and after
     4. refusals    a refused call is audited too, for a company admin as well
@@ -32,6 +36,8 @@
                    decimals, the column's own unit
     8. approval    approving writes the approval columns and nothing else — no
                    code and no mail, as the screen behaved (owner, 15.09.2026)
+    9. no column   an unfiltered write on roles and role_permissions reaches
+                   no row (20260923110010)
 
   The probes of section 2 each run in a subtransaction that is rolled back, so
   one principal never sees another's writes and the order of the table does not
@@ -270,7 +276,8 @@ BEGIN
       'public.platform_staff_add(uuid,text,text)',
       'public.platform_staff_disable(uuid)',
       'public.platform_staff_enable(uuid)',
-      'public.platform_staff_set_role(uuid,text,text)'
+      'public.platform_staff_set_role(uuid,text,text)',
+      'public.platform_uber_pull_set_paused(uuid,boolean,text)'
     ]) AS sig
   LOOP
     PERFORM _pr_ok(format('EXECUTE on %s: anon no, authenticated yes, service_role no', r.sig),
@@ -395,6 +402,83 @@ BEGIN
   PERFORM _pr_ok('a refused platform role is told it lacks permission, not that the row is missing',
     _pr_reason(_pr_try(billing, $q$SELECT platform_company_set_status('c0000000-0000-4000-8000-00000000000a', 'active')::text$q$)) = 'denied'
     AND _pr_reason(_pr_try(admin_a, $q$SELECT platform_company_set_status('c0000000-0000-4000-8000-00000000000a', 'active')::text$q$)) = 'denied');
+END $$;
+
+-- ─── 2b. the operations read models and the pause lever ────────────────────
+
+/*
+  The four read models of 20261203120000 ask business.read (owner, support,
+  read_only) and answer {"ok": …}; the lever of 20261203120010 asks
+  companies.lifecycle (owner, support). The lever's one write is refused outside
+  a support session by the context triggers on uber_pull_schedules, so its cell
+  here reads whether the CAPABILITY passed: a principal without it is answered
+  `denied`, one with it is answered something else (support_session_required,
+  as nobody here holds a context). Each probe is rolled back by _pr_try. It
+  runs here, before section 5 disables and removes the seeded principals.
+*/
+DO $$
+DECLARE
+  owner    constant uuid := '3b000000-0000-4000-8000-000000000001';
+  support  constant uuid := '3b000000-0000-4000-8000-000000000003';
+  billing  constant uuid := '3b000000-0000-4000-8000-000000000004';
+  readonly constant uuid := '3b000000-0000-4000-8000-000000000005';
+  admin_a  constant uuid := 'a0000000-0000-4000-8000-000000000001';
+  r        record;
+  p        record;
+  v_got    text;
+  v_one    text;
+BEGIN
+  FOR r IN
+    SELECT unnest(ARRAY[
+      'public.platform_uber_pull_status_list(integer,integer,integer)',
+      'public.platform_uber_history_list(integer,integer)',
+      'public.platform_partner_connection_list(integer,integer)',
+      'public.platform_company_operations(uuid)'
+    ]) AS sig
+  LOOP
+    PERFORM _pr_ok(format('EXECUTE on %s: anon no, authenticated yes, service_role no', r.sig),
+      has_function_privilege('anon',          r.sig::regprocedure, 'EXECUTE') = false
+      AND has_function_privilege('authenticated', r.sig::regprocedure, 'EXECUTE') = true
+      AND has_function_privilege('service_role',  r.sig::regprocedure, 'EXECUTE') = false);
+  END LOOP;
+
+  -- want: owner, support, billing, read_only, company admin.
+  FOR r IN
+    SELECT * FROM (VALUES
+      (1, 'platform_uber_pull_status_list()',
+          $q$SELECT platform_uber_pull_status_list() ->> 'ok'$q$, 'YYNYN'),
+      (2, 'platform_uber_history_list()',
+          $q$SELECT platform_uber_history_list() ->> 'ok'$q$, 'YYNYN'),
+      (3, 'platform_partner_connection_list()',
+          $q$SELECT platform_partner_connection_list() ->> 'ok'$q$, 'YYNYN'),
+      (4, 'platform_company_operations(company A)',
+          $q$SELECT platform_company_operations('c0000000-0000-4000-8000-00000000000a') ->> 'ok'$q$, 'YYNYN'),
+      (5, 'platform_uber_pull_set_paused(company A): capability passes',
+          $q$SELECT ((platform_uber_pull_set_paused('c0000000-0000-4000-8000-00000000000a', true, 'pr') ->> 'reason')
+                     IS DISTINCT FROM 'denied')::text$q$, 'YYNNN')
+    ) AS t(ord, label, stmt, want)
+    ORDER BY ord
+  LOOP
+    v_got := '';
+    FOR p IN
+      SELECT * FROM (VALUES
+        (1, owner), (2, support), (3, billing), (4, readonly), (5, admin_a)
+      ) AS t(pos, uid) ORDER BY pos
+    LOOP
+      v_one := _pr_try(p.uid, r.stmt);
+      v_got := v_got || CASE v_one WHEN 'true' THEN 'Y' WHEN 'false' THEN 'N' ELSE '<' || v_one || '>' END;
+    END LOOP;
+    IF v_got IS DISTINCT FROM r.want THEN
+      RAISE EXCEPTION 'FAIL: % — expected % (owner, support, billing, read_only, company admin), got %',
+        r.label, r.want, v_got;
+    END IF;
+    RAISE NOTICE 'ok  operations  %  (%)', r.label, r.want;
+  END LOOP;
+
+  -- The lever's two answers by name, so 'Y' above is not just "anything but denied".
+  PERFORM _pr_ok('the lever tells billing it lacks permission, and an owner with no context that a support session is needed',
+    _pr_reason(_pr_try(billing, $q$SELECT platform_uber_pull_set_paused('c0000000-0000-4000-8000-00000000000a', true, 'pr')::text$q$)) = 'denied'
+    AND _pr_reason(_pr_try(owner, $q$SELECT platform_uber_pull_set_paused('c0000000-0000-4000-8000-00000000000a', true, 'pr')::text$q$)) = 'support_session_required');
 END $$;
 
 -- ─── 3. one audit row per call ──────────────────────────────────────────────

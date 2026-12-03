@@ -3661,6 +3661,17 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('platform_company_set_module(company A, werkstatt off)',
      $q$SELECT platform_company_set_module('c0000000-0000-4000-8000-00000000000a', 'werkstatt', false)::text$q$,
      'PNNNNNY', NULL),
+    -- 20261203120010: the panel's pause of one company's morning Uber pull, on
+    -- companies.lifecycle. Its one write lands in uber_pull_schedules, whose
+    -- context triggers refuse it outside a support session on that company, so
+    -- a plain success cell would read N for `super` too and measure nothing.
+    -- The cell asks whether the CAPABILITY passed instead: every principal
+    -- without it is answered `denied`, and `super` is answered something else
+    -- (support_session_required, with no context open). The sessions, the
+    -- write and both audit rows are tests/rls/platform-uber-pull-pause.sql's.
+    ('platform_uber_pull_set_paused(company A, pause): capability passes',
+     $q$SELECT (platform_uber_pull_set_paused('c0000000-0000-4000-8000-00000000000a', true, 'mx') ->> 'reason') IS DISTINCT FROM 'denied'$q$,
+     'PNNNNNY', NULL),
     ('platform_subscription_assign(company A)',
      $q$SELECT platform_subscription_assign('c0000000-0000-4000-8000-00000000000a', {ref:rpc_plan})::text$q$,
      'PNNNNNY', NULL),
