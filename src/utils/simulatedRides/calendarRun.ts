@@ -128,6 +128,7 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     // off unless the company turned it on (D8).
     shareSetting: shareSettingForRun(a.events.simulation?.shareSetting ?? null, a.seed),
     returnToBase: a.events.simulation?.returnToBase ?? false,
+    studyMode: a.events.simulation?.studyMode ?? { enabled: false, targetUmsatzCents: null },
     settingsSource: a.settingsSource ?? 'company_settings',
     settings: a.form.settings, options: a.form.options, shiftsPerVehicleDay: a.form.shiftsPerVehicleDay,
     travel: a.sourcing.travel, routing: a.sourcing.provenance ?? undefined, tenantId: a.tenantId,

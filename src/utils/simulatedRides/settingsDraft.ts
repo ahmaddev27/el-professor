@@ -15,6 +15,7 @@ export interface SettingsDraft {
   /** As typed: a seed is text until it parses. */
   seed: string;
   returnToBase: boolean;
+  studyMode: { enabled: boolean; targetUmsatzCents: number | null };
 }
 
 /** The database stores the seed as an integer, so a larger one is refused before it is sent. */
@@ -31,6 +32,7 @@ export function draftFromSettings(settings: CompanySimulationSettings | null): S
     scope: s && s.mode === 'random' ? s.scope : 'month',
     seed: s && s.mode === 'random' && s.seed !== null && s.seed !== undefined ? String(s.seed) : '',
     returnToBase: settings?.returnToBase ?? false,
+    studyMode: settings?.studyMode ?? { enabled: false, targetUmsatzCents: null },
   };
 }
 
