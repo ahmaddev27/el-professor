@@ -73,7 +73,8 @@ export function settingFromDraft(
   return { ok: true, shareSetting: share.shareSetting, studyMode: study.studyMode };
 }
 
-function shareFromDraft(
+/** The share half alone, for the preview: a bad study target must not hide a valid share. */
+export function shareFromDraft(
   draft: SettingsDraft,
 ): { ok: true; shareSetting: ShareSetting | null } | { ok: false; problem: 'seed_invalid' } {
   if (draft.mode === 'none') return { ok: true, shareSetting: null };

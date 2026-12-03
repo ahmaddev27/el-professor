@@ -8,7 +8,7 @@ import {
   type SimulationSettingsClient,
   type SimulationSettingsRow,
 } from './simulationSettingsClient';
-import { draftFromSettings, settingFromDraft } from '../utils/simulatedRides/settingsDraft';
+import { draftFromSettings, settingFromDraft, shareFromDraft } from '../utils/simulatedRides/settingsDraft';
 import { shareSettingProblem } from '../utils/simulatedRides/monthlyRate';
 
 /**
@@ -179,6 +179,12 @@ describe('the panel\'s draft', () => {
   it('the share is judged before the study mode, so a bad seed keeps its own sentence', () => {
     expect(settingFromDraft(draft({ mode: 'random', seed: 'abc', studyMode: { enabled: true, targetUmsatzCents: null } })))
       .toEqual({ ok: false, problem: 'seed_invalid' });
+  });
+
+  it('the share half alone ignores the study target, so the preview keeps a valid share while the target is empty', () => {
+    expect(shareFromDraft(draft({ mode: 'fixed', percent: 30, studyMode: { enabled: true, targetUmsatzCents: null } })))
+      .toEqual({ ok: true, shareSetting: { mode: 'fixed', percent: 30 } });
+    expect(shareFromDraft(draft({ mode: 'random', seed: 'abc' }))).toEqual({ ok: false, problem: 'seed_invalid' });
   });
 
   it('a seed that is empty, negative, fractional, text or above the integer column is refused before it is sent', () => {

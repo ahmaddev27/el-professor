@@ -11,6 +11,7 @@ import {
 import {
   draftFromSettings,
   settingFromDraft,
+  shareFromDraft,
   type SettingsDraft,
   type SettingsDraftMode,
   type SettingsDraftProblem,
@@ -54,20 +55,22 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
     setProblem(null);
   }, [settings]);
 
-  const parsed = useMemo(() => settingFromDraft(draft), [draft]);
+  // The preview reads the share alone: an empty study target refuses the save, not the share.
+  const share = useMemo(() => shareFromDraft(draft), [draft]);
   const preview = useMemo(() => {
-    if (!parsed.ok || !parsed.shareSetting) return null;
-    const s = parsed.shareSetting;
+    if (!share.ok || !share.shareSetting) return null;
+    const s = share.shareSetting;
     if (s.mode === 'fixed') return t('simrides.settings.preview.fixed', { percent: s.percent });
     if (s.scope === 'day') return t('simrides.settings.preview.day');
     // A random month draws its rate per run from the run's seed, so no rate is promised here.
     return t('simrides.settings.preview.monthRandom');
-  }, [parsed, t]);
+  }, [share, t]);
 
   const disabled = !canEdit || saving || settings === null;
   const set = (patch: Partial<SettingsDraft>) => { setDraft(d => ({ ...d, ...patch })); setProblem(null); };
 
   const save = () => {
+    const parsed = settingFromDraft(draft);
     if (!parsed.ok) { setProblem(parsed.problem); return; }
     onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase, studyMode: parsed.studyMode });
   };
