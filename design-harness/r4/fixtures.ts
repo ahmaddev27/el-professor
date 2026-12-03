@@ -356,6 +356,57 @@ function subscriptionAnswer(args: Record<string, unknown>): RpcAnswer {
   return ok({ ...page, summary: { active_count: active.length, active_by_plan: byPlan } });
 }
 
+// ── Reidey & Uber operations (panel phase 2) ────────────────────────────────
+// The four operations read models of 20261203120000, on the invented
+// companies above. Connected (a live sealed credential): 1, 2 and 8; company 3
+// is approved and active but not connected. Counts and dates only, as the
+// migration's columns are.
+interface PullSpec { n: number; paused: boolean; lastSuccess: string | null; failed: number; gap: number; unlinked: number; pending: number }
+const PULL: PullSpec[] = [
+  { n: 2, paused: false, lastSuccess: '2026-09-11', failed: 2, gap: 1, unlinked: 2, pending: 1 },
+  { n: 1, paused: false, lastSuccess: '2026-09-13', failed: 0, gap: 1, unlinked: 1, pending: 0 },
+  { n: 8, paused: false, lastSuccess: '2026-09-13', failed: 0, gap: 0, unlinked: 0, pending: 0 },
+];
+const companyName = (n: number) => COMPANIES.find(c => c.n === n)?.name ?? '';
+
+function pullRows(): Row[] {
+  return PULL.map(p => ({
+    company_id: cid(p.n), company_name: companyName(p.n), paused: p.paused, last_success_day: p.lastSuccess,
+    days_failed: p.failed, days_with_gap: p.gap, unlinked_count: p.unlinked, pending_links: p.pending,
+  }));
+}
+
+function historyRows(): Row[] {
+  return [
+    { company_id: cid(2), company_name: companyName(2), state: 'wait_approval', since: '2026-09-10T06:10:00Z', weeks_total: 52, weeks_applied: 0, days_incomplete: 1, hand_copy_groups: 0 },
+    { company_id: cid(1), company_name: companyName(1), state: 'apply', since: '2026-09-08T06:10:00Z', weeks_total: 40, weeks_applied: 12, days_incomplete: 0, hand_copy_groups: 3 },
+  ];
+}
+
+function connectionRows(): Row[] {
+  const lastPull: Record<number, [string, string | null]> = {
+    1: ['2026-09-14T05:12:00Z', 'imported'],
+    2: ['2026-09-14T05:14:00Z', 'partner_unavailable'],
+    8: ['2026-09-14T05:13:00Z', 'unchanged'],
+  };
+  return COMPANIES.filter(c => c.approval === 'approved' && c.status === 'active')
+    .map(c => ({
+      company_id: cid(c.n), company_name: c.name, connected: c.n in lastPull,
+      connected_since: c.n in lastPull ? '2026-06-02T09:00:00Z' : null,
+      last_pull_at: lastPull[c.n]?.[0] ?? null, last_pull_outcome: lastPull[c.n]?.[1] ?? null,
+    }))
+    .sort((a, b) => Number(a.connected) - Number(b.connected));
+}
+
+function operationsPage(items: Row[], extra: Record<string, unknown> = {}): RpcAnswer {
+  return ok({ ok: true, total: items.length, limit: 100, offset: 0, items, ...extra });
+}
+
+function companyOperations(id: unknown): RpcAnswer {
+  const pick = (rows: Row[]) => rows.find(r => r.company_id === id) ?? null;
+  return ok({ ok: true, company_id: id, days: 7, uber_pull: pick(pullRows()), history: pick(historyRows()), connection: pick(connectionRows()) });
+}
+
 /** The RPCs this batch's screens call; null for any other name or any other batch's screen. */
 export function r4Rpc(name: string, args: Record<string, unknown> = {}): RpcAnswer | null {
   if (!r4Screen) return null;
@@ -390,6 +441,13 @@ export function r4Rpc(name: string, args: Record<string, unknown> = {}): RpcAnsw
       return ok({ ok: true, key, value: settingValue(key), version: 5, updated_at: '2026-09-13T17:30:00Z', updated_by: HARNESS_USER_ID });
     }
     case 'platform_announcements_list': return ok({ ok: true, items: [] });
+    case 'platform_uber_pull_status_list': return operationsPage(pullRows());
+    case 'platform_uber_history_list': return operationsPage(historyRows());
+    case 'platform_partner_connection_list': {
+      const rows = connectionRows();
+      return operationsPage(rows, { summary: { companies: rows.length, connected: rows.filter(r => r.connected).length } });
+    }
+    case 'platform_company_operations': return companyOperations(args.p_company_id);
     // Arrows in Arabic (01.12.2026): the billing-cycle select's success toast is a transition sentence.
     case 'platform_company_set_plan': return ok({ success: true });
     default: return null;
