@@ -3562,6 +3562,24 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('platform_invoice_quotes(10, 2026) is allowed',
      $q$SELECT platform_invoice_quotes(10, 2026) ->> 'ok'$q$,
      'PNNNNNY', NULL),
+    -- the operations read models, 20261203120000 (panel phase 2): the morning
+    -- Uber pull, the Uber history rebuild and the Reidey connection across
+    -- companies, and the three rows of one company. All four ask business.read,
+    -- which `super` holds as an owner and no company principal does.
+    -- tests/rls/platform-operations-readmodels.sql takes every staff role through
+    -- them
+    ('platform_uber_pull_status_list() is allowed',
+     $q$SELECT platform_uber_pull_status_list() ->> 'ok'$q$,
+     'PNNNNNY', NULL),
+    ('platform_uber_history_list() is allowed',
+     $q$SELECT platform_uber_history_list() ->> 'ok'$q$,
+     'PNNNNNY', NULL),
+    ('platform_partner_connection_list() is allowed',
+     $q$SELECT platform_partner_connection_list() ->> 'ok'$q$,
+     'PNNNNNY', NULL),
+    ('platform_company_operations(company A) is allowed',
+     $q$SELECT platform_company_operations({co}) ->> 'ok'$q$,
+     'PNNNNNY', NULL),
     -- anon's EXECUTE revoked by 20260915120000; the platform's invoice screen
     -- calls it signed in. It was SECURITY INVOKER and read subscription_invoices
     -- under the caller's own RLS, so every principal got a number — a company

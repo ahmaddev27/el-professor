@@ -13,6 +13,7 @@ import {
 } from '../../supabase/functions/_shared/uber-pull-core';
 import type { TranslationKey } from '../i18n';
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, formatEuroCents } from './ui';
+import { UBER_PULL_OUTCOME_KEYS as OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
 
 /**
  * The Uber pull is the platform's job, not a setting (owner, 30.11.2026): every
@@ -117,24 +118,6 @@ function parseUnlinked(value: unknown): UnlinkedEarner[] {
 /** Domain vocabulary: the four income types stay German in both languages. */
 const FIGURE_WORDS = { umsatz: 'Umsatz', aktionen: 'Aktionen', trinkgeld: 'Trinkgeld', bargeld: 'Bargeld' } as const;
 
-const OUTCOME_KEYS = {
-  imported: 'settings.uberPull.outcome.imported',
-  imported_with_gap: 'settings.uberPull.outcome.imported_with_gap',
-  nothing_to_import: 'settings.uberPull.outcome.nothing_to_import',
-  blocked_unlinked: 'settings.uberPull.outcome.blocked_unlinked',
-  blocked_unmatched: 'settings.uberPull.outcome.blocked_unmatched',
-  unchanged: 'settings.uberPull.outcome.unchanged',
-  already_imported: 'settings.uberPull.outcome.already_imported',
-  not_connected: 'settings.uberPull.outcome.not_connected',
-  seal_unreadable: 'settings.uberPull.outcome.seal_unreadable',
-  token_rejected: 'settings.uberPull.outcome.token_rejected',
-  partner_refused: 'settings.uberPull.outcome.partner_refused',
-  partner_unavailable: 'settings.uberPull.outcome.partner_unavailable',
-  partner_malformed: 'settings.uberPull.outcome.partner_malformed',
-  company_blocked: 'settings.uberPull.outcome.company_blocked',
-  refused: 'settings.uberPull.outcome.refused',
-  failed: 'settings.uberPull.outcome.failed',
-} as const;
 
 const UberPullScheduleCard: React.FC<{ readOnly?: boolean }> = () => {
   const { t } = useTranslation();

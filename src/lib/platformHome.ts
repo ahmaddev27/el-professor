@@ -104,3 +104,91 @@ export function overdueInvoices<T extends QueueInvoice>(items: readonly T[], now
     return !Number.isNaN(due) && due < now.getTime();
   });
 }
+
+/*
+  The operations cards (panel phase 2, 03.12.2026). Their rows come from the
+  operations read models (`platformOperations.ts`), which ask business.read;
+  the page reads them only for a role that holds it. Each read model answers
+  one page of at most 100 rows, sorted with the rows these cards select first,
+  so `pageHoldsEverySelected` says whether a card's count is the whole count.
+*/
+
+/** The columns of a pull row the cards read. */
+export interface QueuePullRow {
+  company_id: string;
+  company_name: string;
+  paused: boolean;
+  days_failed: number | null;
+  days_with_gap: number | null;
+  unlinked_count: number | null;
+  pending_links: number | null;
+}
+
+const n = (value: number | null): number => value ?? 0;
+const byName = (a: { company_name: string }, b: { company_name: string }) =>
+  a.company_name.localeCompare(b.company_name, 'de');
+
+/** The problem the pull list sorts first (the statement's own ORDER BY): paused, failed, gap, unlinked or pending. */
+export function pullRowHasProblem(row: QueuePullRow): boolean {
+  return row.paused || n(row.days_failed) > 0 || n(row.days_with_gap) > 0
+    || n(row.unlinked_count) > 0 || n(row.pending_links) > 0;
+}
+
+/** Companies whose morning pull failed or left a gap on a day of the window, the most days first. */
+export function uberPullWithGaps<T extends QueuePullRow>(rows: readonly T[]): T[] {
+  const days = (row: T) => n(row.days_failed) + n(row.days_with_gap);
+  return rows.filter(row => days(row) > 0).sort((a, b) => days(b) - days(a) || byName(a, b));
+}
+
+/** Companies with earners the pull could not place, or Reidey link proposals waiting, the most first. */
+export function unlinkedDrivers<T extends QueuePullRow>(rows: readonly T[]): T[] {
+  const open = (row: T) => n(row.unlinked_count) + n(row.pending_links);
+  return rows.filter(row => open(row) > 0).sort((a, b) => open(b) - open(a) || byName(a, b));
+}
+
+/** The columns of a history row the card reads. */
+export interface QueueHistoryRow {
+  company_id: string;
+  company_name: string;
+  state: string;
+  since: string | null;
+}
+
+/**
+ * Rebuilds waiting for the company administrator's Freigeben, the oldest first.
+ * Visibility only: the platform does not approve (01.12.2026).
+ */
+export function historyAwaitingApproval<T extends QueueHistoryRow>(rows: readonly T[]): T[] {
+  return rows
+    .filter(row => row.state === 'wait_approval')
+    .sort((a, b) => (a.since ?? '').localeCompare(b.since ?? '') || byName(a, b));
+}
+
+/** The columns of a connection row the card reads. */
+export interface QueueConnectionRow {
+  company_id: string;
+  company_name: string;
+  connected: boolean;
+}
+
+/** Approved, active companies with no live Reidey credential, by name. */
+export function notConnected<T extends QueueConnectionRow>(rows: readonly T[]): T[] {
+  return rows.filter(row => !row.connected).sort(byName);
+}
+
+/**
+ * Whether one page of a list the database sorted with `sortsFirst` rows ahead
+ * holds every row a card selects. It does when it holds the whole list, or
+ * when its last row is already past them: the card's selection is a subset of
+ * `sortsFirst`, so nothing it would select can be on a later page. Otherwise
+ * the card's count is a floor, and the card says so.
+ */
+export function pageHoldsEverySelected<T>(
+  items: readonly T[],
+  total: number,
+  sortsFirst: (row: T) => boolean,
+): boolean {
+  if (items.length >= total) return true;
+  const last = items[items.length - 1];
+  return last !== undefined && !sortsFirst(last);
+}

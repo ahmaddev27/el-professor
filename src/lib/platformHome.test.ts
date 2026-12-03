@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   awaitingApproval, overdueInvoices, subscriptionEndingSoon, withoutLiveSubscription,
-  ENDING_WITHIN_DAYS, type QueueCompany,
+  historyAwaitingApproval, notConnected, pageHoldsEverySelected, pullRowHasProblem, uberPullWithGaps, unlinkedDrivers,
+  ENDING_WITHIN_DAYS, type QueueCompany, type QueuePullRow,
 } from './platformHome';
 
 /** The home's queue selections (panel r1, 02.12.2026), each held to its rule. */
@@ -91,5 +92,109 @@ describe('overdueInvoices', () => {
       { id: 'e', status: 'open', due_date: 'not a date' },
     ];
     expect(overdueInvoices(rows, NOW).map(i => i.id)).toEqual(['a']);
+  });
+});
+
+/*
+  The operations cards (panel phase 2, 03.12.2026). Rows come from the
+  operations read models, so names here are invented and every count is a
+  plain number.
+*/
+
+function pullRow(name: string, over: Partial<QueuePullRow>): QueuePullRow {
+  return {
+    company_id: `id-${name}`, company_name: name, paused: false,
+    days_failed: 0, days_with_gap: 0, unlinked_count: 0, pending_links: 0,
+    ...over,
+  };
+}
+
+describe('uberPullWithGaps', () => {
+  it('lists companies with a failed or gapped day, the most days first, and nothing else', () => {
+    const rows = [
+      pullRow('Ruhig', {}),
+      pullRow('Eine Lücke', { days_with_gap: 1 }),
+      pullRow('Drei', { days_failed: 2, days_with_gap: 1 }),
+      pullRow('Nur pausiert', { paused: true }),
+      pullRow('Nur unverknüpft', { unlinked_count: 4 }),
+    ];
+    expect(uberPullWithGaps(rows).map(row => row.company_name)).toEqual(['Drei', 'Eine Lücke']);
+  });
+
+  it('reads an unknown count as nothing to show, never as a problem', () => {
+    expect(uberPullWithGaps([pullRow('Unbekannt', { days_failed: null, days_with_gap: null })])).toEqual([]);
+  });
+
+  it('breaks a tie by name', () => {
+    const rows = [pullRow('Beta', { days_failed: 1 }), pullRow('Alpha', { days_with_gap: 1 })];
+    expect(uberPullWithGaps(rows).map(row => row.company_name)).toEqual(['Alpha', 'Beta']);
+  });
+});
+
+describe('unlinkedDrivers', () => {
+  it('lists unplaced earners and pending proposals together, the most first', () => {
+    const rows = [
+      pullRow('Ruhig', {}),
+      pullRow('Vorschlag', { pending_links: 1 }),
+      pullRow('Beides', { unlinked_count: 2, pending_links: 1 }),
+      pullRow('Nur Lücke', { days_with_gap: 3 }),
+    ];
+    expect(unlinkedDrivers(rows).map(row => row.company_name)).toEqual(['Beides', 'Vorschlag']);
+  });
+});
+
+describe('historyAwaitingApproval', () => {
+  it('lists only plans waiting for the company\'s yes, the oldest first', () => {
+    const rows = [
+      { company_id: 'a', company_name: 'Später', state: 'wait_approval', since: '2026-12-02T06:00:00Z' },
+      { company_id: 'b', company_name: 'Misst', state: 'measure', since: '2026-11-01T06:00:00Z' },
+      { company_id: 'c', company_name: 'Früher', state: 'wait_approval', since: '2026-12-01T06:00:00Z' },
+      { company_id: 'd', company_name: 'Wendet an', state: 'apply', since: '2026-11-20T06:00:00Z' },
+    ];
+    expect(historyAwaitingApproval(rows).map(row => row.company_name)).toEqual(['Früher', 'Später']);
+  });
+});
+
+describe('notConnected', () => {
+  it('lists the companies with no live credential, by name', () => {
+    const rows = [
+      { company_id: 'a', company_name: 'Zeta', connected: false },
+      { company_id: 'b', company_name: 'Verbunden', connected: true },
+      { company_id: 'c', company_name: 'Alpha', connected: false },
+    ];
+    expect(notConnected(rows).map(row => row.company_name)).toEqual(['Alpha', 'Zeta']);
+  });
+});
+
+describe('pullRowHasProblem', () => {
+  it('is the statement\'s sort key: paused, failed, gap, unlinked or pending', () => {
+    expect(pullRowHasProblem(pullRow('x', {}))).toBe(false);
+    for (const over of [{ paused: true }, { days_failed: 1 }, { days_with_gap: 1 }, { unlinked_count: 1 }, { pending_links: 1 }]) {
+      expect(pullRowHasProblem(pullRow('x', over)), JSON.stringify(over)).toBe(true);
+    }
+  });
+});
+
+describe('pageHoldsEverySelected', () => {
+  const problem = (row: { bad: boolean }) => row.bad;
+
+  it('is complete when the page holds the whole list', () => {
+    expect(pageHoldsEverySelected([{ bad: true }, { bad: true }], 2, problem)).toBe(true);
+  });
+
+  it('is complete when the page already reached the rows the database sorts after the problems', () => {
+    expect(pageHoldsEverySelected([{ bad: true }, { bad: false }], 250, problem)).toBe(true);
+  });
+
+  it('is a floor when every row of a short page is a problem and more rows exist', () => {
+    expect(pageHoldsEverySelected([{ bad: true }, { bad: true }], 250, problem)).toBe(false);
+  });
+
+  it('is a floor for an empty page of a list that is not empty', () => {
+    expect(pageHoldsEverySelected([], 3, problem)).toBe(false);
+  });
+
+  it('is complete for an empty list', () => {
+    expect(pageHoldsEverySelected([], 0, problem)).toBe(true);
   });
 });

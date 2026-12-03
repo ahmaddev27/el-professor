@@ -50,6 +50,7 @@ import { STATUS_OPTIONS as DIRECTORY_STATUS_OPTIONS } from '../pages/PlatformDir
 import { FEATURE_LABEL_KEY } from '../pages/PlatformPlansPage';
 import { BILLING_STATUS_BADGE, BILLING_STATUS_LABEL_KEYS } from '../pages/SubscriptionBillingPage';
 import { APPROVAL_LOOK, STATUS_CFG as PLATFORM_COMPANY_STATUS, SUBSCRIPTION_LOOK } from '../components/admin/platformCompanyLook';
+import { UBER_PULL_OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path: string): string => readFileSync(fileURLToPath(new URL(path, ROOT)), 'utf8');
@@ -275,6 +276,18 @@ describe('every stored code has a word', () => {
     delete copy.viewer;
     expect(missingFrom(Object.keys(copy), systemRoleNames())).toEqual(['viewer']);
   });
+
+  // The company's pull card on Einstellungen and, since panel phase 2, the
+  // platform's "Reidey & Uber" card both name a run's outcome through it.
+  it('Uber pull runs: every outcome a run may end in', () => {
+    expect(missingFrom(Object.keys(UBER_PULL_OUTCOME_KEYS), domainOf('uber_pull_runs_outcome_check'))).toEqual([]);
+  });
+
+  it('control: the outcome map without imported_with_gap is caught', () => {
+    const copy: Record<string, string> = { ...UBER_PULL_OUTCOME_KEYS };
+    delete copy.imported_with_gap;
+    expect(missingFrom(Object.keys(copy), domainOf('uber_pull_runs_outcome_check'))).toEqual(['imported_with_gap']);
+  });
 });
 
 describe('open text keeps its own name', () => {
@@ -298,6 +311,7 @@ describe('every word is in the German dictionary', () => {
     ...Object.values(OVERVIEW_STATUS_LABEL),
     ...Object.values(SYSTEM_ROLE_LABEL_KEYS),
     ...Object.values(MENU_ROLE_LABEL_KEYS),
+    ...Object.values(UBER_PULL_OUTCOME_KEYS),
   ];
 
   it('names no key de.ts lacks', () => {

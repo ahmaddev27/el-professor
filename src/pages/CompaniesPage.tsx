@@ -33,6 +33,7 @@ import CompanyModulesCard from '../components/admin/CompanyModulesCard';
 import CompanyTariffCard from '../components/admin/CompanyTariffCard';
 import CompanyBillingTab from '../components/admin/CompanyBillingTab';
 import CompanyAuditTab from '../components/admin/CompanyAuditTab';
+import CompanyOperationsCard from '../components/admin/CompanyOperationsCard';
 import { APPROVAL_LOOK, COMPANY_LINK_CLASS, SUBSCRIPTION_LOOK, CodeBadge, PlanBadge } from '../components/admin/platformCompanyLook';
 import type { CompanyRow } from '../hooks/usePlatformCompanies';
 import { roleLabel } from './AccountPage';
@@ -880,6 +881,8 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
                 </div>
               </div>
             </div>
+
+            <CompanyOperationsCard companyId={company.id} />
 
             <div className="glass-card space-y-3 rounded-surface p-5">
               <h3 className={SECTION_LABEL_CLASS}>{t('sa.companies.companyData')}</h3>
