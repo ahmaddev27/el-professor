@@ -326,3 +326,29 @@ describe('the share (29.11.2026: D1 only)', () => {
     expect(Object.keys(r.provenance.settings).filter(k => /revenueshare|basisincludes/i.test(k))).toEqual([]);
   });
 });
+
+describe('study mode (owner, 02.12.2026): one set of fares for every reader', () => {
+  const completedFareCents = (r: FullMonthResult) =>
+    r.month.rides.filter(x => x.status === 'completed').reduce((sum, x) => sum + Math.round(x.fare * 100), 0);
+
+  it('the revenue and the reconciliation read the scaled fares, which land within rounding of the target', () => {
+    const plain = run({ seed: 99 });
+    // Twice the plain sum plus a remainder, so the factor is neither 1 nor a round number.
+    const target = completedFareCents(plain) * 2 + 37;
+    const r = run({ seed: 99, studyMode: { enabled: true, targetUmsatzCents: target } });
+    const scaled = completedFareCents(r);
+    expect(r.provenance.studyMode).toMatchObject({ enabled: true, targetUmsatzCents: target });
+    expect(scaled).not.toBe(completedFareCents(plain));
+    // Each ride is rounded on its own, so the sum lands within a cent per ride of the target.
+    expect(Math.abs(scaled - target)).toBeLessThanOrEqual(r.month.rides.length);
+    expect(r.revenue.fareCents).toBe(scaled);
+    expect(r.financial.days.reduce((sum, d) => sum + d.simulatedFareCents, 0)).toBe(scaled);
+  });
+
+  it('off, nothing moves', () => {
+    const plain = run({ seed: 99 });
+    const r = run({ seed: 99, studyMode: { enabled: false, targetUmsatzCents: 123456 } });
+    expect(completedFareCents(r)).toBe(completedFareCents(plain));
+    expect(r.provenance.studyMode).toMatchObject({ enabled: false, scaleFactor: null });
+  });
+});
