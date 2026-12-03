@@ -408,6 +408,9 @@ export default function SuperAdminDashboard() {
               emptyText={t('admin.home.ops.pull.empty')}
               link={companiesLink}
               linkShowsRows={false}
+              footer={pullRead.status === 'ok' && (
+                <p className="text-xs text-fg-subtle">{t('admin.home.ops.pull.openRunNote')}</p>
+              )}
             >
               {withGaps.slice(0, QUEUE_PREVIEW_ROWS).map(row => (
                 <QueueRow key={row.company_id} to={companyPage(row.company_id, 'overview')} name={row.company_name}

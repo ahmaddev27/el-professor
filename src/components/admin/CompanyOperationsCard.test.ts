@@ -31,6 +31,9 @@ vi.mock('../../contexts/SuperAdminContext', () => ({
   useSuperAdmin: () => ({ platformCan: (capability: string) => world.capabilities.includes(capability) }),
 }));
 vi.mock('../../contexts/LanguageContext', () => ({ useTranslation: () => world.translation }));
+vi.mock('./UberPullPauseButton', () => ({
+  default: ({ paused }: { paused: boolean }) => createElement('span', { 'data-testid': 'pause-button', 'data-paused': String(paused) }),
+}));
 vi.mock('../../lib/platformOperationsClient', () => ({ fetchCompanyOperations: world.fetchCompanyOperations }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -138,5 +141,13 @@ describe('the company\'s Reidey & Uber card', () => {
     unknown.connection.last_pull_outcome = 'something_new';
     world.fetchCompanyOperations.mockResolvedValue(unknown);
     expect(textOf(await mount())).toContain('something_new');
+  });
+
+  it('draws the pause button beside the badge when there is a pull row, and not without one', async () => {
+    const tree = await mount();
+    expect(tree.root.findAll(n => n.props['data-testid'] === 'pause-button')).toHaveLength(1);
+    world.fetchCompanyOperations.mockResolvedValue({ ...OPERATIONS(), uberPull: null });
+    const none = await mount();
+    expect(none.root.findAll(n => n.props['data-testid'] === 'pause-button')).toHaveLength(0);
   });
 });

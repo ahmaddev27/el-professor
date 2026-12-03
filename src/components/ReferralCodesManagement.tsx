@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
-import { deleteChecked } from '../lib/writeOutcome';
+import { callPlatformRpc, PlatformRpcError } from '../lib/platformRpc';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import { Plus, Pencil as Edit2, Trash2, RefreshCw, Gift, Check, X, ToggleLeft, ToggleRight } from 'lucide-react';
@@ -110,21 +110,15 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
     if (!code || !name) return;
     setSaving(true);
     try {
-      if (editingId) {
-        const { error } = await supabase
-          .from('referrals')
-          .update({ ref_code: code, name, description: form.description.trim() || null, updated_at: new Date().toISOString() })
-          .eq('id', editingId);
-        if (error) throw error;
-        showToast('success', t('codes.referral.updated'));
-      } else {
-        const { data: { user } } = await supabase.auth.getUser();
-        const { error } = await supabase
-          .from('referrals')
-          .insert({ ref_code: code, name, description: form.description.trim() || null, created_by: user?.id ?? null });
-        if (error) throw error;
-        showToast('success', t('codes.referral.created'));
-      }
+      // One audited RPC for both (panel R3). It records the creator and the
+      // stamp itself, and an empty description is stored as none.
+      await callPlatformRpc('platform_referral_code_save', {
+        p_id: editingId,
+        p_ref_code: code,
+        p_name: name,
+        p_description: form.description.trim(),
+      });
+      showToast('success', t(editingId ? 'codes.referral.updated' : 'codes.referral.created'));
       setForm(emptyForm);
       setEditingId(null);
       setShowForm(false);
@@ -138,11 +132,7 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
 
   const handleToggleActive = async (r: ReferralCode) => {
     try {
-      const { error } = await supabase
-        .from('referrals')
-        .update({ is_active: !r.is_active, updated_at: new Date().toISOString() })
-        .eq('id', r.id);
-      if (error) throw error;
+      await callPlatformRpc('platform_referral_code_set_active', { p_id: r.id, p_active: !r.is_active });
       showToast('success', t(
         !r.is_active ? 'codes.referral.activated' : 'codes.referral.deactivated',
         { code: r.ref_code },
@@ -156,15 +146,16 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
   const handleDelete = async (r: ReferralCode) => {
     if (!window.confirm(t('codes.referral.deleteConfirm', { code: r.ref_code }))) return;
     try {
-      const outcome = await deleteChecked(supabase, 'referrals', q => q.eq('id', r.id));
-      if (outcome === 'refused') {
-        showToast('error', t('common.writeRefused'));
-        return;
-      }
-      if (outcome === 'gone') showToast('warning', t('common.writeAlreadyGone'));
-      else showToast('success', t('codes.referral.deleted', { code: r.ref_code }));
+      await callPlatformRpc('platform_referral_code_delete', { p_id: r.id });
+      showToast('success', t('codes.referral.deleted', { code: r.ref_code }));
       load();
     } catch (err: any) {
+      // Someone else deleted it first: the list is stale, not the write refused.
+      if (err instanceof PlatformRpcError && err.reason === 'not_found') {
+        showToast('warning', t('common.writeAlreadyGone'));
+        load();
+        return;
+      }
       showToast('error', err.message || t('common.error'));
     }
   };

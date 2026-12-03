@@ -78,7 +78,6 @@ vi.mock('../lib/platformBillingClient', () => ({
   fetchInvoices: world.fetchInvoices,
   fetchSubscriptions: world.fetchSubscriptions,
   fetchAllActiveSubscriptions: async () => [],
-  fetchInvoicedCompanyIds: async () => new Set<string>(),
 }));
 vi.mock('../lib/platformDirectoryClient', () => ({ fetchCompanies: world.fetchCompanies }));
 vi.mock('../lib/platformSettingsClient', () => ({ getInvoiceSeller: async () => null }));

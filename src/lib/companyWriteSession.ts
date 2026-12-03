@@ -37,6 +37,7 @@ import { liveCompanyContext, type PlatformAccess } from './platformAccess';
 export const COMPANY_WRITE_SESSION_REASONS = {
   firstAdmin: 'Erster Administrator nach Anlage der Firma',
   addUser: 'Benutzer anlegen aus der Firmenliste',
+  uberPullPause: 'Uber-Abruf pausieren oder fortsetzen',
 } as const;
 
 export type CompanyWriteSessionPurpose = keyof typeof COMPANY_WRITE_SESSION_REASONS;

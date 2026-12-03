@@ -67,16 +67,3 @@ export function fetchAllActiveSubscriptions(): Promise<PlatformSubscriptionRow[]
     fetchSubscriptions({ companyId: null, status: 'active', pageIndex }));
 }
 
-/**
- * The companies that already have an invoice for one period, so generation can
- * skip them. Null means the check could not be read — the caller then proceeds
- * and lets the UNIQUE (company_id, invoice_month, invoice_year) decide, which is
- * what the direct query did when it failed: it returned nothing and the insert
- * was refused with 23505.
- */
-export async function fetchInvoicedCompanyIds(month: number, year: number): Promise<Set<string> | null> {
-  const rows = await collectAllPages<PlatformInvoiceRow, PlatformInvoiceSummary>(pageIndex =>
-    fetchInvoices({ companyId: null, month, year, status: 'all', search: '', pageIndex }))
-    .catch(() => null);
-  return rows === null ? null : new Set(rows.map(row => row.company_id));
-}

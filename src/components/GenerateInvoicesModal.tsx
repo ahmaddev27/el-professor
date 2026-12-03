@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FileText, Loader2 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { callPlatformRpc } from '../lib/platformRpc';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -9,13 +9,18 @@ import {
   Alert, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, NativeSelect,
 } from './ui';
-import { fetchAllActiveSubscriptions, fetchInvoiceQuotes, fetchInvoicedCompanyIds } from '../lib/platformBillingClient';
+import { fetchAllActiveSubscriptions, fetchInvoiceQuotes } from '../lib/platformBillingClient';
 import type { PlatformInvoiceQuote, PlatformSubscriptionRow } from '../lib/platformBilling';
-import { invoiceDueDate } from '../utils/invoiceDueDate';
 
 interface Props {
   onClose: () => void;
   onGenerated: () => void;
+}
+
+/** A company `platform_invoices_generate` did not invoice, and why. */
+interface GenerateSkip {
+  company_id: string;
+  reason: string;
 }
 
 // Holds TranslationKeys: this list is module-level and t() is a hook value. These
@@ -93,59 +98,37 @@ export default function GenerateInvoicesModal({ onClose, onGenerated }: Props) {
     const errors: string[] = [];
 
     try {
-      // Which companies already have an invoice for this period. The invoice
-      // table is no longer readable across companies, so this is the audited
-      // read model; null means the check could not be made, and then the
-      // UNIQUE (company_id, invoice_month, invoice_year) decides, exactly as it
-      // did when the direct query failed and returned nothing.
-      const existingSet = (await fetchInvoicedCompanyIds(month, year)) ?? new Set<string>();
+      // One audited call creates the period's invoices in one transaction
+      // (panel R3): it skips a company already invoiced for the period, prices
+      // each from the same quote rows this dialog shows, numbers them and
+      // inserts them. Only the companies counted above are passed, so a
+      // subscription activated after the dialog opened is not invoiced unseen.
+      const answer = await callPlatformRpc('platform_invoices_generate', {
+        p_month: month,
+        p_year: year,
+        p_company_ids: activeSubs.map(sub => sub.company_id),
+      });
+      const labelOf = new Map(activeSubs.map(sub => [sub.company_id, companyLabel(sub)]));
+      const label = (companyId: string) => labelOf.get(companyId) ?? companyId.slice(0, 8);
 
-      for (const sub of activeSubs) {
-        if (existingSet.has(sub.company_id)) {
-          skipped.push(companyLabel(sub));
-          continue;
-        }
-
-        // The amount is the database's quote for this period, not the
-        // subscription's stored rate: a missing quote creates nothing.
-        const quote = quotes.get(sub.id);
-        if (!quote) {
-          errors.push(t('bill.invoice.quoteFailed') + ' ' + companyLabel(sub));
-          continue;
-        }
-
-        // Generate invoice number via RPC
-        const { data: invNum } = await supabase.rpc('generate_invoice_number', { p_year: year });
-        if (!invNum) {
-          errors.push(t('bill.invoice.numberFailed', { company: companyLabel(sub) }));
-          continue;
-        }
-
-        const dueDate = invoiceDueDate(year, month, sub.billing_day);
-
-        const { error: insertErr } = await supabase
-          .from('subscription_invoices')
-          .insert({
-            company_id: sub.company_id,
-            subscription_id: sub.id,
-            invoice_month: month,
-            invoice_year: year,
-            invoice_number: invNum,
-            amount: quote.amountCents / 100,
-            status: 'open',
-            payment_method: 'cash',
-            due_date: dueDate,
-          });
-
-        if (insertErr) {
-          if (insertErr.code === '23505') {
-            skipped.push(companyLabel(sub));
-          } else {
-            errors.push(`${companyLabel(sub)}: ${insertErr.message}`);
-          }
-        } else {
-          created.push(companyLabel(sub));
-        }
+      for (const entry of (answer.created as { company_id: string }[] | undefined) ?? []) {
+        created.push(label(entry.company_id));
+      }
+      for (const skip of (answer.skipped as GenerateSkip[] | undefined) ?? []) {
+        const company = label(skip.company_id);
+        if (skip.reason === 'already_invoiced') skipped.push(company);
+        else if (skip.reason === 'quote_unavailable') errors.push(t('bill.invoice.quoteFailed') + ' ' + company);
+        // A number another writer took is a numbering failure, not an existing
+        // invoice: this company got none, and a second run creates it.
+        else if (skip.reason === 'number_unavailable' || skip.reason === 'number_taken') {
+          errors.push(t('bill.invoice.numberFailed', { company }));
+        } else if (skip.reason === 'no_active_subscription') {
+          errors.push(t('bill.invoice.skip.noActiveSubscription', { company }));
+        } else if (skip.reason === 'invalid') {
+          errors.push(t('bill.invoice.skip.invalid', { company }));
+        // The one place a stored code reaches the screen: a reason a later RPC adds before this
+        // build names it. Every reason the RPC emits today has its own sentence above.
+        } else errors.push(t('bill.invoice.skip.other', { company, reason: skip.reason }));
       }
 
       setResults({ created: created.length, skipped: skipped.length, errors });

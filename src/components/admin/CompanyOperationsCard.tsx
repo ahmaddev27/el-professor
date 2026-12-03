@@ -12,6 +12,11 @@
  * opened. A failed read says so; it never draws a dash grid that looks like a
  * company with nothing to report.
  *
+ * The pause button sits in the morning-pull fact here, not on the Aktionen
+ * tab, because only this card's audited read knows whether the pull is paused,
+ * and a second copy of the read on Aktionen would write a second `read` row
+ * every time the company page opens.
+ *
  * It names no person: the earners the pull could not place are a count here,
  * and the company's own Einstellungen card is where their names are.
  */
@@ -26,6 +31,7 @@ import { platformReadRefusalKey } from '../../lib/platformReadModels';
 import { uberPullOutcomeKey } from '../../lib/uberPullOutcomeLabels';
 import type { TranslationKey } from '../../i18n';
 import { Alert, Badge, Button, formatDate } from '../ui';
+import UberPullPauseButton from './UberPullPauseButton';
 
 type Read =
   | { status: 'loading' }
@@ -88,14 +94,14 @@ export default function CompanyOperationsCard({ companyId }: { companyId: string
       {read.status === 'failed' && (
         <Alert tone="caution" title={t('admin.read.failedTitle')}>{t(read.key)}</Alert>
       )}
-      {read.status === 'ok' && <OperationsFacts value={read.value} />}
+      {read.status === 'ok' && <OperationsFacts value={read.value} companyId={companyId} onChanged={() => { void load(); }} />}
     </section>
   );
 }
 
 // ── Presentation ──
 
-function OperationsFacts({ value }: { value: CompanyOperations }) {
+function OperationsFacts({ value, companyId, onChanged }: { value: CompanyOperations; companyId: string; onChanged: () => void }) {
   const { t } = useTranslation();
   const { connection, uberPull, history } = value;
   const outcomeKey = connection ? uberPullOutcomeKey(connection.last_pull_outcome) : null;
@@ -130,9 +136,14 @@ function OperationsFacts({ value }: { value: CompanyOperations }) {
       <Fact label={t('admin.ops.card.morningPull')}>
         {uberPull === null
           ? <span className="text-fg-muted">{t('admin.ops.card.noCredential')}</span>
-          : uberPull.paused
-            ? <Badge tone="caution">{t('admin.ops.card.paused')}</Badge>
-            : <Badge tone="positive">{t('admin.ops.card.running')}</Badge>}
+          : (
+            <span className="inline-flex flex-wrap items-center gap-2">
+              {uberPull.paused
+                ? <Badge tone="caution">{t('admin.ops.card.paused')}</Badge>
+                : <Badge tone="positive">{t('admin.ops.card.running')}</Badge>}
+              <UberPullPauseButton companyId={companyId} paused={uberPull.paused} onChanged={onChanged} />
+            </span>
+          )}
       </Fact>
 
       {uberPull !== null && (

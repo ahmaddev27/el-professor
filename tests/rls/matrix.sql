@@ -3661,6 +3661,17 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('platform_company_set_module(company A, werkstatt off)',
      $q$SELECT platform_company_set_module('c0000000-0000-4000-8000-00000000000a', 'werkstatt', false)::text$q$,
      'PNNNNNY', NULL),
+    -- 20261203120010: the panel's pause of one company's morning Uber pull, on
+    -- companies.lifecycle. Its one write lands in uber_pull_schedules, whose
+    -- context triggers refuse it outside a support session on that company, so
+    -- a plain success cell would read N for `super` too and measure nothing.
+    -- The cell asks whether the CAPABILITY passed instead: every principal
+    -- without it is answered `denied`, and `super` is answered something else
+    -- (support_session_required, with no context open). The sessions, the
+    -- write and both audit rows are tests/rls/platform-uber-pull-pause.sql's.
+    ('platform_uber_pull_set_paused(company A, pause): capability passes',
+     $q$SELECT (platform_uber_pull_set_paused('c0000000-0000-4000-8000-00000000000a', true, 'mx') ->> 'reason') IS DISTINCT FROM 'denied'$q$,
+     'PNNNNNY', NULL),
     ('platform_subscription_assign(company A)',
      $q$SELECT platform_subscription_assign('c0000000-0000-4000-8000-00000000000a', {ref:rpc_plan})::text$q$,
      'PNNNNNY', NULL),
@@ -3687,6 +3698,26 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
      'PNNNNNY', NULL),
     ('platform_discount_code_delete(code of A)',
      $q$SELECT platform_discount_code_delete({ref:discount_codes})::text$q$,
+     'PNNNNNY', NULL),
+    -- 20261203100000 (panel R3): the referral codes and the invoice generator,
+    -- which the panel wrote directly until then. Same capability and shape as
+    -- the discount trio and the invoice RPCs above; referrals carry no company,
+    -- so "of A" only names the fixture row. tests/rls/panel-audit-channel.sql
+    -- takes each through its refusals, its audit row and its bound.
+    ('platform_referral_code_save(create)',
+     $q$SELECT platform_referral_code_save(NULL, 'MX-RPC-REF', 'MX')::text$q$,
+     'PNNNNNY', NULL),
+    ('platform_referral_code_save(update code of A)',
+     $q$SELECT platform_referral_code_save({ref:referrals}, NULL, 'MX renamed')::text$q$,
+     'PNNNNNY', NULL),
+    ('platform_referral_code_set_active(code of A, false)',
+     $q$SELECT platform_referral_code_set_active({ref:referrals}, false)::text$q$,
+     'PNNNNNY', NULL),
+    ('platform_referral_code_delete(code of A)',
+     $q$SELECT platform_referral_code_delete({ref:referrals})::text$q$,
+     'PNNNNNY', NULL),
+    ('platform_invoices_generate(11/2026, company A)',
+     $q$SELECT platform_invoices_generate(11, 2026, ARRAY['c0000000-0000-4000-8000-00000000000a']::uuid[])::text$q$,
      'PNNNNNY', NULL),
     ('platform_staff_add(a company-less account, owner)',
      $q$SELECT platform_staff_add({ref:rpc_staff_free}, 'owner', 'mx')::text$q$,
