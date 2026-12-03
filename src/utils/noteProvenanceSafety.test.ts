@@ -82,11 +82,17 @@ describe('every read of driver_notes names its columns, and none is a provenance
     expect(star.map(read => read.file)).toEqual(['pages/NotesPage.tsx']);
   });
 
-  it('selects no provenance column anywhere else', () => {
+  it('selects no provenance column anywhere else, bar the one the simulator reads', () => {
+    // 03.12.2026, owner: a note a reviewer rejected no longer blocks a SIMULATED
+    // shift, so the simulator's own loader reads `verification_status`. It feeds
+    // `utils/simulatedRides` only, which is not an engine in the list below and
+    // never reaches Monatsplanung; every other column stays refused here.
+    const allowed = new Map([['lib/simulationInputsClient.ts', new Set(['verification_status'])]]);
     const offenders: string[] = [];
     for (const read of reads) {
       if (read.file === 'pages/NotesPage.tsx') continue;
       for (const column of [...PROVENANCE_COLUMNS, ...POSITION_COLUMNS]) {
+        if (allowed.get(read.file)?.has(column)) continue;
         if (word(column).test(read.columns)) offenders.push(`${read.file}: ${column}`);
       }
     }

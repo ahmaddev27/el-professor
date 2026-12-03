@@ -118,6 +118,8 @@ export interface ConstraintDecision {
   needsHumanReview: boolean;
   /** Why the effect is what it is. German, like every other operator-facing reason. */
   reason: string;
+  /** The note a `driver_note` row describes, so a caller can tell two notes of one type apart. Absent on every other row. */
+  noteId?: string | null;
 }
 
 // ── Driver events ───────────────────────────────────────────────────────────
@@ -362,6 +364,7 @@ function decisionForNote(
     windowFromNoticeDate: window.fromNotice,
     needsHumanReview: verdict.needsHumanReview,
     reason: verdict.reason,
+    noteId: note.id ?? null,
   };
 }
 

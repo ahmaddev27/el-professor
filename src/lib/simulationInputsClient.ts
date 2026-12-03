@@ -33,12 +33,16 @@ async function fetchAll<Row>(
  * one-sided date bound as the monthly plan: a note whose end date lies before
  * `fromDate` cannot touch the month, one with no end date is fetched whatever
  * its dates say. Too wide only costs rows; too narrow drops a constraint.
+ *
+ * `verification_status` is read for the simulator alone (owner, 03.12.2026): a
+ * note a reviewer rejected no longer blocks a simulated shift. The planner's own
+ * reads still name no provenance column (`noteProvenanceSafety.test.ts`).
  */
 export async function loadDriverNotes(companyId: string, fromDate: string): Promise<Map<string, StructuredNote[]>> {
-  const rows = await fetchAll<StructuredNote & { car_id?: string | null }>((from, to) =>
+  const rows = await fetchAll<StructuredNote & { car_id?: string | null; verification_status?: string | null }>((from, to) =>
     supabase
       .from('driver_notes')
-      .select('id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id')
+      .select('id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, verification_status')
       .eq('company_id', companyId)
       .neq('note_planning_behavior', 'neutral')
       .or(`end_date.is.null,end_date.gte.${fromDate}`)
