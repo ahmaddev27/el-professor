@@ -10,7 +10,7 @@ const DATA_START = '2026-04-08'; // a Wednesday: its Monday is 2026-04-06
 
 interface World {
   deps: BackfillDeps;
-  income: Array<{ start: string; end: string }>;
+  income: Array<{ start: string; end: string; key?: string }>;
   pulls: Array<{ from: string; to: string; gran: string }>;
   failWriteAt: { value: string | null };
   stop: { value: boolean };
@@ -21,6 +21,8 @@ interface World {
   linkMade: { value: boolean };
   unmatched: { value: string[] };
   unmatchedTrips: { value: number | null };
+  /** Reidey's newer answer: an earner it cannot place, with figures and an Uber uuid. */
+  pricedEarner: { value: boolean };
   negativePromotion: { value: boolean };
   negativeCash: { value: boolean };
   resolveCalls: Array<Array<{ externalDriverId: string; name: string }>>;
@@ -39,6 +41,7 @@ function world(dataStart: string | null = DATA_START): World {
     linkMade: { value: false },
     unmatched: { value: [] as string[] },
     unmatchedTrips: { value: null as number | null },
+    pricedEarner: { value: false },
     negativePromotion: { value: false },
     negativeCash: { value: false },
     resolveCalls: [] as World['resolveCalls'],
@@ -66,11 +69,21 @@ function world(dataStart: string | null = DATA_START): World {
         const d = driver(fare);
         if (w.negativePromotion.value) d.promotionCents = -500;
         if (w.negativeCash.value) d.cashCents = -500;
-        return { segment: seg, drivers: fare > 0 ? [d] : [] };
+        const priced = w.pricedEarner.value && fare > 0 ? [{
+          name: ' Former Driver ', uberDriverUuid: 'U-9', trips: 1,
+          fareCents: 700, promotionCents: 0, tipsCents: 0, cashCents: 0,
+        }] : [];
+        return { segment: seg, drivers: fare > 0 ? [d] : [], unmatched: priced };
       });
       const noLink = w.unlinked.value && !w.linkMade.value;
       const links: Record<string, { driverId: string; driverName: string }> = noLink ? {} : { '7': { driverId: 'd1', driverName: 'Anna' } };
-      const unmatched = w.unmatched.value.map(name => ({ name, uberDriverUuid: null, trips: w.unmatchedTrips.value }));
+      const unmatched = [
+        ...w.unmatched.value.map(name => ({
+          name, uberDriverUuid: null, trips: w.unmatchedTrips.value,
+          fareCents: null, promotionCents: null, tipsCents: null, cashCents: null,
+        })),
+        ...weeks.flatMap(wk => wk.unmatched).slice(0, 1),
+      ];
       return { ok: true, weeks, links, unmatched };
     },
     resolve: async earners => {
@@ -85,7 +98,7 @@ function world(dataStart: string | null = DATA_START): World {
       if (w.failWriteAt.value !== null && start >= w.failWriteAt.value) {
         return { ok: false, reason: 'inc.uber.err.partnerUnavailable' };
       }
-      for (const r of rows) income.push({ start: r.period_start, end: r.period_end });
+      for (const r of rows) income.push({ start: r.period_start, end: r.period_end, key: r.external_driver_id });
       return { ok: true, inserted: rows.length };
     },
     sleep: async () => {},
@@ -220,6 +233,31 @@ describe('runEarningsBackfill', () => {
     const gap = (out as { unmatched: Array<{ trips: number | null }> }).unmatched;
     expect(gap).toHaveLength(1);
     expect(gap[0].trips).toBeGreaterThan(2); // more than one piece named them
+  });
+
+  it('books a priced earner without a driver, day by day, and reports no gap (02.12.2026)', async () => {
+    const x = world();
+    x.pricedEarner.value = true;
+    const out = await runEarningsBackfill(x.deps);
+    const days = diffDaysIso(DATA_START, THROUGH) + 1;
+    const earner = x.income.filter(r => r.key === 'uber:u-9');
+    expect(earner).toHaveLength(days);
+    expect(earner.every(r => r.start === r.end)).toBe(true);
+    expect(x.income.filter(r => r.key === '7')).toHaveLength(days);
+    expect(out.status).toBe('done');
+    expect((out as { unmatched: unknown[] }).unmatched).toHaveLength(0);
+    // Nothing is created or linked for them.
+    expect(x.resolveCalls).toHaveLength(0);
+  });
+
+  it('an earner Reidey sends without figures stays the gap, beside a priced one', async () => {
+    const x = world();
+    x.pricedEarner.value = true;
+    x.unmatched.value = ['Nobody Known'];
+    const out = await runEarningsBackfill(x.deps);
+    expect(out.status).toBe('gap');
+    expect((out as { unmatched: Array<{ name: string }> }).unmatched.map(u => u.name)).toEqual(['Nobody Known']);
+    expect(x.income.some(r => r.key === 'uber:u-9')).toBe(true);
   });
 
   it('stores a negative promotion as a row, so the day is complete and nothing is listed', async () => {

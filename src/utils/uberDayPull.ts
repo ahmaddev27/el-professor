@@ -25,7 +25,13 @@ export interface PulledPiece {
 const sameEarner = (a: UnmatchedEarner, b: UnmatchedEarner) =>
   a.uberDriverUuid !== null && b.uberDriverUuid !== null ? a.uberDriverUuid === b.uberDriverUuid : a.name === b.name;
 
-/** One preview out of the pieces: days in order, links joined, an earner met twice listed once with trips summed. */
+/**
+ * One preview out of the pieces: days in order, links joined, an earner met
+ * twice listed once with trips summed. Each day keeps its own earners
+ * (`WeekEarnings.unmatched`), and those, with their figures, are what is booked
+ * without a driver; the joined list names the earners and its figures are the
+ * first day's, read by nothing that books.
+ */
 export function mergePieces(pieces: readonly PulledPiece[]): PulledPiece {
   const unmatched: UnmatchedEarner[] = [];
   for (const earner of pieces.flatMap(p => p.unmatched)) {
