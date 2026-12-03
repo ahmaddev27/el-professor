@@ -323,6 +323,31 @@ BEGIN
 END $$;
 
 /**
+  The request count. NULL when one call naming p_companies writes an audit row
+  whose requested_companies is p_expect.
+*/
+CREATE OR REPLACE FUNCTION _pac_requested(p_owner uuid, p_month integer, p_year integer,
+                                          p_companies uuid[], p_expect integer) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_from   bigint := _pac_log_from();
+  v_answer text;
+  v_got    text;
+BEGIN
+  v_answer := _pac_do(p_owner, format('SELECT platform_invoices_generate(%s, %s, %L::uuid[])::text',
+                                      p_month, p_year, p_companies));
+  IF v_answer LIKE 'ERR%' OR (v_answer::jsonb ->> 'success') IS DISTINCT FROM 'true' THEN
+    RETURN 'answered ' || left(v_answer, 300);
+  END IF;
+  SELECT after_value ->> 'requested_companies' INTO v_got
+    FROM app_private.platform_audit_log WHERE id > v_from AND action = 'invoice.generate';
+  IF v_got IS DISTINCT FROM p_expect::text THEN
+    RETURN format('the row counts %s requested companies, not %s', coalesce(v_got, 'NULL'), p_expect);
+  END IF;
+  RETURN NULL;
+END $$;
+
+/**
   A mutation control: rewrite p_fn's live definition, replacing p_from (which
   must occur exactly once) by p_to, run p_extra if given, evaluate p_check (a
   SQL expression answering a check's text), and require the check to FAIL.
@@ -593,14 +618,15 @@ BEGIN
 
   -- A named company without an active subscription is answered, not dropped.
   v_from := _pac_log_from();
+  -- v_stray is named twice: it is one company, answered once and counted once.
   v_ans := _pac_do(owner, format('SELECT platform_invoices_generate(3, 2027, %L::uuid[])::text',
-                                 ARRAY[co_a, v_stray]))::jsonb;
+                                 ARRAY[co_a, v_stray, v_stray]))::jsonb;
   PERFORM _pac_ok('a company with no active subscription is skipped as no_active_subscription',
     jsonb_array_length(v_ans -> 'created') = 1
     AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_ans -> 'skipped') e
                  WHERE e ->> 'company_id' = v_stray::text AND e ->> 'reason' = 'no_active_subscription'));
   SELECT * INTO v_row FROM app_private.platform_audit_log WHERE id > v_from;
-  PERFORM _pac_ok('one ok row per call, with the counts and the created ids, and no value before',
+  PERFORM _pac_ok('one ok row per call, with the counts (a company named twice counted once) and the created ids, and no value before',
     (SELECT count(*) FROM app_private.platform_audit_log WHERE id > v_from) = 1
     AND v_row.outcome = 'ok' AND v_row.action = 'invoice.generate' AND v_row.target_type = 'invoice'
     AND v_row.before_value IS NULL
@@ -622,6 +648,9 @@ BEGIN
   PERFORM _pac_ok('a NULL inside the company list is a broken contract (22023)',
     _pac_do(owner, format('SELECT platform_invoices_generate(4, 2027, %L::uuid[])::text', ARRAY[co_a, NULL]))
       LIKE 'ERR 22023%');
+  PERFORM _pac_holds('a company named twice is one requested company',
+    _pac_requested(owner, 5, 2027,
+                   ARRAY['c0000000-0000-4000-8000-00000000000a', 'c0000000-0000-4000-8000-00000000000a']::uuid[], 1));
   PERFORM _pac_ok('and none of them created an invoice for April',
     NOT EXISTS (SELECT 1 FROM subscription_invoices WHERE invoice_year = 2027 AND invoice_month = 4));
 END $$;
@@ -747,6 +776,12 @@ BEGIN
     'public.platform_invoices_generate(integer,integer,uuid[])',
     'c_audit_max_ids CONSTANT integer := 500;', 'c_audit_max_ids CONSTANT integer := 100000;',
     format('_pac_bound(%s, 11, 2027, 900)', owner));
+  -- A company named twice is one request.
+  PERFORM _pac_control('generate that counts a company named twice as two requests',
+    'public.platform_invoices_generate(integer,integer,uuid[])',
+    'ELSE (SELECT count(DISTINCT u.company_id)::integer', 'ELSE (SELECT count(u.company_id)::integer',
+    format('_pac_requested(%s, 12, 2027, %L::uuid[], 1)', owner,
+           ARRAY['c0000000-0000-4000-8000-00000000000a', 'c0000000-0000-4000-8000-00000000000a']::uuid[]));
 END $$;
 
 ROLLBACK;
