@@ -4,7 +4,7 @@ import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from '.
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
-  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, simulatedFileName,
+  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
 } from './marker';
 import {
   TOTAL_LABEL,
@@ -557,6 +557,10 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Echte Fahrten mit unlesbarem Betrag', p.realTrips ? p.realTrips.unreadableAmounts : 'nicht gelesen'],
     // The fare tariff, measured from the company's real trips or the standard one with its reason (01.12.2026).
     ...fareTariffLines(p.fareTariff),
+    // Study mode (owner request 02.12.2026): whether fares were calibrated to a target Umsatz
+    ['Studienmodus', p.studyMode ? (p.studyMode.enabled ? 'JA' : 'NEIN') : 'nicht uebergeben'],
+    ['Ziel-Umsatz (EUR)', p.studyMode?.enabled && p.studyMode.targetUmsatzCents ? (p.studyMode.targetUmsatzCents / 100).toFixed(2) : ''],
+    ['Skalierungsfaktor', p.studyMode?.enabled && p.studyMode.scaleFactor ? p.studyMode.scaleFactor.toFixed(4) : ''],
     // Section 5 and 6: the money against Uber, a status of its own beside the export status (D10).
     ...financialLines(result),
     ...settingLines('Einstellung ', p.settings),
@@ -702,8 +706,12 @@ export function bookRows(result: FullMonthResult): Row[] {
 }
 
 /** The book's payload: the rows, one empty row, then the notice in column A. Checked against the contract. */
-export function assembleBookPayload(rows: Row[]): WorkbookPayload {
-  const sheetRows = [...rows, [], [SIMULATED_NOTICE]].map(r => r.map(toPayloadCell));
+export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = false): WorkbookPayload {
+  const noticeRows: Row[] = [[SIMULATED_NOTICE]];
+  if (studyModeEnabled) {
+    noticeRows.push([STUDY_MODE_NOTICE]);
+  }
+  const sheetRows = [...rows, [], ...noticeRows].map(r => r.map(toPayloadCell));
   const payload: WorkbookPayload = {
     version: CONTRACT_VERSION,
     sheets: [{ name: SIMULATED_SHEET_NAME, header: true, rows: sheetRows }],
@@ -729,6 +737,6 @@ export function assembleBookPayload(rows: Row[]): WorkbookPayload {
 export function buildMonthReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
   return {
     fileName: reportFileName('Monatsbericht', result, verification),
-    payload: assembleBookPayload(bookRows(result)),
+    payload: assembleBookPayload(bookRows(result), result.provenance.studyMode?.enabled ?? false),
   };
 }

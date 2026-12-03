@@ -796,6 +796,9 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ...settingLines('Einstellung ', p.settings),
       ...settingLines('Option ', p.options),
       ...settingLines('Eingabe ', p.inputs),
+      ['Studienmodus', p.studyMode ? (p.studyMode.enabled ? 'JA' : 'NEIN') : 'nicht uebergeben'],
+      ['Ziel-Umsatz (EUR)', p.studyMode?.enabled && p.studyMode.targetUmsatzCents ? (p.studyMode.targetUmsatzCents / 100).toFixed(2) : ''],
+      ['Skalierungsfaktor', p.studyMode?.enabled && p.studyMode.scaleFactor ? p.studyMode.scaleFactor.toFixed(4) : ''],
       ...routingLines(result),
     ]),
   ];

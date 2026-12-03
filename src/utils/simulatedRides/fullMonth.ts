@@ -48,6 +48,7 @@ import type { BaseSource } from './baseSelection';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import { plateKey, type RealTrip, type RealTripsRead } from './realTrips';
 import { notReadFareTariff, type FareTariffRecord } from './fareTariff';
+import { calibrateTariffToTarget, applyCalibratedTariff, type StudyModeConfig, DEFAULT_BASE_TARIFF } from './studyMode';
 
 /**
  * A full calendar month of simulated rides (external audit round 3, section 2).
@@ -229,6 +230,13 @@ export interface FullMonthInput {
    * Nothing here scales it; the record is printed as it came.
    */
   fareTariff?: FareTariffRecord;
+  /**
+   * Study mode configuration (owner request 02.12.2026). When enabled, the
+   * simulator calibrates fares to match a target Umsatz. The month is generated
+   * once with the base tariff, then fares are re-computed with a scaled tariff
+   * so total fares equal the target. Output is labeled STUDY MODE.
+   */
+  studyMode?: StudyModeConfig;
 }
 
 /** What the caller measured before the month was built, printed on the source sheet. */
@@ -350,6 +358,8 @@ export interface Provenance {
   fareTariff: FareTariffRecord;
   /** What the tips and the share were reconciled against: the Uber figures' digest and the share setting. */
   financial: { uberDigest: string | null; shareSetting: ShareSetting | null; settingsSource: SettingsSource };
+  /** Study mode info: whether it was enabled, the target Umsatz, and the scale factor applied. */
+  studyMode: { enabled: boolean; targetUmsatzCents: number | null; scaleFactor: number | null } | null;
   /**
    * The run's identity: a hash of everything that built the month, so the same
    * inputs give the same id and a record can be traced to its month.
@@ -746,6 +756,24 @@ export function generateFullMonth(
 
   const revenue = countRevenue(month.rides, settings);
 
+  // Study mode: calibrate fares to target Umsatz (owner request 02.12.2026)
+  let studyModeProvenance: Provenance['studyMode'] = null;
+  if (input.studyMode?.enabled && input.studyMode.targetUmsatzCents !== null && input.studyMode.targetUmsatzCents > 0) {
+    const calibratedTariff = calibrateTariffToTarget(DEFAULT_BASE_TARIFF, month, input.studyMode.targetUmsatzCents);
+    applyCalibratedTariff(month, calibratedTariff);
+    studyModeProvenance = {
+      enabled: true,
+      targetUmsatzCents: input.studyMode.targetUmsatzCents,
+      scaleFactor: calibratedTariff.scaleFactor,
+    };
+  } else {
+    studyModeProvenance = {
+      enabled: false,
+      targetUmsatzCents: input.studyMode?.targetUmsatzCents ?? null,
+      scaleFactor: null,
+    };
+  }
+
   const constraints = buildConstraintDecisionLog({
     drivers: input.drivers,
     driverNotesMap: input.driverNotesMap,
@@ -794,6 +822,7 @@ export function generateFullMonth(
     } : null,
     fareTariff,
     financial: { uberDigest: uberDigestOf(input.uber), shareSetting: input.shareSetting ?? null, settingsSource: input.settingsSource ?? 'company_settings' },
+    studyMode: studyModeProvenance,
     runId: '',
   };
   provenance.runId = runIdOf(provenance);

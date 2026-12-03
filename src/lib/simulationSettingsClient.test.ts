@@ -20,7 +20,7 @@ import { shareSettingProblem } from '../utils/simulatedRides/monthlyRate';
 
 const row = (patch: Partial<SimulationSettingsRow>): SimulationSettingsRow => ({
   id: 'set-1', company_id: 'company-1', share_mode: null, share_percent: null, share_scope: null, seed: null,
-  return_to_base: false, updated_at: '2026-11-27T10:00:00Z', ...patch,
+  return_to_base: false, study_mode: false, study_target_umsatz_cents: null, updated_at: '2026-11-27T10:00:00Z', ...patch,
 });
 
 /** A recording client: one table, one answer, every call kept. */
@@ -39,13 +39,13 @@ function client(answer: { data: unknown; error: { message: string } | null }) {
 
 describe('settingsFromRow', () => {
   it('no row is "nothing stored": no share, no return to the base', () => {
-    expect(settingsFromRow(null)).toEqual({ shareSetting: null, returnToBase: false, stored: false, updatedAt: null });
+    expect(settingsFromRow(null)).toEqual({ shareSetting: null, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, stored: false, updatedAt: null });
     expect(settingsFromRow(null)).toBe(NO_SIMULATION_SETTINGS);
   });
 
   it('a row with no mode is stored but sets no share (the report says "not configured")', () => {
     const s = settingsFromRow(row({ return_to_base: true }));
-    expect(s).toMatchObject({ shareSetting: null, returnToBase: true, stored: true });
+    expect(s).toMatchObject({ shareSetting: null, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null }, stored: true });
   });
 
   it('a fixed rate and a seeded draw read as the generator\'s setting', () => {
@@ -75,25 +75,25 @@ describe('settingsFromRow', () => {
 
 describe('payloadFromSettings', () => {
   it('sends every settings column, nulling the ones the mode does not use', () => {
-    expect(payloadFromSettings('company-1', { shareSetting: { mode: 'fixed', percent: 30 }, returnToBase: false })).toEqual({
-      company_id: 'company-1', share_mode: 'fixed', share_percent: 30, share_scope: null, seed: null, return_to_base: false,
+    expect(payloadFromSettings('company-1', { shareSetting: { mode: 'fixed', percent: 30 }, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null } })).toEqual({
+      company_id: 'company-1', share_mode: 'fixed', share_percent: 30, share_scope: null, seed: null, return_to_base: false, study_mode: false, study_target_umsatz_cents: null,
     });
-    expect(payloadFromSettings('company-1', { shareSetting: { mode: 'random', scope: 'day', seed: 9 }, returnToBase: true })).toEqual({
-      company_id: 'company-1', share_mode: 'random', share_percent: null, share_scope: 'day', seed: 9, return_to_base: true,
+    expect(payloadFromSettings('company-1', { shareSetting: { mode: 'random', scope: 'day', seed: 9 }, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null } })).toEqual({
+      company_id: 'company-1', share_mode: 'random', share_percent: null, share_scope: 'day', seed: 9, return_to_base: true, study_mode: false, study_target_umsatz_cents: null,
     });
-    expect(payloadFromSettings('company-1', { shareSetting: null, returnToBase: true })).toEqual({
-      company_id: 'company-1', share_mode: null, share_percent: null, share_scope: null, seed: null, return_to_base: true,
+    expect(payloadFromSettings('company-1', { shareSetting: null, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null } })).toEqual({
+      company_id: 'company-1', share_mode: null, share_percent: null, share_scope: null, seed: null, return_to_base: true, study_mode: false, study_target_umsatz_cents: null,
     });
   });
 
   it('never sends a column that names the share\'s meaning or a driver (D1)', () => {
-    const keys = Object.keys(payloadFromSettings('company-1', { shareSetting: { mode: 'fixed', percent: 31 }, returnToBase: false }));
-    expect(keys.sort()).toEqual(['company_id', 'return_to_base', 'seed', 'share_mode', 'share_percent', 'share_scope']);
+    const keys = Object.keys(payloadFromSettings('company-1', { shareSetting: { mode: 'fixed', percent: 31 }, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null } }));
+    expect(keys.sort()).toEqual(['company_id', 'return_to_base', 'seed', 'share_mode', 'share_percent', 'share_scope', 'study_mode', 'study_target_umsatz_cents']);
   });
 
   it('round-trips through the row shape', () => {
     for (const shareSetting of [null, { mode: 'fixed', percent: 32 } as const, { mode: 'random', scope: 'month', seed: 12 } as const]) {
-      const payload = payloadFromSettings('company-1', { shareSetting, returnToBase: true });
+      const payload = payloadFromSettings('company-1', { shareSetting, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null } });
       expect(settingsFromRow(row(payload)).shareSetting).toEqual(shareSetting);
     }
   });
@@ -121,8 +121,8 @@ describe('loadSimulationSettings and saveSimulationSettings', () => {
 
   it('a save upserts on the company and answers the stored row', async () => {
     const fake = client({ data: row({ share_mode: 'random', share_scope: 'day', seed: 5, return_to_base: true }), error: null });
-    const saved = await saveSimulationSettings('company-1', { shareSetting: { mode: 'random', scope: 'day', seed: 5 }, returnToBase: true }, fake.client);
-    expect(saved).toMatchObject({ shareSetting: { mode: 'random', scope: 'day', seed: 5 }, returnToBase: true, stored: true });
+    const saved = await saveSimulationSettings('company-1', { shareSetting: { mode: 'random', scope: 'day', seed: 5 }, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null } }, fake.client);
+    expect(saved).toMatchObject({ shareSetting: { mode: 'random', scope: 'day', seed: 5 }, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null }, stored: true });
     const upsert = fake.calls.find(c => c.method === 'upsert')!;
     expect(upsert.args[1]).toEqual({ onConflict: 'company_id' });
     expect(fake.calls[fake.calls.length - 1].method).toBe('single');
@@ -130,20 +130,20 @@ describe('loadSimulationSettings and saveSimulationSettings', () => {
 
   it('a refused save throws with the database\'s reason, never reports success', async () => {
     const fake = client({ data: null, error: { message: 'new row violates row-level security policy' } });
-    await expect(saveSimulationSettings('company-1', { shareSetting: null, returnToBase: false }, fake.client))
+    await expect(saveSimulationSettings('company-1', { shareSetting: null, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null } }, fake.client))
       .rejects.toThrow('row-level security');
   });
 
   it('a save that returns no row throws', async () => {
     const fake = client({ data: null, error: null });
-    await expect(saveSimulationSettings('company-1', { shareSetting: null, returnToBase: false }, fake.client))
+    await expect(saveSimulationSettings('company-1', { shareSetting: null, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null } }, fake.client))
       .rejects.toThrow('no row');
   });
 });
 
 describe('the panel\'s draft', () => {
   const draft = (patch: Partial<Parameters<typeof settingFromDraft>[0]>) => ({
-    mode: 'none' as const, percent: 32 as const, scope: 'month' as const, seed: '', returnToBase: false, ...patch,
+    mode: 'none' as const, percent: 32 as const, scope: 'month' as const, seed: '', returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, ...patch,
   });
 
   it('none, a fixed rate and a seeded draw become the setting', () => {
@@ -161,11 +161,11 @@ describe('the panel\'s draft', () => {
   });
 
   it('the form opens on what is stored, and an invalid stored draw opens with an empty seed rather than "0"', () => {
-    expect(draftFromSettings(null)).toEqual({ mode: 'none', percent: 32, scope: 'month', seed: '', returnToBase: false });
+    expect(draftFromSettings(null)).toEqual({ mode: 'none', percent: 32, scope: 'month', seed: '', returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null } });
     expect(draftFromSettings(settingsFromRow(row({ share_mode: 'fixed', share_percent: 30, return_to_base: true }))))
-      .toEqual({ mode: 'fixed', percent: 30, scope: 'month', seed: '', returnToBase: true });
+      .toEqual({ mode: 'fixed', percent: 30, scope: 'month', seed: '', returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null } });
     expect(draftFromSettings(settingsFromRow(row({ share_mode: 'random', share_scope: 'day', seed: 0 }))))
-      .toMatchObject({ mode: 'random', scope: 'day', seed: '0' });
+      .toMatchObject({ mode: 'random', scope: 'day', seed: '0', studyMode: { enabled: false, targetUmsatzCents: null } });
     expect(draftFromSettings(settingsFromRow(row({ share_mode: 'random', share_scope: 'day', seed: null }))).seed).toBe('');
   });
 });
