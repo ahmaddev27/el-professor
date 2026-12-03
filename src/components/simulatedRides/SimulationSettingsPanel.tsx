@@ -26,6 +26,12 @@ import {
  * the report.
  */
 
+/** The sentence for each refusal of the draft, so a refused save never reaches the database. */
+const PROBLEM_KEYS = {
+  seed_invalid: 'simrides.settings.seedRefused',
+  study_target_required: 'simrides.settings.studyTargetRequired',
+} as const satisfies Record<SettingsDraftProblem, string>;
+
 export interface SimulationSettingsPanelProps {
   /** Null while the first read is out. */
   settings: CompanySimulationSettings | null;
@@ -63,7 +69,7 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
 
   const save = () => {
     if (!parsed.ok) { setProblem(parsed.problem); return; }
-    onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase, studyMode: draft.studyMode });
+    onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase, studyMode: parsed.studyMode });
   };
 
   return (
@@ -103,7 +109,7 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
             </>
           ) : null}
         </div>
-        {problem ? <Alert tone="critical" title={t('simrides.settings.seedRefused')} /> : null}
+        {problem ? <Alert tone="critical" title={t(PROBLEM_KEYS[problem])} /> : null}
         <p className="text-sm text-fg">{preview ?? t('simrides.settings.preview.none')}</p>
         <p className="text-xs text-fg-subtle">{t('simrides.settings.meaning')}</p>
         <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">

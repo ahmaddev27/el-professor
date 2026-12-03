@@ -104,7 +104,9 @@ export function payloadFromSettings(
     seed: s && s.mode === 'random' ? s.seed : null,
     return_to_base: values.returnToBase,
     study_mode: values.studyMode.enabled,
-    study_target_umsatz_cents: values.studyMode.targetUmsatzCents,
+    // The study_shape constraint allows no target beside an unticked box; the
+    // panel's draft already drops it, and this is the second wall for any caller.
+    study_target_umsatz_cents: values.studyMode.enabled ? values.studyMode.targetUmsatzCents : null,
   };
 }
 

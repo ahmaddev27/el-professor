@@ -86,6 +86,13 @@ describe('payloadFromSettings', () => {
     });
   });
 
+  it('sends a target only beside study_mode true: off with a leftover target is sent as off with none', () => {
+    expect(payloadFromSettings('company-1', { shareSetting: null, returnToBase: false, studyMode: { enabled: true, targetUmsatzCents: 3_224_639 } }))
+      .toMatchObject({ study_mode: true, study_target_umsatz_cents: 3_224_639 });
+    expect(payloadFromSettings('company-1', { shareSetting: null, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: 3_224_639 } }))
+      .toMatchObject({ study_mode: false, study_target_umsatz_cents: null });
+  });
+
   it('never sends a column that names the share\'s meaning or a driver (D1)', () => {
     const keys = Object.keys(payloadFromSettings('company-1', { shareSetting: { mode: 'fixed', percent: 31 }, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null } }));
     expect(keys.sort()).toEqual(['company_id', 'return_to_base', 'seed', 'share_mode', 'share_percent', 'share_scope', 'study_mode', 'study_target_umsatz_cents']);
@@ -146,11 +153,32 @@ describe('the panel\'s draft', () => {
     mode: 'none' as const, percent: 32 as const, scope: 'month' as const, seed: '', returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, ...patch,
   });
 
+  const studyOff = { enabled: false, targetUmsatzCents: null };
+
   it('none, a fixed rate and a seeded draw become the setting', () => {
-    expect(settingFromDraft(draft({}))).toEqual({ ok: true, shareSetting: null });
-    expect(settingFromDraft(draft({ mode: 'fixed', percent: 30 }))).toEqual({ ok: true, shareSetting: { mode: 'fixed', percent: 30 } });
+    expect(settingFromDraft(draft({}))).toEqual({ ok: true, shareSetting: null, studyMode: studyOff });
+    expect(settingFromDraft(draft({ mode: 'fixed', percent: 30 }))).toEqual({ ok: true, shareSetting: { mode: 'fixed', percent: 30 }, studyMode: studyOff });
     expect(settingFromDraft(draft({ mode: 'random', scope: 'day', seed: ' 77 ' })))
-      .toEqual({ ok: true, shareSetting: { mode: 'random', scope: 'day', seed: 77 } });
+      .toEqual({ ok: true, shareSetting: { mode: 'random', scope: 'day', seed: 77 }, studyMode: studyOff });
+  });
+
+  it('study mode on needs a whole positive target in cents (the study_shape constraint), refused before it is sent', () => {
+    for (const targetUmsatzCents of [null, 0, -1, 12.5, Number.NaN, 2_147_483_648]) {
+      expect(settingFromDraft(draft({ studyMode: { enabled: true, targetUmsatzCents } }))).toEqual({ ok: false, problem: 'study_target_required' });
+    }
+    expect(settingFromDraft(draft({ studyMode: { enabled: true, targetUmsatzCents: 3_224_639 } })))
+      .toEqual({ ok: true, shareSetting: null, studyMode: { enabled: true, targetUmsatzCents: 3_224_639 } });
+    expect(settingFromDraft(draft({ studyMode: { enabled: true, targetUmsatzCents: 2_147_483_647 } }))).toMatchObject({ ok: true });
+  });
+
+  it('a target left behind by an unticked box is dropped, not sent (the constraint has no "off with a target" pair)', () => {
+    expect(settingFromDraft(draft({ studyMode: { enabled: false, targetUmsatzCents: 3_224_639 } })))
+      .toEqual({ ok: true, shareSetting: null, studyMode: studyOff });
+  });
+
+  it('the share is judged before the study mode, so a bad seed keeps its own sentence', () => {
+    expect(settingFromDraft(draft({ mode: 'random', seed: 'abc', studyMode: { enabled: true, targetUmsatzCents: null } })))
+      .toEqual({ ok: false, problem: 'seed_invalid' });
   });
 
   it('a seed that is empty, negative, fractional, text or above the integer column is refused before it is sent', () => {
