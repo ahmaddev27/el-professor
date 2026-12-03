@@ -34,7 +34,8 @@ const DEFINITION = 'FUNCTION app_private.platform_edge_audit_actions()';
  * The migration that defines the list **last**.
  *
  * It was 20260916130000 alone until 20260923140000 restated the function to add
- * the set-role route's action. Migrations run in filename order and the live
+ * the set-role route's action, and panel R3 (20261203100000) restated it
+ * again to take that action away. Migrations run in filename order and the live
  * definition is the newest one, so naming a file here would pin the test to a
  * definition the database has already replaced — which is exactly the drift
  * this file exists to catch.

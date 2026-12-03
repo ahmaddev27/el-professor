@@ -2,7 +2,6 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settle } from '../test-utils/tree';
-import type { FakeCall } from '../test-utils/fakeSupabase';
 
 /**
  * The month's invoices are created by one audited RPC since panel R3
@@ -27,7 +26,7 @@ const SUBS = [
 
 vi.mock('../lib/supabase', async () => {
   const { createFakeSupabase } = await import('../test-utils/fakeSupabase');
-  world.fake = createFakeSupabase((_call: FakeCall) => ({ data: world.answer, error: null }));
+  world.fake = createFakeSupabase(() => ({ data: world.answer, error: null }));
   return { supabase: world.fake.client };
 });
 vi.mock('../lib/platformBillingClient', () => ({
