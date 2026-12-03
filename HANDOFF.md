@@ -2,7 +2,25 @@
 
 Last updated: **03.12.2026**
 
-- **03.12.2026 (latest) — panel R3: every platform write goes through an audited RPC** (branch `feat/panel-r3-audit-channel`, migration `20261203100000_panel_audit_channel.sql`; additive, so no `SCHEMA_EPOCH` change; the `platform-staff` edge function loses one route; no new function, no `PUBLIC_FUNCTIONS` / `FUNCTION_ENV` / compose line, no host step).
+- **03.12.2026 (latest) — panel R3 review follow-up: distinct requested count, the generator timed, a numbering limit found** (branch `fix/panel-r3-review`, one PR into `staging`; migration `20261203140000_invoices_generate_distinct_count.sql`; backward compatible, no `SCHEMA_EPOCH` change, no edge function, no host step). The steering review of #446 came after #446 had merged, so its fixes land here, and `20261203100000` (already applied on staging) is not edited.
+  1. **`requested_companies` counts distinct ids.** The audit row of a click said `cardinality(p_company_ids)`, so a list naming one company twice counted it twice while the loop answered it once. The migration replaces that one expression in the live body, read with `pg_get_functiondef` the way `20260919160000` did: the old expression must occur exactly once, and the self-check compares owner, grants, SECURITY DEFINER and `search_path` with what they were before. `tests/rls/panel-audit-channel.sql` checks it (48 checks, 14 mutation controls, the new control removing `DISTINCT`), and fails without this migration.
+  2. **Time against the API roles' 8 s statement timeout.** One call of `platform_invoices_generate` as an owner, `statement_timeout = 8s`, on the local PG16 kit database on the shared VPS (12 cores, load about 5), not production hardware, rolled back:
+
+     | companies with a live subscription | invoices already in that year | one call |
+     |---|---|---|
+     | 200 | 0 | 66–72 ms |
+     | 200 | 2,200 | 131 ms |
+     | 1,000 | 0 | 481–486 ms |
+     | 1,000 | 8,000 | 2.10–2.91 s |
+     | 1,000 | 9,000 | 2.98 s |
+
+     The cost grows with the invoices already in the year, because `generate_invoice_number` reads `MAX` over the whole year once per company, so the loop is quadratic in practice. Nothing reached 8 s, but 1,000 companies late in a year used over a third of it.
+  3. **Next step, not built:** read the year's highest number once, before the loop and under the per-year lock the function already takes, and count up from it; or cap one call at a batch of companies. The first keeps one click one month.
+  4. **Found while measuring, older than R3:** `generate_invoice_number` pads with `lpad(seq, 4, '0')`, and `lpad` truncates. The 10,000th invoice of a year is numbered `INV-<year>-1000`, which exists, so it fails `number_taken`, and so does every later one that year, because `MAX` stays at 9999. Measured: 1,000 companies on top of 9,000 invoices created 999 and skipped one with `number_taken`. Unreachable at today's customer count (it takes about 833 companies invoiced every month). The number format is the owner's choice (five digits from the start, or a wider pad only past 9999), so it is listed, not changed.
+  5. **`GenerateInvoicesModal`** carries a one-line comment on its last branch: the one place a stored code reaches the screen is a reason a later RPC adds before this build names it.
+  6. **Unchanged, as the review said:** the `!quotes` gate and the 22023 raises.
+
+- **03.12.2026 — panel R3: every platform write goes through an audited RPC** (branch `feat/panel-r3-audit-channel`, migration `20261203100000_panel_audit_channel.sql`; additive, so no `SCHEMA_EPOCH` change; the `platform-staff` edge function loses one route; no new function, no `PUBLIC_FUNCTIONS` / `FUNCTION_ENV` / compose line, no host step).
   1. **What the 03.12 audit found.** Two panel screens still wrote tables directly. RLS refused the wrong caller, so nothing was open, but such a write left no platform audit row, and a refusal reached the screen as PostgREST's sentence instead of the database's.
   2. **Referral codes.** `ReferralCodesManagement` now calls `platform_referral_code_save`, `_set_active` and `_delete` (`codes.manage`). They follow the discount-code trio of `20260916130000` rule for rule, with typed arguments. A row deleted in another tab answers `not_found`, and the screen says so and reloads.
   3. **A month's invoices.** `GenerateInvoicesModal` makes one call, `platform_invoices_generate(month, year, company_ids)` (`billing.manage`), with the companies it showed.

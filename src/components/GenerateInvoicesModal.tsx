@@ -126,6 +126,8 @@ export default function GenerateInvoicesModal({ onClose, onGenerated }: Props) {
           errors.push(t('bill.invoice.skip.noActiveSubscription', { company }));
         } else if (skip.reason === 'invalid') {
           errors.push(t('bill.invoice.skip.invalid', { company }));
+        // The one place a stored code reaches the screen: a reason a later RPC adds before this
+        // build names it. Every reason the RPC emits today has its own sentence above.
         } else errors.push(t('bill.invoice.skip.other', { company, reason: skip.reason }));
       }
 
