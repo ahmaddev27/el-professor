@@ -16,6 +16,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  *      that failed says it failed, and draws no count and no all-clear line.
  *   3. The cards count what their rule selects, and link to the page that
  *      handles it.
+ *   4. The Reidey & Uber cards (panel phase 2) ask business.read: a role
+ *      without it sees none of them and the page never asks. Each read fails
+ *      on its own, and a page that may hold fewer rows than the rule selects
+ *      draws its count as a floor ("n+"), never as the whole.
  */
 
 const NOW = Date.now();
@@ -28,6 +32,9 @@ const world = vi.hoisted(() => ({
   companiesKnown: true,
   fetchInvoices: vi.fn(),
   fetchSubscriptions: vi.fn(),
+  fetchUberPullStatus: vi.fn(),
+  fetchUberHistory: vi.fn(),
+  fetchPartnerConnections: vi.fn(),
   openCompany: vi.fn(),
   showToast: vi.fn(),
   load: vi.fn(),
@@ -49,6 +56,11 @@ vi.mock('../contexts/LanguageContext', () => ({ useTranslation: () => world.tran
 vi.mock('../lib/platformBillingClient', () => ({
   fetchInvoices: world.fetchInvoices,
   fetchSubscriptions: world.fetchSubscriptions,
+}));
+vi.mock('../lib/platformOperationsClient', () => ({
+  fetchUberPullStatus: world.fetchUberPullStatus,
+  fetchUberHistory: world.fetchUberHistory,
+  fetchPartnerConnections: world.fetchPartnerConnections,
 }));
 vi.mock('../hooks/usePlatformCompanies', () => ({
   usePlatformCompanies: () => ({
@@ -101,6 +113,26 @@ const overdueRow = {
   invoice_month: 10, invoice_year: 2026, invoice_number: 'INV-2026-0001',
 };
 
+const page = (items: unknown[], total = items.length, extra: Record<string, unknown> = {}) =>
+  ({ ok: true, total, limit: 100, offset: 0, items, ...extra });
+const pullRow = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  company_id: id, company_name: name, paused: false, last_success_day: '2026-12-02',
+  days_failed: 0, days_with_gap: 0, unlinked_count: 0, pending_links: 0, ...over,
+});
+const PULL = () => page([
+  pullRow('p1', 'Lücke GmbH', { days_failed: 1, days_with_gap: 2 }),
+  pullRow('p2', 'Unverknüpft GmbH', { unlinked_count: 2 }),
+  pullRow('p3', 'Läuft GmbH'),
+]);
+const HISTORY = () => page([
+  { company_id: 'h1', company_name: 'Historie GmbH', state: 'wait_approval', since: '2026-11-30T06:00:00Z', weeks_total: 40, weeks_applied: 0, days_incomplete: 0, hand_copy_groups: 0 },
+  { company_id: 'h2', company_name: 'Misst GmbH', state: 'measure', since: '2026-12-02T06:00:00Z', weeks_total: null, weeks_applied: 0, days_incomplete: 0, hand_copy_groups: 0 },
+]);
+const CONNECTIONS = () => page(
+  [{ company_id: 'n1', company_name: 'Ohne Reidey GmbH', connected: false, connected_since: null, last_pull_at: null, last_pull_outcome: null }],
+  1, { summary: { companies: 5, connected: 4 } },
+);
+
 const OWNER = ['companies.read', 'business.read', 'billing.manage', 'codes.manage', 'pricing.manage', 'audit.read'];
 const READ_ONLY = ['companies.read', 'business.read', 'settings.read', 'metrics.read', 'audit.read'];
 
@@ -111,6 +143,9 @@ beforeEach(() => {
   world.fetchInvoices.mockReset().mockImplementation(async (args: { status: string }) =>
     okInvoices(args.status === 'open' ? [overdueRow] : []));
   world.fetchSubscriptions.mockReset().mockResolvedValue({ ok: true, total: 4, limit: 100, offset: 0, items: [], summary: { activeCount: 4, activeByPlan: {} } });
+  world.fetchUberPullStatus.mockReset().mockImplementation(async () => PULL());
+  world.fetchUberHistory.mockReset().mockImplementation(async () => HISTORY());
+  world.fetchPartnerConnections.mockReset().mockImplementation(async () => CONNECTIONS());
   world.showToast.mockReset();
 });
 
@@ -184,12 +219,12 @@ describe('the panel home', () => {
     expect(card(tree, 'queue-approvals')).toBeDefined();
   });
 
-  it('hides the "open company" action without business.read', async () => {
-    world.capabilities = ['companies.read', 'billing.manage'];
+  it('opens the company page from a hint: no context is opened from the home any more', async () => {
     const tree = await render();
-    const open = card(tree, 'queue-hints').findAll(node => node.type === 'button' && node.props['aria-label'] === 'sa.dash.openCompany');
-    expect(open.length).toBeGreaterThan(0);
-    for (const button of open) expect(button.props.hidden).toBe(true);
+    const hints = card(tree, 'queue-hints');
+    expect(links(hints).some(href => /^\/admin\/companies\/c\d+\?tab=overview$/.test(href))).toBe(true);
+    expect(hints.findAll(node => node.type === 'button')).toEqual([]);
+    expect(world.openCompany).not.toHaveBeenCalled();
   });
 
   it('shows the money card\'s refusal, not a zero, when the read model refuses', async () => {
@@ -232,5 +267,84 @@ describe('the panel home', () => {
     expect(count(card(tree, 'queue-approvals'))).toBe('0');
     expect(strings(card(tree, 'queue-approvals'))).toContain('admin.home.approvals.empty');
     expect(strings(card(tree, 'queue-approvals'))).not.toContain('admin.read.failedTitle');
+  });
+});
+
+describe('the Reidey & Uber cards', () => {
+  const OPS = ['queue-uber-pull', 'queue-unlinked', 'queue-uber-history', 'queue-not-connected'];
+
+  it('counts each rule and links every row to the company\'s Übersicht', async () => {
+    const tree = await render();
+    expect(count(card(tree, 'queue-uber-pull'))).toBe('1');
+    expect(strings(card(tree, 'queue-uber-pull'))).toContain('Lücke GmbH');
+    expect(strings(card(tree, 'queue-uber-pull'))).not.toContain('Läuft GmbH');
+    expect(links(card(tree, 'queue-uber-pull'))).toContain('/admin/companies/p1?tab=overview');
+
+    expect(count(card(tree, 'queue-unlinked'))).toBe('1');
+    expect(links(card(tree, 'queue-unlinked'))).toContain('/admin/companies/p2?tab=overview');
+
+    // Only the plan waiting for the company's yes; one still measuring is not the platform's business today.
+    expect(count(card(tree, 'queue-uber-history'))).toBe('1');
+    expect(strings(card(tree, 'queue-uber-history'))).toContain('Historie GmbH');
+    expect(strings(card(tree, 'queue-uber-history'))).not.toContain('Misst GmbH');
+
+    // From the summary over every company, not from the one row on the page.
+    expect(count(card(tree, 'queue-not-connected'))).toBe('1');
+    expect(links(card(tree, 'queue-not-connected'))).toContain('/admin/companies/n1?tab=overview');
+    expect(strings(tree)).toContain('admin.home.kpi.reideyValue({"connected":4,"companies":5})');
+  });
+
+  it('shows them to read_only, which holds business.read', async () => {
+    world.capabilities = READ_ONLY;
+    const tree = await render();
+    for (const id of OPS) expect(card(tree, id), id).toBeDefined();
+  });
+
+  it('hides them without business.read, and never asks', async () => {
+    world.capabilities = ['companies.read', 'billing.manage'];
+    const tree = await render();
+    for (const id of OPS) expect(card(tree, id), id).toBeUndefined();
+    expect(strings(tree)).not.toContain('admin.home.ops.heading');
+    expect(strings(tree)).not.toContain('admin.home.kpi.reidey');
+    expect(world.fetchUberPullStatus).not.toHaveBeenCalled();
+    expect(world.fetchUberHistory).not.toHaveBeenCalled();
+    expect(world.fetchPartnerConnections).not.toHaveBeenCalled();
+  });
+
+  it('a refused read takes down only its own cards, with no count and no all-clear', async () => {
+    world.fetchUberPullStatus.mockResolvedValue({ ok: false, reason: 'not_authorized' });
+    const tree = await render();
+    for (const id of ['queue-uber-pull', 'queue-unlinked']) {
+      expect(strings(card(tree, id)), id).toContain('admin.read.denied');
+      expect(count(card(tree, id)), id).toBe('–');
+      expect(strings(card(tree, id)), id).not.toMatch(/admin\.home\.ops\.\w+\.empty/);
+    }
+    expect(count(card(tree, 'queue-uber-history'))).toBe('1');
+    expect(count(card(tree, 'queue-not-connected'))).toBe('1');
+  });
+
+  it('a failed connection read draws a dash in the figures, never 0 / 0', async () => {
+    world.fetchPartnerConnections.mockRejectedValue(new Error('network'));
+    const tree = await render();
+    expect(strings(card(tree, 'queue-not-connected'))).toContain('admin.read.failed');
+    expect(strings(tree)).not.toContain('admin.home.kpi.reideyValue');
+  });
+
+  it('a page whose every row is a problem, of a longer list, counts as a floor', async () => {
+    world.fetchUberPullStatus.mockResolvedValue(page([
+      pullRow('p1', 'Eins GmbH', { days_failed: 1 }),
+      pullRow('p2', 'Zwei GmbH', { days_with_gap: 1 }),
+    ], 250));
+    const tree = await render();
+    expect(count(card(tree, 'queue-uber-pull'))).toBe('2 | +');
+  });
+
+  it('control: the same rows with the page reaching a quiet company count as the whole', async () => {
+    world.fetchUberPullStatus.mockResolvedValue(page([
+      pullRow('p1', 'Eins GmbH', { days_failed: 1 }),
+      pullRow('p3', 'Läuft GmbH'),
+    ], 250));
+    const tree = await render();
+    expect(count(card(tree, 'queue-uber-pull'))).toBe('1');
   });
 });

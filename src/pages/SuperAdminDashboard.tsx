@@ -1,21 +1,23 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useToast } from '../contexts/ToastContext';
+import { Link } from 'react-router-dom';
 import { fetchInvoices, fetchSubscriptions } from '../lib/platformBillingClient';
 import type { PlatformInvoiceRow, PlatformInvoiceSummary } from '../lib/platformBilling';
-import { platformReadRefusalKey } from '../lib/platformReadModels';
+import { platformReadRefusalKey, type PlatformReadPage, type PlatformReadRefusal } from '../lib/platformReadModels';
+import { fetchPartnerConnections, fetchUberHistory, fetchUberPullStatus } from '../lib/platformOperationsClient';
+import type { PartnerConnectionPage, UberHistoryRow, UberPullStatusRow } from '../lib/platformOperations';
 import {
   awaitingApproval, overdueInvoices, subscriptionEndingSoon, withoutLiveSubscription,
+  historyAwaitingApproval, notConnected, pageHoldsEverySelected, pullRowHasProblem, uberPullWithGaps, unlinkedDrivers,
   ENDING_WITHIN_DAYS, QUEUE_PREVIEW_ROWS,
 } from '../lib/platformHome';
 import {
   Building2, Users, Car, Truck, CheckCircle, AlertCircle, AlertTriangle, ChevronRight,
-  ClipboardCheck, CalendarClock, CircleSlash, ExternalLink, Receipt, RefreshCw, Activity,
+  ClipboardCheck, CalendarClock, CircleSlash, Receipt, RefreshCw, Activity,
+  CloudOff, History, Plug, Unlink,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
-import { contextRefusalMessage } from '../lib/supportSession';
-import { ADMIN_BASE, TENANT_HOME } from '../lib/adminGate';
+import { ADMIN_BASE } from '../lib/adminGate';
 import { useTranslation } from '../contexts/LanguageContext';
 import { usePlatformCompanies, type CompanyRow, type Plan } from '../hooks/usePlatformCompanies';
 import { COMPANY_LINK_CLASS, PLAN_LABEL, PLAN_TONE, STATUS_CFG } from '../components/admin/platformCompanyLook';
@@ -38,7 +40,32 @@ import type { TranslationKey } from '../i18n';
   usePlatformCompanies, and for a role holding billing.manage the two audited
   billing read models. A card over a read that failed says so; it never shows
   a zero, because "0 waiting" is a claim about the platform.
+
+  Panel phase 2 (03.12.2026) added the operations: four cards over the
+  Reidey connection, the morning Uber pull and the Uber history rebuild, read
+  through the three operations read models, which ask business.read. A role
+  without it (billing) never asks and sees none of them. Each read writes one
+  audited `read` row, so like the money they run on opening and on the
+  refresh button, never on the minute tick.
+
+  Entering a company happens on the company page alone (panel r2): a row here
+  links to that page and opens nothing.
 */
+
+/** One audited read: loading, refused or failed with its sentence, or the page. */
+type Read<T> =
+  | { status: 'loading' }
+  | { status: 'failed'; key: TranslationKey }
+  | { status: 'ok'; page: T };
+
+async function settleRead<T extends { ok: true }>(read: () => Promise<T | PlatformReadRefusal>): Promise<Read<T>> {
+  try {
+    const page = await read();
+    return page.ok ? { status: 'ok', page } : { status: 'failed', key: platformReadRefusalKey(page.reason) };
+  } catch {
+    return { status: 'failed', key: platformReadRefusalKey('failed') };
+  }
+}
 
 // ─── Attention Item ───────────────────────────────────────────────────────────
 
@@ -53,36 +80,12 @@ interface AttentionItem {
 // ─── Main Dashboard ───────────────────────────────────────────────────────────
 
 export default function SuperAdminDashboard() {
-  const { openCompany, platformCan } = useSuperAdmin();
+  const { platformCan } = useSuperAdmin();
   // What the platform role may do, from platform_whoami(). Actions a role lacks
   // are hidden; the database refuses them regardless.
   const canBilling = platformCan('billing.manage');
-  const canOpenCompany = platformCan('business.read');
-  const { showToast } = useToast();
-  const navigate = useNavigate();
+  const canReadOperations = platformCan('business.read');
   const { t } = useTranslation();
-
-  // Entering a company opens a **read** context on it (plan 3.4b): since
-  // 20260917140000 the database answers a platform account with the context's
-  // company and nothing else, so navigating without one renders every tenant
-  // screen against rows it cannot read — and PlatformAccountGuard bounces it
-  // straight back. Writing needs the support session the bar offers inside the
-  // company; opening one here would ask for a justification before anyone knows
-  // whether one is needed.
-  //
-  // Declared *after* navigate and t, deliberately: a useCallback dependency
-  // array is evaluated where it is written, so naming either of them above its
-  // own const is a use-before-declaration. That was four errors — the exact
-  // four the ratchet caught — and a render-time ReferenceError on the panel's
-  // landing page, which no type error would have described.
-  const enterCompany = useCallback(async (company: any) => {
-    try {
-      await openCompany(company, 'view');
-      navigate(TENANT_HOME);
-    } catch (error) {
-      showToast('error', contextRefusalMessage(error, t));
-    }
-  }, [openCompany, navigate, showToast, t]);
 
   // The company list, the KPIs and their minute tick, as the home read them
   // until panel r1; opening the home reads the per-company counts.
@@ -162,6 +165,23 @@ export default function SuperAdminDashboard() {
   }, []);
   useEffect(() => { if (canBilling) void loadMoney(); }, [canBilling, loadMoney]);
 
+  // The operations (business.read only), three audited reads side by side: one
+  // that fails takes only its own cards down.
+  const [pullRead, setPullRead] = useState<Read<PlatformReadPage<UberPullStatusRow>>>({ status: 'loading' });
+  const [historyRead, setHistoryRead] = useState<Read<PlatformReadPage<UberHistoryRow>>>({ status: 'loading' });
+  const [connectionRead, setConnectionRead] = useState<Read<PartnerConnectionPage>>({ status: 'loading' });
+  const loadOperations = useCallback(async () => {
+    setPullRead({ status: 'loading' });
+    setHistoryRead({ status: 'loading' });
+    setConnectionRead({ status: 'loading' });
+    await Promise.all([
+      settleRead(fetchUberPullStatus).then(setPullRead),
+      settleRead(fetchUberHistory).then(setHistoryRead),
+      settleRead(fetchPartnerConnections).then(setConnectionRead),
+    ]);
+  }, []);
+  useEffect(() => { if (canReadOperations) void loadOperations(); }, [canReadOperations, loadOperations]);
+
   // ── Presentation (panel r1) ──
   const now = new Date();
   const approvals = awaitingApproval(companies);
@@ -176,6 +196,20 @@ export default function SuperAdminDashboard() {
     try { return format(new Date(value), 'dd.MM.yyyy'); } catch { return '–'; }
   };
   const totalCars = kpis?.countsKnown ? companies.reduce((sum, c) => sum + c.active_car_count, 0) : null;
+  const pullRows = pullRead.status === 'ok' ? pullRead.page.items : [];
+  const pullComplete = pullRead.status === 'ok'
+    && pageHoldsEverySelected(pullRead.page.items, pullRead.page.total, pullRowHasProblem);
+  const withGaps = uberPullWithGaps(pullRows);
+  const unlinked = unlinkedDrivers(pullRows);
+  const waitingHistory = historyAwaitingApproval(historyRead.status === 'ok' ? historyRead.page.items : []);
+  const historyComplete = historyRead.status === 'ok'
+    && pageHoldsEverySelected(historyRead.page.items, historyRead.page.total, row => row.state === 'wait_approval');
+  const unconnected = notConnected(connectionRead.status === 'ok' ? connectionRead.page.items : []);
+  // The summary counts every company, so this count is whole even past one page.
+  const unconnectedCount = connectionRead.status === 'ok'
+    ? connectionRead.page.summary.companies - connectionRead.page.summary.connected
+    : 0;
+  const readFailedText = (read: Read<unknown>) => (read.status === 'failed' ? t(read.key) : undefined);
 
   if (loading) {
     return (
@@ -196,7 +230,7 @@ export default function SuperAdminDashboard() {
             {/* The one reload besides opening the page that reads the counts again. */}
             <Button
               variant="secondary"
-              onClick={() => { load(true, true); if (canBilling) void loadMoney(); }}
+              onClick={() => { load(true, true); if (canBilling) void loadMoney(); if (canReadOperations) void loadOperations(); }}
               disabled={refreshing}
             >
               <RefreshCw aria-hidden className={refreshing ? 'motion-safe:animate-spin' : ''} />
@@ -341,23 +375,11 @@ export default function SuperAdminDashboard() {
               {hints.slice(0, QUEUE_PREVIEW_ROWS * 2).map(item => (
                 <QueueRow
                   key={item.id}
-                  to={companyPage(item.company.id)}
+                  to={companyPage(item.company.id, 'overview')}
                   name={item.companyName}
                   icon={item.severity === 'info' ? AlertCircle : AlertTriangle}
                   iconClassName={item.severity === 'info' ? 'text-fg-subtle' : 'text-caution'}
                   meta={item.reason}
-                  action={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="[&[hidden]]:hidden"
-                      hidden={!canOpenCompany} onClick={() => { void enterCompany(item.company as any); }}
-                      title={t('sa.dash.openCompany')}
-                      aria-label={t('sa.dash.openCompany')}
-                    >
-                      <ExternalLink aria-hidden className="rtl:-scale-x-100" />
-                    </Button>
-                  }
                 />
               ))}
             </div>
@@ -365,13 +387,112 @@ export default function SuperAdminDashboard() {
         </div>
       </section>
 
+      {/* ── Reidey & Uber (business.read only) ── */}
+      {canReadOperations && (
+        <section aria-labelledby="admin-home-operations" className="space-y-3">
+          <h2 id="admin-home-operations" className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">
+            {t('admin.home.ops.heading')}
+          </h2>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <QueueCard
+              testId="queue-uber-pull"
+              icon={CloudOff}
+              tone="critical"
+              title={t('admin.home.ops.pull.title')}
+              hint={t('admin.home.ops.pull.hint')}
+              loading={pullRead.status === 'loading'}
+              failed={pullRead.status === 'failed'}
+              failedText={readFailedText(pullRead)}
+              count={withGaps.length}
+              countIsFloor={!pullComplete}
+              emptyText={t('admin.home.ops.pull.empty')}
+              link={companiesLink}
+              linkShowsRows={false}
+            >
+              {withGaps.slice(0, QUEUE_PREVIEW_ROWS).map(row => (
+                <QueueRow key={row.company_id} to={companyPage(row.company_id, 'overview')} name={row.company_name}
+                  meta={t('admin.ops.pullDays', { failed: row.days_failed ?? 0, gap: row.days_with_gap ?? 0 })} />
+              ))}
+            </QueueCard>
+
+            <QueueCard
+              testId="queue-unlinked"
+              icon={Unlink}
+              tone="caution"
+              title={t('admin.home.ops.unlinked.title')}
+              hint={t('admin.home.ops.unlinked.hint')}
+              loading={pullRead.status === 'loading'}
+              failed={pullRead.status === 'failed'}
+              failedText={readFailedText(pullRead)}
+              count={unlinked.length}
+              countIsFloor={!pullComplete}
+              emptyText={t('admin.home.ops.unlinked.empty')}
+              link={companiesLink}
+              linkShowsRows={false}
+            >
+              {unlinked.slice(0, QUEUE_PREVIEW_ROWS).map(row => (
+                <QueueRow key={row.company_id} to={companyPage(row.company_id, 'overview')} name={row.company_name}
+                  meta={t('admin.ops.openLinks', { unlinked: row.unlinked_count ?? 0, pending: row.pending_links ?? 0 })} />
+              ))}
+            </QueueCard>
+
+            <QueueCard
+              testId="queue-uber-history"
+              icon={History}
+              tone="info"
+              title={t('admin.home.ops.history.title')}
+              hint={t('admin.home.ops.history.hint')}
+              loading={historyRead.status === 'loading'}
+              failed={historyRead.status === 'failed'}
+              failedText={readFailedText(historyRead)}
+              count={waitingHistory.length}
+              countIsFloor={!historyComplete}
+              emptyText={t('admin.home.ops.history.empty')}
+              link={companiesLink}
+              linkShowsRows={false}
+            >
+              {waitingHistory.slice(0, QUEUE_PREVIEW_ROWS).map(row => (
+                <QueueRow key={row.company_id} to={companyPage(row.company_id, 'overview')} name={row.company_name}
+                  meta={t('admin.home.ops.history.meta', {
+                    date: row.since ? timestampDate(row.since) : '–',
+                    applied: row.weeks_applied ?? 0,
+                    total: row.weeks_total ?? 0,
+                  })} />
+              ))}
+            </QueueCard>
+
+            <QueueCard
+              testId="queue-not-connected"
+              icon={Plug}
+              tone="neutral"
+              title={t('admin.home.ops.connection.title')}
+              hint={t('admin.home.ops.connection.hint')}
+              loading={connectionRead.status === 'loading'}
+              failed={connectionRead.status === 'failed'}
+              failedText={readFailedText(connectionRead)}
+              count={unconnectedCount}
+              emptyText={t('admin.home.ops.connection.empty')}
+              link={companiesLink}
+              linkShowsRows={false}
+            >
+              {unconnected.slice(0, QUEUE_PREVIEW_ROWS).map(row => (
+                <QueueRow key={row.company_id} to={companyPage(row.company_id, 'overview')} name={row.company_name}
+                  meta={row.last_pull_at
+                    ? t('admin.home.ops.connection.lastPull', { date: timestampDate(row.last_pull_at) })
+                    : t('admin.home.ops.connection.never')} />
+              ))}
+            </QueueCard>
+          </div>
+        </section>
+      )}
+
       {/* ── The platform in figures ── */}
       {kpis && (
         <section aria-labelledby="admin-home-figures" className="space-y-3">
           <h2 id="admin-home-figures" className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">
             {t('admin.home.figures')}
           </h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          <div className={cn('grid grid-cols-2 gap-3 sm:grid-cols-3', canReadOperations ? 'xl:grid-cols-6' : 'xl:grid-cols-5')}>
             <KpiCard
               label={t('sa.dash.kpi.companies')}
               value={kpis.totalCompanies}
@@ -384,6 +505,20 @@ export default function SuperAdminDashboard() {
             <KpiCard label={t('sa.dash.kpi.users')} value={kpis.countsKnown ? kpis.totalUsers : '–'} icon={Users} />
             <KpiCard label={t('sa.dash.kpi.drivers')} value={kpis.countsKnown ? kpis.totalDrivers : '–'} icon={Car} />
             <KpiCard label={t('admin.home.kpi.cars')} value={totalCars ?? '–'} icon={Truck} />
+            {/* Over every approved, active company, from the connection model's
+                summary; a dash while it loads or when it failed, never 0 / 0. */}
+            {canReadOperations && (
+              <KpiCard
+                label={t('admin.home.kpi.reidey')}
+                value={connectionRead.status === 'ok'
+                  ? t('admin.home.kpi.reideyValue', {
+                    connected: connectionRead.page.summary.connected,
+                    companies: connectionRead.page.summary.companies,
+                  })
+                  : '–'}
+                icon={Plug}
+              />
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
             {([
@@ -439,7 +574,8 @@ const QUEUE_COUNT_CLASS: Record<QueueTone, string> = {
  * after a successful read says so in words, so the card never looks broken.
  */
 function QueueCard({
-  testId, icon: Icon, tone, title, hint, count, failed, failedText, loading = false, emptyText, link, footer, className, children,
+  testId, icon: Icon, tone, title, hint, count, countIsFloor = false, failed, failedText, loading = false, emptyText, link,
+  linkShowsRows = true, footer, className, children,
 }: {
   testId: string;
   icon: React.ElementType;
@@ -447,11 +583,19 @@ function QueueCard({
   title: string;
   hint: string;
   count: number;
+  /** The read held one page and the rule may select rows past it: the count is a floor, drawn as "n+". */
+  countIsFloor?: boolean;
   failed: boolean;
   failedText?: string;
   loading?: boolean;
   emptyText: string;
   link: { to: string; label: string };
+  /**
+   * The link's page lists the rows this card selects, so past the preview it
+   * may say "show all n". False where it does not: the company list cannot
+   * filter by a pull, a history or a connection rule.
+   */
+  linkShowsRows?: boolean;
   footer?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
@@ -472,7 +616,7 @@ function QueueCard({
           className={cn('shrink-0 text-3xl font-bold leading-none tabular-nums', known && count > 0 ? QUEUE_COUNT_CLASS[tone] : 'text-fg-subtle')}
           aria-label={failed ? t('admin.read.failedTitle') : undefined}
         >
-          {loading ? <RefreshCw aria-hidden size={18} className="motion-safe:animate-spin" /> : known ? count : '–'}
+          {loading ? <RefreshCw aria-hidden size={18} className="motion-safe:animate-spin" /> : known ? (countIsFloor ? <span dir="ltr">{count}+</span> : count) : '–'}
         </p>
       </header>
 
@@ -493,7 +637,7 @@ function QueueCard({
         to={link.to}
         className="mt-auto inline-flex items-center gap-1 self-start rounded-chip text-xs font-semibold text-brand-text hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-10"
       >
-        {known && count > QUEUE_PREVIEW_ROWS ? t('admin.home.showAll', { count, link: link.label }) : link.label}
+        {linkShowsRows && known && count > QUEUE_PREVIEW_ROWS ? t('admin.home.showAll', { count, link: link.label }) : link.label}
         <ChevronRight aria-hidden size={13} className="rtl:-scale-x-100" />
       </Link>
     </article>
