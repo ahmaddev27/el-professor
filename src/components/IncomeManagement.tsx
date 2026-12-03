@@ -18,6 +18,7 @@ import UberEarningsImportModal from './UberEarningsImportModal';
 import IncomeGroupedList, { type IncomeLevel } from './IncomeGroupedList';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { UberHistoryApprovalCard } from './income/UberHistoryApprovalCard';
+import { isUnmatchedKey } from '../../supabase/functions/_shared/uber-earnings-core';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import { selectableDrivers } from '../utils/driverStatus';
@@ -585,6 +586,13 @@ const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers }) => {
     </Badge>
   );
 
+  // Uber earnings of an earner Reidey cannot place carry Reidey's name and no
+  // driver; the badge says so, so the name is not read as one of ours.
+  const withoutDriverBadge = (income: Income) =>
+    typeof income.source_driver_key === 'string' && isUnmatchedKey(income.source_driver_key)
+      ? <Badge tone="neutral">{t('inc.withoutDriverBadge')}</Badge>
+      : null;
+
   const weekText = (income: Income) => (income.week ? t('inc.weekLabel', { week: income.week }) : '-');
 
   // ── The row being edited. Each field is written once and placed twice: in its
@@ -697,7 +705,10 @@ const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers }) => {
           </span>
         ) : (
           <span className="grid min-w-0 gap-0.5 py-2">
-            <span className="font-medium text-fg">{income.driver_name}</span>
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span className="font-medium text-fg">{income.driver_name}</span>
+              {withoutDriverBadge(income)}
+            </span>
             {/* A phone hides the date, week, type and description columns; their values move here. */}
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-fg-muted md:hidden">
               <span className="tabular-nums">{formatDate(income.date)}</span>

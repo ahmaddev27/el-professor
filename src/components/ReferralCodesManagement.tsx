@@ -48,13 +48,15 @@ const emptyForm = { ref_code: '', name: '', description: '' };
 
 // Holds TranslationKeys: this list is module-level and t() is a hook value. The
 // trailing empty key labels the action column, which has no header.
-const TABLE_HEADER_KEYS: (TranslationKey | null)[] = [
-  'codes.col.code',
-  'codes.col.name',
-  'codes.col.usages',
-  'common.status',
-  'codes.details.created',
-  null,
+// Panel r2: below `sm` the name, the usage count and the date follow the code
+// in its own cell, so a phone sees code, status and the two actions on a row.
+const TABLE_COLUMNS: { key: TranslationKey | null; className?: string }[] = [
+  { key: 'codes.col.code' },
+  { key: 'codes.col.name',        className: 'hidden sm:table-cell' },
+  { key: 'codes.col.usages',      className: 'hidden sm:table-cell' },
+  { key: 'common.status' },
+  { key: 'codes.details.created', className: 'hidden sm:table-cell' },
+  { key: null },
 ];
 
 export default function ReferralCodesManagement({ companies, companiesKnown }: Props) {
@@ -266,38 +268,51 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-wash border-b border-line">
-                  {TABLE_HEADER_KEYS.map((key, i) => (
-                    <th key={i} className="px-4 py-3 text-start text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap text-fg-subtle">{key ? t(key) : ''}</th>
+                  {TABLE_COLUMNS.map(({ key, className }, i) => (
+                    <th key={i} className={cn('ps-3 pe-2 py-3 text-start text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap text-fg-subtle sm:px-4', className)}>{key ? t(key) : ''}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {referrals.map(r => (
+                {referrals.map(r => {
+                  // Drawn twice: in its own column, and below `sm` in the code's cell.
+                  const usageButton = (
+                    <button
+                      onClick={() => setExpandedCode(expandedCode === r.ref_code ? null : r.ref_code)}
+                      className={cn(
+                        'flex items-center gap-1.5 text-sm font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [@media(pointer:coarse)]:min-h-10',
+                        (r.usage_count ?? 0) > 0 ? 'text-brand-text' : 'text-fg-subtle',
+                      )}
+                    >
+                      {/* A dash, not a zero, where the companies were not read. */}
+                      {r.usage_count ?? '–'}
+                      {(r.usage_count ?? 0) > 0 && <span className="text-[10px] font-normal">{t('codes.col.company')}</span>}
+                    </button>
+                  );
+                  const createdOn = format(new Date(r.created_at), 'dd.MM.yyyy', { locale: de });
+                  return (
                   <React.Fragment key={r.id}>
                     <tr className="border-b border-line transition-colors hover:bg-sunken">
-                      <td className="px-4 py-3">
-                        <span className={cn('rounded-tight px-2.5 py-1 font-mono text-sm font-bold', r.is_active ? 'bg-positive-soft text-positive' : 'bg-sunken text-fg-subtle')}>
+                      <td className="ps-3 pe-2 py-3 align-top sm:px-4 sm:align-middle">
+                        <span className={cn('whitespace-nowrap rounded-tight px-2.5 py-1 font-mono text-sm font-bold', r.is_active ? 'bg-positive-soft text-positive' : 'bg-sunken text-fg-subtle')}>
                           {r.ref_code}
                         </span>
+                        <div className="mt-2 min-w-0 space-y-0.5 sm:hidden">
+                          <p className="truncate text-sm font-medium text-fg">{r.name}</p>
+                          <div className="flex items-center gap-2 text-[11px] text-fg-subtle">
+                            {usageButton}
+                            <span className="tabular-nums">{createdOn}</span>
+                          </div>
+                        </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-sm text-fg">{r.name}</p>
-                        {r.description && <p className="text-[11px] mt-0.5 truncate max-w-[200px] text-fg-subtle">{r.description}</p>}
+                      <td className="hidden max-w-[16rem] px-4 py-3 sm:table-cell">
+                        <p className="truncate font-medium text-sm text-fg" title={r.name}>{r.name}</p>
+                        {r.description && <p className="text-[11px] mt-0.5 truncate text-fg-subtle" title={r.description}>{r.description}</p>}
                       </td>
-                      <td className="px-4 py-3">
-                        <button
-                          onClick={() => setExpandedCode(expandedCode === r.ref_code ? null : r.ref_code)}
-                          className={cn(
-                            'flex items-center gap-1.5 text-sm font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [@media(pointer:coarse)]:min-h-10',
-                            (r.usage_count ?? 0) > 0 ? 'text-brand-text' : 'text-fg-subtle',
-                          )}
-                        >
-                          {/* A dash, not a zero, where the companies were not read. */}
-                          {r.usage_count ?? '–'}
-                          {(r.usage_count ?? 0) > 0 && <span className="text-[10px] font-normal">{t('codes.col.company')}</span>}
-                        </button>
+                      <td className="hidden px-4 py-3 sm:table-cell">
+                        {usageButton}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-2 py-3 align-top sm:px-4 sm:align-middle">
                         <button
                           onClick={() => handleToggleActive(r)}
                           className={cn(
@@ -309,14 +324,16 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
                           {r.is_active ? t('codes.status.active') : t('codes.status.inactive')}
                         </button>
                       </td>
-                      <td className="px-4 py-3 text-xs whitespace-nowrap tabular-nums text-fg-subtle">
-                        {format(new Date(r.created_at), 'dd.MM.yyyy', { locale: de })}
+                      <td className="hidden px-4 py-3 text-xs whitespace-nowrap tabular-nums text-fg-subtle sm:table-cell">
+                        {createdOn}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="ps-1 pe-3 py-3 align-top sm:px-4 sm:align-middle">
                         <div className="flex items-center gap-1 justify-end">
                           <Button
                             variant="ghost"
                             size="icon-sm"
+                            title={t('common.edit')}
+                            aria-label={t('common.edit')}
                             className="hover:text-brand-text"
                             onClick={() => {
                               setEditingId(r.id);
@@ -329,6 +346,8 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
                           <Button
                             variant="ghost"
                             size="icon-sm"
+                            title={t('common.delete')}
+                            aria-label={t('common.delete')}
                             className="hover:bg-critical-soft hover:text-critical"
                             onClick={() => handleDelete(r)}
                           >
@@ -358,7 +377,8 @@ export default function ReferralCodesManagement({ companies, companiesKnown }: P
                       </tr>
                     )}
                   </React.Fragment>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

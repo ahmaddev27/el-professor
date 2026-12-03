@@ -90,6 +90,12 @@ export interface Income {
   date: string;
   week?: number;
   trip_count?: number | null;
+  /**
+   * The Uber import's key: Reidey's driver id, or `uber:<uuid>` for earnings
+   * booked without a driver (an earner Reidey cannot place, 02.12.2026). Null
+   * for a hand-typed row.
+   */
+  source_driver_key?: string | null;
   created_by?: string;
   created_at: string;
   updated_at: string;

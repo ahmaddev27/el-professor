@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Building2, Plus, Search, Eye, Pencil as Edit2, MoreVertical,
+  Building2, Plus, Search, Eye, Pencil as Edit2,
   CheckCircle, XCircle, PauseCircle, Users, ChevronRight,
   Globe, Mail, Phone, MapPin, Calendar, RefreshCw, ArrowLeft, User,
   Shield, Save, ExternalLink, Archive, Trash2, AlertTriangle,
   RotateCcw, Lock, ChevronDown, Download,
+  LayoutDashboard, Receipt, Puzzle, ScrollText, SlidersHorizontal,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { callPlatformRpc } from '../lib/platformRpc';
@@ -20,7 +21,7 @@ import { platformReadRefusalKey } from '../lib/platformReadModels';
 import { contextRefusalMessage } from '../lib/supportSession';
 import { fetchPlatformAccess, openCompanyContext } from '../lib/supportSessionClient';
 import { withCompanyWriteSession, type CompanyWriteSessionPurpose } from '../lib/companyWriteSession';
-import { TENANT_HOME } from '../lib/adminGate';
+import { ADMIN_BASE, TENANT_HOME } from '../lib/adminGate';
 import { useAuth, type CompanyStatus } from '../contexts/AuthContext';
 import { useSuperAdmin, CompanyListItem } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
@@ -29,13 +30,21 @@ import { de } from 'date-fns/locale';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import CompanyModulesCard from '../components/admin/CompanyModulesCard';
+import CompanyTariffCard from '../components/admin/CompanyTariffCard';
+import CompanyBillingTab from '../components/admin/CompanyBillingTab';
+import CompanyAuditTab from '../components/admin/CompanyAuditTab';
+import CompanyOperationsCard from '../components/admin/CompanyOperationsCard';
+import { APPROVAL_LOOK, COMPANY_LINK_CLASS, SUBSCRIPTION_LOOK, CodeBadge, PlanBadge } from '../components/admin/platformCompanyLook';
+import type { CompanyRow } from '../hooks/usePlatformCompanies';
+import { roleLabel } from './AccountPage';
+import { STATUS_OPTIONS as DIRECTORY_STATUS_OPTIONS } from './PlatformDirectoriesPage';
 import { useColumnPickerExport } from '../contexts/ExportPickerContext';
 import { buildCompaniesExport } from '../lib/panelExports';
 import { useExportChrome } from '../hooks/useExportChrome';
 import { berlinToday } from '../utils/salaryCashReceiptFlow';
 import {
   Alert, Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  EmptyState, Field, Input, NativeSelect, PageHeader, Tabs, TabsList, TabsTrigger, cn,
+  EmptyState, Field, Input, NativeSelect, PageHeader, Tabs, TabsContent, TabsList, TabsTrigger, cn,
   type BadgeProps,
 } from '../components/ui';
 
@@ -500,17 +509,22 @@ interface EditCompanyModalProps {
   onUpdated: (company: CompanyListItem) => void;
 }
 
-function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps) {
+export function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps) {
   const { showToast } = useToast();
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState<CompanyFormData>({
+  // No status here (panel r2): a company's state changes only through the
+  // Lebenszyklus buttons on its Aktionen tab. The dialog used to coerce any
+  // status but active/suspended/inactive to 'inactive', so saving the master
+  // data of an archived or deleted company quietly brought it back as inactive.
+  // `p_status: null` leaves companies.status as it is (`coalesce(p_status,
+  // status)` in platform_company_update, 20260916130000).
+  const [form, setForm] = useState<Omit<CompanyFormData, 'status'>>({
     name: company.name, slug: company.slug,
     legal_name: company.legal_name || '', email: company.email || '',
     phone: company.phone || '', address: company.address || '',
     city: company.city || '', postal_code: company.postal_code || '',
     country: company.country || 'Deutschland',
-    status: (['active','suspended','inactive'].includes(company.status) ? company.status : 'inactive') as any,
   });
 
   const handleSave = async (e: React.FormEvent) => {
@@ -524,7 +538,7 @@ function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps
         p_legal_name: form.legal_name.trim() || null, p_email: form.email.trim() || null,
         p_phone: form.phone.trim() || null, p_address: form.address.trim() || null,
         p_city: form.city.trim() || null, p_postal_code: form.postal_code.trim() || null,
-        p_country: form.country.trim() || 'Deutschland', p_status: form.status,
+        p_country: form.country.trim() || 'Deutschland', p_status: null,
       });
       showToast('success', t('sa.companies.toast.updated'));
       onUpdated(result.company as CompanyListItem);
@@ -545,14 +559,7 @@ function EditCompanyModal({ company, onClose, onUpdated }: EditCompanyModalProps
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('sa.companies.field.name')} className="sm:col-span-2"><Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required /></Field>
-            <Field label={t('sa.companies.field.slug')}><Input value={form.slug} onChange={e => setForm(f => ({ ...f, slug: e.target.value }))} required /></Field>
-            <Field label={t('common.status')}>
-              {/* `value` is the stored companies.status — only the label is translated. */}
-              <NativeSelect value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as any }))}>
-                <option value="active">{t('sa.status.active')}</option>
-                <option value="suspended">{t('sa.status.suspended')}</option><option value="inactive">{t('sa.status.inactive')}</option>
-              </NativeSelect>
-            </Field>
+            <Field label={t('sa.companies.field.slug')} className="sm:col-span-2"><Input value={form.slug} onChange={e => setForm(f => ({ ...f, slug: e.target.value }))} required /></Field>
             <Field label={t('sa.companies.field.legalName')} className="sm:col-span-2"><Input value={form.legal_name} onChange={e => setForm(f => ({ ...f, legal_name: e.target.value }))} /></Field>
             <Field label={t('sa.companies.field.email')}><Input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></Field>
             <Field label={t('sa.companies.field.phone')}><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></Field>
@@ -655,7 +662,6 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
   const [usersProblem, setUsersProblem] = useState<TranslationKey | null>(null);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [showInviteModal, setShowInviteModal] = useState(false);
-  const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [dangerOpen, setDangerOpen] = useState(false);
   const { showToast } = useToast();
   const { t } = useTranslation();
@@ -725,6 +731,51 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
   }, [company.id, t]);
 
   useEffect(() => { loadUsers(); }, [loadUsers]);
+  // ── Presentation (panel r1) ───────────────────────────────────────────────
+  // One company, whole: a header, then six tabs. The tab lives in the address
+  // (`?tab=`), so a reload or a shared link opens the same one. A tab mounts the
+  // first time it is opened and stays mounted, hidden, afterwards: the Abo and
+  // Protokoll tabs write an audit row per read, so they read when asked and not
+  // again on every switch, and the add-user dialog keeps what was typed.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab') ?? '';
+  // A role with no action on a company (support, billing, read_only) gets no
+  // Aktionen tab at all rather than an empty one, and `?tab=actions` opens the
+  // overview for it.
+  // The danger zone offers a soft delete (lifecycle) to a company not yet marked,
+  // and the hard delete only to one that is (panel r2: a zone with no button in
+  // it is not drawn, and neither is a tab with nothing on it).
+  const canSoftDelete = company.status !== 'deleted' && canLifecycle;
+  const canHardDeleteNow = company.status === 'deleted' && canHardDelete;
+  const canAct = canLifecycle || canHardDeleteNow;
+  const tab: CompanyTab = (COMPANY_TABS as readonly string[]).includes(requestedTab) && (requestedTab !== 'actions' || canAct)
+    ? requestedTab as CompanyTab : 'overview';
+  const [visited, setVisited] = useState<ReadonlySet<CompanyTab>>(() => new Set([tab]));
+  useEffect(() => {
+    setVisited(current => (current.has(tab) ? current : new Set(current).add(tab)));
+  }, [tab]);
+  const selectTab = (next: string) => {
+    setSearchParams(params => { params.set('tab', next); return params; }, { replace: true });
+  };
+  // `select('*')` hands this page every column of the row; the list's type names
+  // a few. The per-company counts are not read here, so the tariff card draws a
+  // dash where it would otherwise print the fleet.
+  const row = { ...company, counts_known: false } as unknown as CompanyRow;
+  const subscription = company as unknown as { subscription_status?: string | null; subscription_expires_at?: string | null };
+  const reload = () => { onRefresh(); };
+  const tabs: Array<{ id: CompanyTab; label: TranslationKey; icon: React.ElementType }> = [
+    { id: 'overview', label: 'admin.company.tab.overview', icon: LayoutDashboard },
+    { id: 'billing',  label: 'admin.company.tab.billing',  icon: Receipt },
+    { id: 'users',    label: 'admin.company.tab.users',    icon: Users },
+    { id: 'modules',  label: 'admin.company.tab.modules',  icon: Puzzle },
+    { id: 'audit',    label: 'admin.company.tab.audit',    icon: ScrollText },
+    { id: 'actions',  label: 'admin.company.tab.actions',  icon: SlidersHorizontal },
+  ].filter(item => item.id !== 'actions' || canAct) as Array<{ id: CompanyTab; label: TranslationKey; icon: React.ElementType }>;
+  const panel = (id: CompanyTab, children: React.ReactNode) => (
+    <TabsContent value={id} forceMount className="space-y-5 data-[state=inactive]:hidden">
+      {visited.has(id) ? children : null}
+    </TabsContent>
+  );
 
   return (
     <div className="space-y-6 font-ui">
@@ -740,9 +791,10 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
             </div>
             <div className="min-w-0">
               <h1 className="break-words text-2xl font-semibold leading-[1.2] tracking-[-0.025em] text-fg">{company.name}</h1>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                <code className="rounded-chip bg-sunken px-1.5 py-0.5 text-xs text-fg-muted">{company.slug}</code>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 <StatusBadge status={company.status as CompanyStatus} />
+                <PlanBadge plan={row.plan ?? 'basic'} />
+                <CodeBadge look={APPROVAL_LOOK} value={row.approval_status} />
               </div>
             </div>
           </div>
@@ -754,63 +806,6 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
               <ExternalLink size={14} className="rtl:-scale-x-100" />{t('sa.companies.openAsCompany')}
             </Button>
           )}
-          {isOperational && canLifecycle && (
-            <Button variant="secondary" onClick={() => onEdit(company)}>
-              <Edit2 size={14} />{t('common.edit')}
-            </Button>
-          )}
-
-          {/* Lifecycle actions dropdown */}
-          <div className="relative [&[hidden]]:hidden" hidden={!canLifecycle}>
-            <Button variant="secondary" onClick={() => setActionMenuOpen(v => !v)}>
-              <MoreVertical size={14} />{t('sa.companies.actions')}<ChevronDown size={12} />
-            </Button>
-            {actionMenuOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setActionMenuOpen(false)} />
-                <div className="glass-strong absolute end-0 z-20 mt-1 w-52 overflow-hidden rounded-tile py-1">
-
-                  {/* Operational status changes */}
-                  {isOperational && company.status !== 'active' && (
-                    <button onClick={() => { onLifecycleAction(company, 'reactivate'); setActionMenuOpen(false); }}
-                      className={`${MENU_ITEM_CLASS} text-positive hover:bg-positive-soft`}>
-                      <CheckCircle size={14} />{t('sa.lifecycle.reactivate.confirm')}
-                    </button>
-                  )}
-                  {isOperational && company.status !== 'suspended' && (
-                    <button onClick={() => { onLifecycleAction(company, 'suspend'); setActionMenuOpen(false); }}
-                      className={`${MENU_ITEM_CLASS} text-caution hover:bg-caution-soft`}>
-                      <PauseCircle size={14} />{t('sa.companies.menu.suspend')}
-                    </button>
-                  )}
-
-                  {/* Archive */}
-                  {isOperational && (
-                    <button onClick={() => { onLifecycleAction(company, 'archive'); setActionMenuOpen(false); }}
-                      className={`${MENU_ITEM_CLASS} text-fg-muted hover:bg-sunken`}>
-                      <Archive size={14} />{t('sa.lifecycle.archive.confirm')}
-                    </button>
-                  )}
-
-                  {/* Restore from archive */}
-                  {isArchived && (
-                    <button onClick={() => { onLifecycleAction(company, 'restore'); setActionMenuOpen(false); }}
-                      className={`${MENU_ITEM_CLASS} text-brand-text hover:bg-brand-soft`}>
-                      <RotateCcw size={14} />{t('sa.companies.menu.restoreFromArchive')}
-                    </button>
-                  )}
-
-                  {/* Restore from soft delete */}
-                  {isDeleted && (
-                    <button onClick={() => { onLifecycleAction(company, 'restore'); setActionMenuOpen(false); }}
-                      className={`${MENU_ITEM_CLASS} text-brand-text hover:bg-brand-soft`}>
-                      <RotateCcw size={14} />{t('sa.companies.menu.undoDeletion')}
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
         </div>
       </div>
 
@@ -825,155 +820,290 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
         </Alert>
       )}
 
-      {/* Info cards */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className="glass-card space-y-3 rounded-surface p-5 md:col-span-2">
-          <h3 className={SECTION_LABEL_CLASS}>{t('sa.companies.companyData')}</h3>
-          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            {company.legal_name && (
-              <InfoItem label={t('sa.companies.legalName')}>{company.legal_name}</InfoItem>
-            )}
-            {company.email && (
-              <InfoItem icon={Mail} label={t('sa.companies.email')}>{company.email}</InfoItem>
-            )}
-            {company.phone && (
-              <InfoItem icon={Phone} label={t('sa.companies.phone')}>{company.phone}</InfoItem>
-            )}
-            {(company.city || company.address) && (
-              <InfoItem icon={MapPin} label={t('common.address')}>{[company.address, company.postal_code, company.city, company.country].filter(Boolean).join(', ')}</InfoItem>
-            )}
-            <InfoItem icon={Globe} label={t('sa.companies.slug')}>{company.slug}</InfoItem>
-            <InfoItem icon={Calendar} label={t('sa.companies.created')}>{format(new Date(company.created_at), 'dd.MM.yyyy', { locale: de })}</InfoItem>
-          </div>
+      <Tabs value={tab} onValueChange={selectTab}>
+        <div className="-mx-1 overflow-x-auto px-1 pb-1">
+          <TabsList className="w-max">
+            {tabs.map(item => (
+              <TabsTrigger key={item.id} value={item.id} className="gap-2">
+                <item.icon aria-hidden size={14} />{t(item.label)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </div>
 
-        <div className="glass-card space-y-4 rounded-surface p-5">
-          <h3 className={SECTION_LABEL_CLASS}>{t('sa.companies.statistics')}</h3>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm text-fg-muted"><Users size={14} />{t('sa.companies.users')}</div>
-              <span className="text-lg font-bold tabular-nums text-fg">{usersTotal ?? '–'}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm text-fg-muted"><Shield size={14} />{t('sa.companies.admins')}</div>
-              {/* Counted from the page in hand, so it is only the truth when
-                  the page holds every user; otherwise it says so. */}
-              <span className="text-lg font-bold tabular-nums text-fg">
-                {usersTotal !== null && usersTotal === users.length ? users.filter(u => u.role === 'admin').length : '–'}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Modules (per-company sidebar modules, slice 1). Its own component and
-          on the design system's tokens rather than this file's inline style
-          objects — the reason is in that file's header. `canLifecycle` is the
-          capability its RPC asks, so the checkboxes are drawn read-only for a
-          role that would be refused; the database refuses regardless. */}
-      <CompanyModulesCard companyId={company.id} canEdit={canLifecycle} />
-
-      {/* Users table */}
-      <div className="glass-card relative overflow-x-auto rounded-surface">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4">
-          <h3 className="font-semibold text-fg">
-            {usersTotal === null ? t('sa.companies.users') : t('sa.companies.usersCount', { count: usersTotal })}
-          </h3>
-          {isOperational && canManageUsers && (
-            <Button variant="secondary" size="sm" onClick={() => setShowInviteModal(true)}>
-              <Plus size={12} />{t('sa.companies.addUser')}
-            </Button>
-          )}
-        </div>
-        {loadingUsers ? (
-          <div className="flex items-center justify-center py-10"><RefreshCw size={18} className="text-fg-subtle motion-safe:animate-spin" /></div>
-        ) : usersProblem ? (
-          // "Not readable from here" is not "this company has no users".
-          <EmptyState icon={Users} size="sm" title={t(usersProblem)} />
-        ) : users.length === 0 ? (
-          <EmptyState icon={Users} size="sm" title={t('sa.companies.noUsers')} />
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-line bg-wash">
-                {([
-                  'sa.companies.col.name', 'sa.companies.email',
-                  'sa.companies.col.role', 'common.status', 'sa.companies.created',
-                ] as const).map((h, i) => (
-                  <th key={i} className={TH_CLASS}>{t(h)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {users.map(u => (
-                <tr key={u.id} className="border-b border-line hover:bg-sunken">
-                  <td className="px-5 py-3 font-medium text-fg">{u.full_name || '—'}</td>
-                  <td className="px-5 py-3 text-fg-muted">{u.email}</td>
-                  <td className="px-5 py-3">
-                    <Badge tone={u.role === 'admin' ? 'critical' : 'neutral'}>{u.role}</Badge>
-                  </td>
-                  <td className="px-5 py-3">
-                    <Badge tone={u.status === 'active' ? 'positive' : 'neutral'}>{u.status}</Badge>
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-3 text-xs tabular-nums text-fg-subtle">{format(new Date(u.created_at), 'dd.MM.yyyy')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* Danger Zone */}
-      <div className="overflow-hidden rounded-surface border border-critical bg-critical-soft" hidden={!canLifecycle && !canHardDelete}>
-        <button
-          onClick={() => setDangerOpen(v => !v)}
-          className="flex w-full items-center justify-between px-5 py-4 text-start [@media(pointer:coarse)]:min-h-11"
-        >
-          <div className="flex items-center gap-2">
-            <Lock size={14} className="text-critical" />
-            <span className="text-sm font-semibold text-critical">{t('sa.companies.dangerZone')}</span>
-          </div>
-          <ChevronDown size={14} className={cn('text-critical motion-safe:transition-transform motion-safe:duration-200', dangerOpen && 'rotate-180')} />
-        </button>
-
-        {dangerOpen && (
-          <div className="space-y-3 border-t border-critical px-5 pb-5">
-            <p className="pt-3 text-xs text-fg-muted">
-              {t('sa.companies.dangerZoneNote')}
-            </p>
-
-            <div className="space-y-2">
-              {/* Soft delete */}
-              {company.status !== 'deleted' && canLifecycle && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile border border-line bg-raised p-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-fg">{t('sa.lifecycle.softDelete.confirm')}</p>
-                    <p className="mt-0.5 text-xs text-fg-muted">{t('sa.companies.softDeleteNote')}</p>
-                  </div>
-                  <Button variant="danger" size="sm" onClick={() => onLifecycleAction(company, 'softDelete')}>
-                    <Trash2 size={12} />{t('sa.companies.markForDeletion')}
-                  </Button>
+        {/* ── Übersicht ── */}
+        {panel('overview', (
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="glass-card space-y-3 rounded-surface p-5 md:col-span-2">
+                <h3 className={SECTION_LABEL_CLASS}>{t('admin.company.state.title')}</h3>
+                <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                  <InfoItem label={t('common.status')}><StatusBadge status={company.status as CompanyStatus} /></InfoItem>
+                  <InfoItem label={t('admin.company.state.approval')}><CodeBadge look={APPROVAL_LOOK} value={row.approval_status} /></InfoItem>
+                  <InfoItem label={t('admin.company.state.plan')}>
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <PlanBadge plan={row.plan ?? 'basic'} />
+                      <span className="text-fg-muted">{t(row.billing_cycle === 'yearly' ? 'sa.dash.cycle.yearly' : 'sa.dash.cycle.monthly')}</span>
+                    </span>
+                  </InfoItem>
+                  <InfoItem label={t('admin.company.state.subscription')}>
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <CodeBadge look={SUBSCRIPTION_LOOK} value={subscription.subscription_status} />
+                      <span className="tabular-nums text-fg-muted">
+                        {subscription.subscription_expires_at
+                          ? t('admin.company.state.until', { date: format(new Date(subscription.subscription_expires_at), 'dd.MM.yyyy') })
+                          : subscription.subscription_status === 'active' ? t('admin.company.state.openEnded') : null}
+                      </span>
+                    </span>
+                  </InfoItem>
+                  <InfoItem label={t('admin.company.state.carAllowance')}>
+                    <span className="tabular-nums">{row.subscription_car_limit ?? '–'}</span>
+                  </InfoItem>
+                  <InfoItem label={t('sa.companies.created')}>{format(new Date(company.created_at), 'dd.MM.yyyy', { locale: de })}</InfoItem>
                 </div>
-              )}
+              </div>
 
-              {/* Hard delete — only available when already soft-deleted */}
-              {company.status === 'deleted' && canHardDelete && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile border-2 border-critical bg-critical-soft p-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-critical">{t('sa.lifecycle.hardDelete.confirm')}</p>
-                    <p className="mt-0.5 text-xs text-fg-muted">
-                      {t('sa.companies.hardDeleteNote')}
-                    </p>
+              <div className="glass-card space-y-4 rounded-surface p-5">
+                <h3 className={SECTION_LABEL_CLASS}>{t('sa.companies.statistics')}</h3>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-sm text-fg-muted"><Users size={14} />{t('sa.companies.users')}</div>
+                    <span className="text-lg font-bold tabular-nums text-fg">{usersTotal ?? '–'}</span>
                   </div>
-                  <Button variant="danger" size="sm" className="font-bold" onClick={() => onLifecycleAction(company, 'hardDelete')}>
-                    <Trash2 size={12} />{t('sa.lifecycle.hardDelete.confirm')}
-                  </Button>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-sm text-fg-muted"><Shield size={14} />{t('sa.companies.admins')}</div>
+                    {/* Counted from the page in hand, so it is only the truth when
+                        the page holds every user; otherwise it says so. */}
+                    <span className="text-lg font-bold tabular-nums text-fg">
+                      {usersTotal !== null && usersTotal === users.length ? users.filter(u => u.role === 'admin').length : '–'}
+                    </span>
+                  </div>
                 </div>
+              </div>
+            </div>
+
+            <CompanyOperationsCard companyId={company.id} />
+
+            <div className="glass-card space-y-3 rounded-surface p-5">
+              <h3 className={SECTION_LABEL_CLASS}>{t('sa.companies.companyData')}</h3>
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                {company.legal_name && (
+                  <InfoItem label={t('sa.companies.legalName')}>{company.legal_name}</InfoItem>
+                )}
+                {company.email && (
+                  <InfoItem icon={Mail} label={t('sa.companies.email')}>{company.email}</InfoItem>
+                )}
+                {company.phone && (
+                  <InfoItem icon={Phone} label={t('sa.companies.phone')}>{company.phone}</InfoItem>
+                )}
+                {(company.city || company.address) && (
+                  <InfoItem icon={MapPin} label={t('common.address')}>{[company.address, company.postal_code, company.city, company.country].filter(Boolean).join(', ')}</InfoItem>
+                )}
+                <InfoItem icon={Globe} label={t('sa.companies.slug')}>{company.slug}</InfoItem>
+                <InfoItem icon={Calendar} label={t('sa.companies.created')}>{format(new Date(company.created_at), 'dd.MM.yyyy', { locale: de })}</InfoItem>
+              </div>
+            </div>
+
+            {/* A company's own data (drivers, cars, rides, receipts, salaries) is
+                read only inside an open context (plan 3.4a). The page says so; it
+                does not read any of it. The context is opened from the header's
+                "Im Unternehmen öffnen" (panel r2: that and the list row are the
+                only two places), so this card names only why it cannot be. */}
+            <div className="glass-card flex flex-wrap items-center justify-between gap-4 rounded-surface p-5">
+              <div className="min-w-0 max-w-prose">
+                <h3 className="text-sm font-semibold text-fg">{t('admin.company.context.title')}</h3>
+                <p className="mt-1 text-sm text-fg-muted">{t('admin.company.context.body')}</p>
+              </div>
+              {!(isOperational && canOpenCompany) && (
+                <p className="text-xs text-fg-subtle">{t(isOperational ? 'admin.company.context.noRight' : 'admin.company.context.notOperational')}</p>
               )}
             </div>
+          </>
+        ))}
+
+        {/* ── Abo & Rechnungen ── */}
+        {panel('billing', (
+          <>
+            <CompanyTariffCard company={row} load={reload} />
+            <CompanyBillingTab companyId={company.id} />
+          </>
+        ))}
+
+        {/* ── Benutzer ── */}
+        {panel('users', (
+          <div className="glass-card relative overflow-x-auto rounded-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4">
+              <h3 className="font-semibold text-fg">
+                {usersTotal === null ? t('sa.companies.users') : t('sa.companies.usersCount', { count: usersTotal })}
+              </h3>
+              {isOperational && canManageUsers && (
+                <Button variant="secondary" size="sm" onClick={() => setShowInviteModal(true)}>
+                  <Plus size={12} />{t('sa.companies.addUser')}
+                </Button>
+              )}
+            </div>
+            {loadingUsers ? (
+              <div className="flex items-center justify-center py-10"><RefreshCw size={18} className="text-fg-subtle motion-safe:animate-spin" /></div>
+            ) : usersProblem ? (
+              // "Not readable from here" is not "this company has no users".
+              <EmptyState icon={Users} size="sm" title={t(usersProblem)} />
+            ) : users.length === 0 ? (
+              <EmptyState icon={Users} size="sm" title={t('sa.companies.noUsers')} />
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-line bg-wash">
+                    {([
+                      'sa.companies.col.name', 'sa.companies.email',
+                      'sa.companies.col.role', 'common.status', 'sa.companies.created',
+                    ] as const).map((h, i) => (
+                      <th key={i} className={TH_CLASS}>{t(h)}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map(u => (
+                    <tr key={u.id} className="border-b border-line hover:bg-sunken">
+                      <td className="px-5 py-3 font-medium text-fg">{u.full_name || '—'}</td>
+                      <td className="px-5 py-3 text-fg-muted">{u.email}</td>
+                      <td className="px-5 py-3">
+                        <Badge tone={u.role === 'admin' ? 'critical' : 'neutral'}>{roleLabel(t, u.role)}</Badge>
+                      </td>
+                      <td className="px-5 py-3">
+                        <Badge tone={u.status === 'active' ? 'positive' : 'neutral'}>{userStatusLabel(t, u.status)}</Badge>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3 text-xs tabular-nums text-fg-subtle">{format(new Date(u.created_at), 'dd.MM.yyyy')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
-        )}
-      </div>
+        ))}
+
+        {/* ── Module ── (per-company sidebar modules, slice 1). Its own component
+            and on the design system's tokens. `canLifecycle` is the capability
+            its RPC asks, so the checkboxes are drawn read-only for a role that
+            would be refused; the database refuses regardless. */}
+        {panel('modules', (
+          <CompanyModulesCard companyId={company.id} canEdit={canLifecycle} />
+        ))}
+
+        {/* ── Protokoll ── */}
+        {panel('audit', (
+          <CompanyAuditTab companyId={company.id} />
+        ))}
+
+        {/* ── Aktionen ── */}
+        {panel('actions', (
+          <>
+            {/* Panel r2: one control for a company's state, the Lebenszyklus
+                buttons below (platform_company_lifecycle). The Betriebsstatus
+                dropdown (platform_company_set_status) and the edit dialog's status
+                field are gone, and "Im Unternehmen öffnen" lives in the header. */}
+            <div className="glass-card divide-y divide-line rounded-surface [&:empty]:hidden">
+              {isOperational && canLifecycle && (
+                <ActionRow title={t('admin.company.actions.editTitle')} body={t('admin.company.actions.editBody')}>
+                  <Button variant="secondary" onClick={() => onEdit(company)}>
+                    <Edit2 size={14} />{t('common.edit')}
+                  </Button>
+                </ActionRow>
+              )}
+
+              {canLifecycle && (
+                <ActionRow title={t('admin.company.actions.lifecycleTitle')} body={t('admin.company.actions.lifecycleBody')}>
+                  <div className="flex flex-wrap gap-2">
+                    {/* Operational status changes */}
+                    {isOperational && company.status !== 'active' && (
+                      <Button variant="secondary" size="sm" className="text-positive" onClick={() => onLifecycleAction(company, 'reactivate')}>
+                        <CheckCircle size={14} />{t('sa.lifecycle.reactivate.confirm')}
+                      </Button>
+                    )}
+                    {isOperational && company.status !== 'suspended' && (
+                      <Button variant="secondary" size="sm" className="text-caution" onClick={() => onLifecycleAction(company, 'suspend')}>
+                        <PauseCircle size={14} />{t('sa.companies.menu.suspend')}
+                      </Button>
+                    )}
+
+                    {/* Archive */}
+                    {isOperational && (
+                      <Button variant="secondary" size="sm" onClick={() => onLifecycleAction(company, 'archive')}>
+                        <Archive size={14} />{t('sa.lifecycle.archive.confirm')}
+                      </Button>
+                    )}
+
+                    {/* Restore from archive */}
+                    {isArchived && (
+                      <Button variant="secondary" size="sm" className="text-brand-text" onClick={() => onLifecycleAction(company, 'restore')}>
+                        <RotateCcw size={14} />{t('sa.companies.menu.restoreFromArchive')}
+                      </Button>
+                    )}
+
+                    {/* Restore from soft delete */}
+                    {isDeleted && (
+                      <Button variant="secondary" size="sm" className="text-brand-text" onClick={() => onLifecycleAction(company, 'restore')}>
+                        <RotateCcw size={14} />{t('sa.companies.menu.undoDeletion')}
+                      </Button>
+                    )}
+                  </div>
+                </ActionRow>
+              )}
+            </div>
+
+            {/* Danger Zone */}
+            <div className="overflow-hidden rounded-surface border border-critical bg-critical-soft [&[hidden]]:hidden" hidden={!canSoftDelete && !canHardDeleteNow}>
+              <button
+                onClick={() => setDangerOpen(v => !v)}
+                className="flex w-full items-center justify-between px-5 py-4 text-start [@media(pointer:coarse)]:min-h-11"
+              >
+                <div className="flex items-center gap-2">
+                  <Lock size={14} className="text-critical" />
+                  <span className="text-sm font-semibold text-critical">{t('sa.companies.dangerZone')}</span>
+                </div>
+                <ChevronDown size={14} className={cn('text-critical motion-safe:transition-transform motion-safe:duration-200', dangerOpen && 'rotate-180')} />
+              </button>
+
+              {dangerOpen && (
+                <div className="space-y-3 border-t border-critical px-5 pb-5">
+                  <p className="pt-3 text-xs text-fg-muted">
+                    {t('sa.companies.dangerZoneNote')}
+                  </p>
+
+                  <div className="space-y-2">
+                    {/* Soft delete */}
+                    {canSoftDelete && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile border border-line bg-raised p-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-fg">{t('sa.lifecycle.softDelete.confirm')}</p>
+                          <p className="mt-0.5 text-xs text-fg-muted">{t('sa.companies.softDeleteNote')}</p>
+                        </div>
+                        <Button variant="danger" size="sm" onClick={() => onLifecycleAction(company, 'softDelete')}>
+                          <Trash2 size={12} />{t('sa.companies.markForDeletion')}
+                        </Button>
+                      </div>
+                    )}
+
+                    {/* Hard delete — only available when already soft-deleted */}
+                    {canHardDeleteNow && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile border-2 border-critical bg-critical-soft p-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-critical">{t('sa.lifecycle.hardDelete.confirm')}</p>
+                          <p className="mt-0.5 text-xs text-fg-muted">
+                            {t('sa.companies.hardDeleteNote')}
+                          </p>
+                        </div>
+                        <Button variant="danger" size="sm" className="font-bold" onClick={() => onLifecycleAction(company, 'hardDelete')}>
+                          <Trash2 size={12} />{t('sa.lifecycle.hardDelete.confirm')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        ))}
+      </Tabs>
 
       {showInviteModal && (
         <InviteAdminModal company={company} onClose={() => setShowInviteModal(false)} onInvited={() => { setShowInviteModal(false); loadUsers(); onRefresh(); }} />
@@ -1014,7 +1144,20 @@ export default function CompaniesPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | CompanyStatus>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCompany, setEditingCompany] = useState<CompanyListItem | null>(null);
-  const [viewingCompany, setViewingCompany] = useState<CompanyListItem | null>(null);
+  /*
+    The company on screen is the address's, /admin/companies/:companyId (panel
+    r1, 02.12.2026), so a reload, the back button and a link from the home or
+    Freigaben all open it. Until then it was a click held in state. Every
+    caller below still says `setViewingCompany`; it navigates now, and does
+    nothing for the company already open, because the row re-reads with the
+    list and navigating would drop the open tab.
+  */
+  const { companyId } = useParams<{ companyId?: string }>();
+  const viewingCompany = companyId ? companies.find(c => c.id === companyId) ?? null : null;
+  const setViewingCompany = (company: CompanyListItem | null) => {
+    if (company && company.id === companyId) return;
+    navigate(company ? `${ADMIN_BASE}/companies/${company.id}` : `${ADMIN_BASE}/companies`);
+  };
   const [lifecycleModal, setLifecycleModal] = useState<{ action: LifecycleAction; company: CompanyListItem } | null>(null);
 
   const loadCompanies = useCallback(async () => {
@@ -1235,17 +1378,30 @@ export default function CompaniesPage() {
   }
 
   // ── Detail view ──
+  // The address names a company the list does not hold yet: wait for the first
+  // read; once it answered without it (hard-deleted, or a stale link), go back
+  // to the list. A failed read falls through to the list, which says so.
+  if (companyId && !viewingCompany && !loadFailed) {
+    if (loading) {
+      return <div className="flex items-center justify-center py-20"><RefreshCw size={24} className="text-fg-subtle motion-safe:animate-spin" /></div>;
+    }
+    return <Navigate to={`${ADMIN_BASE}/companies`} replace />;
+  }
   if (viewingCompany) {
     return (
       <>
         <CompanyDetail
           company={viewingCompany}
           onBack={() => setViewingCompany(null)}
-          onEdit={c => { setEditingCompany(c); setViewingCompany(null); }}
+          onEdit={c => { setEditingCompany(c); }}
           onLifecycleAction={handleLifecycleAction}
           onEnterCompany={company => { void handleEnterCompany(company); }}
           onRefresh={loadCompanies}
         />
+        {editingCompany && (
+          <EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)}
+            onUpdated={updated => { setEditingCompany(null); loadCompanies(); if (viewingCompany?.id === updated.id) setViewingCompany(updated); }} />
+        )}
         {lifecycleModal && (
           <LifecycleConfirmModal
             action={lifecycleModal.action}
@@ -1295,9 +1451,11 @@ export default function CompaniesPage() {
             >
               <Download size={16} />{t('admin.export.download')}
             </Button>
-            <Button onClick={() => setShowCreateModal(true)} className={canLifecycle ? 'flex' : 'hidden'}>
-              <Plus size={16} />{t('sa.companies.createButton')}
-            </Button>
+            {canLifecycle && (
+              <Button onClick={() => setShowCreateModal(true)}>
+                <Plus size={16} />{t('sa.companies.createButton')}
+              </Button>
+            )}
           </>
         }
       />
@@ -1349,11 +1507,18 @@ export default function CompaniesPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line bg-wash">
+                {/* Below `sm` the list is the company and its actions (panel r2): the
+                    status moves into the first cell and the other columns wait for
+                    a wider screen, so a name is no longer squeezed one word a line. */}
                 {([
-                  'sa.companies.col.company', 'common.status', 'sa.companies.col.emailCity',
-                  'sa.companies.users', 'sa.companies.created', null,
-                ] as const).map((h, i) => (
-                  <th key={i} className={TH_CLASS}>{h ? t(h) : ''}</th>
+                  ['sa.companies.col.company', 'ps-3 pe-1 sm:px-5'],
+                  ['common.status', 'hidden sm:table-cell'],
+                  ['sa.companies.col.emailCity', 'hidden md:table-cell'],
+                  ['sa.companies.users', 'hidden lg:table-cell'],
+                  ['sa.companies.created', 'hidden lg:table-cell'],
+                  [null, 'ps-1 pe-3 sm:px-5'],
+                ] as const).map(([h, hide], i) => (
+                  <th key={i} className={cn(TH_CLASS, hide)}>{h ? t(h) : ''}</th>
                 ))}
               </tr>
             </thead>
@@ -1365,33 +1530,34 @@ export default function CompaniesPage() {
                 return (
                   <tr key={company.id} className={cn('cursor-pointer border-b border-line hover:bg-sunken', dimmed && 'opacity-[.65]')}
                     onClick={() => setViewingCompany(company)}>
-                    <td className="px-5 py-4">
+                    <td className="py-4 ps-3 pe-1 sm:px-5">
                       <div className="flex items-center gap-3">
                         <div className={cn('flex size-9 shrink-0 items-center justify-center rounded-tile text-sm font-bold', isArchived ? 'bg-neutral-soft text-neutral' : 'bg-brand-soft text-brand-text')}>
                           {isArchived ? <Archive size={14} /> : company.name.charAt(0).toUpperCase()}
                         </div>
-                        <div>
-                          <p className="font-semibold text-fg">{company.name}</p>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-fg"><Link to={`${ADMIN_BASE}/companies/${company.id}`} onClick={e => e.stopPropagation()} className={COMPANY_LINK_CLASS}>{company.name}</Link></p>
                           <p className="text-xs text-fg-subtle">{company.slug}</p>
+                          <div className="mt-1.5 sm:hidden"><StatusBadge status={company.status as CompanyStatus} /></div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-4"><StatusBadge status={company.status as CompanyStatus} /></td>
-                    <td className="px-5 py-4">
+                    <td className="hidden px-5 py-4 sm:table-cell"><StatusBadge status={company.status as CompanyStatus} /></td>
+                    <td className="hidden px-5 py-4 md:table-cell">
                       <div className="text-fg-muted">
                         {company.email && <p>{company.email}</p>}
                         {company.city && <p className="text-xs text-fg-subtle">{company.city}</p>}
                       </div>
                     </td>
-                    <td className="px-5 py-4">
+                    <td className="hidden px-5 py-4 lg:table-cell">
                       <span className="flex items-center gap-1.5 text-sm tabular-nums text-fg-muted">
                         <Users size={13} />{(company as any).user_count ?? '–'}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-4 text-xs tabular-nums text-fg-subtle">
+                    <td className="hidden whitespace-nowrap px-5 py-4 text-xs tabular-nums text-fg-subtle lg:table-cell">
                       {format(new Date(company.created_at), 'dd.MM.yyyy')}
                     </td>
-                    <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
+                    <td className="py-4 ps-1 pe-3 sm:px-5" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
                         <Button variant="ghost" size="icon-sm" onClick={() => setViewingCompany(company)} title={t('sa.companies.details')} aria-label={t('sa.companies.details')}>
                           <Eye size={14} />
@@ -1447,9 +1613,43 @@ export default function CompaniesPage() {
 // ─── Presentation helpers (phase 5) ───────────────────────────────────────────
 // Module-level so the components above can use them; they only draw.
 
-const MENU_ITEM_CLASS = 'flex w-full items-center gap-2.5 px-3 py-2 text-start text-sm transition-colors [@media(pointer:coarse)]:min-h-11';
+/*
+  The Benutzer tab's two badges (panel r2; they printed the stored code, "admin",
+  "active"). The role goes through Mein Konto's `roleLabel`: a system role in
+  words, a role the company created by its own name. The status goes through the
+  platform directory's map, because this tab reads the same model
+  (platform_users_list) and that map covers user_profiles.status whole, which
+  storedCodeLabels.test.ts pins; UserManagement's three words would have drawn a
+  suspended or deactivated account as "Aktiv". A value the database does not know
+  yet reads as itself.
+*/
+const USER_STATUS_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = Object.fromEntries(
+  DIRECTORY_STATUS_OPTIONS.users.map((option): [string, TranslationKey] => [option.value, option.labelKey]),
+);
+const userStatusLabel = (t: (key: TranslationKey) => string, status: string): string => {
+  const key = USER_STATUS_LABEL_KEYS[status];
+  return key ? t(key) : status;
+};
+
 const SECTION_LABEL_CLASS = 'text-sm font-semibold uppercase tracking-wide text-fg-subtle';
 const TH_CLASS = 'whitespace-nowrap px-5 py-3 text-start text-[11px] font-semibold uppercase tracking-wide text-fg-subtle';
+
+// The company page's tabs (panel r1), in the order they are drawn; `?tab=` names one.
+const COMPANY_TABS = ['overview', 'billing', 'users', 'modules', 'audit', 'actions'] as const;
+type CompanyTab = typeof COMPANY_TABS[number];
+
+/** One action on the Aktionen tab: what it does on the start side, its control on the end side. */
+function ActionRow({ title, body, children }: { title: React.ReactNode; body: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div className="min-w-0 max-w-prose">
+        <p className="text-sm font-semibold text-fg">{title}</p>
+        <p className="mt-0.5 text-xs text-fg-muted">{body}</p>
+      </div>
+      <div className="flex min-w-0 shrink-0 justify-end sm:min-w-56">{children}</div>
+    </div>
+  );
+}
 
 function InfoItem({ icon: Icon, label, children }: { icon?: React.ElementType; label: React.ReactNode; children: React.ReactNode }) {
   return (

@@ -170,7 +170,7 @@ const PIN: Record<string, [number, string]> = {
   'G Routenpruefung': [724, 'a5ac54584bc84c1ed0b86d823d4df7c16393af53cf23a9e50735019e449736db'],
   'H Ereignisse': [5, '2dfae1bb7deed9f04e70d248d30bb60308e90e6501b01a958862ebe127023726'],
   'H2 Schichtentscheidungen': [105, 'e464001945c39f0a71a2727467760f39890698353d4960b29137848fe282d8ed'],
-  'I Quelle und Einstellungen': [80, 'c54434a81fc814c0ce68a0840d343e3a957a40490e0b75df238225affa82a22d'],
+  'I Quelle und Einstellungen': [83, 'c7cb774b393bff6e9314c56ba1956489f193eacdca684171066f46efeb68cf3c'],
 };
 
 /**

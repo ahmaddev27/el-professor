@@ -291,7 +291,13 @@ async function fetchStageDay(run: Run, day: string): Promise<DayFetch> {
   return { kind: 'incomplete' };
 }
 
-/** The rows exactly as the morning job builds them: every reported driver counts as linked here. */
+/**
+ * The rows exactly as the morning job builds them: every reported driver counts
+ * as linked here. Earners Reidey could not place are not booked without a
+ * driver here yet (the morning job books them since 02.12.2026): the staging
+ * and the week apply take Reidey ids only, and teaching them `uber:` keys is
+ * a change of its own.
+ */
 function stagedPayload(day: string, fetched: Extract<Fetched, { ok: true }>) {
   const everyone = new Set(fetched.drivers.map((d) => d.externalDriverId));
   const plan = planDay(day, fetched.drivers, fetched.unmatched, everyone);

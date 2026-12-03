@@ -506,4 +506,7 @@ const Detail: React.FC<{ labelKey: TranslationKey; value: unknown }> = ({ labelK
   );
 };
 
+// Drawn again by the company page's Protokoll tab (panel r1), one row exactly as here.
+export { Row as AuditLogRow, THEAD_CELL as AUDIT_THEAD_CELL };
+
 export default PlatformAuditPage;

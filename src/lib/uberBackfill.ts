@@ -68,6 +68,13 @@
  *   arrive and the operator is told so by name. Like the created drivers, the
  *   list survives a later piece failing.
  *
+ *   Since 02.12.2026 Reidey sends such an earner's four figures with a name and
+ *   the Uber uuid, and then the money is booked without a driver (`uber:<uuid>`,
+ *   by `splitEarners`, the screen's own rule): no driver is created or linked.
+ *   Only the earners left over (no figures, or a contradiction Reidey sent) are
+ *   still the gap. A hole holds no Uber row of any kind, so the database's
+ *   refusal of an earner's day that holds a driver's rows cannot arise here.
+ *
  * A figure BELOW ZERO is read. A refunded fare, a clawed-back promotion and a
  * reversed tip are rows with their sign (20261016170000), so the weekly totals
  * and the salary follow them. A negative CASH adjustment is not a row: it would
@@ -89,6 +96,8 @@ import {
   buildImportRows,
   findUnlinked,
   skippedFigures,
+  splitEarners,
+  type UnbookedEarner,
   type SkippedFigure,
   type DriverLinks,
   type IncomeImportRow,
@@ -189,11 +198,11 @@ export type EarningsOutcome =
 
 const NONE: Findings = { created: [], linked: [], unmatched: [], skipped: [] };
 
-const sameEarner = (a: UnmatchedGap, b: UnmatchedEarner) =>
+const sameEarner = (a: UnmatchedGap, b: UnbookedEarner) =>
   a.uberDriverUuid !== null && b.uberDriverUuid !== null ? a.uberDriverUuid === b.uberDriverUuid : a.name === b.name;
 
-/** Adds one piece's unmatched earners; an earner met again has their trips summed. */
-function noteUnmatched(findings: Findings, earners: readonly UnmatchedEarner[]): void {
+/** Adds one piece's earners left unbooked; an earner met again has their trips summed. */
+function noteUnmatched(findings: Findings, earners: readonly UnbookedEarner[]): void {
   for (const earner of earners) {
     const known = findings.unmatched.find(g => sameEarner(g, earner));
     if (!known) {
@@ -314,7 +323,7 @@ async function importPiece(
 ): Promise<Piece> {
   const pulled = await deps.pull(from, to, 'day');
   if (!pulled.ok) return pulled;
-  noteUnmatched(drivers, pulled.unmatched);
+  noteUnmatched(drivers, splitEarners(pulled.weeks, pulled.unmatched).unbooked);
   drivers.skipped.push(...skippedFigures(pulled.weeks));
   const unlinked = findUnlinked(pulled.weeks, pulled.links);
   if (unlinked.length > 0) {

@@ -8,7 +8,7 @@ import type { TranslationKey } from '../i18n';
 import { fmt as fmtPrice } from '../utils/pricing';
 import {
   Alert, Badge, Button, ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  EmptyState, Field, Input, NativeSelect, PageHeader, cn,
+  EmptyState, Field, Input, LtrFigure, NativeSelect, PageHeader, cn,
 } from './ui';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
@@ -357,9 +357,9 @@ const RedemptionsPanel: React.FC<{ codeId: string }> = ({ codeId }) => {
             <tr key={r.id} className="border-t border-line">
               <td className="py-1.5 pe-3 text-fg">{r.company_name ?? r.company_id.slice(0, 8)}</td>
               <td className="py-1.5 pe-3 capitalize text-fg-muted">{r.plan}</td>
-              <td className="py-1.5 pe-3 text-end whitespace-nowrap tabular-nums text-fg-muted">{fmtPrice(r.original_price)} €</td>
-              <td className="py-1.5 pe-3 text-end whitespace-nowrap tabular-nums text-positive">-{fmtPrice(r.discount_amount)} €</td>
-              <td className="py-1.5 text-end whitespace-nowrap tabular-nums font-semibold text-fg">{fmtPrice(r.final_price)} €</td>
+              <td className="py-1.5 pe-3 text-end whitespace-nowrap tabular-nums text-fg-muted"><LtrFigure>{fmtPrice(r.original_price)} €</LtrFigure></td>
+              <td className="py-1.5 pe-3 text-end whitespace-nowrap tabular-nums text-positive"><LtrFigure>-{fmtPrice(r.discount_amount)} €</LtrFigure></td>
+              <td className="py-1.5 text-end whitespace-nowrap tabular-nums font-semibold text-fg"><LtrFigure>{fmtPrice(r.final_price)} €</LtrFigure></td>
             </tr>
           ))}
           {/*
@@ -574,7 +574,7 @@ const DiscountCodesManagement: React.FC = () => {
                           {dc.discount_type === 'percentage' ? t('codes.discount.percent') : t('codes.discount.fixed')}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 font-bold text-sm whitespace-nowrap tabular-nums text-fg">{discountLabel(dc)}</td>
+                      <td className="px-4 py-3 font-bold text-sm whitespace-nowrap tabular-nums text-fg"><LtrFigure>{discountLabel(dc)}</LtrFigure></td>
                       <td className="px-4 py-3 text-xs text-fg-muted">{usageModeLabel(dc.usage_mode)}</td>
                       <td className="px-4 py-3 text-xs text-fg-muted">
                         <div>{audienceLabel(dc.audience_type)}</div>

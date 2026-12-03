@@ -47,6 +47,8 @@ export { Field, useFieldControlProps, type FieldProps } from './Field';
 export { formatDate, formatEuro, formatEuroCents, formatNumber, formatPercent } from './format';
 export { Input, type InputProps } from './Input';
 export { KpiCard, type KpiCardProps, type KpiTrend } from './KpiCard';
+export { LtrFigure } from './LtrFigure';
+export { ltrFigureText } from './ltrFigureText';
 export { MessageDialog, type MessageDialogProps, type MessageDialogTone } from './MessageDialog';
 export { NativeSelect, type NativeSelectProps } from './NativeSelect';
 export { PageHeader, type PageHeaderProps } from './PageHeader';

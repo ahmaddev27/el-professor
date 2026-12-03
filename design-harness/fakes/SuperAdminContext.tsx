@@ -41,12 +41,22 @@ const OWNER_CAPABILITIES = [
   'settings.manage', 'metrics.read', 'audit.read', 'staff.manage',
 ];
 
-const capabilities = isPlatformOwner ? OWNER_CAPABILITIES : scenario.role === 'billing'
+/**
+ * Panel phase 2: `?panelRole=billing` signs the same r4 screens in as a
+ * `billing` account (the capability matrix's row, no business.read), so the
+ * shots show what that role is not shown. Absent, every r4 screen is the owner's.
+ */
+const panelRole = isPlatformOwner && new URLSearchParams(window.location.search).get('panelRole') === 'billing' ? 'billing' : 'owner';
+const BILLING_CAPABILITIES = [
+  'companies.read', 'billing.manage', 'pricing.manage', 'codes.manage', 'settings.read', 'metrics.read', 'audit.read',
+];
+
+const capabilities = isPlatformOwner ? (panelRole === 'billing' ? BILLING_CAPABILITIES : OWNER_CAPABILITIES) : scenario.role === 'billing'
   ? ['companies.read', 'billing.manage', 'settings.read']
   : ['companies.read', 'business.read', 'audit.read', 'settings.read'];
 
 const platformAccess = isPlatformOwner
-  ? { role: 'owner', capabilities, companyContext: null }
+  ? { role: panelRole, capabilities, companyContext: null }
   : isPlatformReader
   ? {
       role: scenario.role === 'billing' ? 'billing' : 'read_only',

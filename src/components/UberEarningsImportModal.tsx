@@ -9,6 +9,7 @@ import {
   blockingEarners,
   buildImportRows,
   canConfirmImport,
+  earnerDriverDays,
   findExistingIncome,
   findUnlinked,
   skippedFigures,
@@ -17,11 +18,15 @@ import {
   importRpcArgs,
   readImportAnswer,
   readPullAnswer,
+  splitEarners,
   uberWindowLabel,
   weekNumberOf,
+  UBER_SOURCE,
+  type BlockingEarner,
   type DriverLinks,
   type ExistingIncome,
   type DriverPreview,
+  type StoredUberRow,
   type WeekEarnings,
 } from '../utils/uberEarningsImport';
 import { dayPieces, mergePieces, type PulledPiece } from '../utils/uberDayPull';
@@ -80,6 +85,13 @@ interface Pulled {
   existing: ExistingIncome[];
   /** False when the lookup failed or hit the row cap: "none found" would be a claim. */
   existingComplete: boolean;
+  /**
+   * Every Uber row around the range, whoever it is stored for. Read only when
+   * an earner is to be booked without a driver, for the check that refuses an
+   * earner's day still holding a driver's rows (`earnerDriverDays`).
+   */
+  storedUber: StoredUberRow[];
+  storedUberComplete: boolean;
 }
 
 // PostgREST answers at most this many rows; reaching it means the list may be cut.
@@ -91,19 +103,39 @@ const EXISTING_ROW_CAP = 1000;
  * period) to its end. Matching per driver and week happens in the browser.
  */
 async function loadExistingIncome(
-  from: string, to: string, links: DriverLinks,
+  from: string, to: string, links: DriverLinks, earnerNames: readonly string[],
 ): Promise<{ rows: ExistingIncome[]; complete: boolean }> {
-  const names = [...new Set(Object.values(links).map(l => l.driverName))];
+  const names = [...new Set([...Object.values(links).map(l => l.driverName), ...earnerNames])];
   if (names.length === 0) return { rows: [], complete: true };
   const { data, error } = await supabase
     .from('income')
-    .select('driver_name, date, type, amount, source, source_period_start, source_period_end')
+    .select('driver_name, date, type, amount, source, source_driver_key, source_period_start, source_period_end')
     .gte('date', addDaysIso(from, -6))
     .lte('date', to)
     .in('driver_name', names)
     .limit(EXISTING_ROW_CAP);
   if (error || !data) return { rows: [], complete: false };
   return { rows: data as ExistingIncome[], complete: data.length < EXISTING_ROW_CAP };
+}
+
+/**
+ * Every Uber row from six days before the range to its end, whatever name it
+ * carries: a driver's day rows may sit under a name the pull does not show. Only
+ * asked when an earner is to be booked; otherwise nothing reads it.
+ */
+async function loadStoredUber(
+  from: string, to: string, needed: boolean,
+): Promise<{ rows: StoredUberRow[]; complete: boolean }> {
+  if (!needed) return { rows: [], complete: true };
+  const { data, error } = await supabase
+    .from('income')
+    .select('date, source_driver_key, source_period_start, source_period_end')
+    .eq('source', UBER_SOURCE)
+    .gte('date', addDaysIso(from, -6))
+    .lte('date', to)
+    .limit(EXISTING_ROW_CAP);
+  if (error || !data) return { rows: [], complete: false };
+  return { rows: data as StoredUberRow[], complete: data.length < EXISTING_ROW_CAP };
 }
 
 // Reidey's own stable refusal reasons, named. Anything else is shown with its
@@ -133,6 +165,7 @@ const IMPORT_HINT_KEYS: Record<string, TranslationKey> = {
   not_authorized: 'inc.uber.err.notAuthorized',
   platform_session_not_allowed: 'inc.uber.err.platformSession',
   driver_not_linked: 'inc.uber.err.driverNotLinked',
+  unmatched_day_has_driver_rows: 'inc.uber.err.unmatchedDayHasDriverRows',
   already_imported: 'inc.uber.err.alreadyImported',
   invalid_request: 'inc.uber.err.invalidRows',
   invalid_period: 'inc.uber.err.invalidRows',
@@ -205,15 +238,28 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
   const rows = useMemo(() => (pulled ? buildImportRows(pulled.weeks) : []), [pulled]);
   const unlinked = useMemo(() => (pulled ? findUnlinked(pulled.weeks, pulled.links) : []), [pulled]);
   const skipped = useMemo(() => (pulled ? skippedFigures(pulled.weeks) : []), [pulled]);
-  // Both causes stop the import and both are named: an earner Reidey cannot
-  // place, and a Reidey driver nobody here has linked.
+  // An earlier import is judged per key, and an earner booked without a driver
+  // is looked up by its own key and name.
   const existingByWeek = useMemo(
     () => (pulled ? findExistingIncome(pulled.weeks, pulled.links, pulled.existing) : []),
     [pulled],
   );
   const manualWeeks = existingByWeek.filter(e => e.manualCount > 0);
   const importedWeeks = existingByWeek.filter(e => e.importedCount > 0);
-  const blocking = useMemo(() => blockingEarners(unlinked, pulled?.unmatched ?? []), [unlinked, pulled]);
+  // Every earner the import cannot write stops it and is named: an earner
+  // Reidey cannot place and sends no figures for (or contradicts itself on), an
+  // earner whose day already holds a driver's rows the pull does not cover, and
+  // a Reidey driver nobody here has linked. An earner Reidey sends figures, a
+  // name and an Uber uuid for is booked without a driver instead (02.12.2026).
+  const split = useMemo(() => (pulled ? splitEarners(pulled.weeks, pulled.unmatched) : null), [pulled]);
+  const driverDays = useMemo(
+    () => (pulled ? earnerDriverDays(rows, pulled.storedUber) : []),
+    [pulled, rows],
+  );
+  const blocking = useMemo(
+    () => blockingEarners(unlinked, split?.unbooked ?? [], driverDays),
+    [unlinked, split, driverDays],
+  );
   // The weekly view is read OUT of the monthly grouping, so the two can only
   // ever show the same per-week figures.
   const months = useMemo(() => (pulled ? groupByBusinessMonth(pulled.weeks, pulled.links) : []), [pulled]);
@@ -278,9 +324,17 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
         parts.push(part);
       }
       const read = mergePieces(parts);
-      const existing = await loadExistingIncome(from, to, read.links);
+      const { booked } = splitEarners(read.weeks, read.unmatched);
+      const earnerNames = [...new Set(booked.map(b => b.earner.name))];
+      const [existing, stored] = await Promise.all([
+        loadExistingIncome(from, to, read.links, earnerNames),
+        loadStoredUber(from, to, booked.length > 0),
+      ]);
       if (mine !== generation.current) return;
-      setPulled({ ...read, existing: existing.rows, existingComplete: existing.complete });
+      setPulled({
+        ...read, existing: existing.rows, existingComplete: existing.complete,
+        storedUber: stored.rows, storedUberComplete: stored.complete,
+      });
       setStage('preview');
     } catch {
       if (mine !== generation.current) return;
@@ -329,6 +383,11 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
         <div className="grid gap-0.5">
           {row.ourName ? (
             <span className="font-medium text-fg">{row.ourName}</span>
+          ) : row.withoutDriver ? (
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span className="font-medium text-fg">{row.uberName}</span>
+              <Badge tone="neutral">{t('inc.uber.withoutDriver')}</Badge>
+            </span>
           ) : (
             <span className="inline-flex flex-wrap items-center gap-2">
               <span className="font-medium text-fg">{row.uberName}</span>
@@ -378,6 +437,16 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
     to: formatDate(e.segment.to),
     count: String(count),
   });
+  const blockedLine = (b: BlockingEarner) => {
+    switch (b.kind) {
+      case 'unmatched_at_reidey': return t('inc.uber.blockedUnmatched', { name: b.name });
+      case 'unmatched_contradictory': return t('inc.uber.blockedContradictory', { name: b.name });
+      case 'unmatched_split': return t('inc.uber.blockedSplit', { name: b.name });
+      case 'unmatched_driver_day':
+        return t('inc.uber.blockedDriverDay', { name: b.name, day: formatDate(b.day ?? '') });
+      default: return t('inc.uber.blockedUnlinked', { name: b.name, id: b.externalDriverId ?? '' });
+    }
+  };
   const weekHeading = (segment: WeekEarnings['segment'], week: number) =>
     `${t('inc.weekLabel', { week })} ${uberWindowLabel(segment)}`;
   const monthName = (month: number) => t(MONTH_KEYS[month - 1]!);
@@ -500,9 +569,7 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
                 <ul className="mt-2 list-disc ps-5">
                   {blocking.map((b, i) => (
                     <li key={`${b.kind}-${b.externalDriverId ?? b.name}-${i}`}>
-                      {b.kind === 'unmatched_at_reidey'
-                        ? t('inc.uber.blockedUnmatched', { name: b.name })
-                        : t('inc.uber.blockedUnlinked', { name: b.name, id: b.externalDriverId ?? '' })}
+                      {blockedLine(b)}
                     </li>
                   ))}
                 </ul>
@@ -542,7 +609,14 @@ function UberEarningsImportModal({ isOpen, onClose, onImported }: Props) {
                 </ul>
               </Alert>
             )}
-            {!pulled.existingComplete && (
+            {split && split.booked.length > 0 && (
+              <Alert tone="neutral" title={t('inc.uber.withoutDriverTitle')}>
+                <p>{t('inc.uber.withoutDriverBody', {
+                  names: [...new Set(split.booked.map(b => b.earner.name))].join(', '),
+                })}</p>
+              </Alert>
+            )}
+            {(!pulled.existingComplete || !pulled.storedUberComplete) && (
               <Alert tone="caution">{t('inc.uber.existingUnchecked')}</Alert>
             )}
             {blocking.length === 0 && rows.length === 0 && (

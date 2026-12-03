@@ -8,9 +8,10 @@
 
 import React, { useState, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import { CheckCircle, AlertTriangle, XCircle, RefreshCw } from 'lucide-react';
-import { Alert, Badge, Button, Card, PageHeader, cn } from '../components/ui';
+import { CheckCircle, AlertTriangle, XCircle, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Alert, Badge, Button, Card, EmptyState, LtrFigure, PageHeader, cn } from '../components/ui';
 import { useTranslation } from '../contexts/LanguageContext';
+import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import type { TranslationKey } from '../i18n';
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -193,6 +194,10 @@ interface DiagResult {
 // ── Main Page ─────────────────────────────────────────────────────────────
 export default function AbnahmeDiagnosticPage() {
   const { t } = useTranslation();
+  // The sidebar shows this page only for business.read; the address opened it
+  // for any role, to an empty run (panel r2). The page says so instead.
+  const { platformCan } = useSuperAdmin();
+  const canRead = platformCan('business.read');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<DiagResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -476,6 +481,21 @@ export default function AbnahmeDiagnosticPage() {
   const tileLabel = 'mb-1.5 text-[11px] text-fg-subtle';
   const tileFigure = 'text-[22px] font-extrabold tabular-nums';
 
+  if (!canRead) {
+    return (
+      <div className="mx-auto max-w-[1100px] px-4 py-6 font-ui">
+        <div className="glass-card rounded-surface">
+          <EmptyState
+            icon={ShieldAlert}
+            title={t('admin.read.denied')}
+            description={t('admin.dir.noAccessBody')}
+            className="py-16"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto grid max-w-[1100px] grid-cols-1 gap-4 px-4 py-6 font-ui text-fg">
 
@@ -525,7 +545,7 @@ export default function AbnahmeDiagnosticPage() {
               </div>
               <div className={cn(tile, 'border-info/20 bg-info-soft')}>
                 <p className={tileLabel}>{t('diag.productionReadiness')}</p>
-                <span className={cn(tileFigure, productionReadiness >= 95 ? 'text-positive' : productionReadiness >= 70 ? 'text-caution' : 'text-critical')}>{productionReadiness} %</span>
+                <LtrFigure className={cn(tileFigure, productionReadiness >= 95 ? 'text-positive' : productionReadiness >= 70 ? 'text-caution' : 'text-critical')}>{productionReadiness} %</LtrFigure>
               </div>
             </div>
 

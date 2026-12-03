@@ -42,6 +42,15 @@
  * strings and anything else refuses the whole pull. A preview with one driver
  * missing is a total that is too low, which is worse than an error.
  *
+ * ## An earner Reidey cannot place travels with its day
+ *
+ * Since 02.12.2026 every week (in practice every day: the screen asks for days)
+ * carries its own `unmatched` list, with the earner's four figures when Reidey
+ * sends them, so the screen can book that money on that day without a driver
+ * (`uber:<uuid>`, see `income_import_uber`). The top-level `unmatched` list,
+ * once per earner across the range, stays for a screen of the previous release,
+ * which reads only that one and treats every earner on it as blocking.
+ *
  * ## What it does NOT stamp
  *
  * `partner_pull_record` is the roster's "last synced" clock. A successful
@@ -211,7 +220,7 @@ Deno.serve(async (req: Request) => {
     return respond({ ok: false, reason: 'seal_unreadable' }, 409)
   }
 
-  const weeks: Array<WeekSegment & { drivers: UberDriverEarnings[] }> = []
+  const weeks: Array<WeekSegment & { drivers: UberDriverEarnings[]; unmatched: UnmatchedEarner[] }> = []
   // Earners Reidey could not resolve, once each across the weeks.
   const unmatched = new Map<string, UnmatchedEarner>()
   try {
@@ -264,7 +273,7 @@ Deno.serve(async (req: Request) => {
       if (!read.ok) {
         return respond({ ok: false, reason: 'partner_malformed', problem: read.problem }, 502)
       }
-      weeks.push({ ...segment, drivers: read.value.drivers })
+      weeks.push({ ...segment, drivers: read.value.drivers, unmatched: read.value.unmatched })
       for (const earner of read.value.unmatched) {
         unmatched.set(earner.uberDriverUuid ?? earner.name, earner)
       }

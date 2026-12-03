@@ -89,17 +89,22 @@ const FILTER_TABS: { id: FilterTab; label: TranslationKey }[] = [
   { id: 'hidden',  label: 'codes.filter.hidden' },
 ];
 
-// Column headers of the code table, in render order.
-const TABLE_HEADER_KEYS: TranslationKey[] = [
-  'codes.col.code',
-  'codes.col.company',
-  'codes.col.email',
-  'codes.field.duration',
-  'common.status',
-  'codes.col.validUntil',
-  'codes.details.usedAt',
-  'codes.details.created',
-  'codes.col.actions',
+// Column headers of the code table, in render order, each with the width from
+// which it is drawn (panel r2). Below `sm` the company, the status and the
+// expiry are repeated in the code's own cell; the e-mail and the two
+// timestamps are drawn only on a wide screen and are always in the details
+// dialog, so a row is one line at a laptop's width.
+const SECONDARY_2XL = 'hidden 2xl:table-cell';
+const TABLE_COLUMNS: { key: TranslationKey; className?: string }[] = [
+  { key: 'codes.col.code' },
+  { key: 'codes.col.company',     className: 'hidden sm:table-cell' },
+  { key: 'codes.col.email',       className: SECONDARY_2XL },
+  { key: 'codes.field.duration',  className: 'hidden lg:table-cell' },
+  { key: 'common.status',         className: 'hidden sm:table-cell' },
+  { key: 'codes.col.validUntil',  className: 'hidden sm:table-cell' },
+  { key: 'codes.details.usedAt',  className: SECONDARY_2XL },
+  { key: 'codes.details.created', className: SECONDARY_2XL },
+  { key: 'codes.col.actions' },
 ];
 
 // ─── Countdown for active codes ───────────────────────────────────────────────
@@ -567,8 +572,8 @@ export default function ActivationCodesManagement({ companies: propCompanies }: 
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-wash border-b border-line">
-                  {TABLE_HEADER_KEYS.map(key => (
-                    <th key={key} className="px-4 py-3 text-start text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap text-fg-subtle">{t(key)}</th>
+                  {TABLE_COLUMNS.map(({ key, className }) => (
+                    <th key={key} className={cn('ps-3 pe-2 py-3 text-start text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap text-fg-subtle sm:px-3', className)}>{t(key)}</th>
                   ))}
                 </tr>
               </thead>
@@ -580,47 +585,71 @@ export default function ActivationCodesManagement({ companies: propCompanies }: 
                   const isUnused = !c.used_at && !c.used_company_id;
                   const isHidden = !!c.hidden_at;
                   const isDeleted = !!c.deleted_at;
+                  // Drawn twice: in their own columns, and below `sm` in the code's cell.
+                  const companyCell = c.company_name ? (
+                    <span className="block truncate text-xs font-medium text-fg" title={c.company_name}>{c.company_name}</span>
+                  ) : c.used_company_name ? (
+                    <span className="block truncate text-xs text-fg-subtle" title={c.used_company_name}>{c.used_company_name}</span>
+                  ) : (
+                    <span className="text-fg-subtle">—</span>
+                  );
+                  const statusBadge = (
+                    <Badge tone={st.tone}>
+                      <st.Icon size={12} />
+                      {t(st.label)}
+                    </Badge>
+                  );
+                  const validUntilCell = c.status === 'active' && !isExpiredNow ? (
+                    <CodeCountdown expiresAt={c.expires_at} />
+                  ) : (
+                    <span className="text-xs tabular-nums text-fg-subtle">
+                      {format(new Date(c.expires_at), 'dd.MM.yy HH:mm', { locale: de })}
+                    </span>
+                  );
 
                   return (
                     <tr
                       key={c.id}
                       className={cn('border-b border-line transition-colors hover:bg-sunken', (isHidden || isDeleted) && 'opacity-60')}
                     >
-                      {/* Code (masked) */}
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={cn('font-mono text-sm font-bold', st.text)}>
-                          ••{c.code_last4 ?? '????'}
-                        </span>
-                        {isHidden && (
-                          <Badge tone="neutral" className="ms-1">
-                            {t('codes.badge.hidden')}
-                          </Badge>
-                        )}
-                        {isDeleted && (
-                          <Badge tone="critical" className="ms-1">
-                            {t('codes.badge.deleted')}
-                          </Badge>
-                        )}
+                      {/* Code (masked); below `sm` the company, status and expiry follow it */}
+                      <td className="ps-3 pe-2 py-3 align-top sm:px-3 sm:align-middle">
+                        <div className="whitespace-nowrap">
+                          <span className={cn('font-mono text-sm font-bold', st.text)}>
+                            ••{c.code_last4 ?? '????'}
+                          </span>
+                          {isHidden && (
+                            <Badge tone="neutral" className="ms-1">
+                              {t('codes.badge.hidden')}
+                            </Badge>
+                          )}
+                          {isDeleted && (
+                            <Badge tone="critical" className="ms-1">
+                              {t('codes.badge.deleted')}
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="mt-1 space-y-1 sm:hidden">
+                          {companyCell}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            {statusBadge}
+                            {validUntilCell}
+                          </div>
+                        </div>
                       </td>
 
                       {/* Company */}
-                      <td className="px-4 py-3">
-                        {c.company_name ? (
-                          <span className="text-xs font-medium text-fg">{c.company_name}</span>
-                        ) : c.used_company_name ? (
-                          <span className="text-xs text-fg-subtle">{c.used_company_name}</span>
-                        ) : (
-                          <span className="text-fg-subtle">—</span>
-                        )}
+                      <td className="hidden max-w-[14rem] px-3 py-3 sm:table-cell">
+                        {companyCell}
                       </td>
 
                       {/* Email */}
-                      <td className="px-4 py-3 text-xs text-fg-muted">
+                      <td className={cn(SECONDARY_2XL, 'px-3 py-3 text-xs whitespace-nowrap text-fg-muted')}>
                         {c.target_email ?? <span className="text-fg-subtle">—</span>}
                       </td>
 
                       {/* Duration */}
-                      <td className="px-4 py-3">
+                      <td className="hidden px-3 py-3 whitespace-nowrap lg:table-cell">
                         <span className="text-xs text-fg-muted">
                           {t(DURATION_LABELS[c.duration_type])}
                           {c.custom_days && <span className="text-fg-subtle"> {t('codes.customDaysSuffix', { count: c.custom_days })}</span>}
@@ -628,26 +657,17 @@ export default function ActivationCodesManagement({ companies: propCompanies }: 
                       </td>
 
                       {/* Status */}
-                      <td className="px-4 py-3">
-                        <Badge tone={st.tone}>
-                          <st.Icon size={12} />
-                          {t(st.label)}
-                        </Badge>
+                      <td className="hidden px-3 py-3 whitespace-nowrap sm:table-cell">
+                        {statusBadge}
                       </td>
 
                       {/* Gültig bis */}
-                      <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                        {c.status === 'active' && !isExpiredNow ? (
-                          <CodeCountdown expiresAt={c.expires_at} />
-                        ) : (
-                          <span className="text-xs text-fg-subtle">
-                            {format(new Date(c.expires_at), 'dd.MM.yy HH:mm', { locale: de })}
-                          </span>
-                        )}
+                      <td className="hidden px-3 py-3 whitespace-nowrap tabular-nums sm:table-cell">
+                        {validUntilCell}
                       </td>
 
                       {/* Used at */}
-                      <td className="px-4 py-3 text-xs text-fg-muted whitespace-nowrap tabular-nums">
+                      <td className={cn(SECONDARY_2XL, 'px-3 py-3 text-xs text-fg-muted whitespace-nowrap tabular-nums')}>
                         {c.used_at
                           ? format(new Date(c.used_at), 'dd.MM.yy HH:mm', { locale: de })
                           : <span className="text-fg-subtle">—</span>
@@ -655,23 +675,24 @@ export default function ActivationCodesManagement({ companies: propCompanies }: 
                       </td>
 
                       {/* Created */}
-                      <td className="px-4 py-3 text-xs text-fg-subtle whitespace-nowrap tabular-nums">
+                      <td className={cn(SECONDARY_2XL, 'px-3 py-3 text-xs text-fg-subtle whitespace-nowrap tabular-nums')}>
                         {format(new Date(c.created_at), 'dd.MM.yy HH:mm', { locale: de })}
                       </td>
 
-                      {/* Actions */}
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1 flex-wrap">
+                      {/* Actions: icons with their names, one line */}
+                      <td className="ps-1 pe-3 py-3 align-top sm:px-3 sm:align-middle">
+                        <div className="flex items-center justify-end gap-1">
                           {/* Revoke — only for active, unused codes */}
                           {effectiveStatus === 'active' && isUnused && !isDeleted && !isHidden && (
                             <Button
                               variant="secondary"
-                              size="sm"
+                              size="icon-sm"
                               onClick={() => setConfirmAction({ type: 'revoke', code: c })}
                               title={t('codes.action.revoke')}
+                              aria-label={t('codes.action.revoke')}
                               className="hover:border-critical hover:text-critical"
                             >
-                              <Ban size={11} />{t('codes.action.revoke')}
+                              <Ban aria-hidden />
                             </Button>
                           )}
 
@@ -679,12 +700,13 @@ export default function ActivationCodesManagement({ companies: propCompanies }: 
                           {isUnused && !isDeleted && (
                             <Button
                               variant="secondary"
-                              size="sm"
+                              size="icon-sm"
                               onClick={() => setConfirmAction({ type: 'delete', code: c })}
                               title={t('common.delete')}
+                              aria-label={t('common.delete')}
                               className="hover:border-critical hover:text-critical"
                             >
-                              <Trash2 size={11} />{t('common.delete')}
+                              <Trash2 aria-hidden />
                             </Button>
                           )}
 
@@ -692,24 +714,26 @@ export default function ActivationCodesManagement({ companies: propCompanies }: 
                           {!isHidden && (
                             <Button
                               variant="secondary"
-                              size="sm"
+                              size="icon-sm"
                               onClick={() => { setHideReason(''); setConfirmAction({ type: 'hide', code: c }); }}
                               title={t('codes.action.hide')}
+                              aria-label={t('codes.action.hide')}
                               className="hover:border-caution hover:text-caution"
                             >
-                              <EyeOff size={11} />{t('codes.action.hide')}
+                              <EyeOff aria-hidden />
                             </Button>
                           )}
 
                           {/* Details — always shown */}
                           <Button
                             variant="secondary"
-                            size="sm"
+                            size="icon-sm"
                             onClick={() => setDetailsCode(c)}
                             title={t('codes.action.details')}
+                            aria-label={t('codes.action.details')}
                             className="hover:border-brand hover:text-brand-text"
                           >
-                            <Info size={11} />{t('codes.action.details')}
+                            <Info aria-hidden />
                           </Button>
                         </div>
                       </td>

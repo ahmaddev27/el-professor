@@ -13,6 +13,7 @@ import {
 } from '../../supabase/functions/_shared/uber-pull-core';
 import type { TranslationKey } from '../i18n';
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, formatEuroCents } from './ui';
+import { UBER_PULL_OUTCOME_KEYS as OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
 
 /**
  * The Uber pull is the platform's job, not a setting (owner, 30.11.2026): every
@@ -52,8 +53,11 @@ interface RunRow {
   rows_written: number;
   rows_deleted: number;
   driver_count: number;
-  /** Earners Reidey could not place that day: no earnings arrived for them. */
-  unmatched: Array<{ name: string; trips: number | null }>;
+  /**
+   * Earners Reidey could not place that day. `booked: true` (since 02.12.2026):
+   * their earnings were written without a driver; without it none arrived.
+   */
+  unmatched: Array<{ name: string; trips: number | null; booked?: boolean }>;
   /** Figures below zero that were not imported: income.amount cannot hold them. */
   skipped: Array<{ name: string; type: 'umsatz' | 'aktionen' | 'trinkgeld' | 'bargeld'; cents: number }>;
   /** Drivers the pull created or linked itself that day; read through `parsePlacedDrivers`. */
@@ -68,11 +72,12 @@ const RUNS_SHOWN = 21;
 const HELD_KEYS = {
   manual_rows: 'settings.uberPull.runs.heldManual',
   week_imported: 'settings.uberPull.runs.heldWeek',
+  driver_rows_unreported: 'settings.uberPull.runs.heldDriverRows',
 } as const;
 
 interface HeldBack { name: string; reason: keyof typeof HELD_KEYS }
 
-/** Anything but the two reasons the job writes is dropped: a guessed sentence would be a claim. */
+/** Anything but the reasons the job writes is dropped: a guessed sentence would be a claim. */
 function parseHeldBack(value: unknown): HeldBack[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is HeldBack => {
@@ -113,24 +118,6 @@ function parseUnlinked(value: unknown): UnlinkedEarner[] {
 /** Domain vocabulary: the four income types stay German in both languages. */
 const FIGURE_WORDS = { umsatz: 'Umsatz', aktionen: 'Aktionen', trinkgeld: 'Trinkgeld', bargeld: 'Bargeld' } as const;
 
-const OUTCOME_KEYS = {
-  imported: 'settings.uberPull.outcome.imported',
-  imported_with_gap: 'settings.uberPull.outcome.imported_with_gap',
-  nothing_to_import: 'settings.uberPull.outcome.nothing_to_import',
-  blocked_unlinked: 'settings.uberPull.outcome.blocked_unlinked',
-  blocked_unmatched: 'settings.uberPull.outcome.blocked_unmatched',
-  unchanged: 'settings.uberPull.outcome.unchanged',
-  already_imported: 'settings.uberPull.outcome.already_imported',
-  not_connected: 'settings.uberPull.outcome.not_connected',
-  seal_unreadable: 'settings.uberPull.outcome.seal_unreadable',
-  token_rejected: 'settings.uberPull.outcome.token_rejected',
-  partner_refused: 'settings.uberPull.outcome.partner_refused',
-  partner_unavailable: 'settings.uberPull.outcome.partner_unavailable',
-  partner_malformed: 'settings.uberPull.outcome.partner_malformed',
-  company_blocked: 'settings.uberPull.outcome.company_blocked',
-  refused: 'settings.uberPull.outcome.refused',
-  failed: 'settings.uberPull.outcome.failed',
-} as const;
 
 const UberPullScheduleCard: React.FC<{ readOnly?: boolean }> = () => {
   const { t } = useTranslation();
@@ -297,6 +284,14 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
     : 'settings.uberPull.outcome.open';
   const held = parseHeldBack(run.held_back);
   const unlinked = parseUnlinked(run.unlinked);
+  const unmatched = Array.isArray(run.unmatched) ? run.unmatched : [];
+  const missing = unmatched.filter((u) => u.booked !== true);
+  // An earner the writer held back (a driver's rows on that day) was marked
+  // booked but not written: it is named on its held-back line instead.
+  const heldNames = new Set(held.map((h) => h.name));
+  const booked = unmatched.filter((u) => u.booked === true && !heldNames.has(u.name.trim()));
+  const withTrips = (list: typeof unmatched) =>
+    list.map((u) => (u.trips === null ? u.name : `${u.name} (${u.trips})`)).join(', ');
   const counts = run.outcome === 'imported' || gap
     ? t('settings.uberPull.runs.counts', { rows: run.rows_written, drivers: run.driver_count })
     : null;
@@ -317,11 +312,14 @@ const RunLine: React.FC<{ run: RunRow }> = ({ run }) => {
           {t(HELD_KEYS[h.reason], { name: h.name })}
         </span>
       ))}
-      {gap && run.unmatched.length > 0 && (
+      {booked.length > 0 && (
+        <span className="min-w-0 break-words text-fg-subtle">
+          {t('settings.uberPull.runs.bookedWithoutDriver', { names: withTrips(booked) })}
+        </span>
+      )}
+      {gap && missing.length > 0 && (
         <span className="min-w-0 break-words text-fg">
-          {t('settings.uberPull.runs.gapNames', {
-            names: run.unmatched.map((u) => (u.trips === null ? u.name : `${u.name} (${u.trips})`)).join(', '),
-          })}
+          {t('settings.uberPull.runs.gapNames', { names: withTrips(missing) })}
         </span>
       )}
       {gap && run.skipped.length > 0 && (

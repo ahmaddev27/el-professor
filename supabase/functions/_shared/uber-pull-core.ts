@@ -40,6 +40,10 @@ import {
   mondayOf,
   negativeFigures,
   figureBecomesRow,
+  bookedEarnerName,
+  hasMoney,
+  uberKeyOfUuid,
+  unmatchedIncomeKey,
   type NegativeFigure,
   type UberDriverEarnings,
   type UnmatchedEarner,
@@ -170,6 +174,11 @@ export function importDescription(week: number): string {
 
 /** One element of the `p_rows` array the system writer takes. */
 export interface UberImportRow {
+  /**
+   * Reidey's driver id (digits), or `uber:<uuid>` for an earner Reidey could
+   * not place, whose earnings are booked without a driver (owner, 02.12.2026).
+   * Stored as `income.source_driver_key`.
+   */
   external_driver_id: string;
   type: 'umsatz' | 'aktionen' | 'trinkgeld' | 'bargeld';
   amount: string;
@@ -179,6 +188,21 @@ export interface UberImportRow {
   trip_count: number | null;
   period_start: string;
   period_end: string;
+  /**
+   * Only on an `uber:` row: the name the row is stored under, Reidey's own
+   * spelling (`bookedEarnerName`). A driver's row never carries one: its name
+   * is our `drivers` row's, read through the link by the database.
+   */
+  driver_name?: string;
+}
+
+/** The four figures and the trip count a row set is built from. */
+interface Figures {
+  fareCents: number;
+  promotionCents: number;
+  tipsCents: number;
+  cashCents: number;
+  trips: number | null;
 }
 
 const TYPES: ReadonlyArray<{
@@ -197,26 +221,133 @@ const TYPES: ReadonlyArray<{
  * the trip count rides on the `umsatz` row only.
  */
 export function buildDayRows(day: string, drivers: readonly UberDriverEarnings[]): UberImportRow[] {
+  return drivers.flatMap((driver) => figureRows(day, driver.externalDriverId, driver));
+}
+
+/** One key's rows of one day; `name` only for an `uber:` key. */
+function figureRows(day: string, key: string, figures: Figures, name?: string): UberImportRow[] {
   const week = businessWeekNumber(mondayOf(day));
   const rows: UberImportRow[] = [];
-  for (const driver of drivers) {
-    for (const { type, field } of TYPES) {
-      const cents = driver[field];
-      if (!figureBecomesRow(type, cents, driver.trips)) continue;
-      rows.push({
-        external_driver_id: driver.externalDriverId,
-        type,
-        amount: centsToDecimal(cents),
-        date: day,
-        week,
-        description: importDescription(week),
-        trip_count: type === 'umsatz' ? driver.trips : null,
-        period_start: day,
-        period_end: day,
-      });
-    }
+  for (const { type, field } of TYPES) {
+    const cents = figures[field];
+    if (!figureBecomesRow(type, cents, figures.trips)) continue;
+    rows.push({
+      external_driver_id: key,
+      type,
+      amount: centsToDecimal(cents),
+      date: day,
+      week,
+      description: importDescription(week),
+      trip_count: type === 'umsatz' ? figures.trips : null,
+      period_start: day,
+      period_end: day,
+      ...(name === undefined ? {} : { driver_name: name }),
+    });
   }
   return rows;
+}
+
+/**
+ * An earner Reidey could not place, booked as income without a driver (owner,
+ * 02.12.2026: "the earnings of drivers we deleted, who left us, are still in
+ * Uber's history; pull them, without adding the drivers back").
+ */
+export interface BookableEarner {
+  /** `uber:<uuid>`, lower-cased: the rows' `source_driver_key`. */
+  key: string;
+  /** Reidey's spelling, spaces trimmed: the rows' `driver_name`. */
+  name: string;
+  figures: Figures;
+}
+
+/**
+ * The unmatched earners whose earnings are booked without a driver. Every other
+ * one stays a recorded gap, as before this rule:
+ *
+ * - no money: Reidey's older answer, or the earner came without figures;
+ * - no usable uuid, or no name (`unmatchedIncomeKey`): a name is never invented;
+ * - the same uuid twice in the day's list: which figures are right is unknown;
+ * - a uuid one of the day's placed drivers also carries: Reidey contradicts
+ *   itself, and booking both would count the earnings twice.
+ */
+export function bookableUnmatched(
+  unmatched: readonly UnmatchedEarner[], drivers: readonly UberDriverEarnings[],
+): BookableEarner[] {
+  const placedKeys = new Set(drivers.map((d) => uberKeyOfUuid(d.uberDriverUuid)).filter((k): k is string => k !== null));
+  const count = new Map<string, number>();
+  for (const earner of unmatched) {
+    const key = uberKeyOfUuid(earner.uberDriverUuid);
+    if (key !== null) count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  const out: BookableEarner[] = [];
+  for (const earner of unmatched) {
+    const key = unmatchedIncomeKey(earner);
+    if (key === null || count.get(key) !== 1 || placedKeys.has(key) || !hasMoney(earner)) continue;
+    out.push({
+      key,
+      name: bookedEarnerName(earner.name)!,
+      figures: {
+        fareCents: earner.fareCents, promotionCents: earner.promotionCents,
+        tipsCents: earner.tipsCents, cashCents: earner.cashCents, trips: earner.trips,
+      },
+    });
+  }
+  return out;
+}
+
+/** The rows of the earners booked without a driver, each carrying its name. */
+export function buildUnmatchedDayRows(day: string, bookable: readonly BookableEarner[]): UberImportRow[] {
+  return bookable.flatMap((b) => figureRows(day, b.key, b.figures, b.name));
+}
+
+/**
+ * One element of the day sync's `p_reported`. A plain string is a Reidey driver
+ * id, as before 02.12.2026. An object is either a driver id carrying the Uber
+ * uuid Reidey gave it (so the writer can take along that day's rows booked
+ * earlier without a driver for the same uuid), or an `uber:` key with the name
+ * its rows are stored under.
+ */
+export type ReportedEntry =
+  | string
+  | { key: string; uber_driver_uuid: string }
+  | { key: string; name: string };
+
+/**
+ * Every driver and every booked earner of the day, once each. A uuid two
+ * driver ids share is sent with neither: which of them the earlier rows
+ * belonged to is unknown, so nothing is taken along.
+ */
+export function reportedEntries(
+  drivers: readonly UberDriverEarnings[], bookable: readonly BookableEarner[],
+): ReportedEntry[] {
+  const owners = new Map<string, Set<string>>();
+  for (const d of drivers) {
+    const key = uberKeyOfUuid(d.uberDriverUuid);
+    if (key === null) continue;
+    owners.set(key, (owners.get(key) ?? new Set()).add(d.externalDriverId));
+  }
+  const seen = new Set<string>();
+  const out: ReportedEntry[] = [];
+  for (const d of drivers) {
+    if (seen.has(d.externalDriverId)) continue;
+    seen.add(d.externalDriverId);
+    const key = uberKeyOfUuid(d.uberDriverUuid);
+    out.push(key !== null && owners.get(key)!.size === 1
+      ? { key: d.externalDriverId, uber_driver_uuid: key.slice('uber:'.length) }
+      : d.externalDriverId);
+  }
+  for (const b of bookable) out.push({ key: b.key, name: b.name });
+  return out;
+}
+
+/** A booked earner's figure below zero that is not stored, carried like a driver's. */
+export function negativeBookedFigures(bookable: readonly BookableEarner[]): NegativeFigure[] {
+  return negativeFigures(bookable.map((b) => ({
+    externalDriverId: b.key, uberDriverUuid: null, name: b.name,
+    fareCents: b.figures.fareCents, promotionCents: b.figures.promotionCents,
+    tipsCents: b.figures.tipsCents, cashCents: b.figures.cashCents,
+    netOutstandingCents: 0, trips: b.figures.trips, differenceCents: 0,
+  })));
 }
 
 /** The earners that would produce a row, once each. */
@@ -429,20 +560,35 @@ export function unlinkedNotes(
 export interface UnmatchedNote {
   name: string;
   trips: number | null;
+  /**
+   * Present, and true, only when the earner's earnings are written in this run
+   * without a driver (02.12.2026). An earner without it is a recorded gap.
+   */
+  booked?: true;
 }
 
 /** At most this many are recorded on a run; the database refuses more. */
 export const MAX_UNMATCHED_NOTES = 200;
 
-/** Each earner once (by Uber uuid, else by name), in the order Reidey sent them. */
-export function unmatchedNotes(unmatched: readonly UnmatchedEarner[]): UnmatchedNote[] {
+/**
+ * Each earner once (by Uber uuid, else by name), in the order Reidey sent them.
+ * One whose key is in `booked` is marked so and named by the name its rows
+ * carry, which is what the writer compares it with.
+ */
+export function unmatchedNotes(
+  unmatched: readonly UnmatchedEarner[], booked: ReadonlyMap<string, string> = new Map(),
+): UnmatchedNote[] {
   const seen = new Set<string>();
   const notes: UnmatchedNote[] = [];
   for (const earner of unmatched) {
     const key = earner.uberDriverUuid ?? `name:${earner.name}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    notes.push({ name: earner.name, trips: earner.trips });
+    const bookedKey = uberKeyOfUuid(earner.uberDriverUuid);
+    const bookedName = bookedKey === null ? undefined : booked.get(bookedKey);
+    notes.push(bookedName === undefined
+      ? { name: earner.name, trips: earner.trips }
+      : { name: bookedName, trips: earner.trips, booked: true });
   }
   return notes.slice(0, MAX_UNMATCHED_NOTES);
 }
@@ -455,7 +601,11 @@ export interface DayPlan {
    * the linked drivers do not lose the day for them (owner, 30.11.2026).
    */
   unlinked: EarnerToPlace[];
-  /** The rows of every LINKED earner. Unmatched and unlinked earners have none. */
+  /**
+   * The rows of every LINKED earner, and (`bookUnmatched`) of every earner
+   * Reidey could not place whose earnings it sent, under `uber:<uuid>` with no
+   * driver. Unlinked earners have none.
+   */
   rows: UberImportRow[];
   /**
    * Every driver Reidey sent for the day, once, rows or not. The writer judges
@@ -463,7 +613,12 @@ export interface DayPlan {
    * corrected it to zero), one not listed is never touched.
    */
   reported: string[];
-  /** Earners Reidey could not place: no earnings arrived for them. */
+  /**
+   * What the day sync takes as `p_reported`: `reported`, with each driver's
+   * Uber uuid where it has one, and the booked earners' `uber:` keys.
+   */
+  entries: ReportedEntry[];
+  /** Earners Reidey could not place; the booked ones are marked. */
   unmatched: UnmatchedNote[];
   /**
    * Figures below zero. `income.amount` cannot hold them, so they are not rows;
@@ -485,22 +640,35 @@ export interface DayPlan {
  * earner is a recorded gap, and a later morning inside the window writes the
  * day again once the earner is linked. Before, one such earner stopped the day
  * for every driver of the company.
+ *
+ * Since 02.12.2026 Reidey may send an unplaced earner's figures, and the
+ * nightly job (`bookUnmatched`) books them as income without a driver: rows
+ * under `uber:<uuid>` carrying Reidey's name, no driver created or linked, and
+ * the earner is no longer a gap. Without figures nothing changes. The history
+ * rebuild does not book them yet and leaves the option off.
  */
 export function planDay(
   day: string,
   drivers: readonly UberDriverEarnings[],
   unmatched: readonly UnmatchedEarner[],
   linked: ReadonlySet<string>,
+  options: { bookUnmatched?: boolean } = {},
 ): DayPlan {
-  const notes = unmatchedNotes(unmatched);
-  const skipped = negativeFigures(drivers).slice(0, MAX_UNMATCHED_NOTES);
+  const bookable = options.bookUnmatched ? bookableUnmatched(unmatched, drivers) : [];
+  const notes = unmatchedNotes(unmatched, new Map(bookable.map((b) => [b.key, b.name])));
+  const skipped = [...negativeFigures(drivers), ...negativeBookedFigures(bookable)].slice(0, MAX_UNMATCHED_NOTES);
   const unlinked = earnersToPlace(drivers, day, linked);
+  const gapNotes = notes.filter((n) => n.booked !== true);
   return {
     unlinked,
-    rows: buildDayRows(day, drivers.filter((d) => linked.has(d.externalDriverId))),
+    rows: [
+      ...buildDayRows(day, drivers.filter((d) => linked.has(d.externalDriverId))),
+      ...buildUnmatchedDayRows(day, bookable),
+    ],
     reported: [...new Set(drivers.map((d) => d.externalDriverId))],
+    entries: reportedEntries(drivers, bookable),
     unmatched: notes,
     skipped,
-    emptyOutcome: notes.length > 0 || skipped.length > 0 || unlinked.length > 0 ? GAP_OUTCOME : 'nothing_to_import',
+    emptyOutcome: gapNotes.length > 0 || skipped.length > 0 || unlinked.length > 0 ? GAP_OUTCOME : 'nothing_to_import',
   };
 }

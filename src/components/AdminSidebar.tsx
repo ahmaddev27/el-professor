@@ -1,17 +1,28 @@
 import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
-  BarChart3, Building2, Receipt, Stethoscope,
+  Building2, Receipt, Stethoscope,
   Menu, X, LogOut, UserCog,
   Library, ScrollText, SlidersHorizontal, Users, Layers,
+  ClipboardCheck, Inbox, KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
-import type { PlatformCapability, PlatformRole } from '../lib/platformAccess';
+import { PLATFORM_ROLE_LABEL_KEYS, type PlatformCapability } from '../lib/platformAccess';
 import { cn } from './ui';
 import { RailTip, RailTipProvider, SidebarToggle, SHELL_SIDEBAR_ID, useSidebarRail } from './ui/sidebarRail';
+
+/** The four headings the panel's destinations sit under (panel r1, 02.12.2026). */
+export type AdminNavGroup = 'customers' | 'money' | 'operations' | 'platform';
+
+export const ADMIN_NAV_GROUPS: readonly { id: AdminNavGroup; labelKey: TranslationKey }[] = [
+  { id: 'customers',  labelKey: 'admin.nav.group.customers' },
+  { id: 'money',      labelKey: 'admin.nav.group.money' },
+  { id: 'operations', labelKey: 'admin.nav.group.operations' },
+  { id: 'platform',   labelKey: 'admin.nav.group.platform' },
+];
 
 interface AdminNavItem {
   path: string;
@@ -20,44 +31,73 @@ interface AdminNavItem {
   /** Hidden for a role without it; the pages and the database check again. */
   requires: PlatformCapability;
   end?: boolean;
+  /** The heading it is drawn under; the home has none and leads the list. */
+  group?: AdminNavGroup;
 }
 
 /**
  * Platform-level navigation. These destinations administer the whole platform —
  * every tenant's company record, subscriptions and payments — so they live in
  * their own shell and are never rendered inside the company-facing sidebar.
+ *
+ * The list stays flat, because the topbar's crumb (`navCrumbKey`) reads it as
+ * one list; the sidebar draws it under the headings `group` names, in the
+ * order of ADMIN_NAV_GROUPS, through `visibleAdminNav`.
  */
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
-  { path: '/admin',                  icon: BarChart3,   labelKey: 'admin.nav.platform',    requires: 'companies.read', end: true },
-  { path: '/admin/companies',        icon: Building2,   labelKey: 'admin.nav.companies',   requires: 'companies.read' },
+  // The home is "what needs me today": the queue reads the company list and,
+  // for billing.manage, the invoice summary, each card hiding on its own.
+  { path: '/admin',                  icon: Inbox,       labelKey: 'admin.nav.home',        requires: 'companies.read', end: true },
+  { path: '/admin/companies',        icon: Building2,   labelKey: 'admin.nav.companies',   requires: 'companies.read', group: 'customers' },
+  // The approvals were a tab of the home until panel r1. `companies` is
+  // readable on companies.read (D14); approving asks companies.lifecycle,
+  // which the page and the database check per button.
+  { path: '/admin/freigaben',        icon: ClipboardCheck, labelKey: 'admin.nav.approvals', requires: 'companies.read', group: 'customers' },
   // Decision D14 (24.09.2026): the invoices, the subscriptions and the payment
   // trail are behind two audited read models that ask for billing.manage, so
   // the entry follows that capability. A support or read_only account keeps
   // /admin/companies, where every company's own subscription state is shown.
-  { path: '/admin/billing',          icon: Receipt,     labelKey: 'admin.nav.billing',     requires: 'billing.manage' },
-  // The diagnosis reads a company's Fahrtenbuch and planning data.
+  { path: '/admin/billing',          icon: Receipt,     labelKey: 'admin.nav.billing',     requires: 'billing.manage', group: 'money' },
   // The plan catalogue (prices per car and features per plan) is written by
   // platform_plans_save, which asks for pricing.manage; billing holds it too.
-  { path: '/admin/plaene',           icon: Layers,      labelKey: 'admin.nav.plans',       requires: 'pricing.manage' },
-  { path: '/admin/abnahme-diagnose', icon: Stethoscope, labelKey: 'admin.nav.diagnostics', requires: 'business.read' },
+  { path: '/admin/plaene',           icon: Layers,      labelKey: 'admin.nav.plans',       requires: 'pricing.manage', group: 'money' },
+  // Activation, discount and referral codes, three tabs of one page since
+  // panel r1 (they were tabs of the home); their RPCs ask codes.manage.
+  { path: '/admin/codes',            icon: KeyRound,    labelKey: 'admin.nav.codes',       requires: 'codes.manage', group: 'money' },
+  // The diagnosis reads a company's Fahrtenbuch and planning data.
+  { path: '/admin/abnahme-diagnose', icon: Stethoscope, labelKey: 'admin.nav.diagnostics', requires: 'business.read', group: 'operations' },
   // The directories read every company's vehicles, drivers and users through
   // the audited read models, which ask for business.read.
-  { path: '/admin/verzeichnisse',    icon: Library,          labelKey: 'admin.nav.directories', requires: 'business.read' },
+  { path: '/admin/verzeichnisse',    icon: Library,          labelKey: 'admin.nav.directories', requires: 'business.read', group: 'operations' },
+  { path: '/admin/team',             icon: Users,            labelKey: 'admin.nav.team',        requires: 'staff.manage', group: 'platform' },
   // audit.read reads the whole log; all four roles hold it since 15.10.2026 (D3).
   // The entry follows the capability the page is for.
-  { path: '/admin/protokoll',        icon: ScrollText,       labelKey: 'admin.nav.audit',       requires: 'audit.read' },
+  { path: '/admin/protokoll',        icon: ScrollText,       labelKey: 'admin.nav.audit',       requires: 'audit.read', group: 'platform' },
   // Viewing needs settings.read; saving needs pricing.manage or settings.manage,
   // and the page and the database decide that per key.
-  { path: '/admin/einstellungen',    icon: SlidersHorizontal, labelKey: 'admin.nav.settings',   requires: 'settings.read' },
-  { path: '/admin/team',             icon: Users,            labelKey: 'admin.nav.team',        requires: 'staff.manage' },
+  { path: '/admin/einstellungen',    icon: SlidersHorizontal, labelKey: 'admin.nav.settings',   requires: 'settings.read', group: 'platform' },
 ];
 
-const ROLE_LABEL_KEYS: Record<PlatformRole, TranslationKey> = {
-  owner:     'admin.role.owner',
-  support:   'admin.role.support',
-  billing:   'admin.role.billing',
-  read_only: 'admin.role.read_only',
-};
+/**
+ * What the sidebar draws for a role: the ungrouped entries first, then each
+ * group that keeps at least one entry, in the order of ADMIN_NAV_GROUPS. A
+ * group whose every entry the role lacks is dropped with its heading, so no
+ * heading stands over nothing.
+ */
+export function visibleAdminNav(can: (capability: PlatformCapability) => boolean): {
+  top: AdminNavItem[];
+  groups: { id: AdminNavGroup; labelKey: TranslationKey; items: AdminNavItem[] }[];
+} {
+  const visible = ADMIN_NAV_ITEMS.filter(item => can(item.requires));
+  return {
+    top: visible.filter(item => !item.group),
+    groups: ADMIN_NAV_GROUPS
+      .map(group => ({ ...group, items: visible.filter(item => item.group === group.id) }))
+      .filter(group => group.items.length > 0),
+  };
+}
+
+const ROLE_LABEL_KEYS = PLATFORM_ROLE_LABEL_KEYS;
 
 const AdminSidebar: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -82,6 +122,36 @@ const AdminSidebar: React.FC = () => {
 
   const navItemClass = 'group flex h-9 w-full items-center gap-3 rounded-control border border-transparent px-2.5 text-[13.5px] font-medium text-fg-muted transition-colors hover:bg-raised hover:text-fg aria-[current=page]:border-edge aria-[current=page]:bg-raised aria-[current=page]:text-fg aria-[current=page]:shadow-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus [@media(pointer:coarse)]:h-11';
   const iconClass = 'shrink-0 group-aria-[current=page]:text-brand';
+
+  // The four headings (panel r1). In the rail a heading becomes a hairline,
+  // as in the company sidebar; a screen reader still hears it.
+  const nav = visibleAdminNav(platformCan);
+  const sectionLabel = (text: string) => rail ? (
+    <>
+      <p className="sr-only">{text}</p>
+      <div aria-hidden className="px-3 py-2"><div className="h-px bg-line" /></div>
+    </>
+  ) : (
+    <p className="px-2.5 pb-1 pt-3 text-xs font-medium text-fg-subtle">{text}</p>
+  );
+
+  const renderNavItem = (item: AdminNavItem) => {
+    const Icon = item.icon;
+    return (
+      <RailTip key={item.path} rail={rail} label={t(item.labelKey)}>
+      <NavLink
+        to={item.path}
+        end={item.end}
+        onClick={() => setIsMobileMenuOpen(false)}
+        aria-label={rail ? t(item.labelKey) : undefined}
+        className={cn(navItemClass, railItemClass)}
+      >
+        <Icon size={18} className={iconClass} />
+        <span className={rail ? 'hidden' : 'min-w-0 truncate'}>{t(item.labelKey)}</span>
+      </NavLink>
+      </RailTip>
+    );
+  };
 
   const sidebarContent = (
     <div className={cn('flex h-full flex-col pb-[10px] pt-[14px] lg:motion-safe:transition-[padding] lg:motion-safe:duration-[280ms] lg:motion-safe:ease-glass', rail ? 'px-2' : 'px-[10px]')}>
@@ -109,23 +179,13 @@ const AdminSidebar: React.FC = () => {
       </div>
 
       <nav className={cn('flex-1 space-y-0.5 overflow-y-auto py-2', rail && '[scrollbar-width:none]')}>
-        {ADMIN_NAV_ITEMS.filter(item => platformCan(item.requires)).map(item => {
-          const Icon = item.icon;
-          return (
-            <RailTip key={item.path} rail={rail} label={t(item.labelKey)}>
-            <NavLink
-              to={item.path}
-              end={item.end}
-              onClick={() => setIsMobileMenuOpen(false)}
-              aria-label={rail ? t(item.labelKey) : undefined}
-              className={cn(navItemClass, railItemClass)}
-            >
-              <Icon size={18} className={iconClass} />
-              <span className={rail ? 'hidden' : 'min-w-0 truncate'}>{t(item.labelKey)}</span>
-            </NavLink>
-            </RailTip>
-          );
-        })}
+        {nav.top.map(renderNavItem)}
+        {nav.groups.map(group => (
+          <div key={group.id} role="group" aria-label={t(group.labelKey)} className="space-y-0.5">
+            {sectionLabel(t(group.labelKey))}
+            {group.items.map(renderNavItem)}
+          </div>
+        ))}
       </nav>
 
       <div className="space-y-1 border-t border-line pt-2">

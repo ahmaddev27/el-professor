@@ -499,7 +499,7 @@ async function pullOneDay(
   if (!earnings.ok) return stop({ outcome: earnings.outcome, detail: earnings.detail });
   const links = await loadLinks(ctx.admin, companyId);
   if (links === null) return stop({ outcome: 'failed', detail: 'links_unreadable' });
-  let plan = planDay(day, earnings.drivers, earnings.unmatched, links);
+  let plan = planDay(day, earnings.drivers, earnings.unmatched, links, { bookUnmatched: true });
   if (plan.unlinked.length > 0) {
     // A new hire must not cost the company the day: the database links the one
     // certain namesake or creates the driver from Uber's data, five per call
@@ -516,7 +516,7 @@ async function pullOneDay(
     if (placed.failed) return stop({ outcome: 'failed', detail: 'placement_failed' });
     const relinked = await loadLinks(ctx.admin, companyId);
     if (relinked === null) return stop({ outcome: 'failed', detail: 'links_unreadable' });
-    plan = planDay(day, earnings.drivers, earnings.unmatched, relinked);
+    plan = planDay(day, earnings.drivers, earnings.unmatched, relinked, { bookUnmatched: true });
     // Whoever is still unlinked is a gap, not a reason to write nothing: their
     // names go on the run BEFORE the linked drivers' rows, so the day settles
     // imported_with_gap and is never written with the gap forgotten.
@@ -528,9 +528,10 @@ async function pullOneDay(
     }
   }
 
-  // An earner Reidey could not place sends no money, so the day is written for
-  // the rest. Their names go on the run BEFORE the rows: if they cannot be
-  // recorded the day is not written, rather than imported with its gap forgotten.
+  // An earner Reidey could not place is either booked without a driver (it sent
+  // the figures, 02.12.2026) or a gap (it did not). Either way the names go on
+  // the run BEFORE the rows, the booked ones marked: if they cannot be recorded
+  // the day is not written, rather than imported with its gap forgotten.
   if (plan.unmatched.length > 0) {
     const noted = await ctx.admin.rpc('uber_pull_note_unmatched', { p_run_id: runId, p_unmatched: plan.unmatched });
     if (noted.error || noted.data !== true) return stop({ outcome: 'failed', detail: 'unmatched_unrecorded' });
@@ -541,12 +542,13 @@ async function pullOneDay(
     if (noted.error || noted.data !== true) return stop({ outcome: 'failed', detail: 'skipped_unrecorded' });
   }
 
-  // Reidey listed nobody: nothing to compare and nothing to correct. A driver
-  // it does not list is never touched, so an empty answer removes nothing.
-  if (plan.reported.length === 0) return stop({ outcome: plan.emptyOutcome });
+  // Reidey listed nobody and booked nobody: nothing to compare and nothing to
+  // correct. A driver it does not list is never touched, so an empty answer
+  // removes nothing.
+  if (plan.entries.length === 0) return stop({ outcome: plan.emptyOutcome });
 
   const written = await ctx.admin.rpc('income_uber_day_sync', {
-    p_run_id: runId, p_rows: plan.rows, p_reported: plan.reported,
+    p_run_id: runId, p_rows: plan.rows, p_reported: plan.entries,
   });
   if (written.error) {
     logFailure(FN, 'sync', { ...LOG_CONTEXT, company_id: companyId }, written.error);

@@ -99,6 +99,34 @@ describe('UberPullScheduleCard', () => {
       expect(text).toContain('settings.uberPull.runs.unlinkedFix');
     });
 
+    it('lists an earner booked without a driver apart from the gap, and a held one only as held', async () => {
+      world2.run = {
+        ...GAP,
+        unmatched: [
+          { name: 'Erika Beispiel', trips: 7, booked: true },
+          { name: 'Otto Normal', trips: 2, booked: true },
+          { name: 'Lena Lücke', trips: 4 },
+        ],
+        held_back: [{ name: 'Otto Normal', reason: 'driver_rows_unreported' }],
+      };
+      const text = textOf(await mount());
+      world2.run = null;
+      expect(text).toContain('settings.uberPull.runs.bookedWithoutDriver({"names":"Erika Beispiel (7)"})');
+      expect(text).toContain('settings.uberPull.runs.gapNames({"names":"Lena Lücke (4)"})');
+      expect(text).toContain('settings.uberPull.runs.heldDriverRows({"name":"Otto Normal"})');
+    });
+
+    it('a day whose earners were all booked shows the booked line and no gap names', async () => {
+      world2.run = {
+        ...RUN, outcome: 'imported', held_back: [],
+        unmatched: [{ name: 'Erika Beispiel', trips: null, booked: true }],
+      };
+      const text = textOf(await mount());
+      world2.run = null;
+      expect(text).toContain('settings.uberPull.runs.bookedWithoutDriver({"names":"Erika Beispiel"})');
+      expect(text).not.toContain('settings.uberPull.runs.gapNames');
+    });
+
     it('renders without the list when the value is malformed', async () => {
       for (const bad of ['oops', { name: 'x' }, [null, { name: 3 }, { reason: 'rejected' }]]) {
         world2.run = { ...GAP, unlinked: bad };

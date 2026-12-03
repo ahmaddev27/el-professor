@@ -18,6 +18,8 @@ import {
   isFailure,
   isGap,
   planDay,
+  bookableUnmatched,
+  reportedEntries,
   unmatchedNotes,
   outcomeOfRefusal,
   morningOf,
@@ -210,7 +212,10 @@ describe('a day with an earner Reidey could not place', () => {
     externalDriverId: id, uberDriverUuid: null, name: 'N' + id, fareCents: fare, promotionCents: 0,
     tipsCents: 0, cashCents: 0, netOutstandingCents: 0, trips: 3, differenceCents: 0,
   });
-  const nobody = { name: 'Nobody Known', uberDriverUuid: null, trips: 12 };
+  const nobody = {
+    name: 'Nobody Known', uberDriverUuid: null, trips: 12,
+    fareCents: null, promotionCents: null, tipsCents: null, cashCents: null,
+  };
   const linked = new Set(['1', '2']);
 
   it('still has the matched earners\' rows to write', () => {
@@ -429,5 +434,92 @@ describe('roster lookup helpers', () => {
     it('is null when too little time is left', () => {
       expect(rosterDeadline(0, 44_500)).toBeNull();
     });
+  });
+});
+
+
+describe('an unplaced earner with figures is booked without a driver (owner, 02.12.2026)', () => {
+  const day = '2026-10-14';
+  const sent = (id: string, fare: number, uuid: string | null = null): UberDriverEarnings => ({
+    externalDriverId: id, uberDriverUuid: uuid, name: 'N' + id, fareCents: fare, promotionCents: 0,
+    tipsCents: 0, cashCents: 0, netOutstandingCents: 0, trips: 3, differenceCents: 0,
+  });
+  const money = { fareCents: 5000, promotionCents: 0, tipsCents: 150, cashCents: 1200 };
+  const none = { fareCents: null, promotionCents: null, tipsCents: null, cashCents: null };
+  const gone = (over: Record<string, unknown> = {}) => ({
+    name: '  Former Driver ', uberDriverUuid: 'AB-12', trips: 67, ...money, ...over,
+  });
+  const linked = new Set(['1']);
+  const book = { bookUnmatched: true };
+
+  it('Reidey\'s older answer (no figures) is exactly the gap it was', () => {
+    const plan = planDay(day, [sent('1', 1000)], [gone(none)], linked, book);
+    expect(plan.rows.map((r) => r.external_driver_id)).toEqual(['1']);
+    expect(plan.unmatched).toEqual([{ name: '  Former Driver ', trips: 67 }]);
+    expect(plan.emptyOutcome).toBe('imported_with_gap');
+    expect(plan.entries).toEqual(['1']);
+  });
+
+  it('the newer answer books rows under uber:<uuid> with Reidey\'s trimmed name and no driver', () => {
+    const plan = planDay(day, [sent('1', 1000)], [gone()], linked, book);
+    const own = plan.rows.filter((r) => r.external_driver_id === 'uber:ab-12');
+    expect(own.map((r) => [r.type, r.amount, r.driver_name, r.trip_count])).toEqual([
+      ['umsatz', '50.00', 'Former Driver', 67],
+      ['trinkgeld', '1.50', 'Former Driver', null],
+      ['bargeld', '12.00', 'Former Driver', null],
+    ]);
+    expect(own.every((r) => r.period_start === day && r.period_end === day && r.date === day)).toBe(true);
+    expect(plan.rows.find((r) => r.external_driver_id === '1')?.driver_name).toBeUndefined();
+    expect(plan.unmatched).toEqual([{ name: 'Former Driver', trips: 67, booked: true }]);
+    expect(plan.entries).toEqual(['1', { key: 'uber:ab-12', name: 'Former Driver' }]);
+    // Never placed: an unplaced earner is not an earner to link or create.
+    expect(plan.unlinked).toEqual([]);
+  });
+
+  it('a day of only booked earners is not a gap', () => {
+    expect(planDay(day, [], [gone()], linked, book).emptyOutcome).toBe('nothing_to_import');
+    expect(planDay(day, [], [gone(), gone({ uberDriverUuid: null })], linked, book).emptyOutcome).toBe('imported_with_gap');
+  });
+
+  it('without a name or a usable uuid the money stays a gap; a name is never invented', () => {
+    for (const over of [{ name: '   ' }, { uberDriverUuid: null }, { uberDriverUuid: 'a/b' }]) {
+      const plan = planDay(day, [], [gone(over)], linked, book);
+      expect(plan.rows, JSON.stringify(over)).toEqual([]);
+      expect(plan.unmatched[0].booked, JSON.stringify(over)).toBeUndefined();
+      expect(plan.emptyOutcome).toBe('imported_with_gap');
+    }
+  });
+
+  it('a uuid listed twice, or carried by a placed driver too, is not booked', () => {
+    expect(bookableUnmatched([gone(), gone({ uberDriverUuid: 'ab-12' })], [])).toEqual([]);
+    expect(bookableUnmatched([gone()], [sent('7', 100, 'ab-12')])).toEqual([]);
+    expect(bookableUnmatched([gone()], [sent('7', 100, 'other')])).toHaveLength(1);
+  });
+
+  it('a driver carries its uuid so the writer can take the earlier uber: rows along', () => {
+    expect(reportedEntries([sent('1', 1, 'AB-12'), sent('2', 1)], [])).toEqual([
+      { key: '1', uber_driver_uuid: 'ab-12' }, '2',
+    ]);
+    // Two driver ids with one uuid: neither carries it.
+    expect(reportedEntries([sent('1', 1, 'x'), sent('2', 1, 'X')], [])).toEqual(['1', '2']);
+  });
+
+  it('a booked earner\'s negative cash is carried as skipped, like a driver\'s', () => {
+    const plan = planDay(day, [], [gone({ cashCents: -500 })], linked, book);
+    expect(plan.skipped).toEqual([{ externalDriverId: 'uber:ab-12', name: 'Former Driver', type: 'bargeld', cents: -500 }]);
+    expect(plan.rows.some((r) => r.type === 'bargeld')).toBe(false);
+    expect(plan.emptyOutcome).toBe('imported_with_gap');
+  });
+
+  it('the history rebuild leaves the option off and stages exactly what it did', () => {
+    const plan = planDay(day, [sent('1', 1000, 'u')], [gone()], linked);
+    expect(plan.rows.map((r) => r.external_driver_id)).toEqual(['1']);
+    expect(plan.reported).toEqual(['1']);
+    expect(plan.unmatched).toEqual([{ name: '  Former Driver ', trips: 67 }]);
+  });
+
+  it('unmatchedNotes marks only the earners it is told were booked', () => {
+    expect(unmatchedNotes([gone(), gone({ uberDriverUuid: 'zz', name: 'Other' })], new Map([['uber:ab-12', 'Former Driver']])))
+      .toEqual([{ name: 'Former Driver', trips: 67, booked: true }, { name: 'Other', trips: 67 }]);
   });
 });
