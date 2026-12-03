@@ -1,6 +1,7 @@
 import type { StructuredNote } from '../monatsplanungPhase3';
 import {
   buildConstraintDecisionLog,
+  effectOfNote,
   summariseConstraintLog,
   type ConstraintDecision,
   type ConstraintLogSummary,
@@ -37,7 +38,11 @@ import { allocateImportedTips, reconcileMonth, type FinancialReconciliation, typ
 import { resolveSettings, type SettingsProblem, type SimulationTenantSettings } from './tenantSettings';
 import { routeChecks, summariseRouteChecks, type RouteCheck, type RouteCheckSummary } from './routeCheck';
 import {
+  blocksInSimulation,
+  clipNotesToPeriod,
   collapseDecisions,
+  isRejectedNote,
+  noteTouchesPeriod,
   noteVerdict,
   vehicleVerdict,
   type ShiftDecision,
@@ -384,7 +389,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.2.0 (28.11.2026): a day holds up to 480 minutes, as two parts around a 30-minute break at the base.
 // 4.3.0 (29.11.2026): the seeded monthly share on the simulated fares is gone; the only share is D1's.
 // 4.4.0 (01.12.2026): the fare tariff is measured from the company's real trips; the old constants are the declared fallback.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.4.0';
+// 4.5.0 (03.12.2026): notes in the simulator: a rejected note only reviews, a long note is cut to the period, sheet H says what the simulator did and names two conflicts, the provenance counts the notes that matter.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.5.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -400,6 +406,8 @@ export interface FullMonthResult {
   revenue: RevenueBreakdown;
   constraints: ConstraintDecision[];
   constraintSummary: ConstraintLogSummary;
+  /** The conflict rows appended to `constraints` (a blocked day with imported trips, a block beside an obligatory note). Not in `constraintSummary`. */
+  constraintConflicts: number;
   refusals: CapacityRefusal[];
   provenance: Provenance;
   /** Rules checked by reading the result back. Empty means every rule held. */
@@ -566,6 +574,11 @@ export function generateFullMonth(
   const baseLabel = input.baseLabel ?? 'Betriebssitz';
 
   const period = buildPeriod(input.year, input.month, settings);
+  // What the simulator judges against. The log (sheet H) keeps the originals, so
+  // a reader sees the note's real dates.
+  const notesInPeriod = period.length > 0
+    ? clipNotesToPeriod(input.driverNotesMap, period[0].day, period[period.length - 1].day)
+    : input.driverNotesMap;
   const accepted: ShiftDecision[] = [];
   const scheduling: SchedulingRecord[] = [];
   const month: GeneratedMonth = { shifts: [], rides: [], droppedShifts: 0 };
@@ -598,7 +611,7 @@ export function generateFullMonth(
     year: input.year,
     month: input.month,
     settings,
-    notes: input.driverNotesMap,
+    notes: notesInPeriod,
     uberActiveDays: uber.activeDays,
     uberWeeklyOnly: uber.weeklyOnly,
     realTripDays: input.realTrips?.days ?? input.realTripDays,
@@ -670,7 +683,7 @@ export function generateFullMonth(
         unavailability,
         shiftsPerVehicleDay,
         shiftsOn,
-        notes: input.driverNotesMap,
+        notes: notesInPeriod,
         vehicleBusy,
         driverLastEnd,
         driverReal: realHeld.byDriver,
@@ -704,7 +717,9 @@ export function generateFullMonth(
       const verdict = tuevOf.get(vehicle.plate) ?? vehicleVerdict(vehicle, day.day);
       const workshop = workshopOn.get(`${vehicle.id}|${day.day}`) ?? null;
       const reviews = [
-        ...placed.review.map(n => `Notiz ${n.note_type} ohne bestätigten Zeitraum - nicht sperrend, bitte prüfen`),
+        ...placed.review.map(n => isRejectedNote(n)
+          ? `Notiz ${n.note_type} als abgelehnt geprüft - nicht sperrend, bitte prüfen`
+          : `Notiz ${n.note_type} ohne bestätigten Zeitraum - nicht sperrend, bitte prüfen`),
         ...(verdict.kind === 'review' ? [verdict.reason] : []),
         ...(workshop ? [`Werkstatt-Prüfung negativ am ${workshop.check_date} - kein Ausfallzeitraum erfasst, nicht sperrend, bitte prüfen`] : []),
       ];
@@ -779,7 +794,7 @@ export function generateFullMonth(
 
   const revenue = countRevenue(month.rides, settings);
 
-  const constraints = buildConstraintDecisionLog({
+  const constraintLog = buildConstraintDecisionLog({
     drivers: input.drivers,
     driverNotesMap: input.driverNotesMap,
     vehicles: input.vehicles,
@@ -790,7 +805,19 @@ export function generateFullMonth(
     asOfDate: period[0]?.day,
   });
 
+  // Sheet F's "Einschraenkungen geprueft" counts the events weighed, so it is
+  // summarised over the log's own rows; the conflict rows only follow them in
+  // sheet H and are counted on a line of their own.
+  const eventRows = simulatorView(constraintLog, input.driverNotesMap);
+  const conflicts = conflictRows(driverPlans);
+  const constraints = [...eventRows, ...conflicts];
+
   const days = summariseDays(period, month, refusals, settings);
+  const driverIds = new Set(input.drivers.map(d => d.id));
+  const relevant = [...input.driverNotesMap].filter(([id]) => driverIds.has(id)).map(([, list]) => ({
+    count: list.filter(n => n.note_planning_behavior !== 'neutral' && period.length > 0
+      && noteTouchesPeriod(n, period[0].day, period[period.length - 1].day)).length,
+  }));
   const provenance: Provenance = {
     generatorVersion: FULL_MONTH_GENERATOR_VERSION,
     seed: Math.trunc(input.seed),
@@ -804,8 +831,10 @@ export function generateFullMonth(
       drivers: input.drivers.length,
       vehicles: input.vehicles.length,
       addressPool: input.pool.length,
-      driversWithNotes: [...input.driverNotesMap.values()].filter(list => list.length > 0).length,
-      structuredNotes: [...input.driverNotesMap.values()].reduce((n, list) => n + list.length, 0),
+      // Both count the notes this month can feel: a driver of the run, a
+      // behaviour that is not neutral, dates touching the period. Not every row loaded.
+      driversWithNotes: relevant.filter(r => r.count > 0).length,
+      structuredNotes: relevant.reduce((n, r) => n + r.count, 0),
       werkstattChecks: input.werkstattChecks?.length ?? 0,
       vehicleUnavailability: unavailability.length,
       driversPlanned: driverPlans.filter(p => p.planned).length,
@@ -854,11 +883,12 @@ export function generateFullMonth(
       days,
       revenue,
       constraints,
-      constraintSummary: summariseConstraintLog(constraints),
+      constraintSummary: summariseConstraintLog(eventRows),
+      constraintConflicts: conflicts.length,
       refusals,
       provenance,
       violations: [
-        ...validateFullMonth(month, period, input.driverNotesMap, settings, input.vehicles),
+        ...validateFullMonth(month, period, notesInPeriod, settings, input.vehicles),
         ...checkDriverShifts(month.shifts, driverPlans, unavailability, opts.minDriverRestMinutes),
         ...validateRides(month, input.base, travel, opts, CALENDAR_SHIFT_LIMITS, provenance.returnToBase),
         ...checkRealTrips(month, input.realTrips ?? null, opts),
@@ -891,13 +921,75 @@ function uberDigestOf(uber: ReconcileUber | undefined): string | null {
   ].join('\n'));
 }
 
+/**
+ * Sheet H as the simulator applied it. `effectOfNote` is the Monatsplanung
+ * planner's rule and reports a blocking note with no window of its own, or one a
+ * reviewer rejected, as `hard_block`. The simulator does not block on either,
+ * so its rows say `human_review` and why. Rows that do block, and every other
+ * row, are passed through byte for byte.
+ */
+function simulatorView(
+  log: readonly ConstraintDecision[],
+  notes: ReadonlyMap<string, readonly StructuredNote[]>,
+): ConstraintDecision[] {
+  const byId = new Map<string, StructuredNote>();
+  for (const list of notes.values()) for (const n of list) if (n.id) byId.set(n.id, n);
+  return log.map(row => {
+    const note = row.source === 'driver_note' && row.noteId ? byId.get(row.noteId) : undefined;
+    if (!note || row.effect !== 'hard_block' || blocksInSimulation(note)) return row;
+    const reason = isRejectedNote(note)
+      ? 'Notiz als abgelehnt geprüft - in der Simulation nicht sperrend, bitte prüfen'
+      : 'Zeitraum aus dem Eingangsdatum der Notiz abgeleitet - in der Simulation nicht sperrend, nur zur Prüfung';
+    return { ...row, effect: 'human_review', needsHumanReview: true, reason };
+  });
+}
+
+/**
+ * The two note conflicts the plans found, as review rows for sheet H. Plan
+ * discrepancies are printed nowhere else.
+ */
+function conflictRows(plans: readonly DriverMonthPlan[]): ConstraintDecision[] {
+  const out: ConstraintDecision[] = [];
+  for (const plan of plans) {
+    for (const d of plan.discrepancies) {
+      if (d.kind !== 'real_trips_on_unavailable_day' && d.kind !== 'note_block_and_obligation') continue;
+      const conflict = d.kind === 'real_trips_on_unavailable_day';
+      out.push({
+        subject: 'driver',
+        subjectId: plan.driverId,
+        subjectLabel: plan.driverName,
+        identityMatch: 'uuid',
+        event: conflict ? 'conflict_real_trips_on_blocked_day' : 'conflict_block_and_obligation',
+        eventLabel: conflict ? 'Konflikt: importierte Fahrten an einem gesperrten Tag' : 'Konflikt: sperrende Notiz und Pflichtnotiz zur selben Zeit',
+        source: 'driver_note',
+        certainty: 'reported',
+        effect: 'human_review',
+        windowStart: d.date,
+        windowEnd: d.date,
+        windowStartTime: null,
+        windowEndTime: null,
+        windowFromNoticeDate: false,
+        needsHumanReview: true,
+        reason: d.kind === 'real_trips_on_unavailable_day'
+          ? `Bestätigte Notiz (${d.noteType}) sperrt den Tag, aber es gibt importierte Fahrten - der Tag wird nicht simuliert, bitte prüfen`
+          : `Sperrende Notiz (${d.blockingType}) und Pflichtnotiz (${d.obligationType}) überschneiden sich - die Simulation folgt der Sperre, bitte prüfen`,
+      });
+    }
+  }
+  return out;
+}
+
 /** The review a shift is accepted with, most specific first: a note, the TÜV, a workshop check. */
 function reviewOf(
   notes: readonly StructuredNote[],
   verdict: ReturnType<typeof vehicleVerdict>,
   workshop: WerkstattCheckRow | null,
 ): Pick<ShiftDecision, 'code' | 'eventRef' | 'certainty'> | null {
-  if (notes.length > 0) return { code: 'unconfirmed_note', eventRef: notes[0].id ?? null, certainty: 'assumed_from_notice_date' };
+  if (notes.length > 0) {
+    // A rejected note keeps the certainty its window earns; the notice-dated one is the assumption.
+    if (isRejectedNote(notes[0])) return { code: 'rejected_note', eventRef: notes[0].id ?? null, certainty: effectOfNote(notes[0]).certainty };
+    return { code: 'unconfirmed_note', eventRef: notes[0].id ?? null, certainty: 'assumed_from_notice_date' };
+  }
   if (verdict.kind === 'review') return { code: verdict.code, eventRef: 'tuev', certainty: 'reported' };
   if (workshop) return { code: 'werkstatt_negative', eventRef: `werkstatt:${workshop.check_date}`, certainty: 'reported' };
   return null;
@@ -1324,7 +1416,6 @@ export function validateFullMonth(
   vehicles: readonly FullMonthVehicle[] = [],
 ): string[] {
   const out: string[] = [];
-  const driverIdByName = new Map<string, string>();
 
   // 1. Every ride falls inside the period. A ride dated outside the month it
   //    claims to be is the one error a day-by-day summary cannot show.
@@ -1346,7 +1437,7 @@ export function validateFullMonth(
   // 3. No shift sits inside a CONFIRMED blocking note of its driver. The same
   //    rule the generator applies (`noteVerdict`), read back from the output.
   for (const shift of month.shifts) {
-    const id = driverIdByName.get(shift.driver.name) ?? findDriverId(notes, shift);
+    const id = findDriverId(notes, shift);
     if (id === null) continue;
     const blocking = noteVerdict(id, shift.startMs, shift.endMs, notes).blocking;
     if (blocking) out.push(`shift ${shift.id} runs inside a confirmed ${blocking.note_type} note of its driver`);

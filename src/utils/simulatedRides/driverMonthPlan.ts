@@ -1,7 +1,7 @@
 import { wallTimeToInstant } from '../fahrtenbuchImportParser';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { noteExclusionIntervals } from '../driverNoteValidation';
-import { effectOfNote } from '../constraintDecisionLog';
+import { blocksInSimulation } from './simulationConstraints';
 import {
   assessAgainstRange,
   computeHoursRange,
@@ -203,6 +203,10 @@ export type DriverDiscrepancy =
   | { kind: 'target_cut_to_capacity'; targetMinutes: number; capacityMinutes: number }
   | { kind: 'target_below_one_shift'; targetMinutes: number }
   | { kind: 'uber_activity_on_unavailable_day'; date: string; dayStatus: DayStatus }
+  /** Imported trips on a day a confirmed note keeps the driver off: the day stays `real_trips`, a person has to look. */
+  | { kind: 'real_trips_on_unavailable_day'; date: string; noteId: string | null; noteType: string }
+  /** A blocking note and an obligatory one cover the same time of one operating day; the block wins. */
+  | { kind: 'note_block_and_obligation'; date: string; blockingNoteId: string | null; obligationNoteId: string | null; blockingType: string; obligationType: string }
   | { kind: 'uber_activity_driver_not_planned'; reason: NotPlannedReason; days: number };
 
 export interface DriverMonthPlan {
@@ -250,6 +254,54 @@ export function noteExclusions(
     const end = operatingDayStartIn(shiftDate(date, 1), settings.timeZone, settings.operatingDayStartHour);
     // A start the clocks skip has no instant; the calendar day stays the cut then.
     if (start.kind === 'ok' && end.kind === 'ok') out.push({ start: start.ms, end: end.ms });
+  }
+  return out;
+}
+
+type OperatingDaySettings = Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
+
+/** The operating day's own bounds (the settings' cut, not the driver's work window), or null on a clock gap. */
+function operatingDayBounds(date: string, settings: OperatingDaySettings): { start: number; end: number } | null {
+  const start = operatingDayStartIn(date, settings.timeZone, settings.operatingDayStartHour);
+  const end = operatingDayStartIn(shiftDate(date, 1), settings.timeZone, settings.operatingDayStartHour);
+  return start.kind === 'ok' && end.kind === 'ok' ? { start: start.ms, end: end.ms } : null;
+}
+
+function intervalsOverlapDay(intervals: readonly { start: number; end: number }[], date: string, settings: OperatingDaySettings): boolean {
+  const day = operatingDayBounds(date, settings);
+  return day !== null && intervals.some(iv => iv.start < day.end && iv.end > day.start);
+}
+
+/**
+ * A blocking note and an obligatory note of one driver that cover the same
+ * time, one record per pair per day. The plan is not changed by it: the block
+ * wins, as before, and the record says so for a person to settle.
+ *
+ * The day is the calendar date of the shared stretch, from the notes' own
+ * (calendar) windows and not from `noteExclusions`, whose extra operating-day
+ * stretch would make one whole-day conflict print as two neighbouring dates.
+ */
+function noteConflicts(
+  blocking: readonly StructuredNote[],
+  obligations: readonly StructuredNote[],
+  calendar: readonly string[],
+  settings: OperatingDaySettings,
+): DriverDiscrepancy[] {
+  const inMonth = new Set(calendar);
+  const out: DriverDiscrepancy[] = [];
+  for (const b of blocking) {
+    for (const o of obligations) {
+      const dates = new Set<string>();
+      for (const x of noteExclusionIntervals(b)) {
+        for (const y of noteExclusionIntervals(o)) {
+          const from = Math.max(x.start, y.start);
+          if (from < Math.min(x.end, y.end)) dates.add(operatingDayIn(from, settings.timeZone, 0));
+        }
+      }
+      for (const date of [...dates].filter(d => inMonth.has(d)).sort()) {
+        out.push({ kind: 'note_block_and_obligation', date, blockingNoteId: b.id ?? null, obligationNoteId: o.id ?? null, blockingType: b.note_type, obligationType: o.note_type });
+      }
+    }
   }
   return out;
 }
@@ -396,15 +448,18 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
   const realDays = inputs.realTripDays?.get(config.id);
   const notes = inputs.notes.get(config.id) ?? [];
-  const confirmed = notes.filter(n => n.note_planning_behavior === 'exclude_from_plan' && effectOfNote(n).certainty === 'confirmed');
-  const unconfirmed = notes.filter(n => n.note_planning_behavior === 'exclude_from_plan' && effectOfNote(n).certainty !== 'confirmed');
+  // One predicate for what blocks, shared with the placement check
+  // (`noteVerdict`): confirmed and not rejected. The rest of the blocking notes
+  // are review only.
+  const confirmed = notes.filter(blocksInSimulation);
+  const unconfirmed = notes.filter(n => n.note_planning_behavior === 'exclude_from_plan' && !blocksInSimulation(n));
   const ref = (n: StructuredNote): PlanNoteRef => ({ id: n.id, type: n.note_type });
   const exclusionsOf = (n: StructuredNote) => noteExclusions(n, inputs.settings);
 
   const calendar = calendarDaysOfMonth(inputs.year, inputs.month);
   const windows = window ? windowsOfMonth(window, inputs) : calendar.map(date => ({ date, startMs: null, endMs: null }));
 
-  const discrepancies: DriverDiscrepancy[] = [];
+  const discrepancies: DriverDiscrepancy[] = noteConflicts(confirmed, notes.filter(n => n.note_planning_behavior === 'must_include_in_plan'), calendar, inputs.settings);
   const days: DriverDayPlan[] = windows.map(w => {
     const isoWeekday = isoWeekdayOf(w.date);
     const day: DriverDayPlan = {
@@ -414,7 +469,13 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     };
     const allowed = config.allowedWeekdays;
     if (allowed && allowed.length > 0 && !allowed.includes(isoWeekday)) return { ...day, status: 'weekday_not_allowed' };
-    if (realDays?.has(w.date)) return { ...day, status: 'real_trips' };
+    if (realDays?.has(w.date)) {
+      // The day keeps its status and the trips stay as imported. Recorded here
+      // because the trips' times are unknown, so the whole operating day counts.
+      const blocker = confirmed.find(n => intervalsOverlapDay(exclusionsOf(n), w.date, inputs.settings));
+      if (blocker) discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: blocker.id ?? null, noteType: blocker.note_type });
+      return { ...day, status: 'real_trips' };
+    }
     if (w.startMs == null || w.endMs == null) return { ...day, status: 'clock_unreadable' };
 
     const blockingHere = confirmed.filter(n => exclusionsOf(n).some(iv => iv.start < w.endMs! && iv.end > w.startMs!));

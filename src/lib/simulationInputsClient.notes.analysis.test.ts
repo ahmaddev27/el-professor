@@ -51,7 +51,7 @@ describe('loadDriverNotes: the query', () => {
     expect(state.calls).toHaveLength(1);
     expect(state.calls[0]).toEqual([
       ['from', 'driver_notes'],
-      ['select', 'id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id'],
+      ['select', 'id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, verification_status'],
       ['eq', 'company_id', COMPANY],
       ['neq', 'note_planning_behavior', 'neutral'],
       ['or', 'end_date.is.null,end_date.gte.2026-08-25'],
@@ -60,11 +60,12 @@ describe('loadDriverNotes: the query', () => {
     ]);
   });
 
-  it('FINDING: the select names neither occurred_at, verification_status nor reported_at — the engine cannot see them', async () => {
+  it('selects verification_status for the simulator (a rejected note no longer blocks), and still not occurred_at or reported_at', async () => {
     state.pages = [{ data: [], error: null }];
     await loadDriverNotes(COMPANY, '2026-08-25');
     const select = String(state.calls[0].find(c => c[0] === 'select')![1]);
-    for (const col of ['occurred_at', 'verification_status', 'reported_at']) expect(select).not.toContain(col);
+    expect(select).toContain('verification_status');
+    for (const col of ['occurred_at', 'reported_at']) expect(select).not.toContain(col);
     expect(select).toContain('car_id');
   });
 

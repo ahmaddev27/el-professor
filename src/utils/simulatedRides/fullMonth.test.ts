@@ -260,7 +260,8 @@ describe('the wait for the next order (owner, 27.11.2026)', () => {
 
   it('is named in the generator version, so an older month never shares a run id with a newer one', () => {
     // 4.4.0 since 01.12.2026: the fare tariff is measured from the company's real trips.
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.4.0');
+    // 4.5.0 since 03.12.2026: notes in the simulator (rejected = review, clipped to the period, two conflict rows, provenance counts).
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.5.0');
     expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1_800);
   });
 });

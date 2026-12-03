@@ -319,6 +319,7 @@ function limitLines(result: FullMonthResult): Row[] {
     line('Einschraenkungen geprueft', c.rows),
     line('davon harte Sperren', c.hardBlocks),
     line('davon manuelle Pruefung', c.humanReview),
+    ...(result.constraintConflicts > 0 ? [line('Konflikte zur Pruefung (Blatt H)', result.constraintConflicts)] : []),
     line('Verweigerungen der Kapazitaet', result.refusals.length),
     line('Tage ohne Fahrt', result.days.filter(d => d.zeroRideDay).length),
     line('Nicht eingeplante Schichten', result.month.droppedShifts),
