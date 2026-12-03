@@ -11,6 +11,7 @@ import {
 import {
   draftFromSettings,
   settingFromDraft,
+  shareFromDraft,
   type SettingsDraft,
   type SettingsDraftMode,
   type SettingsDraftProblem,
@@ -25,6 +26,12 @@ import {
  * 27.11.2026), and the panel says so beside the rate rather than leaving it to
  * the report.
  */
+
+/** The sentence for each refusal of the draft, so a refused save never reaches the database. */
+const PROBLEM_KEYS = {
+  seed_invalid: 'simrides.settings.seedRefused',
+  study_target_required: 'simrides.settings.studyTargetRequired',
+} as const satisfies Record<SettingsDraftProblem, string>;
 
 export interface SimulationSettingsPanelProps {
   /** Null while the first read is out. */
@@ -48,22 +55,24 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
     setProblem(null);
   }, [settings]);
 
-  const parsed = useMemo(() => settingFromDraft(draft), [draft]);
+  // The preview reads the share alone: an empty study target refuses the save, not the share.
+  const share = useMemo(() => shareFromDraft(draft), [draft]);
   const preview = useMemo(() => {
-    if (!parsed.ok || !parsed.shareSetting) return null;
-    const s = parsed.shareSetting;
+    if (!share.ok || !share.shareSetting) return null;
+    const s = share.shareSetting;
     if (s.mode === 'fixed') return t('simrides.settings.preview.fixed', { percent: s.percent });
     if (s.scope === 'day') return t('simrides.settings.preview.day');
     // A random month draws its rate per run from the run's seed, so no rate is promised here.
     return t('simrides.settings.preview.monthRandom');
-  }, [parsed, t]);
+  }, [share, t]);
 
   const disabled = !canEdit || saving || settings === null;
   const set = (patch: Partial<SettingsDraft>) => { setDraft(d => ({ ...d, ...patch })); setProblem(null); };
 
   const save = () => {
+    const parsed = settingFromDraft(draft);
     if (!parsed.ok) { setProblem(parsed.problem); return; }
-    onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase, studyMode: draft.studyMode });
+    onSave({ shareSetting: parsed.shareSetting, returnToBase: draft.returnToBase, studyMode: parsed.studyMode });
   };
 
   return (
@@ -103,7 +112,7 @@ export function SimulationSettingsPanel({ settings, loadFailed, canEdit, saving,
             </>
           ) : null}
         </div>
-        {problem ? <Alert tone="critical" title={t('simrides.settings.seedRefused')} /> : null}
+        {problem ? <Alert tone="critical" title={t(PROBLEM_KEYS[problem])} /> : null}
         <p className="text-sm text-fg">{preview ?? t('simrides.settings.preview.none')}</p>
         <p className="text-xs text-fg-subtle">{t('simrides.settings.meaning')}</p>
         <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">

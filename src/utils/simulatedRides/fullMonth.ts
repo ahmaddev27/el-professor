@@ -741,22 +741,12 @@ export function generateFullMonth(
   let rideNo = 0;
   for (const ride of month.rides) ride.tripId = `F${String(++rideNo).padStart(5, '0')}`;
 
-  // Section 6: no tip is drawn. The generator's draw stays drawn, so the
-  // shared random stream and every ride are what they were; every tip is then
-  // discarded and the imported Trinkgeld is spread over the driver's own
-  // completed rides of its day (or week), exactly, to the cent.
-  const tipAllocations = allocateImportedTips({ uber: input.uber ?? null, rides: month.rides, shifts: month.shifts, seed: input.seed });
-  const financial = reconcileMonth({
-    uber: input.uber ?? null,
-    rides: month.rides,
-    shifts: month.shifts,
-    allocations: tipAllocations,
-    shareSetting: input.shareSetting ?? null,
-  });
-
-  const revenue = countRevenue(month.rides, settings);
-
-  // Study mode: calibrate fares to target Umsatz (owner request 02.12.2026)
+  // Study mode (owner, 02.12.2026): the fares are scaled to the target BEFORE
+  // anything reads them. Until 03.12.2026 this block sat after reconcileMonth and
+  // countRevenue, so the financial card and the revenue totals carried the fares
+  // before scaling while the rides and the sheets carried the scaled ones; the
+  // study-mode test in fullMonth.test.ts pins the order. Tips are not scaled and
+  // their allocation never reads a fare, so it runs after this block unchanged.
   let studyModeProvenance: Provenance['studyMode'] = null;
   if (input.studyMode?.enabled && input.studyMode.targetUmsatzCents !== null && input.studyMode.targetUmsatzCents > 0) {
     const calibratedTariff = calibrateTariffToTarget(DEFAULT_BASE_TARIFF, month, input.studyMode.targetUmsatzCents);
@@ -773,6 +763,21 @@ export function generateFullMonth(
       scaleFactor: null,
     };
   }
+
+  // Section 6: no tip is drawn. The generator's draw stays drawn, so the
+  // shared random stream and every ride are what they were; every tip is then
+  // discarded and the imported Trinkgeld is spread over the driver's own
+  // completed rides of its day (or week), exactly, to the cent.
+  const tipAllocations = allocateImportedTips({ uber: input.uber ?? null, rides: month.rides, shifts: month.shifts, seed: input.seed });
+  const financial = reconcileMonth({
+    uber: input.uber ?? null,
+    rides: month.rides,
+    shifts: month.shifts,
+    allocations: tipAllocations,
+    shareSetting: input.shareSetting ?? null,
+  });
+
+  const revenue = countRevenue(month.rides, settings);
 
   const constraints = buildConstraintDecisionLog({
     drivers: input.drivers,
