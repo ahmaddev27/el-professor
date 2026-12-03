@@ -7836,4 +7836,9 @@ export const de = {
   'admin.ops.openLinks':                   'Nicht zugeordnet: {unlinked} · Vorschläge offen: {pending}',
   'admin.ops.pullDays':                    'Fehlgeschlagen: {failed} · mit Lücke: {gap}',
   'account.role.platformTeam': 'Plattform-Team',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'bill.invoice.skip.invalid':             '{company}: Die Rechnung konnte nicht angelegt werden',
+  'bill.invoice.skip.noActiveSubscription': '{company}: kein aktives Abo mehr, keine Rechnung angelegt',
+  'bill.invoice.skip.other':               '{company}: keine Rechnung angelegt ({reason})',
 } as const;

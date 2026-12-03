@@ -7762,4 +7762,9 @@ export const en: PartialDictionary = {
   'admin.ops.openLinks':                   'Unmatched: {unlinked} · open proposals: {pending}',
   'admin.ops.pullDays':                    'Failed: {failed} · with a gap: {gap}',
   'account.role.platformTeam': 'Platform team',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'bill.invoice.skip.invalid':             '{company}: the invoice could not be created',
+  'bill.invoice.skip.noActiveSubscription': '{company}: no active subscription any more, no invoice created',
+  'bill.invoice.skip.other':               '{company}: no invoice created ({reason})',
 };

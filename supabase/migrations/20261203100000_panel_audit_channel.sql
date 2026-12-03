@@ -85,8 +85,20 @@
       `skipped` list of a successful answer, and the one refusal it adds,
       price_book_unreadable, takes the generic sentence.
 
-  Additive: four new functions, one helper, one restated body. No column, no
-  policy, no drop, so no SCHEMA_EPOCH bump.
+  The platform-staff edge function loses its /set-role route (20260923140000),
+  which nothing ever called: the Team page calls platform_staff_set_role
+  directly, and that RPC writes its own audit row. Its action,
+  platform_staff_role.set, therefore leaves app_private.platform_edge_audit_
+  actions(), restated below with the other twelve rows of 20261016140000
+  character for character: an action the edge door accepts and nothing sends
+  is the drift supabase/functions/_shared/platform-access-actions.test.ts
+  fails on. A rollback's edge function would record its /set-role attempt
+  against a list that no longer names it and so fail closed, on a route
+  nothing calls.
+
+  Additive: four new functions, one helper, two restated bodies (the quotes,
+  and the edge list one row shorter). No column, no policy, no drop, so no
+  SCHEMA_EPOCH bump.
 */
 
 -- ─── 1. Referral codes (codes.manage) ───────────────────────────────────────
@@ -510,6 +522,37 @@ BEGIN
 END;
 $$;
 
+-- ─── 3b. platform_edge_audit_actions: the /set-role row goes ────────────────
+
+-- 20261016140000's list without ('platform_staff_role.set', 'write',
+-- 'staff.manage'). Self-check 8 re-asserts the twelve rows that stay, and
+-- supabase/functions/_shared/platform-access-actions.test.ts reads this
+-- definition, the newest, against the route tables.
+CREATE OR REPLACE FUNCTION app_private.platform_edge_audit_actions()
+RETURNS TABLE (action text, category text, capability text)
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+  SELECT a.action, a.category, a.capability
+    FROM (VALUES
+      ('manage_users.list',            'read',  'business.read'),
+      ('manage_users.create',          'write', 'company_users.manage'),
+      ('manage_users.update',          'write', 'company_users.manage'),
+      ('manage_users.set_status',      'write', 'company_users.manage'),
+      ('manage_users.resend_invite',   'write', 'company_users.manage'),
+      ('manage_users.reset_password',  'write', 'company_users.manage'),
+      ('manage_users.delete',          'write', 'company_users.manage'),
+      ('manage_users.unknown',         'write', NULL),
+      ('activation_code.generate',     'write', 'codes.manage'),
+      ('platform_staff_invite.create', 'write', 'staff.manage'),
+      ('platform_staff_invite.resend', 'write', 'staff.manage'),
+      -- 20261016140000: the platform-staff function's /delete-company route. Its
+      -- attempt row is written before the first thing is deleted.
+      ('platform_company_hard_delete.execute', 'write', 'companies.hard_delete')
+    ) AS a(action, category, capability);
+$$;
+
 -- ─── 4. Ownership and privileges ────────────────────────────────────────────
 
 -- Each reaches app_private, so each belongs to the role that runs the
@@ -520,6 +563,7 @@ ALTER FUNCTION public.platform_referral_code_delete(uuid)                       
 ALTER FUNCTION app_private.invoice_quote_rows(jsonb, integer, integer)              OWNER TO CURRENT_USER;
 ALTER FUNCTION public.platform_invoice_quotes(integer, integer)                     OWNER TO CURRENT_USER;
 ALTER FUNCTION public.platform_invoices_generate(integer, integer, uuid[])          OWNER TO CURRENT_USER;
+ALTER FUNCTION app_private.platform_edge_audit_actions()                            OWNER TO CURRENT_USER;
 
 -- Supabase's default privileges grant EXECUTE on every new function to PUBLIC,
 -- anon, authenticated and service_role, so each gets its own REVOKE. The
@@ -530,6 +574,7 @@ REVOKE ALL ON FUNCTION public.platform_referral_code_delete(uuid)               
 REVOKE ALL ON FUNCTION app_private.invoice_quote_rows(jsonb, integer, integer)              FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.platform_invoice_quotes(integer, integer)                     FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.platform_invoices_generate(integer, integer, uuid[])          FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION app_private.platform_edge_audit_actions()                            FROM PUBLIC, anon, authenticated, service_role;
 
 GRANT EXECUTE ON FUNCTION public.platform_referral_code_save(uuid, text, text, text, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_referral_code_set_active(uuid, boolean)              TO authenticated;
@@ -638,5 +683,52 @@ BEGIN
                   WHERE p.oid = 'public.platform_invoices_generate(integer,integer,uuid[])'::regprocedure
                     AND p.prosrc LIKE '%c_audit_max_ids CONSTANT integer := 500;%') THEN
     RAISE EXCEPTION '20261203100000 self-check 7: the generator''s audit id cap moved; re-measure it against audit_write''s bound';
+  END IF;
+
+  -- 8. The edge list lost the /set-role row and nothing else: the twelve
+  -- rows of 20261016140000 that stay, exactly, with their category and
+  -- capability.
+  SELECT string_agg(format('%s/%s/%s', d.action, d.category, coalesce(d.capability, 'NULL')), ', ')
+    INTO v_wrong
+    FROM ((SELECT * FROM app_private.platform_edge_audit_actions()
+           EXCEPT
+           SELECT * FROM (VALUES
+             ('manage_users.list',            'read',  'business.read'),
+             ('manage_users.create',          'write', 'company_users.manage'),
+             ('manage_users.update',          'write', 'company_users.manage'),
+             ('manage_users.set_status',      'write', 'company_users.manage'),
+             ('manage_users.resend_invite',   'write', 'company_users.manage'),
+             ('manage_users.reset_password',  'write', 'company_users.manage'),
+             ('manage_users.delete',          'write', 'company_users.manage'),
+             ('manage_users.unknown',         'write', NULL),
+             ('activation_code.generate',     'write', 'codes.manage'),
+             ('platform_staff_invite.create', 'write', 'staff.manage'),
+             ('platform_staff_invite.resend', 'write', 'staff.manage'),
+             ('platform_company_hard_delete.execute', 'write', 'companies.hard_delete')
+           ) AS k(action, category, capability))
+          UNION ALL
+          (SELECT * FROM (VALUES
+             ('manage_users.list',            'read',  'business.read'),
+             ('manage_users.create',          'write', 'company_users.manage'),
+             ('manage_users.update',          'write', 'company_users.manage'),
+             ('manage_users.set_status',      'write', 'company_users.manage'),
+             ('manage_users.resend_invite',   'write', 'company_users.manage'),
+             ('manage_users.reset_password',  'write', 'company_users.manage'),
+             ('manage_users.delete',          'write', 'company_users.manage'),
+             ('manage_users.unknown',         'write', NULL),
+             ('activation_code.generate',     'write', 'codes.manage'),
+             ('platform_staff_invite.create', 'write', 'staff.manage'),
+             ('platform_staff_invite.resend', 'write', 'staff.manage'),
+             ('platform_company_hard_delete.execute', 'write', 'companies.hard_delete')
+           ) AS k(action, category, capability)
+           EXCEPT
+           SELECT * FROM app_private.platform_edge_audit_actions())) d;
+  IF v_wrong IS NOT NULL
+     OR (SELECT count(*) FROM app_private.platform_edge_audit_actions()) <> 12 THEN
+    RAISE EXCEPTION '20261203100000 self-check 8: the edge action list differs from 20261016140000''s less /set-role: %', v_wrong;
+  END IF;
+  IF has_function_privilege('authenticated', 'app_private.platform_edge_audit_actions()', 'EXECUTE')
+     OR has_function_privilege('anon', 'app_private.platform_edge_audit_actions()', 'EXECUTE') THEN
+    RAISE EXCEPTION '20261203100000 self-check 8b: app_private.platform_edge_audit_actions() is executable by an API role';
   END IF;
 END $$;

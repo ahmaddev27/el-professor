@@ -7427,4 +7427,7 @@ export const ar: PartialDictionary = {
   'admin.ops.openLinks': 'غير مطابَقين: {unlinked} · اقتراحات مفتوحة: {pending}',
   'admin.ops.pullDays': 'فشل: {failed} · بفجوة: {gap}',
   'account.role.platformTeam': 'فريق المنصة',
+  'bill.invoice.skip.invalid': '{company}: تعذّر إنشاء الفاتورة',
+  'bill.invoice.skip.noActiveSubscription': '{company}: لم يعد لديها اشتراك نشط، ولم تُنشأ فاتورة',
+  'bill.invoice.skip.other': '{company}: لم تُنشأ فاتورة ({reason})',
 };
