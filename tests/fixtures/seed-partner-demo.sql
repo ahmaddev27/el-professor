@@ -49,6 +49,9 @@ SELECT public.partner_note_submission_record(
   -- An incident type must name the vehicle (20261013130000). Not a car of the
   -- demo company, so this also shows the unresolved case: the note is recorded
   -- with no car and the plate stays on the submission.
-  'B-DM 1001') AS notiz;
+  'B-DM 1001',
+  -- The start of the ride the note is about (20261206160000), with its
+  -- offset, inside the note's days, so the Notes page can propose trips.
+  p_ride_start_at => '2026-10-07T08:15:00+02:00') AS notiz;
 
 COMMIT;
