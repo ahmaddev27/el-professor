@@ -7924,4 +7924,39 @@ export const en: PartialDictionary = {
   'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: protected trips of two different drivers (count {protectedCount}). The block stays unassigned and goes to no driver; unprotected trips in it: {ordinaryCount}.',
   'mplan.warnDetail.protectedHeldRefused': '{block}: protected trips of {driver} (count {protectedCount}); that driver cannot take the block ({rule}). The block stays unassigned and goes to no other driver; unprotected trips in it: {ordinaryCount}.',
   'protectedTrips.error.generic':          'The database refused the change without giving a reason.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.protected.noOriginalDriver': 'Protected block {block} ({vehicle}) has no known original driver and stays unchanged.',
+  'engine.hwh.protected.notSelected':      'Protected block {block} ({vehicle}) stays with {driver}, although this driver is not selected for planning.',
+  'engine.hwh.protected.overTarget':       'Protected trips take {driver} over the hours target ({hours} h above).',
+  'engine.hwh.protected.planRefused':      'The plan would change {count} protected trip(s) (trips of a note). No file was created. Plan the month again.',
+  'engine.hwh.protected.savedPlanRefused': 'This saved plan changes {count} protected trip(s) (trips of a note). No file was created. Remove the link on the Notes page or plan the month again.',
+  'hwh.protected.exportRefused':           'A protected trip would change in the file ({count} cells). No file was created.',
+  'hwh.protected.occupancy':               'Protected',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowChanged': 'Export blocked: {count} cell(s) of protected trips (trips linked to a note) differ from the original file. No file was created.',
+  'engine.hwh.export.protectedRowPatched': 'Export blocked: a change would have touched {count} row(s) of protected trips (trips linked to a note). No file was created.',
+  'engine.hwh.export.protectedTripDriverChanged': 'Protected trip (trip linked to a note) assigned to another driver: {driver}',
+  'engine.hwh.export.protectedTripTimeChanged': 'Protected trip (trip linked to a note) moved in time',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.brutto.protected.dayStays':   '{driver}, {date}: stays with the driver (protected trip)',
+  'engine.brutto.protected.overTarget': '{driver} stays above the target gross: {count} day(s) holding protected trips stay with the driver. The Stundennachweis stays blocked while the target gross is exceeded.',
+  'engine.brutto.protected.staysBody':  'A day holding a protected trip (a trip of a note) is not moved to the owner, and in the Fahrtenbuch the trip keeps its original driver. This does not block the export.',
+  'engine.brutto.protected.staysTitle': 'Protected trips: {count} day(s) stay with their driver',
+  'rec2.checkProtectedRows':            'Protected trips (unchanged)',
+  'rec2.protectedTripCount':            'Protected: {count}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'hwh.protected.checkRows':        'Protected trips (unchanged)',
+  'hwh.protected.inExclusionBody':  'The trip took place and stays as imported. The note\'s exclusion applies to planning, not to the Fahrtenbuch entry. This does not prevent the export.',
+  'hwh.protected.inExclusionTitle': 'Protected trips inside a note\'s exclusion period: {count}',
+  'hwh.protected.noOriginalDriver': 'Original driver unknown',
+  'hwh.protected.statBlocks':       'Protected blocks',
+  'hwh.protected.warningsBody':     'Original-data warning: protected trips (trips of a note) stay as imported. This does not prevent the export.',
+  'hwh.protected.warningsTitle':    'Protected trips: {count} note(s)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowUnlocated': 'Export blocked: {count} protected trip(s) (trips linked to a note) have no row in the original file and cannot be checked. No file was created.',
 };

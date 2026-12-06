@@ -7998,4 +7998,39 @@ export const de = {
   'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: Geschützte Fahrten zweier verschiedener Fahrer (Anzahl {protectedCount}). Der Block bleibt unbesetzt und geht an keinen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
   'mplan.warnDetail.protectedHeldRefused': '{block}: Geschützte Fahrten von {driver} (Anzahl {protectedCount}), der Fahrer kann den Block nicht übernehmen ({rule}). Der Block bleibt unbesetzt und geht an keinen anderen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
   'protectedTrips.error.generic':          'Die Datenbank hat die Änderung abgelehnt, ohne einen Grund zu nennen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.protected.noOriginalDriver': 'Geschützter Block {block} ({vehicle}) hat keinen bekannten Originalfahrer und bleibt unverändert.',
+  'engine.hwh.protected.notSelected':      'Geschützter Block {block} ({vehicle}) bleibt bei {driver}, obwohl dieser Fahrer nicht zur Planung ausgewählt ist.',
+  'engine.hwh.protected.overTarget':       'Geschützte Fahrten bringen {driver} über das Stundenziel ({hours} Std. darüber).',
+  'engine.hwh.protected.planRefused':      'Der Plan würde {count} geschützte Fahrt(en) (Fahrten zur Notiz) ändern. Es wurde keine Datei erstellt. Planen Sie den Monat neu.',
+  'engine.hwh.protected.savedPlanRefused': 'Dieser gespeicherte Plan ändert {count} geschützte Fahrt(en) (Fahrten zur Notiz). Es wurde keine Datei erstellt. Entfernen Sie die Verknüpfung auf der Seite Notizen oder planen Sie den Monat neu.',
+  'hwh.protected.exportRefused':           'Eine geschützte Fahrt würde in der Datei geändert ({count} Zellen). Es wurde keine Datei erstellt.',
+  'hwh.protected.occupancy':               'Geschützt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowChanged': 'Export blockiert: {count} Zelle(n) geschützter Fahrten (Fahrten zur Notiz) weichen von der Originaldatei ab. Es wurde keine Datei erstellt.',
+  'engine.hwh.export.protectedRowPatched': 'Export blockiert: Eine Änderung hätte {count} Zeile(n) geschützter Fahrten (Fahrten zur Notiz) betroffen. Es wurde keine Datei erstellt.',
+  'engine.hwh.export.protectedTripDriverChanged': 'Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: {driver}',
+  'engine.hwh.export.protectedTripTimeChanged': 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.brutto.protected.dayStays':   '{driver}, {date}: bleibt beim Fahrer (geschützte Fahrt)',
+  'engine.brutto.protected.overTarget': '{driver} liegt weiter über dem Ziel-Brutto: {count} Tag(e) mit geschützten Fahrten bleiben beim Fahrer. Der Stundennachweis bleibt gesperrt, solange das Ziel-Brutto überschritten ist.',
+  'engine.brutto.protected.staysBody':  'Ein Tag mit einer geschützten Fahrt (Fahrt zur Notiz) wird nicht auf den Inhaber verschoben, und im Fahrtenbuch behält die Fahrt ihren ursprünglichen Fahrer. Das verhindert den Export nicht.',
+  'engine.brutto.protected.staysTitle': 'Geschützte Fahrten: {count} Tag(e) bleiben beim Fahrer',
+  'rec2.checkProtectedRows':            'Geschützte Fahrten (unverändert)',
+  'rec2.protectedTripCount':            'Geschützt: {count}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'hwh.protected.checkRows':        'Geschützte Fahrten (unverändert)',
+  'hwh.protected.inExclusionBody':  'Die Fahrt hat stattgefunden und bleibt wie importiert. Der Ausschluss der Notiz gilt für die Planung, nicht für den Eintrag im Fahrtenbuch. Das verhindert den Export nicht.',
+  'hwh.protected.inExclusionTitle': 'Geschützte Fahrten im Ausschlusszeitraum einer Notiz: {count}',
+  'hwh.protected.noOriginalDriver': 'Originalfahrer unbekannt',
+  'hwh.protected.statBlocks':       'Geschützte Blöcke',
+  'hwh.protected.warningsBody':     'Originaldaten-Warnung: Geschützte Fahrten (Fahrten zur Notiz) bleiben wie importiert. Das verhindert den Export nicht.',
+  'hwh.protected.warningsTitle':    'Geschützte Fahrten: {count} Hinweis(e)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowUnlocated': 'Export blockiert: {count} geschützte Fahrt(en) (Fahrten zur Notiz) haben keine Zeile in der Originaldatei und können nicht geprüft werden. Es wurde keine Datei erstellt.',
 } as const;

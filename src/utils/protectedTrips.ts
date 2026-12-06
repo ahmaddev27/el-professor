@@ -80,6 +80,28 @@ export function indexProtectedTripLinks(links: readonly ProtectedTripLink[]): Ma
 }
 
 /**
+ * The loaders' stamp (owner, 06.12.2026, PR 2 default 1): a trip the index
+ * names that is neither cancelled nor simulated gains
+ * `protectedOriginalDriverId` — its `original_driver_id`, which may be null.
+ * Every other trip comes back as the same object, so a month without links
+ * reaches the engines exactly as it did before. No engine reads the database:
+ * this stamp is how they learn which trips are carried, not planned.
+ */
+export function stampProtectedTrips<T extends {
+  id: string;
+  original_driver_id: string | null;
+  is_canceled: boolean | null;
+  is_simulated?: boolean | null;
+  protectedOriginalDriverId?: string | null;
+}>(trips: readonly T[], index: ProtectedTripIndex): T[] {
+  if (index.size === 0) return [...trips];
+  return trips.map(trip => {
+    if (!index.has(trip.id) || trip.is_canceled === true || trip.is_simulated === true) return trip;
+    return { ...trip, protectedOriginalDriverId: trip.original_driver_id ?? null };
+  });
+}
+
+/**
  * The database's refusals that a screen names in the user's language. The
  * value is a dictionary key; a HINT not in this table shows the database's own
  * German sentence (`error.message`), never a raw code — the platformRpc.ts

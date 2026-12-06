@@ -130,6 +130,13 @@ export interface FahrtenbuchTrip extends Omit<TripImportFacts, 'time_source' | '
   updated_at: string;
   /** Copied from the import by trigger; a simulated ride says so wherever it is shown. */
   is_simulated?: boolean;
+  /**
+   * Not a column. Stamped in the browser by a loader that read the company's
+   * live note–trip links (`loadProtectedTripIndex`): present = a protected trip
+   * (geschützte Fahrt), carried exactly as imported; the value is its
+   * `original_driver_id`, which may be null. Absent = an ordinary trip.
+   */
+  protectedOriginalDriverId?: string | null;
 }
 
 export interface TripInsertRow extends TripImportFacts {

@@ -42,6 +42,10 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import { selectableDrivers } from '../utils/driverStatus';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
+import { stampProtectedTrips } from '../utils/protectedTrips';
+import { isProtectedRide } from '../utils/historicalProtectedTrips';
+import { Badge, formatDate } from './ui';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -159,6 +163,8 @@ interface DriverResult {
   totals: PdfTotals;
   corrections: HistoricalPdfCorrectionEntry[];
   historicalGrossReconciliation: HistoricalGrossReconciliation | null;
+  /** Protected trips (geschützte Fahrten) among this driver's trips: carried, never moved. */
+  protectedTripCount: number;
 }
 
 interface RepairDiagnostic {
@@ -167,6 +173,10 @@ interface RepairDiagnostic {
   reducedOverTargetCount: number;
   unmovableGroups: number;
   unmovableReasons: string[];
+  /** Day blocks the owner repair left with their driver because they hold a protected trip. */
+  protectedStays: Array<{ driverId: string; driverName: string; date: string }>;
+  /** Drivers still over target after the repair while holding protected day blocks. */
+  protectedOverTarget: Array<{ driverId: string; driverName: string; days: number }>;
 }
 
 type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'idle';
@@ -287,7 +297,10 @@ async function fetchAllTrips(companyId: string, importId: string): Promise<Fahrt
     if (rows.length < BATCH_SIZE) break;
     offset += BATCH_SIZE;
   }
-  return all;
+  // Protected trips (geschützte Fahrten) are stamped here, once, at the loader
+  // (owner, 06.12.2026, PR 2 default 1): the repair loop and both exports read
+  // the stamp and never the database.
+  return stampProtectedTrips(all, await loadProtectedTripIndex(supabase, companyId));
 }
 
 // Fetches ALL trips for export — including canceled rows — paginated to bypass PostgREST 1000-row default cap.
@@ -311,7 +324,10 @@ async function fetchAllTripsForExport(companyId: string, importId: string): Prom
     if (rows.length < BATCH_SIZE) break;
     offset += BATCH_SIZE;
   }
-  return all;
+  // Protected trips (geschützte Fahrten) are stamped here, once, at the loader
+  // (owner, 06.12.2026, PR 2 default 1): the repair loop and both exports read
+  // the stamp and never the database.
+  return stampProtectedTrips(all, await loadProtectedTripIndex(supabase, companyId));
 }
 
 function buildDayBlocks(trips: FahrtenbuchTrip[]): DayBlock[] {
@@ -592,6 +608,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
     unchangedCount: number;
     unassignedCount: number;
     canceledCount: number;
+    protectedCount: number;
     reihenfolgeOk: boolean;
     ok: boolean;
   } | null>(null);
@@ -949,6 +966,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
       const diag: RepairDiagnostic = {
         movedGroups: 0, movedMinutes: 0, reducedOverTargetCount: 0,
         unmovableGroups: 0, unmovableReasons: [],
+        protectedStays: [], protectedOverTarget: [],
       };
 
       if (ownerCfg) {
@@ -969,8 +987,20 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
 
           let wasOverBefore = true;
 
+          let protectedDays = 0;
+
           for (const block of dayBlocks) {
             if (currentGross <= cfg.targetGrossCents) break;
+
+            // Rule preserved (owner, 06.12.2026, PR 2 default 9): a protected
+            // trip is carried, not planned. A day block holding one is
+            // immovable and stays with its driver whatever the target says; the
+            // note this leaves is amber, never an export blocker of its own.
+            if (block.trips.some(isProtectedRide)) {
+              protectedDays++;
+              diag.protectedStays.push({ driverId: cfg.driverId, driverName: cfg.driverName, date: block.date });
+              continue;
+            }
 
             if (!canMoveToOwner(block, ownerOccupied)) {
               diag.unmovableGroups++;
@@ -1013,6 +1043,9 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
 
           const nowOver = currentGross > cfg.targetGrossCents;
           if (wasOverBefore && !nowOver) diag.reducedOverTargetCount++;
+          if (nowOver && protectedDays > 0) {
+            diag.protectedOverTarget.push({ driverId: cfg.driverId, driverName: cfg.driverName, days: protectedDays });
+          }
         }
       }
 
@@ -1102,6 +1135,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
           totals,
           corrections,
           historicalGrossReconciliation,
+          protectedTripCount: trips.filter(isProtectedRide).length,
         };
       };
 
@@ -1169,6 +1203,11 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
       // Apply reconciliation assignments — only update non-canceled trips; preserve original Fahrername otherwise
       const editedTrips: FahrtenbuchTrip[] = allTrips.map(trip => {
         if (trip.is_canceled) return trip;
+        // Rule preserved (PR 2 default 9): a protected trip keeps its original
+        // driver name. It is written exactly as stored, which for a protected
+        // trip is as imported (PR 1: only an unchanged trip can be protected,
+        // and the database refuses a change after).
+        if (isProtectedRide(trip)) return trip;
         const finalDriverName = tripAssignments?.get(trip.id);
         if (finalDriverName != null) {
           return { ...trip, assigned_driver_name: finalDriverName };
@@ -1180,8 +1219,10 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
       let changedCount = 0;
       let unassignedCount = 0;
       let canceledCount = 0;
+      let protectedCount = 0;
       for (const trip of allTrips) {
         if (trip.is_canceled) { canceledCount++; continue; }
+        if (isProtectedRide(trip)) { protectedCount++; continue; }
         const finalDriverName = tripAssignments?.get(trip.id);
         if (finalDriverName != null) {
           if (finalDriverName !== trip.original_driver_name) changedCount++;
@@ -1205,6 +1246,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
         unchangedCount: allTrips.length - changedCount - unassignedCount - canceledCount,
         unassignedCount,
         canceledCount,
+        protectedCount,
         reihenfolgeOk,
         ok: true,
       });
@@ -1290,6 +1332,11 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
 
           const editedTrips: FahrtenbuchTrip[] = allTrips.map(trip => {
             if (trip.is_canceled) return trip;
+            // Rule preserved (PR 2 default 9): a protected trip keeps its
+            // original driver name. It is written exactly as stored, which for
+            // a protected trip is as imported (PR 1: only an unchanged trip can
+            // be protected, and the database refuses a change after).
+            if (isProtectedRide(trip)) return trip;
             const finalDriverName = tripAssignments?.get(trip.id);
             if (finalDriverName != null) {
               return { ...trip, assigned_driver_name: finalDriverName };
@@ -2019,6 +2066,33 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                 </div>
               )}
 
+              {repairDiag.protectedStays.length > 0 && (
+                <div className="mt-3 px-4 py-3 rounded-tile flex items-start gap-2 text-sm bg-caution-soft border border-caution/20 text-caution">
+                  <Info size={14} className="mt-0.5 shrink-0" />
+                  <div>
+                    <div className="font-semibold">
+                      {t('engine.brutto.protected.staysTitle', { count: repairDiag.protectedStays.length })}
+                    </div>
+                    <div className="mt-0.5 text-xs opacity-80">{t('engine.brutto.protected.staysBody')}</div>
+                    <ul className="mt-2 space-y-1 text-xs">
+                      {repairDiag.protectedOverTarget.map(o => (
+                        <li key={`over-${o.driverId}`} className="font-medium">
+                          • {t('engine.brutto.protected.overTarget', { driver: o.driverName, count: o.days })}
+                        </li>
+                      ))}
+                      {repairDiag.protectedStays.slice(0, 20).map(stay => (
+                        <li key={`${stay.driverId}-${stay.date}`}>
+                          • {t('engine.brutto.protected.dayStays', { driver: stay.driverName, date: formatDate(stay.date) })}
+                        </li>
+                      ))}
+                      {repairDiag.protectedStays.length > 20 && (
+                        <li>{t('rec2.andMore', { count: repairDiag.protectedStays.length - 20 })}</li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
               {repairDiag.unmovableReasons.length > 0 && (
                 <details className="mt-3">
                   <summary className="text-xs cursor-pointer text-fg-subtle">
@@ -2081,6 +2155,11 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
  >
                                   {t('rec2.owner')}
                                 </span>
+                              )}
+                              {r.protectedTripCount > 0 && (
+                                <Badge tone="positive" className="ms-1.5">
+                                  {t('rec2.protectedTripCount', { count: r.protectedTripCount })}
+                                </Badge>
                               )}
                             </div>
                             {r.personalnummer && <div className="text-xs text-fg-subtle">#{r.personalnummer}</div>}
@@ -2278,6 +2357,12 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                     <span className="font-medium text-fg">{fbValidation.unchangedCount}</span>
                     <span>{t('rec2.checkCanceledRows')}</span>
                     <span className="font-medium text-fg">{fbValidation.canceledCount}</span>
+                    {fbValidation.protectedCount > 0 && (
+                      <>
+                        <span>{t('rec2.checkProtectedRows')}</span>
+                        <span className="font-medium text-fg">{fbValidation.protectedCount}</span>
+                      </>
+                    )}
                     <span>{t('rec2.checkUnassignedRows')}</span>
                     <span className={`font-medium ${fbValidation.unassignedCount > 0 ? 'text-caution' : 'text-fg'}`}>{fbValidation.unassignedCount}</span>
                   </div>
