@@ -267,6 +267,7 @@ describe('the table list is the set the migrations define', () => {
       'import_column_mappings',
       'conflict_reviews',
       'notification_deliveries',
+      'driver_note_trips',
       'company_settings',
       'roles',
       'user_profiles',
