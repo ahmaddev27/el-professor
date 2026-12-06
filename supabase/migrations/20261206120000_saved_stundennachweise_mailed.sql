@@ -100,8 +100,10 @@ DECLARE
   v_got text;
 BEGIN
   -- 1. The two columns: types, nullable, no default.
+  -- The booleans are cast to text: format('%s') prints a boolean as t / f,
+  -- the cast as true / false, and the comparison below spells it out.
   SELECT string_agg(format('%s %s null=%s default=%s', a.attname, format_type(a.atttypid, a.atttypmod),
-                           NOT a.attnotnull, a.atthasdef), '; ' ORDER BY a.attname)
+                           (NOT a.attnotnull)::text, a.atthasdef::text), '; ' ORDER BY a.attname)
     INTO v_got
     FROM pg_attribute a
    WHERE a.attrelid = 'public.saved_stundennachweise'::regclass
@@ -111,7 +113,7 @@ BEGIN
   END IF;
 
   -- 2. Both constraints exist and are validated.
-  SELECT string_agg(c.conname || ':' || c.convalidated, ',' ORDER BY c.conname) INTO v_got
+  SELECT string_agg(c.conname || ':' || c.convalidated::text, ',' ORDER BY c.conname) INTO v_got
     FROM pg_constraint c
    WHERE c.conrelid = 'public.saved_stundennachweise'::regclass
      AND c.conname IN ('saved_stundennachweise_mailed_pair', 'saved_stundennachweise_mailed_count_positive');
