@@ -4508,7 +4508,15 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     -- no EXECUTE. tests/rls/driver-delete-guard.sql reads the whole answer.
     ('driver_delete_check(driver of A)',
      $q$SELECT (driver_delete_check({ref:drivers}) ->> 'ok')$q$,
-     'PNNNYNN', NULL);
+     'PNNNYNN', NULL),
+    -- 20261206160000, the trips a driver note's ride start proposes. SECURITY
+    -- INVOKER and authenticated only: anon has no EXECUTE, every signed-in
+    -- principal may ask and gets what its own policies show. An empty list is
+    -- the shape probe; what it proposes, and to whom, is
+    -- tests/rls/partner-note-ride-start.sql.
+    ('note_trip_proposals(empty list)',
+     $q$SELECT count(*)::text FROM note_trip_proposals('{}'::uuid[])$q$,
+     'PYYYYYY', NULL);
 
 -- What an open context changes, RPC by RPC. Everything not named here answers
 -- the same with a context as without one, so it takes `super`'s character
