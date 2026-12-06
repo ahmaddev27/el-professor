@@ -85,6 +85,9 @@ export function proposalDisabledReason(
   return null;
 }
 
+// The window and vehicle functions below are browser twins of the SQL in
+// 20261206160000 for tests and readers; no screen calls them, the database
+// decides, and tests/rls/partner-note-ride-start.sql is their real control.
 export type WindowComparator = (distanceMs: number, windowMs: number) => boolean;
 const inclusive: WindowComparator = (distance, window) => distance <= window;
 
@@ -125,4 +128,46 @@ export function vehicleAllowed(note: VehicleSide, trip: VehicleSide): boolean {
   const tripKey = proposalPlateKey(trip.plate);
   const noteKey = proposalPlateKey(note.plate);
   return tripKey === null || noteKey === null || tripKey === noteKey;
+}
+
+/**
+ * The notes worth asking about: a ride start and no live link. With the links
+ * unknown (their read failed) every note with a ride start is asked, because
+ * the reader returns nothing for a linked note anyway; this only trims the
+ * request.
+ */
+export function proposalNoteIds(
+  notes: readonly { id: string; ride_start_at?: string | null }[],
+  liveLinkCounts: ReadonlyMap<string, number> | null,
+): string[] {
+  return notes
+    .filter(n => Boolean(n.ride_start_at) && (liveLinkCounts?.get(n.id) ?? 0) === 0)
+    .map(n => n.id);
+}
+
+export type ProposalFetch = (noteIds: string[]) => Promise<{ ok: true; rows: Proposal[] } | { ok: false }>;
+
+/**
+ * One proposals read per call, and only the newest call's answer is installed,
+ * AppConfigProvider's rule: a slow answer to an earlier list must never
+ * overwrite a newer one. A failed read installs null, which the page shows as
+ * no count rather than as zero. `newestOnly: false` exists only for the test
+ * that shows the guard is what keeps a stale answer out.
+ */
+export function createProposalLoader(
+  fetchProposals: ProposalFetch,
+  install: (proposals: Map<string, Proposal[]> | null) => void,
+  { newestOnly = true }: { newestOnly?: boolean } = {},
+): (noteIds: readonly string[]) => Promise<void> {
+  let latest = 0;
+  return async noteIds => {
+    const request = ++latest;
+    if (noteIds.length === 0) {
+      install(new Map());
+      return;
+    }
+    const result = await fetchProposals([...noteIds]);
+    if (newestOnly && request !== latest) return;
+    install(result.ok ? groupProposals(result.rows) : null);
+  };
 }

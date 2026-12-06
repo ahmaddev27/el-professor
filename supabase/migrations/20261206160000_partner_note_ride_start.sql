@@ -15,8 +15,13 @@
 --       `driver_notes`. Nullable, no default, no CHECK. Not `occurred_at`: that
 --       column already exists on driver_notes and means the moment of the event
 --       (20261022150000), which is not the moment the ride began. Not in the
---       provenance guard's lists either: it is written once, at insert, by the
---       apply, and the Notes page's save names its columns and never this one.
+--       provenance guard's lists either (`c_kept` / `c_reviewed`), and that
+--       is deliberate: it is a derived hint written once, at insert, by the
+--       apply, not the note's content, and the Notes page's save names its
+--       columns and never this one. Accepted with it: a direct PATCH of the
+--       column through driver_notes' own update policy is not logged in the
+--       provenance and resets no review. Nothing is decided by the column: it
+--       only ever proposes trips the office confirms.
 --
 --    2. The door, `public.partner_note_submission_record`, takes a fourteenth
 --       argument `p_ride_start_at text DEFAULT NULL`. Text, so a bad value is
@@ -29,7 +34,10 @@
 --         * It must fall inside the note's days: from Berlin midnight of the
 --           day before start_date to Berlin midnight two days after
 --           coalesce(end_date, start_date), the upper end exclusive. With no
---           dates at all, from now() - 35 days to now() + 1 day.
+--           dates at all, from now() - 35 days to now() + 1 day. The 35 days
+--           are the default of the brief of 06.12.2026 (a month and a few days
+--           of delay), not a number the owner gave; changing it is one
+--           constant here and its probe in the kit.
 --         * A value that cannot be read, or lies outside, NEVER refuses the
 --           note (13.10.2026: the driver is responsible, and a note is not
 --           lost over a detail). The note lands, the column is NULL, and the
@@ -51,7 +59,10 @@
 --       A note is asked only when it has ride_start_at and no live link. A
 --       trip is proposed when it is of the same company, its ORIGINAL driver
 --       is the note's driver, its start_at lies within the window either side
---       (edges included), it is neither cancelled nor simulated, and the
+--       (edges included), it is a completed ride (not cancelled, and
+--       trip_status 'completed': a row of unknown status, as a file with no
+--       status column gives, and a declined order are not proposed; the
+--       manual picker still lists them), it is not simulated, and the
 --       vehicle does not contradict the note:
 --         same_car    the trip's car_id is the note's car_id;
 --         same_plate  the trip has no car_id and its car_identifier carries
@@ -380,6 +391,7 @@ BEGIN
            AND t.start_at >= a.a_ride_start - make_interval(mins => p_window_minutes)
            AND t.start_at <= a.a_ride_start + make_interval(mins => p_window_minutes)
            AND NOT t.is_canceled
+           AND t.trip_status = 'completed'
            AND NOT t.is_simulated
            AND (a.a_car_id IS NULL
                 OR t.car_id = a.a_car_id
@@ -532,6 +544,7 @@ BEGIN
   FOREACH v_frag IN ARRAY ARRAY[
     't.company_id = a.a_company_id', 't.original_driver_id = a.a_driver_id',
     'NOT t.is_canceled', 'NOT t.is_simulated', 'l.removed_at IS NULL',
+    't.trip_status = ''completed''',
     'make_interval(mins => p_window_minutes)', 'LIMIT p_limit',
     'c_max_notes    constant integer := 100', 'c_max_window   constant integer := 1440',
     'c_max_limit    constant integer := 50'
@@ -548,15 +561,32 @@ BEGIN
     RAISE EXCEPTION 'ride-start self-check: %', array_to_string(v_miss, ', ');
   END IF;
 
-  -- 6. nothing links a trip on its own: no trigger on either table that carries
-  --    the new column, and no function besides PR 1's insert path writes the
-  --    link table from a proposal. The proposal function writes nothing (5).
+  -- 6. nothing links a trip on its own. The proposal function writes nothing
+  --    (5); no function in public or app_private inserts a link (the office's
+  --    own insert comes from the browser, under PR 1's policies); no trigger,
+  --    on any table, calls a function in any schema that inserts one; and the
+  --    link table carries exactly PR 1's four triggers (its two guards and the
+  --    support-session pair), so a trigger added beside them fails here.
   IF EXISTS (
     SELECT 1 FROM pg_proc p
      WHERE p.pronamespace IN ('public'::regnamespace, 'app_private'::regnamespace)
        AND p.prosrc ~* 'insert\s+into\s+(public\.)?driver_note_trips'
   ) THEN
     RAISE EXCEPTION 'ride-start self-check 6: a function inserts into driver_note_trips';
+  END IF;
+  SELECT string_agg(DISTINCT tg.tgname || ' on ' || tg.tgrelid::regclass::text, ', ') INTO v_frag
+    FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+   WHERE NOT tg.tgisinternal
+     AND p.prosrc ~* 'insert\s+into\s+(public\.)?driver_note_trips';
+  IF v_frag IS NOT NULL THEN
+    RAISE EXCEPTION 'ride-start self-check 6: a trigger inserts into driver_note_trips: %', v_frag;
+  END IF;
+  SELECT string_agg(tg.tgname, ', ' ORDER BY tg.tgname) INTO v_frag
+    FROM pg_trigger tg
+   WHERE tg.tgrelid = 'public.driver_note_trips'::regclass AND NOT tg.tgisinternal;
+  IF v_frag IS DISTINCT FROM
+     'driver_note_trips_check_insert, driver_note_trips_guard_update, record_support_write, refuse_read_only_context_write' THEN
+    RAISE EXCEPTION 'ride-start self-check 6: driver_note_trips carries the triggers %, expected PR 1''s four', v_frag;
   END IF;
 END;
 $do$;

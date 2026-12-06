@@ -764,7 +764,7 @@ Rules that are easy to undo:
       - A retry rewrites nothing.
     - **`public.note_trip_proposals(note_ids, window = 90, limit = 10)` is a read: SECURITY INVOKER, granted to authenticated alone.**
       - The caller's own policies are the tenant boundary. The kit's control shows it: with the function's company term removed, the owner sees the other company's trip and the other company's administrator still sees nothing.
-      - It covers each note with a ride start and no live link. It returns trips of the same company and original driver that start within the window (both edges inclusive) and are neither cancelled nor simulated.
+      - It covers each note with a ride start and no live link. It returns trips of the same company and original driver that start within the window (both edges inclusive), are completed rides (`trip_status = 'completed'` and not cancelled) and are not simulated. A row of unknown status (a file with no status column) and a declined order are not proposed; the manual picker still lists them.
       - The vehicle matches by `car_id`. When the trip has none it matches by plate, in plain SQL: the twin of `app_private.plate_key`, which an invoker may not name. A note with no car checks no vehicle (`unchecked`).
       - A trip already planned onto another driver is **returned**, so the dialog can show it disabled with `protectableTripProblem`'s reason.
       - A call takes at most 100 notes (22023 beyond). The browser asks in chunks of 50, because 50 × 10 rows stays under PostgREST's silent 1000-row cap.

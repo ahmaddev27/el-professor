@@ -29,7 +29,7 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 > - A driver note from Reidey may carry `ride_start_at`, the start of the ride it is about. The note is kept when the value has no offset or lies outside the note's days, but the value is dropped and logged.
 > - After the month's import, the Notes page shows "Fahrtbeginn laut Fahrer" and "n Vorschläge". The trips come from `note_trip_proposals`: same driver, same car or plate, within 90 minutes.
 > - PR 1's dialog lists the proposals unticked, and the office's click is still the only thing that links a trip.
-> - Kit: 75 probes, 18 mutation controls. The driver app's half (ridy branch `feat/elprofessor-note-ride-start`) is still to do.
+> - Kit: 83 probes, 23 mutation controls. The driver app's half (ridy branch `feat/elprofessor-note-ride-start`) is still to do.
 
 > **Protected trips in the historical wizards (06.12.2026, [PR #459](https://github.com/ahmaddev27/el-professor/pull/459), branch `feat/note-trip-protected-wizards`, no migration; PR 2 of 3).** The Arbeitsstunden and the Brutto-Gehälter wizard now carry a geschützte Fahrt exactly as imported: no Inhaber step, note alternative or owner repair moves it, the Fahrtenbuch file keeps its cells byte for byte (and refuses to be written if one would change), a saved plan that would move one is refused at re-export, and the screens show a "Geschützt" badge, counts and amber Originaldaten-Warnungen that never block the export. Finding for the owner: seven engine functions the live Arbeitsstunden wizard imports are called only by tests (HANDOFF.md); they stay, with the guard, until the owner decides.
 

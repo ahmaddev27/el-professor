@@ -99,6 +99,10 @@ const noteAnswer = {
     partner: 'reidey',
     external_submission_id: '7c1d9b02-3f54-4a18-8e7b-0d5c2a9f1e34',
     external_driver_id: '41',
+    // The shape the driver app is expected to send once Reidey's half ships
+    // (ISO instant with an offset). Reidey does not send this field today, so
+    // this line proves our parser, not the sender; the test below is the
+    // answer every note carries until then.
     ride_start_at: '2026-10-07T08:15:00+02:00',
   },
 }

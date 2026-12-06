@@ -39,7 +39,7 @@ import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
 import { protectedTripErrorText } from '../utils/protectedTrips';
 import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
 import { fetchNoteTripProposals } from '../lib/noteTripsClient';
-import { groupProposals, proposalCount, type Proposal } from '../utils/noteTripProposals';
+import { createProposalLoader, proposalCount, proposalNoteIds, type Proposal } from '../utils/noteTripProposals';
 
 interface Driver {
   id: string;
@@ -292,6 +292,10 @@ export function NotesPage() {
   const [linkCounts, setLinkCounts] = useState<Map<string, number> | null>(null);
   // Trip proposals per note. null = not known: a failed read shows no count, never "0 suggestions".
   const [proposals, setProposals] = useState<Map<string, Proposal[]> | null>(null);
+  // One loader for the page's life: it remembers which request is newest, so a
+  // slow answer to an earlier list cannot overwrite a newer one.
+  const [loadProposalsFor] = useState(() =>
+    createProposalLoader(ids => fetchNoteTripProposals(supabase, ids), setProposals));
   const [tripsNote, setTripsNote] = useState<Note | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; noteId: string }>({ open: false, noteId: '' });
   const [exporting, setExporting] = useState(false);
@@ -388,7 +392,10 @@ export function NotesPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      await Promise.all([loadNotes(), loadLinkCounts(), loadDrivers(), loadCars(), loadWaitingForLink(), loadPeople()]);
+      const [loaded, counts] = await Promise.all([
+        loadNotes(), loadLinkCounts(), loadDrivers(), loadCars(), loadWaitingForLink(), loadPeople(),
+      ]);
+      void loadProposals(loaded, counts);
     } catch (error: any) {
       showToast('error', error.message || t('salaries.loadFailed'));
     } finally {
@@ -417,22 +424,24 @@ export function NotesPage() {
     if (error) throw error;
     const loaded = (data || []) as Note[];
     setNotes(loaded);
-    void loadProposals(loaded);
+    return loaded;
   };
 
-  const loadProposals = async (list: readonly Note[]) => {
-    const ids = list.filter(n => n.ride_start_at).map(n => n.id);
-    if (ids.length === 0) { setProposals(new Map()); return; }
-    const result = await fetchNoteTripProposals(supabase, ids);
-    setProposals(result.ok ? groupProposals(result.rows) : null);
-  };
+  // Asked once the notes and their live links are both known, so a linked note
+  // is not asked about. No screen edits a note's ride start, so saving or
+  // reviewing a note does not ask again; a link written or removed does.
+  const loadProposals = (list: readonly Note[], counts: ReadonlyMap<string, number> | null) =>
+    loadProposalsFor(proposalNoteIds(list, counts));
 
-  const loadLinkCounts = async () => {
+  const loadLinkCounts = async (): Promise<Map<string, number> | null> => {
     try {
       const links = await loadProtectedTripLinks(supabase, companyId as string, { label: t('noteTrips.loadLabel') });
-      setLinkCounts(linkCountsByNote(links));
+      const counts = linkCountsByNote(links);
+      setLinkCounts(counts);
+      return counts;
     } catch {
       setLinkCounts(null);
+      return null;
     }
   };
 
@@ -1331,7 +1340,7 @@ export function NotesPage() {
         mayEdit={mayEdit}
         onClose={() => setTripsNote(null)}
         proposals={tripsNote ? proposals?.get(tripsNote.id) ?? [] : []}
-        onChanged={() => { void loadLinkCounts(); void loadProposals(notes); }}
+        onChanged={() => { void (async () => loadProposals(notes, await loadLinkCounts()))(); }}
       />
       <ConfirmDialog
         open={deleteConfirm.open}

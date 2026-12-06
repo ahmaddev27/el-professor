@@ -13,14 +13,16 @@
 --        garbage, an impossible date, outside the days, and (with no dates) a
 --        value 36 days old are stored NULL and answered as dropped, and the
 --        note row is written every time; both edges of the window; an absent
---        or blank value answers no key; a retry rewrites nothing.
+--        or blank value answers no key; a retry rewrites nothing, also when
+--        it carries no value at all.
 --    §2  the apply: the value reaches driver_notes on arrival and on a link a
 --        person confirms later.
 --    §3  the grants: one door of 14 arguments for service_role alone, and the
 --        read model for authenticated alone.
 --    §4  the proposals: same driver and window, edges included; another
---        driver, another company, cancelled, simulated, the wrong car and the
---        wrong plate are not proposed; a trip already given to another driver
+--        driver, another company, cancelled, simulated, a ride whose status
+--        is not 'completed' (unknown, declined), the wrong car and the wrong
+--        plate are not proposed; a trip already given to another driver
 --        is returned so the screen can say why it cannot be chosen; a note
 --        with no ride start, or with a live link, asks nothing; a removed link
 --        is flagged, not hidden; the limit; the argument contract.
@@ -180,21 +182,23 @@ CREATE TEMP TABLE _nr_trips (tag text PRIMARY KEY, id uuid NOT NULL);
 
 CREATE OR REPLACE FUNCTION _nr_trip(p_tag text, p_minutes integer, p_car text DEFAULT 'c1',
   p_identifier text DEFAULT NULL, p_orig text DEFAULT 'd', p_company uuid DEFAULT 'c0000000-0000-4000-8000-00000000000a',
-  p_import text DEFAULT 'a', p_canceled boolean DEFAULT false, p_base timestamptz DEFAULT '2026-05-04 06:00:00+00')
+  p_import text DEFAULT 'a', p_canceled boolean DEFAULT false, p_base timestamptz DEFAULT '2026-05-04 06:00:00+00',
+  p_status text DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v_start timestamptz := p_base + make_interval(mins => p_minutes);
 BEGIN
   INSERT INTO fahrtenbuch_trips (id, company_id, import_id, trip_date, start_time, end_time,
                                  start_at, end_at, time_zone, time_source,
                                  original_driver_id, original_driver_name, assigned_driver_name,
-                                 car_id, car_identifier, is_canceled)
+                                 car_id, car_identifier, is_canceled, trip_status)
   VALUES (_nr_id('trip:' || p_tag), p_company, _nr_id('import:' || p_import),
           (v_start AT TIME ZONE 'Europe/Berlin')::date,
           (v_start AT TIME ZONE 'Europe/Berlin')::time,
           ((v_start + interval '30 minutes') AT TIME ZONE 'Europe/Berlin')::time,
           v_start, v_start + interval '30 minutes', 'Europe/Berlin', 'source_start_end',
           _nr_id('driver:' || p_orig), 'NR ' || p_orig, 'NR ' || p_orig,
-          CASE WHEN p_car IS NULL THEN NULL ELSE _nr_id('car:' || p_car) END, p_identifier, p_canceled);
+          CASE WHEN p_car IS NULL THEN NULL ELSE _nr_id('car:' || p_car) END, p_identifier, p_canceled,
+          coalesce(p_status, CASE WHEN p_canceled THEN 'cancelled' ELSE 'completed' END));
   UPDATE fahrtenbuch_trips SET assigned_driver_id = _nr_id('driver:' || p_orig) WHERE id = _nr_id('trip:' || p_tag);
   INSERT INTO _nr_trips VALUES (p_tag, _nr_id('trip:' || p_tag));
 END $$;
@@ -207,6 +211,10 @@ SELECT _nr_trip('out',        91);
 SELECT _nr_trip('early',     -91);
 SELECT _nr_trip('otherdrv',    5, 'c1', NULL, 'd2');
 SELECT _nr_trip('can',         3, 'c1', NULL, 'd', p_canceled => true);
+-- A row the importer could not read as a ride (a file with no status column)
+-- and a declined order: neither is cancelled, neither is a completed ride.
+SELECT _nr_trip('unk',         7, 'c1', p_status => 'unknown');
+SELECT _nr_trip('dec',         8, 'c1', p_status => 'declined');
 SELECT _nr_trip('wrongcar',    2, 'c2');
 SELECT _nr_trip('wrongplate',  4, NULL, 'B-ZZ 999');
 SELECT _nr_trip('b',           1, NULL, NULL, 'd', 'c0000000-0000-4000-8000-00000000000b', 'b');
@@ -290,6 +298,9 @@ BEGIN
   PERFORM _nr_rec('§1 a date that does not exist passes the pattern and fails the cast',
     _nr_ride('nr-6', '2026-02-30T08:15:00+01:00'),
     'new dropped=unparseable sub=null note=null');
+  PERFORM _nr_rec('§1 a thirteenth month passes the pattern and fails the cast',
+    _nr_ride('nr-19', '2026-13-03T09:00:00+01:00'),
+    'new dropped=unparseable sub=null note=null');
   PERFORM _nr_rec('§1 two days after the note''s day is outside',
     _nr_ride('nr-7', '2026-11-06T12:00:00+01:00'),
     'new dropped=outside_window sub=null note=null');
@@ -329,13 +340,16 @@ BEGIN
   PERFORM _nr_rec('§1 a retry with another value rewrites nothing and drops nothing',
     _nr_ride('nr-1', 'Unsinn'),
     'dup dropped=- sub=2026-11-03T07:15:00Z note=2026-11-03T07:15:00Z');
+  PERFORM _nr_rec('§1 a retry with no value at all keeps the stored one and says nothing',
+    _nr_ride('nr-2', NULL),
+    'dup dropped=- sub=2026-11-03T07:15:00Z note=2026-11-03T07:15:00Z');
   PERFORM _nr_rec('§1 a retry of a dropped one stays dropped and says nothing',
     _nr_ride('nr-4', '2026-11-03T08:15:00+01:00'),
     'dup dropped=- sub=null note=null');
   PERFORM _nr_rec('§1 every one of those notes reached driver_notes',
     (SELECT count(*)::text FROM partner_note_submissions s JOIN driver_notes n ON n.id = s.driver_note_id
       WHERE s.company_id = 'c0000000-0000-4000-8000-00000000000a' AND s.external_submission_id LIKE 'nr-%'),
-    '18');
+    '19');
 END $$;
 
 -- ─── §2 the apply, on arrival and on a link confirmed later ──────────────────
@@ -400,6 +414,9 @@ BEGIN
   PERFORM _nr_rec('§4 a removed link is flagged, not hidden',
     _nr_prop('owner', ARRAY['removed']), 'same:same_car*,re:same_car,noplate:unchecked,edge:same_plate');
   PERFORM _nr_rec('§4 a simulated trip is never proposed', _nr_prop('owner', ARRAY['sim']), 'null');
+  PERFORM _nr_rec('§4 only a completed ride is proposed: an unknown status and a declined order are not',
+    (SELECT count(*)::text FROM note_trip_proposals(ARRAY[_nr_id('note:n1'), _nr_id('note:nocar')]) p
+      WHERE p.trip_id IN (_nr_id('trip:unk'), _nr_id('trip:dec'))), '0');
   PERFORM _nr_rec('§4 the limit keeps the nearest', _nr_prop('owner', ARRAY['n1'], 90, 1), 'same:same_car');
   PERFORM _nr_rec('§4 a narrower window keeps the nearer ones', _nr_prop('owner', ARRAY['n1'], 20), 'same:same_car,re:same_car');
   PERFORM _nr_rec('§4 two notes in one call, each with its own list',
@@ -475,6 +492,31 @@ BEGIN
     _nr_mutant(v_door, '        v_ride_start   := NULL;', '        NULL;',
       $q$SELECT _nr_ride('nr-m5', '2026-11-06T12:00:00+01:00')$q$),
     'new dropped=outside_window sub=2026-11-06T11:00:00Z note=2026-11-06T11:00:00Z');
+  PERFORM _nr_rec('control: the cast''s catch narrowed, a thirteenth month fails the whole note',
+    _nr_mutant(v_door, 'EXCEPTION WHEN data_exception THEN', 'EXCEPTION WHEN division_by_zero THEN',
+      $q$SELECT _nr_ride('nr-m7', '2026-13-03T09:00:00+01:00')$q$),
+    'ERR 22%', true);
+  -- The pattern caps a value at 32 characters, so the length guard refuses on
+  -- its own only where the pattern does not. With the pattern switched off, a
+  -- 42-character instant the cast reads (a fraction of sixteen digits) must
+  -- still be refused by the length alone; the second line switches both off
+  -- and shows that value really is castable and inside the note's days, so the
+  -- first line flips exactly when the length guard goes.
+  PERFORM _nr_rec('control: the pattern switched off, the length guard alone refuses a castable 42-character value',
+    _nr_mutant(v_door, 'OR v_ride_text !~ ', 'OR false AND v_ride_text !~ ',
+      $q$SELECT _nr_ride('nr-m8', '2026-11-03 08:15:00.0000000000000000+01:00')$q$),
+    'new dropped=unparseable sub=null note=null');
+  PERFORM _nr_rec('control: the pattern and the length guard both switched off, that value is stored',
+    _nr_mutant(v_door, 'OR v_ride_text !~ ', 'AND false AND v_ride_text !~ ',
+      $q$SELECT _nr_ride('nr-m9', '2026-11-03 08:15:00.0000000000000000+01:00')$q$),
+    'new dropped=- sub=2026-11-03T07:15:00Z note=2026-11-03T07:15:00Z');
+  PERFORM _nr_rec('control: a retry that rewrites the column, a retry with no value erases the stored one',
+    _nr_mutant(v_door,
+      E'    RETURN jsonb_build_object(\n      ''ok'', true, ''duplicate'', true,',
+      E'    UPDATE public.partner_note_submissions SET ride_start_at = v_ride_start WHERE id = v_row.id;\n'
+        || E'    RETURN jsonb_build_object(\n      ''ok'', true, ''duplicate'', true,',
+      $q$SELECT _nr_ride('nr-2', NULL)$q$),
+    'dup dropped=- sub=null note=2026-11-03T07:15:00Z');
   -- the apply
   PERFORM _nr_rec('control: the apply skips the copy, the driver note has no ride start',
     _nr_mutant(v_apply, 'v_car, v_row.ride_start_at)', 'v_car, NULL)',
@@ -496,9 +538,17 @@ BEGIN
   PERFORM _nr_rec('control: the window''s lower bound dropped, the trip 91 minutes early comes in',
     _nr_tags(_nr_mutant(v_prop, 't.start_at >= a.a_ride_start - make_interval(mins => p_window_minutes)', 'true', _nr_prop_sql(ARRAY['n1']))),
     'same:same_car,re:same_car,noplate:unchecked,edge:same_plate,early:same_car');
+  -- The CHECK ties trip_status 'cancelled' to is_canceled, so each of the two
+  -- terms alone keeps a cancelled ride out: the cancelled control drops the
+  -- flag and widens the status to 'cancelled' in one replacement, and the
+  -- status control drops the status term alone.
   PERFORM _nr_rec('control: cancelled let through',
-    _nr_tags(_nr_mutant(v_prop, 'AND NOT t.is_canceled', '', _nr_prop_sql(ARRAY['n1']))),
+    _nr_tags(_nr_mutant(v_prop, E'AND NOT t.is_canceled\n           AND t.trip_status = ''completed''',
+      'AND t.trip_status IN (''completed'', ''cancelled'')', _nr_prop_sql(ARRAY['n1']))),
     'can:same_car,same:same_car,re:same_car,noplate:unchecked,edge:same_plate');
+  PERFORM _nr_rec('control: the status term removed, an unknown status and a declined order are proposed',
+    _nr_tags(_nr_mutant(v_prop, E'\n           AND t.trip_status = ''completed''', '', _nr_prop_sql(ARRAY['n1']))),
+    'unk:same_car,dec:same_car,same:same_car,re:same_car,noplate:unchecked,edge:same_plate');
   PERFORM _nr_rec('control: simulated let through',
     _nr_tags(_nr_mutant(v_prop, 'AND NOT t.is_simulated', '', _nr_prop_sql(ARRAY['sim']))),
     'sim:unchecked');

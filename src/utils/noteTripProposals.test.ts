@@ -1,10 +1,21 @@
+/*
+ * The window and plate functions tested here (`isWithinProposalWindow`,
+ * `proposalPlateKey`, `vehicleAllowed`) are browser twins of the SQL, not
+ * production code: no screen calls them, and the database alone decides which
+ * trips are proposed. The real control of those rules, with a mutation control
+ * per rule, is tests/rls/partner-note-ride-start.sql. The twins stay so a
+ * reader can see the rules in TypeScript and so a change to them is noticed.
+ */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   PROPOSAL_CHUNK, PROPOSAL_LIMIT, PROPOSAL_MAX_NOTES, PROPOSAL_WINDOW_MINUTES,
-  chunkNoteIds, groupProposals, isWithinProposalWindow, proposalCount, proposalDisabledReason,
-  proposalLabelKey, proposalPlateKey, vehicleAllowed, type Proposal,
+  chunkNoteIds, createProposalLoader, groupProposals, isWithinProposalWindow, proposalCount,
+  proposalDisabledReason, proposalLabelKey, proposalNoteIds, proposalPlateKey, vehicleAllowed,
+  type Proposal,
 } from './noteTripProposals';
+import { fetchNoteTripProposals } from '../lib/noteTripsClient';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 const MIGRATION = readFileSync('supabase/migrations/20261206160000_partner_note_ride_start.sql', 'utf8');
 
@@ -108,5 +119,100 @@ describe('plate twin', () => {
     const wrong = { carId: null, plate: 'K-ZZ 9' };
     expect(withoutPlate(note, wrong)).toBe(true);
     expect(vehicleAllowed(note, wrong)).toBe(false);
+  });
+});
+
+describe('which notes are asked', () => {
+  const notes = [
+    { id: 'ride', ride_start_at: '2026-11-03T07:15:00Z' },
+    { id: 'linked', ride_start_at: '2026-11-03T07:15:00Z' },
+    { id: 'none', ride_start_at: null },
+  ];
+  it('asks for a note with a ride start and no live link', () => {
+    expect(proposalNoteIds(notes, new Map([['linked', 1]]))).toEqual(['ride']);
+  });
+  it('asks for every note with a ride start when the links are unknown', () => {
+    expect(proposalNoteIds(notes, null)).toEqual(['ride', 'linked']);
+  });
+});
+
+type Answer = { ok: true; rows: Proposal[] } | { ok: false };
+
+/** A fetch whose answers the test releases by hand, in any order. */
+function controlledFetch() {
+  const pending: { ids: string[]; settle: (a: Answer) => void }[] = [];
+  const fetch = (ids: string[]) => new Promise<Answer>(settle => { pending.push({ ids, settle }); });
+  return { fetch, pending };
+}
+
+/** Two requests, the newer one answered first, then the older one. */
+async function outOfOrder(newestOnly: boolean) {
+  const { fetch, pending } = controlledFetch();
+  const installed: (Map<string, Proposal[]> | null)[] = [];
+  const load = createProposalLoader(fetch, p => { installed.push(p); }, { newestOnly });
+  const first = load(['old']);
+  const second = load(['new']);
+  pending[1].settle({ ok: true, rows: [row({ note_id: 'new', trip_id: 'fresh' })] });
+  await second;
+  pending[0].settle({ ok: true, rows: [row({ note_id: 'old', trip_id: 'stale' })] });
+  await first;
+  return installed;
+}
+
+describe('the proposals loader', () => {
+  it('installs the newest answer and drops a slower, older one', async () => {
+    const installed = await outOfOrder(true);
+    expect(installed).toHaveLength(1);
+    expect([...installed[0]!.keys()]).toEqual(['new']);
+  });
+
+  it('mutation control: without the guard the stale answer overwrites the newer one', async () => {
+    const installed = await outOfOrder(false);
+    expect([...installed[installed.length - 1]!.keys()]).toEqual(['old']);
+  });
+
+  it('installs no answer, not an empty one, when the read fails', async () => {
+    const { fetch, pending } = controlledFetch();
+    const installed: (Map<string, Proposal[]> | null)[] = [];
+    const load = createProposalLoader(fetch, p => { installed.push(p); });
+    const done = load(['n1']);
+    pending[0].settle({ ok: false });
+    await done;
+    expect(installed).toEqual([null]);
+  });
+
+  it('asks nothing for no notes and installs an empty answer', async () => {
+    const { fetch, pending } = controlledFetch();
+    const installed: (Map<string, Proposal[]> | null)[] = [];
+    await createProposalLoader(fetch, p => { installed.push(p); })([]);
+    expect(pending).toHaveLength(0);
+    expect(installed.map(m => m?.size)).toEqual([0]);
+  });
+});
+
+describe('the proposals read in chunks', () => {
+  function client(failOnCall: number | null) {
+    const calls: { p_note_ids: string[]; p_window_minutes: number; p_limit: number }[] = [];
+    const rpc = async (_name: string, args: (typeof calls)[number]) => {
+      calls.push(args);
+      if (calls.length === failOnCall) return { data: null, error: { message: 'boom' } };
+      return { data: args.p_note_ids.map(id => row({ note_id: id, trip_id: `t-${id}` })), error: null };
+    };
+    return { client: { rpc } as unknown as SupabaseClient, calls };
+  }
+  const ids = Array.from({ length: 51 }, (_, i) => `n${i}`);
+
+  it('asks 50 notes at a time with the default window and limit', async () => {
+    const { client: c, calls } = client(null);
+    const result = await fetchNoteTripProposals(c, ids);
+    expect(result.ok && result.rows.length).toBe(51);
+    expect(calls.map(a => a.p_note_ids.length)).toEqual([50, 1]);
+    expect(calls.every(a => a.p_window_minutes === 90 && a.p_limit === 10)).toBe(true);
+  });
+
+  it('fails the whole answer when a later chunk fails, so no partial list is shown as whole', async () => {
+    const { client: c } = client(2);
+    const result = await fetchNoteTripProposals(c, ids);
+    expect(result.ok).toBe(false);
   });
 });
