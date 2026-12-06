@@ -7956,4 +7956,7 @@ export const en: PartialDictionary = {
   'hwh.protected.statBlocks':       'Protected blocks',
   'hwh.protected.warningsBody':     'Original-data warning: protected trips (trips of a note) stay as imported. This does not prevent the export.',
   'hwh.protected.warningsTitle':    'Protected trips: {count} note(s)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowUnlocated': 'Export blocked: {count} protected trip(s) (trips linked to a note) have no row in the original file and cannot be checked. No file was created.',
 };

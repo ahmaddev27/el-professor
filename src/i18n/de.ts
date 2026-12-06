@@ -8030,4 +8030,7 @@ export const de = {
   'hwh.protected.statBlocks':       'Geschützte Blöcke',
   'hwh.protected.warningsBody':     'Originaldaten-Warnung: Geschützte Fahrten (Fahrten zur Notiz) bleiben wie importiert. Das verhindert den Export nicht.',
   'hwh.protected.warningsTitle':    'Geschützte Fahrten: {count} Hinweis(e)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowUnlocated': 'Export blockiert: {count} geschützte Fahrt(en) (Fahrten zur Notiz) haben keine Zeile in der Originaldatei und können nicht geprüft werden. Es wurde keine Datei erstellt.',
 } as const;

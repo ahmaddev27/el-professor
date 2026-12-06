@@ -7597,4 +7597,5 @@ export const ar: PartialDictionary = {
   'hwh.protected.statBlocks': 'الكتل المحمية (geschützte Blöcke)',
   'hwh.protected.warningsBody': 'تحذير البيانات الأصلية (Originaldaten-Warnung): تبقى الرحلات المحمية كما استوردت. هذا لا يمنع التصدير.',
   'hwh.protected.warningsTitle': 'الرحلات المحمية (geschützte Fahrten): ملاحظات، العدد {count}',
+  'engine.hwh.export.protectedRowUnlocated': 'التصدير محظور: رحلات محمية (geschützte Fahrten) مرتبطة بملاحظات ليس لها صف في الملف الأصلي ولا يمكن فحصها (العدد: {count}). لم يُنشأ أي ملف.',
 };

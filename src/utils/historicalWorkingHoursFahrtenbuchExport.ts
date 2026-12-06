@@ -1392,11 +1392,28 @@ export async function exportHistoricalWorkingHoursFahrtenbuch(
     // protected trips has an empty set, and nothing below changes.
     const protectedXmlRows = new Set<number>();
     const protectedTripIdByXmlRow = new Map<number, string>();
+    // A protected trip with no source row cannot be found in the file, so no
+    // assertion below could see its row: it is counted and refused, never
+    // skipped (review F4 of PR #459), because a guard that skips what it cannot
+    // locate fails open for exactly those trips.
+    let unlocatedProtectedCount = 0;
     for (const trip of allTrips) {
-      if (!isProtectedRide(trip) || trip.source_row_index == null) continue;
+      if (!isProtectedRide(trip)) continue;
+      if (trip.source_row_index == null) {
+        unlocatedProtectedCount++;
+        continue;
+      }
       const xmlRow = xmlHeaderRow + 1 + trip.source_row_index;
       protectedXmlRows.add(xmlRow);
       protectedTripIdByXmlRow.set(xmlRow, trip.id);
+    }
+    if (unlocatedProtectedCount > 0) {
+      return {
+        success: false,
+        error: `Export blockiert: ${unlocatedProtectedCount} geschützte Fahrt(en) (Fahrten zur Notiz) haben keine Zeile in der Originaldatei und können nicht geprüft werden. Es wurde keine Datei erstellt.`,
+        errorKey: 'engine.hwh.export.protectedRowUnlocated',
+        errorVars: { count: unlocatedProtectedCount },
+      };
     }
     if (protectedXmlRows.size > 0) {
       // The row-level engine never exports a protected row; the snapshot carries

@@ -21,6 +21,8 @@
  *    the byte comparison fails
  *  - drop the `moved` refusal of section 8a → "a plan that moved a protected
  *    trip writes no file"
+ *  - skip a protected trip with no source row again (the old `continue`) →
+ *    "refuses a protected trip the file cannot locate" (the file is written)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
@@ -222,6 +224,25 @@ describe('a plan that moved a protected trip writes no file', () => {
     const result = await exportHistoricalWorkingHoursFahrtenbuch(trips, handed, true, options);
     expect(result).toMatchObject({ success: false, errorKey: 'engine.hwh.protected.planRefused', errorVars: { count: 1 } });
     expect(written).toBeNull();
+  });
+});
+
+describe('a protected trip the file cannot locate', () => {
+  // Review F4 of PR #459: no assertion can see the row of a trip without a
+  // source row, so the export refuses rather than writing around it.
+  it('refuses a protected trip the file cannot locate', async () => {
+    const unlocated = trips.map(t => (t.id === 't0' ? { ...t, source_row_index: null } : t));
+    const engine = runHistoricalArbeitsstundenRowLevelEngine(unlocated, config);
+    const result = await exportHistoricalWorkingHoursFahrtenbuch(unlocated, snapshotOf(unlocated), true, options, engine.finalRows);
+    expect(result).toMatchObject({ success: false, errorKey: 'engine.hwh.export.protectedRowUnlocated', errorVars: { count: 1 } });
+    expect(written).toBeNull();
+  });
+
+  it('control: the same trip without the stamp is exported', async () => {
+    const unlocated = withoutStamps(trips).map(t => (t.id === 't0' ? { ...t, source_row_index: null } : t));
+    const engine = runHistoricalArbeitsstundenRowLevelEngine(unlocated, config);
+    const result = await exportHistoricalWorkingHoursFahrtenbuch(unlocated, snapshotOf(unlocated), true, options, engine.finalRows);
+    expect(result).toMatchObject({ success: true });
   });
 });
 
