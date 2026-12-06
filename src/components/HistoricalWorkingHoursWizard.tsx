@@ -358,7 +358,7 @@ function StepDots({ current, total }: { current: number; total: number }) {
 interface InhaberNonConflictBlock {
   block: VehicleBlock;
   hasNzConflict: boolean;
-  nzConflictWith: string[];   // blockIds of conflicting not-assigned blocks
+  nzConflictWith: string[];   // blockIds of conflicting not-assigned blocks, or of the owner's protected blocks it overlaps
 }
 
 interface InhaberNonConflictDiagnostics {
@@ -380,9 +380,24 @@ interface InhaberNonConflictStepResult {
   diagnostics: InhaberNonConflictDiagnostics;
 }
 
+/**
+ * The blocks the regular assignment carried for the owner: the owner's own
+ * protected trips. They are the Inhaber's fixed occupancy in steps 3 and 4, as
+ * they are in the free-window search: the owner drives them, so no block that
+ * overlaps one in time goes to the Inhaber, whatever vehicle it is on.
+ */
+export function ownerProtectedBlocks(
+  allBlocks: ReadonlyArray<VehicleBlock>,
+  protectedCarried: ReadonlyArray<Pick<ProtectedCarriedBlock, 'blockId' | 'isOwner'>> | undefined,
+): VehicleBlock[] {
+  const ids = new Set((protectedCarried ?? []).filter(c => c.isOwner).map(c => c.blockId));
+  return allBlocks.filter(b => ids.has(b.blockId));
+}
+
 export function runInhaberNonConflictStep(
   unassignedBlocks: VehicleBlock[],
   inhaberName: string,
+  ownerOccupancy: ReadonlyArray<VehicleBlock>,
 ): InhaberNonConflictStepResult {
   // A protected trip is carried, not planned: no block holding one goes to the Inhaber.
   unassignedBlocks = withoutProtectedBlocks(unassignedBlocks);
@@ -399,6 +414,13 @@ export function runInhaberNonConflictStep(
         conflictsWith.get(a.blockId)!.push(b.blockId);
         conflictsWith.get(b.blockId)!.push(a.blockId);
       }
+    }
+  }
+  // The owner's own protected blocks are fixed Inhaber occupancy: a block that
+  // overlaps one in time, on any vehicle, is not free for the Inhaber.
+  for (const b of unassignedBlocks) {
+    for (const o of ownerOccupancy) {
+      if (blocksOverlap(b, o)) conflictsWith.get(b.blockId)!.push(o.blockId);
     }
   }
 
@@ -502,6 +524,7 @@ export function runInhaberLongestConflictStep(
   remainingConflictedBlocks: VehicleBlock[],
   step3InhaberBlocks: VehicleBlock[],
   inhaberName: string,
+  ownerOccupancy: ReadonlyArray<VehicleBlock>,
 ): InhaberLongestConflictStepResult {
   // A protected trip is carried, not planned: no block holding one goes to the Inhaber.
   remainingConflictedBlocks = withoutProtectedBlocks(remainingConflictedBlocks);
@@ -561,7 +584,8 @@ export function runInhaberLongestConflictStep(
   }
 
   // Now assign: iterate groups and try candidates in rank order
-  const inhaberBlocks: VehicleBlock[] = [...step3InhaberBlocks]; // grows as we assign step4 blocks
+  // The owner's own protected blocks are fixed Inhaber occupancy: a candidate overlapping one is refused.
+  const inhaberBlocks: VehicleBlock[] = [...step3InhaberBlocks, ...ownerOccupancy]; // grows as we assign step4 blocks
   const selectedBlocks: VehicleBlock[] = [];
   const rejectedCandidates: LcRejectedCandidate[] = [];
 
@@ -7641,7 +7665,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
       await step(4);
       const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
       const unassigned = p2.surplusBlocks.filter(b => !p2.assignments.some(a => a.blockId === b.blockId));
-      const ncResult = runInhaberNonConflictStep(unassigned, inhaberName);
+      const ncResult = runInhaberNonConflictStep(unassigned, inhaberName, ownerProtectedBlocks(p1.blocks, p2.protectedCarried));
       setInhaberNcResult(ncResult);
 
       // 5: Free window search (longest conflict step)
@@ -7650,6 +7674,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
         ncResult.remainingConflictedBlocks,
         ncResult.assignedToInhaberBlocks,
         inhaberName,
+        ownerProtectedBlocks(p1.blocks, p2.protectedCarried),
       );
       setInhaberLcResult(lcResult);
 
@@ -8492,7 +8517,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
             try {
               const unassigned = assignmentResult.surplusBlocks.filter(b => !assignmentResult.assignments.some(a => a.blockId === b.blockId));
               const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
-              const ncResult = runInhaberNonConflictStep(unassigned, inhaberName);
+              const ncResult = runInhaberNonConflictStep(unassigned, inhaberName, ownerProtectedBlocks(phase1Result.blocks, assignmentResult.protectedCarried));
               if (import.meta.env.DEV) {
                 console.log('[InhaberNonConflictStep]', {
                   step2NotAssigned:           unassigned.length,
@@ -8541,6 +8566,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
                 inhaberNcResult.remainingConflictedBlocks,
                 inhaberNcResult.assignedToInhaberBlocks,
                 inhaberName,
+                ownerProtectedBlocks(phase1Result.blocks, assignmentResult.protectedCarried),
               );
               if (import.meta.env.DEV) {
                 console.log('[InhaberLongestConflictStep]', {
