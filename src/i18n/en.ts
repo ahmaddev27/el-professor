@@ -7782,4 +7782,11 @@ export const en: PartialDictionary = {
   'bill.invoice.skip.invalid':             '{company}: the invoice could not be created',
   'bill.invoice.skip.noActiveSubscription': '{company}: no active subscription any more, no invoice created',
   'bill.invoice.skip.other':               '{company}: no invoice created ({reason})',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'stn.card.ausgleichPlaced.one':   'Compensation: {hours} h spread over {count} day, {rest} min left',
+  'stn.card.ausgleichPlaced.other': 'Compensation: {hours} h spread over {count} days, {rest} min left',
+  'stn.card.ausgleichUnplaceable':  '{minutes} minutes could not be placed',
+  'stn.day.ausgleichAfter':         'Compensation {minutes} min, end {time}',
+  'stn.day.ausgleichBefore':        'Compensation {minutes} min, start {time}',
 };

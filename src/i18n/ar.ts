@@ -7445,4 +7445,9 @@ export const ar: PartialDictionary = {
   'bill.invoice.skip.invalid': '{company}: تعذّر إنشاء الفاتورة',
   'bill.invoice.skip.noActiveSubscription': '{company}: لم يعد لديها اشتراك نشط، ولم تُنشأ فاتورة',
   'bill.invoice.skip.other': '{company}: لم تُنشأ فاتورة ({reason})',
+  'stn.card.ausgleichPlaced.one': 'ساعات التعويض (Ausgleichsstunden): {hours} ساعة موزعة على يوم واحد ({count})، والمتبقي {rest} دقيقة',
+  'stn.card.ausgleichPlaced.other': 'ساعات التعويض (Ausgleichsstunden): {hours} ساعة موزعة على أيام عددها {count}، والمتبقي {rest} دقيقة',
+  'stn.card.ausgleichUnplaceable': 'تعذّر توزيع {minutes} دقيقة على الأيام',
+  'stn.day.ausgleichAfter': 'تعويض {minutes} دقيقة، النهاية {time}',
+  'stn.day.ausgleichBefore': 'تعويض {minutes} دقيقة، البداية {time}',
 };

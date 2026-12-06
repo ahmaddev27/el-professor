@@ -30,7 +30,22 @@ import { deleteChecked, type WriteOutcome } from '../lib/writeOutcome';
 import { resolveActualRideWindow } from '../utils/planningQualityChecks';
 import { isPublicHoliday } from '../utils/germanHolidays';
 import { writeMarkedWorkbook } from '../utils/simulatedRides/marker';
-import { exportStundennachweisAsPdf, type PdfDayRow, type PdfTotals, getStundennachweisBlob } from '../utils/stundennachweisPdfExport';
+import {
+  ausgleichSettingsOf,
+  exportStundennachweisAsPdf,
+  getStundennachweisBlob,
+  type PdfAusgleichDisclosure,
+  type PdfDayRow,
+  type PdfTotals,
+} from '../utils/stundennachweisPdfExport';
+import {
+  applyAusgleichToRows,
+  placeAusgleichChecked,
+  type AusgleichDayInput,
+  type AusgleichDayPlacement,
+  type AusgleichPlacementResult,
+  type AusgleichShiftInput,
+} from '../utils/ausgleichPlacement';
 import { exportAppliedRunXlsx, type AppliedRunSummary } from '../utils/monatsplanungXlsxExport';
 import { exportFahreruebersichtImportFormat, type FahreruebersichtImportRow } from '../utils/fahreruebersichtExport';
 import { noteExclusionIntervals } from '../utils/driverNoteValidation';
@@ -525,7 +540,8 @@ function isSundayLocal(serviceDate: string): boolean {
   return d.getDay() === 0;
 }
 
-function calcExpectedBrutto(shifts: ShiftBlock[], hourlyRate: number | null, bundesland?: string | null): number | null {
+// Exported for its parity test with the Ausgleich placement, which must not move it.
+export function calcExpectedBrutto(shifts: ShiftBlock[], hourlyRate: number | null, bundesland?: string | null): number | null {
   if (hourlyRate == null || hourlyRate <= 0) return null;
   let cents = 0;
   for (const s of shifts) {
@@ -905,7 +921,49 @@ function minsFromHHMM(s: string): number {
   return m ? +m[1] * 60 + +m[2] : 0;
 }
 
-function buildPdfRows(group: DriverGroup, month: number, year: number, bundesland?: string | null): { rows: PdfDayRow[]; totals: PdfTotals } {
+/** The run's vehicle-switch buffer when it stored none (older runs); FinalizePlanningModal's default. */
+const DEFAULT_SWITCH_BUFFER_MINUTES = 30;
+
+function switchBufferOf(settings: Record<string, unknown> | null | undefined): number {
+  const stored = settings?.['vehicle_switch_buffer_minutes'];
+  return typeof stored === 'number' && stored >= 0 ? stored : DEFAULT_SWITCH_BUFFER_MINUTES;
+}
+
+/**
+ * The intervals the sheet shows for one day, as the Ausgleich placement reads
+ * them. A shown interval's vehicle is known only when every ride inside it
+ * used the same one; otherwise it is unknown and the switch buffer applies.
+ */
+function placementShiftsOf(shown: DisplaySegment[], raw: DisplaySegment[]): AusgleichShiftInput[] {
+  return shown.map(m => {
+    const vehicles = new Set(
+      raw.filter(r => r.seg_start_ms < m.seg_end_ms && r.seg_end_ms > m.seg_start_ms).map(r => r.vehicle ?? ''),
+    );
+    return { startMs: m.seg_start_ms, endMs: m.seg_end_ms, vehicle: vehicles.size === 1 ? [...vehicles][0] : '' };
+  });
+}
+
+export interface PdfRowsResult {
+  rows: PdfDayRow[];
+  totals: PdfTotals;
+  /** The Ausgleich minutes placed on the rows; null when the driver has none. */
+  ausgleich: AusgleichPlacementResult | null;
+}
+
+/**
+ * The sheet's day rows. The driver's Ausgleich minutes are placed on them
+ * after the 3-shift compression, so the compression never sees a padding and
+ * cannot turn it into night or Sunday minutes: a placed minute is Lohnart 1000
+ * only (src/utils/ausgleichPlacement.ts). The shifts themselves, and so the
+ * Brutto computed from them, are not touched.
+ */
+export function buildPdfRows(
+  group: DriverGroup,
+  month: number,
+  year: number,
+  bundesland?: string | null,
+  switchBufferMinutes: number = DEFAULT_SWITCH_BUFFER_MINUTES,
+): PdfRowsResult {
   // Split every ShiftBlock at calendar-day boundaries and group by display_date.
   const byDate = new Map<string, DisplaySegment[]>();
   for (const s of group.shifts) {
@@ -917,6 +975,8 @@ function buildPdfRows(group: DriverGroup, month: number, year: number, bundeslan
   }
 
   const rows: PdfDayRow[] = [];
+  const placementDays: AusgleichDayInput[] = [];
+  const monthKeys = new Set<string>();
   const daysInMonth = new Date(year, month, 0).getDate();
   for (let d = 1; d <= daysInMonth; d++) {
     const date = new Date(year, month - 1, d);
@@ -926,26 +986,61 @@ function buildPdfRows(group: DriverGroup, month: number, year: number, bundeslan
     // on the same calendar day (e.g. a cross-midnight block from service_date=D-1
     // and a block from service_date=D both contribute segments to display_date=D).
     const merged = mergeAndCompressDisplaySegments(rawSegs);
-    rows.push(buildPdfDayRow(date, merged, bundesland));
+    const row = buildPdfDayRow(date, merged, bundesland);
+    rows.push(row);
+    monthKeys.add(key);
+    placementDays.push({
+      dateKey: key,
+      dayStartMs: date.getTime(),
+      dayEndMs: new Date(year, month - 1, d + 1).getTime(),
+      shifts: placementShiftsOf(merged, rawSegs),
+      paidMinutes: minsFromHHMM(row.grundlohn),
+    });
+  }
+
+  let shownRows = rows;
+  let ausgleich: AusgleichPlacementResult | null = null;
+  const ausgleichMinutes = Math.round((group.ausgleich_hours ?? 0) * 60);
+  if (ausgleichMinutes > 0) {
+    // A night shift into the next month's first day still bounds the padding.
+    const otherShifts = [...byDate.entries()]
+      .filter(([key]) => !monthKeys.has(key))
+      .flatMap(([, segs]) => placementShiftsOf(mergeAndCompressDisplaySegments(segs), segs));
+    const { result, problems } = placeAusgleichChecked(placementDays, ausgleichMinutes, { switchBufferMinutes, otherShifts });
+    if (problems.length > 0) console.warn('[Stundennachweis] Ausgleich not placed:', group.driver_id, problems);
+    ausgleich = result;
+    shownRows = applyAusgleichToRows(rows, result);
   }
 
   const totals: PdfTotals = {
-    grundlohn:   rows.reduce((s, r) => s + minsFromHHMM(r.grundlohn), 0),
-    nachtarbeit: rows.reduce((s, r) => s + minsFromHHMM(r.nachtarbeit), 0),
-    nacht04:     rows.reduce((s, r) => s + minsFromHHMM(r.nachtarbeit04), 0),
-    sonntag:     rows.reduce((s, r) => s + minsFromHHMM(r.sonntag), 0),
-    feiertag:    rows.reduce((s, r) => s + minsFromHHMM(r.feiertag), 0),
-    weihnachten: rows.reduce((s, r) => s + minsFromHHMM(r.weihnachten), 0),
+    grundlohn:   shownRows.reduce((s, r) => s + minsFromHHMM(r.grundlohn), 0),
+    nachtarbeit: shownRows.reduce((s, r) => s + minsFromHHMM(r.nachtarbeit), 0),
+    nacht04:     shownRows.reduce((s, r) => s + minsFromHHMM(r.nachtarbeit04), 0),
+    sonntag:     shownRows.reduce((s, r) => s + minsFromHHMM(r.sonntag), 0),
+    feiertag:    shownRows.reduce((s, r) => s + minsFromHHMM(r.feiertag), 0),
+    weihnachten: shownRows.reduce((s, r) => s + minsFromHHMM(r.weihnachten), 0),
   };
 
-  return { rows, totals };
+  return { rows: shownRows, totals, ausgleich };
 }
 
-function exportDriverPdf(group: DriverGroup, month: number, year: number, bundesland: string | null | undefined, simulated: boolean): void {
-  const { rows, totals } = buildPdfRows(group, month, year, bundesland);
+/** What the sheet prints about the Ausgleich, or undefined when there is none. */
+function ausgleichDisclosureOf(group: DriverGroup, ausgleich: AusgleichPlacementResult | null): PdfAusgleichDisclosure | undefined {
+  if (!ausgleich || ausgleich.requestedMin <= 0) return undefined;
+  return {
+    totalMinutes: ausgleich.requestedMin,
+    amountCents: group.ausgleich_amount != null ? Math.round(group.ausgleich_amount * 100) : null,
+    placedMinutes: ausgleich.placedMin,
+    daysUsed: ausgleich.daysUsed,
+    remainderMinutes: ausgleich.remainderMin,
+  };
+}
+
+function exportDriverPdf(group: DriverGroup, month: number, year: number, bundesland: string | null | undefined, simulated: boolean, switchBufferMinutes: number): void {
+  const { rows, totals, ausgleich } = buildPdfRows(group, month, year, bundesland, switchBufferMinutes);
   const MONTHS_DE_PDF = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
   exportStundennachweisAsPdf(
-    { driver: { name: group.driver_name }, month, year, rows, totals, simulated },
+    { driver: { name: group.driver_name }, month, year, rows, totals, simulated, ausgleichDisclosure: ausgleichDisclosureOf(group, ausgleich) },
     `Stundennachweis_${group.driver_name.replace(/\s+/g, '_')}_${MONTHS_DE_PDF[month - 1]}_${year}`,
   );
 }
@@ -1210,6 +1305,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
   const [expandedDays, setExpandedDays] = useState<Set<string>>(new Set());
   const [expandedAllShifts, setExpandedAllShifts] = useState<Set<string>>(new Set());
   const [expectedTripCount, setExpectedTripCount] = useState<number | null>(null);
+  const [switchBufferMinutes, setSwitchBufferMinutes] = useState<number>(DEFAULT_SWITCH_BUFFER_MINUTES);
   const [pdfExporting, setPdfExporting] = useState(false);
   const [xlsxExporting, setXlsxExporting] = useState(false);
   const [fahrtenbuchExporting, setFahrtenbuchExporting] = useState(false);
@@ -1302,7 +1398,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
       //    company_id may be missing on the prop — always trust the DB row.
       const { data: runRow, error: runErr } = await supabase
         .from('company_planning_runs')
-        .select('id, company_id, status, apply_summary_json, month, year')
+        .select('id, company_id, status, apply_summary_json, settings_json, month, year')
         .eq('id', run.id)
         .maybeSingle();
 
@@ -1325,6 +1421,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
       const exp = apply && typeof apply['updated_trips'] === 'number' ? (apply['updated_trips'] as number) : null;
       dbg.expected_trips = exp;
       setExpectedTripCount(exp);
+      setSwitchBufferMinutes(switchBufferOf(runRow.settings_json as Record<string, unknown> | null));
 
       if (dbg.planning_run_status !== 'applied') {
         setDebug(dbg);
@@ -1589,6 +1686,16 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     });
   }, [compressedBlocks, wageMap, adjustmentMap, companyBundesland]);
 
+  // The placement the sheet will show, per driver (the same call the PDF and the save make).
+  const ausgleichByDriver = useMemo(() => {
+    const m = new Map<string, AusgleichPlacementResult>();
+    for (const g of driverGroups) {
+      const { ausgleich } = buildPdfRows(g, run.month, run.year, companyBundesland, switchBufferMinutes);
+      if (ausgleich) m.set(g.driver_id, ausgleich);
+    }
+    return m;
+  }, [driverGroups, run.month, run.year, companyBundesland, switchBufferMinutes]);
+
   const visibleGroups = useMemo(() => {
     if (selectedDriverId === '__all__') return driverGroups;
     return driverGroups.filter(g => g.driver_id === selectedDriverId);
@@ -1635,7 +1742,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     if (!target) return;
     try {
       setPdfExporting(true);
-      exportDriverPdf(target, run.month, run.year, companyBundesland, simulated);
+      exportDriverPdf(target, run.month, run.year, companyBundesland, simulated, switchBufferMinutes);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.pdfExportFailed'));
     } finally {
@@ -1656,7 +1763,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     try {
       setPdfExporting(true);
       for (const g of targetGroups) {
-        exportDriverPdf(g, run.month, run.year, companyBundesland, simulated);
+        exportDriverPdf(g, run.month, run.year, companyBundesland, simulated, switchBufferMinutes);
       }
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.pdfExportFailed'));
@@ -1674,14 +1781,17 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     try {
       // Build all rows first (same snapshot used for PDF download)
       const built = targetGroups.map(g => {
-        const { rows: pdfRows, totals } = buildPdfRows(g, run.month, run.year, companyBundesland);
-        const rowsForStorage = pdfRows.map(r => {
+        const { rows: pdfRows, totals, ausgleich } = buildPdfRows(g, run.month, run.year, companyBundesland, switchBufferMinutes);
+        const rowsForStorage = pdfRows.map((r, i) => {
           const { date: rowDate, ...rest } = r;
           return {
             ...rest,
             date_key: `${run.year}-${String(run.month).padStart(2, '0')}-${String(rowDate.getDate()).padStart(2, '0')}`,
+            // The Ausgleich minutes inside this day's Grundlohn (Lohnart 1000 only).
+            ausgleich_min: ausgleich?.days[i]?.ausgleichMin ?? 0,
           };
         });
+        const ausgleichDisclosure = ausgleichDisclosureOf(g, ausgleich);
         const satMins = g.shifts
           .filter(s => new Date(s.service_date + 'T00:00:00').getDay() === 6)
           .reduce((sum, s) => sum + s.paid_duration_minutes, 0);
@@ -1696,6 +1806,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
           rows: pdfRows,
           totals,
           simulated,
+          ausgleichDisclosure,
         };
         const pdfBlob = getStundennachweisBlob(pdfData);
 
@@ -1717,6 +1828,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
           totals,
           satMins,
           rowsForStorage,
+          ausgleichDisclosure,
           pdfBlob,
           snapshotHash,
           storagePath,
@@ -1736,7 +1848,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
         }
       }));
 
-      const upsertRows = built.map(({ g, totals, satMins, rowsForStorage, snapshotHash }) => ({
+      const upsertRows = built.map(({ g, totals, satMins, rowsForStorage, ausgleichDisclosure, snapshotHash }) => ({
         company_id:        run.company_id,
         driver_id:         g.driver_id,
         driver_name:       g.driver_name,
@@ -1752,6 +1864,8 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
         weihnachten_min:   totals.weihnachten,
         working_days:      g.work_days,
         rows_json:         rowsForStorage,
+        // Always written, so a save without Ausgleich clears an earlier one.
+        generation_settings_json: { ausgleich: ausgleichSettingsOf(ausgleichDisclosure) },
         generation_source: 'monatsplanung',
         source_run_id:     run.id,
         is_simulated:      simulated,
@@ -2159,6 +2273,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
             <DriverCard
               key={g.driver_id}
               group={g}
+              ausgleich={ausgleichByDriver.get(g.driver_id) ?? null}
               expanded={expandedDrivers.has(g.driver_id)}
               onToggle={() => toggleDriver(g.driver_id)}
               expandedDays={expandedDays}
@@ -2208,6 +2323,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
 
 function DriverCard({
   group,
+  ausgleich,
   expanded,
   onToggle,
   expandedDays,
@@ -2216,6 +2332,7 @@ function DriverCard({
   onToggleAllShifts,
 }: {
   group: DriverGroup;
+  ausgleich: AusgleichPlacementResult | null;
   expanded: boolean;
   onToggle: () => void;
   expandedDays: Set<string>;
@@ -2223,7 +2340,13 @@ function DriverCard({
   expandedAllShifts: Set<string>;
   onToggleAllShifts: (key: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, tPlural } = useTranslation();
+  // The Ausgleich placed on each sheet day, by the day's calendar date.
+  const placedByDate = useMemo(() => {
+    const m = new Map<string, AusgleichDayPlacement>();
+    for (const d of ausgleich?.days ?? []) if (d.ausgleichMin > 0) m.set(d.dateKey, d);
+    return m;
+  }, [ausgleich]);
   const days = useMemo(() => {
     const m = new Map<string, ShiftBlock[]>();
     for (const s of group.shifts) {
@@ -2305,6 +2428,22 @@ function DriverCard({
                 <span className="text-critical font-semibold">{t('stn.summary.aboveMaxSalary')}</span>
               )}
             </div>
+            {ausgleich && ausgleich.requestedMin > 0 && (
+              <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-3 text-fg-muted">
+                <span>
+                  {tPlural(
+                    { one: 'stn.card.ausgleichPlaced.one', other: 'stn.card.ausgleichPlaced.other' },
+                    ausgleich.daysUsed,
+                    { hours: (ausgleich.placedMin / 60).toFixed(2).replace('.', ','), rest: ausgleich.remainderMin },
+                  )}
+                </span>
+                {ausgleich.remainderMin > 0 && (
+                  <span className="text-caution font-semibold">
+                    {t('stn.card.ausgleichUnplaceable', { minutes: ausgleich.remainderMin })}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </button>
@@ -2321,8 +2460,16 @@ function DriverCard({
               allShiftsExpanded={expandedAllShifts.has(`${group.driver_id}|${date}`)}
               onToggle={() => onToggleDay(`${group.driver_id}|${date}`)}
               onToggleAllShifts={() => onToggleAllShifts(`${group.driver_id}|${date}`)}
+              ausgleich={placedByDate.get(date) ?? null}
             />
           ))}
+          {[...placedByDate.values()]
+            .filter(p => !days.some(d => d.date === p.dateKey))
+            .map(p => (
+              <div key={`ausgleich-${p.dateKey}`} className="px-3 py-1.5 rounded text-xs bg-raised border border-line text-fg-muted">
+                {fmtDate(p.dateKey)} · <AusgleichDayText placement={p} />
+              </div>
+            ))}
 
           <div
             className="mt-2 px-3 py-2 rounded text-xs flex flex-wrap items-center gap-x-4 gap-y-1 bg-raised border border-line text-fg-muted"
@@ -2352,6 +2499,18 @@ function DriverCard({
   );
 }
 
+/** One sheet day's Ausgleich, as the sheet shows it: the minutes and the moved start or end. */
+function AusgleichDayText({ placement }: { placement: AusgleichDayPlacement }) {
+  const { t } = useTranslation();
+  if (placement.side === 'before' && placement.firstStartMs !== null) {
+    return <>{t('stn.day.ausgleichBefore', { minutes: placement.ausgleichMin, time: fmtTime(placement.firstStartMs) })}</>;
+  }
+  if (placement.side === 'after' && placement.lastEndMs !== null) {
+    return <>{t('stn.day.ausgleichAfter', { minutes: placement.ausgleichMin, time: fmtTime(placement.lastEndMs) })}</>;
+  }
+  return null;
+}
+
 function DayBlock({
   date,
   shifts,
@@ -2359,6 +2518,7 @@ function DayBlock({
   allShiftsExpanded,
   onToggle,
   onToggleAllShifts,
+  ausgleich,
 }: {
   driverId: string;
   date: string;
@@ -2367,6 +2527,7 @@ function DayBlock({
   allShiftsExpanded: boolean;
   onToggle: () => void;
   onToggleAllShifts: () => void;
+  ausgleich: AusgleichDayPlacement | null;
 }) {
   const { t } = useTranslation();
   const dayMinutes = shifts.reduce((s, x) => s + x.duration_minutes, 0);
@@ -2403,6 +2564,7 @@ function DayBlock({
           <span>{dayTrips} {t('stn.label.trips')}</span>
           <span>{t('stn.day.night')} {fmtHours(dayNTotal)}</span>
           {dayExceptions > 0 && <span className="text-caution">{t('stn.day.exceptions')} {dayExceptions}</span>}
+          {ausgleich && <span className="text-positive"><AusgleichDayText placement={ausgleich} /></span>}
         </div>
       </button>
 

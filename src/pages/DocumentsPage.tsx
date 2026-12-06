@@ -4,7 +4,7 @@ import TrinkgeldQuittungModal from '../components/TrinkgeldQuittungModal';
 import MietwagenauftragModal from '../components/MietwagenauftragModal';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
-import { exportStundennachweisAsPdf, toPdfDayRow } from '../utils/stundennachweisPdfExport';
+import { ausgleichDisclosureFromSettings, exportStundennachweisAsPdf, toPdfDayRow } from '../utils/stundennachweisPdfExport';
 // minsToDecimal and totalMins were declared in this file. They moved into the
 // export module so that the spreadsheet's hours and the screen's hours are one
 // function and cannot drift apart; both bodies are unchanged and every call
@@ -72,6 +72,8 @@ interface SavedRecord {
   snapshot_hash?: string | null;
   /** Set by the database from the run the record was saved from; never cleared. */
   is_simulated?: boolean;
+  /** `{ ausgleich }` on a Monatsplanung record (ausgleichSettingsOf). */
+  generation_settings_json?: unknown;
 }
 
 interface MonthGroup {
@@ -124,7 +126,10 @@ function exportSavedPDF(rec: SavedRecord): void {
   };
   const warnings = Array.isArray(rec.warnings_json) ? rec.warnings_json : [];
   exportStundennachweisAsPdf(
-    { driver: { name: driver_name, personalnummer }, month, year, rows, totals, warnings, simulated: rec.is_simulated === true },
+    {
+      driver: { name: driver_name, personalnummer }, month, year, rows, totals, warnings, simulated: rec.is_simulated === true,
+      ausgleichDisclosure: ausgleichDisclosureFromSettings(rec.generation_settings_json),
+    },
     `Stundennachweis_${driver_name.replace(/\s+/g, '_')}_${MONTH_NAMES_DE[month - 1]}_${year}`,
   );
 }

@@ -7856,4 +7856,11 @@ export const de = {
   'bill.invoice.skip.invalid':             '{company}: Die Rechnung konnte nicht angelegt werden',
   'bill.invoice.skip.noActiveSubscription': '{company}: kein aktives Abo mehr, keine Rechnung angelegt',
   'bill.invoice.skip.other':               '{company}: keine Rechnung angelegt ({reason})',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'stn.card.ausgleichPlaced.one':   'Ausgleich: {hours} Std auf {count} Tag verteilt, Rest {rest} Min',
+  'stn.card.ausgleichPlaced.other': 'Ausgleich: {hours} Std auf {count} Tage verteilt, Rest {rest} Min',
+  'stn.card.ausgleichUnplaceable':  '{minutes} Minuten nicht platzierbar',
+  'stn.day.ausgleichAfter':         'Ausgleich {minutes} Min, Ende {time}',
+  'stn.day.ausgleichBefore':        'Ausgleich {minutes} Min, Beginn {time}',
 } as const;
