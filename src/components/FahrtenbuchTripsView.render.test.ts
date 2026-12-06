@@ -31,6 +31,7 @@ vi.mock('../hooks/useFahrtenbuch', () => ({
   useFahrtenbuch: () => ({
     imports: [],
     trips: world.trips,
+    protectedTrips: new Map(),
     loadingImports: false,
     loadingTrips: false,
     fetchImports: () => Promise.resolve(),

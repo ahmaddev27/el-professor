@@ -22,7 +22,8 @@ export type RejectReason =
   | 'driver_overlap'
   | 'vehicle_switch_buffer_violation'
   | 'one_vehicle_per_day'
-  | 'note_constraint';
+  | 'note_constraint'
+  | 'protected_trip';
 
 export interface Phase3Options {
   oneVehiclePerDriverDay?: boolean;
@@ -44,6 +45,13 @@ export interface Phase3Options {
    * Default: 20. Range: 0–100.
    */
   inhaberSharePercent?: number;
+  /**
+   * Every driver of the company, selected or not. A protected block keeps its
+   * original driver even when that driver is not in this month's selection, so
+   * the engine needs the record to give the block an owner. A driver found only
+   * here takes no other block: the planner never offers him new work.
+   */
+  protectedDriverPool?: PlanningDriver[];
 }
 
 /** A structured note row from the driver_notes table (subset of columns needed for planning). */
@@ -61,13 +69,13 @@ export interface StructuredNote {
   end_time: string | null;    // HH:MM
 }
 
-export const DEFAULT_PHASE3_OPTIONS: Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId'>> = {
+export const DEFAULT_PHASE3_OPTIONS: Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId' | 'protectedDriverPool'>> = {
   oneVehiclePerDriverDay: true,
   vehicleSwitchBufferMinutes: DEFAULT_VEHICLE_SWITCH_BUFFER_MINUTES,
   inhaberSharePercent: 20,
 };
 
-function resolveOptions(opts?: Phase3Options): Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId'>> & { driverNotesMap: Map<string, StructuredNote[]>; planningRunId: string } {
+function resolveOptions(opts?: Phase3Options): Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId' | 'protectedDriverPool'>> & { driverNotesMap: Map<string, StructuredNote[]>; planningRunId: string; protectedDriverPool: PlanningDriver[] } {
   return {
     oneVehiclePerDriverDay: opts?.oneVehiclePerDriverDay ?? DEFAULT_PHASE3_OPTIONS.oneVehiclePerDriverDay,
     vehicleSwitchBufferMinutes: (opts?.vehicleSwitchBufferMinutes != null && opts.vehicleSwitchBufferMinutes >= 0)
@@ -75,6 +83,7 @@ function resolveOptions(opts?: Phase3Options): Required<Omit<Phase3Options, 'dri
       : DEFAULT_VEHICLE_SWITCH_BUFFER_MINUTES,
     driverNotesMap: opts?.driverNotesMap ?? new Map(),
     planningRunId: opts?.planningRunId ?? 'default-run',
+    protectedDriverPool: opts?.protectedDriverPool ?? [],
     inhaberSharePercent: (opts?.inhaberSharePercent != null && opts.inhaberSharePercent >= 0 && opts.inhaberSharePercent <= 100)
       ? opts.inhaberSharePercent
       : DEFAULT_PHASE3_OPTIONS.inhaberSharePercent,
@@ -276,11 +285,47 @@ export interface Phase3Result {
    * notes — these must be resolved before export.
    */
   note_violations: NoteViolation[];
+  /**
+   * Findings a protected (geschuetzte) block is part of. The driver of such a block
+   * is a fact, so an overlap, a switch buffer, a window, a limit or a second
+   * vehicle that it causes is reported here and never counted as a violation
+   * that blocks the plan.
+   */
+  protected_warnings: ProtectedWarning[];
+  /**
+   * Protected blocks whose original driver is unknown or not available. They stay
+   * unassigned, are not an open block a person has to fill, and their trips keep
+   * the driver stored on them.
+   */
+  protected_without_driver: ProtectedWithoutDriver[];
+}
+
+export interface ProtectedWarning {
+  block_id: string;
+  driver_id: string;
+  driver_name: string;
+  /** German, as the engine writes it. */
+  detail: string;
+  detailKey?: EngineMessageKey;
+  detailVars?: EngineMessageVars;
+}
+
+export interface ProtectedWithoutDriver {
+  block_id: string;
+  vehicle_identifier: string;
+  service_date: string;
+  trip_ids: string[];
+  trip_count: number;
+  /** The block's unprotected trips, left open with the protected ones. */
+  ordinary_trip_count: number;
+  reason: string;
+  reasonKey: EngineMessageKey;
+  reasonVars: EngineMessageVars;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
-type ResolvedOptions = Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId'>> & { driverNotesMap: Map<string, StructuredNote[]>; planningRunId: string };
+type ResolvedOptions = Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId' | 'protectedDriverPool'>> & { driverNotesMap: Map<string, StructuredNote[]>; planningRunId: string; protectedDriverPool: PlanningDriver[] };
 
 const HARD_NOTE_TOKENS: Array<{ token: RegExp; reason: string }> = [
   { token: /keine\s+nachtschicht/i, reason: 'Notiz: keine Nachtschicht' },
@@ -798,11 +843,30 @@ function scoreDriver(
 
 // ── mutation helpers ───────────────────────────────────────────────────────
 
+/**
+ * A protected block (it holds a trip a driver note refers to) belongs to its
+ * original driver and to nobody else: the database refuses any other driver on
+ * such a trip. So this is the one place that says "another driver is never an
+ * option", and every mover that asks `tryAccept` inherits it.
+ */
+function checkProtected(state: DriverPlanState, block: Phase1VehicleBlock): RejectedCandidate | null {
+  if (!block.protected) return null;
+  if (block.protected.originalDriverId != null && state.driver_id === block.protected.originalDriverId) return null;
+  return {
+    driver_id: state.driver_id,
+    driver_name: state.driver_name,
+    reason: 'protected_trip',
+    detail: 'Geschützte Fahrt: der Fahrer bleibt unverändert',
+    messageKey: 'engine.phase3.reject.protectedTrip',
+  };
+}
+
 function tryAccept(
   state: DriverPlanState,
   block: Phase1VehicleBlock,
   options: ResolvedOptions,
 ): RejectedCandidate | null {
+  if (block.protected) return checkProtected(state, block);
   return (
     checkWindow(state.driver, block) ||
     checkStructuredNote(state.driver, block, options.driverNotesMap) ||
@@ -1027,6 +1091,7 @@ function planMove(D_id: string, block: UnassignedBlock, options: ResolvedOptions
   return (clone: DriverPlanState[]): PlanResult => {
     const D = clone.find(s => s.driver_id === D_id)!;
     const conflicts = D.assigned.filter(a => blocksOverlap(a, block));
+    if (conflicts.some(a => a.protected)) return { ok: false, reason: 'protected block in the way', description: `Move via ${D.driver_name}`, movedCount: 0, targetDriverName: D.driver_name };
     if (conflicts.length === 0) return { ok: false, reason: 'no conflicts on D', description: `Move via ${D.driver_name}`, movedCount: 0, targetDriverName: D.driver_name };
 
     const removed: AssignedBlock[] = [];
@@ -1062,6 +1127,7 @@ function planSwap(D_id: string, block: UnassignedBlock, options: ResolvedOptions
   return (clone: DriverPlanState[]): PlanResult => {
     const D = clone.find(s => s.driver_id === D_id)!;
     const conflicts = D.assigned.filter(a => blocksOverlap(a, block));
+    if (conflicts.some(a => a.protected)) return { ok: false, reason: 'protected block in the way', description: `Swap via ${D.driver_name}`, movedCount: 0, targetDriverName: D.driver_name };
     if (conflicts.length === 0) return { ok: false, reason: 'no conflicts on D', description: `Swap via ${D.driver_name}`, movedCount: 0, targetDriverName: D.driver_name };
 
     const removed: AssignedBlock[] = [];
@@ -1087,7 +1153,7 @@ function planSwap(D_id: string, block: UnassignedBlock, options: ResolvedOptions
       if (placed) continue;
       outerSwap: for (const Dp of clone) {
         if (Dp.driver_id === D.driver_id) continue;
-        const cpCandidates = Dp.assigned.filter(a => blocksOverlap(a, c));
+        const cpCandidates = Dp.assigned.filter(a => blocksOverlap(a, c) && !a.protected);
         for (const cp of cpCandidates) {
           const evicted = uncommitFromState(Dp, cp.block_id);
           if (!evicted) continue;
@@ -1162,6 +1228,78 @@ function attemptRepair(
 }
 
 // ── final conflict purge ───────────────────────────────────────────────────
+
+// ── protected blocks: the helpers the validation shares ────────────────────
+
+function protectedMinutesByDay(state: DriverPlanState): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of state.assigned) {
+    if (a.protected) out.set(a.service_date, (out.get(a.service_date) ?? 0) + a.duration_minutes);
+  }
+  return out;
+}
+
+function protectedTotalMinutes(state: DriverPlanState): number {
+  return state.assigned.reduce((s, a) => s + (a.protected ? a.duration_minutes : 0), 0);
+}
+
+type ProtectedFinding = 'overlap' | 'switch' | 'window' | 'daily' | 'monthly' | 'vehicles';
+
+// The German of each finding. The dictionary entry under `engine.phase3.protected.warning.<kind>`
+// must render exactly this text (CLAUDE.md, engine-message rule).
+const PROTECTED_FINDING_DE: Record<ProtectedFinding, (v: Record<string, string>) => string> = {
+  overlap: v => `Überschneidung mit ${v.other}`,
+  switch: v => `Fahrzeugwechsel-Abstand zu ${v.other} zu kurz`,
+  window: () => 'außerhalb der Dienstzeit des Fahrers',
+  daily: v => `Tageslimit überschritten (${v.detail})`,
+  monthly: v => `Monatslimit überschritten (${v.detail})`,
+  vehicles: v => `mehrere Fahrzeuge am Tag (${v.detail})`,
+};
+
+const PROTECTED_FINDING_KEY: Record<ProtectedFinding, EngineMessageKey> = {
+  overlap: 'engine.phase3.protected.warning.overlap',
+  switch: 'engine.phase3.protected.warning.switch',
+  window: 'engine.phase3.protected.warning.window',
+  daily: 'engine.phase3.protected.warning.daily',
+  monthly: 'engine.phase3.protected.warning.monthly',
+  vehicles: 'engine.phase3.protected.warning.vehicles',
+};
+
+function protectedBlockWarning(
+  state: DriverPlanState,
+  block: AssignedBlock,
+  kind: ProtectedFinding,
+  extra: Record<string, string> = {},
+): ProtectedWarning {
+  return {
+    block_id: block.block_id,
+    driver_id: state.driver_id,
+    driver_name: state.driver_name,
+    detail: `Geschützte Fahrt (${state.driver_name}, ${block.vehicle_identifier} ${block.service_date}): ${PROTECTED_FINDING_DE[kind](extra)}`,
+    detailKey: PROTECTED_FINDING_KEY[kind],
+    detailVars: { driver: state.driver_name, vehicle: block.vehicle_identifier, date: block.service_date, ...extra },
+  };
+}
+
+function protectedPairWarning(
+  state: DriverPlanState,
+  a: AssignedBlock,
+  b: AssignedBlock,
+  kind: 'overlap' | 'switch',
+): ProtectedWarning {
+  const protectedOne = a.protected ? a : b;
+  const other = protectedOne === a ? b : a;
+  return protectedBlockWarning(state, protectedOne, kind, { other: other.vehicle_identifier });
+}
+
+function protectedLimitWarning(
+  state: DriverPlanState,
+  kind: 'daily' | 'monthly' | 'vehicles',
+  detail: string,
+): ProtectedWarning {
+  const protectedBlock = state.assigned.find(a => a.protected)!;
+  return protectedBlockWarning(state, protectedBlock, kind, { detail });
+}
 
 function fmtMsDateTime(ms: number): string {
   const d = new Date(ms);
@@ -1241,6 +1379,11 @@ function purgeFinalConflicts(
             };
           }
         }
+
+        // A protected block is never the one that leaves. When it is the later one
+        // the earlier one goes, and two protected blocks stay: the validation
+        // pass reports that pair as a warning.
+        if (toUnassign?.protected) toUnassign = a.protected ? null : a;
 
         if (toUnassign) {
           const removed = uncommitFromState(state, toUnassign.block_id);
@@ -1348,7 +1491,58 @@ export function assignBlocksPhase3(
   // Tolerance band: larger of ±5 % of total hours or ±10 h.
   const toleranceHours = Math.max(totalBlockHours * 0.05, 10);
 
+  // ── protected blocks: the pre-pass ────────────────────────────────────────
+  // A protected block is occupancy before anything is planned. It goes to its
+  // original driver without any check (the driver is a fact, not a candidate),
+  // so every later pass sees the driver as busy then. Without a usable original
+  // driver the block stays out of the plan and is reported, never offered to
+  // another driver.
+  const forcedStates: DriverPlanState[] = [];
+  const protectedWithoutDriver: ProtectedWithoutDriver[] = [];
+  const poolById = new Map(opts.protectedDriverPool.map(d => [d.id, d] as const));
+  const stateForOwner = (ownerId: string | null): DriverPlanState | null => {
+    if (ownerId == null) return null;
+    const found = driverStates.find(s => s.driver_id === ownerId) ?? forcedStates.find(s => s.driver_id === ownerId);
+    if (found) return found;
+    const d = poolById.get(ownerId);
+    if (!d || d.status === 'inactive') return null;
+    const max = d.max_daily_hours;
+    const forced: DriverPlanState = {
+      driver_id: d.id,
+      driver_name: d.name,
+      driver: d,
+      effective_max_daily_hours: max != null ? max : DEFAULT_MAX_DAILY_HOURS,
+      used_default_max_daily: max == null,
+      assigned: [],
+      daily_minutes: new Map(),
+      monthly_minutes: 0,
+    };
+    forcedStates.push(forced);
+    return forced;
+  };
   for (const block of sortedBlocks) {
+    if (!block.protected) continue;
+    const owner = stateForOwner(block.protected.originalDriverId);
+    if (owner) {
+      commitBlockTo(owner, block, 'Geschützte Fahrt (Fahrer unverändert)', false);
+    } else {
+      const ordinary = block.trip_ids.length - block.protected.tripIds.length;
+      protectedWithoutDriver.push({
+        block_id: block.block_id,
+        vehicle_identifier: block.vehicle_identifier,
+        service_date: block.service_date,
+        trip_ids: block.trip_ids,
+        trip_count: block.trip_count,
+        ordinary_trip_count: ordinary,
+        reason: `Geschützte Fahrt ohne verfügbaren Fahrer: bleibt außerhalb des Plans (ungeschützte Fahrten desselben Blocks, ebenfalls offen: ${ordinary})`,
+        reasonKey: 'engine.phase3.protected.withoutDriver',
+        reasonVars: { ordinary },
+      });
+    }
+  }
+
+  for (const block of sortedBlocks) {
+    if (block.protected) continue;
     const rejected: RejectedCandidate[] = [];
     const candidates: Array<{ state: DriverPlanState; score: number }> = [];
     let inhaberRejection: RejectedCandidate | null = null;
@@ -1584,6 +1778,7 @@ export function assignBlocksPhase3(
       // Candidate donor blocks: blocks already assigned to this driver that
       // the Inhaber can absorb (sorted shortest first to free minimal capacity).
       const donors = [...freedDriver.assigned]
+        .filter(a => !a.protected)
         .sort((a, b) => a.duration_minutes - b.duration_minutes)
         .slice(0, MAX_DONORS_PER_DRIVER);
 
@@ -1670,14 +1865,17 @@ export function assignBlocksPhase3(
   }
 
   // ── final hard validation: purge any remaining overlap / switch violations ─
-  const assignedCountBeforePurge = driverStates.reduce((s, st) => s + st.assigned.length, 0);
+  // The states a protected block lives in: the selected drivers and any original
+  // driver the selection left out. The planner never offered the latter new work.
+  const allStates = [...driverStates, ...forcedStates];
+  const assignedCountBeforePurge = allStates.reduce((s, st) => s + st.assigned.length, 0);
   const unassignedCountBeforePurge = afterAustausch.length;
-  const finalConflictUnassigned = purgeFinalConflicts(driverStates, opts);
+  const finalConflictUnassigned = purgeFinalConflicts(allStates, opts);
   for (const u of finalConflictUnassigned) afterAustausch.push(u);
 
   // rebuild assigned from states (sources of truth after repair mutations)
   const assigned: AssignedBlock[] = [];
-  for (const state of driverStates) {
+  for (const state of allStates) {
     for (const ab of state.assigned) assigned.push(ab);
   }
   assigned.sort((a, b) => {
@@ -1695,11 +1893,13 @@ export function assignBlocksPhase3(
   let nonSelectedAssignments = 0;
   const inhaberTimeWarnings: Phase3Result['inhaber_time_warnings'] = [];
 
+  const protectedWarnings: ProtectedWarning[] = [];
+
   for (const a of assigned) {
-    if (!selectedSet.has(a.driver_id)) nonSelectedAssignments++;
+    if (!a.protected && !selectedSet.has(a.driver_id)) nonSelectedAssignments++;
   }
 
-  for (const state of driverStates) {
+  for (const state of allStates) {
     const isOwner = state.driver.employment_type === 'company_owner';
     const sorted = [...state.assigned].sort((a, b) => blockStartMs(a) - blockStartMs(b));
     for (let i = 0; i < sorted.length; i++) {
@@ -1710,18 +1910,27 @@ export function assignBlocksPhase3(
         const b = sorted[j];
         const bs = blockStartMs(b);
         const be = blockEndMs(b);
-        if (as < be && ae > bs) overlaps++;
+        const involvesProtected = !!(a.protected || b.protected);
+        if (as < be && ae > bs) {
+          if (involvesProtected) protectedWarnings.push(protectedPairWarning(state, a, b, 'overlap'));
+          else overlaps++;
+        }
         if (a.vehicle_id !== b.vehicle_id) {
           let gap: number;
           if (ae <= bs) gap = (bs - ae) / 60000;
           else if (be <= as) gap = (as - be) / 60000;
           else gap = -1;
-          if (gap >= 0 && gap < opts.vehicleSwitchBufferMinutes) switchViolations++;
+          if (gap >= 0 && gap < opts.vehicleSwitchBufferMinutes) {
+            if (involvesProtected) protectedWarnings.push(protectedPairWarning(state, a, b, 'switch'));
+            else switchViolations++;
+          }
         }
       }
       const wrong = checkWindow(state.driver, a);
       if (wrong) {
-        if (isOwner) {
+        if (a.protected) {
+          protectedWarnings.push(protectedBlockWarning(state, a, 'window'));
+        } else if (isOwner) {
           inhaberTimeWarnings.push({
             driver_id: state.driver_id,
             driver_name: state.driver_name,
@@ -1737,11 +1946,19 @@ export function assignBlocksPhase3(
     }
     const maxMin = Math.round(state.effective_max_daily_hours * 60);
     if (!isOwner) {
-      for (const mins of state.daily_minutes.values()) {
-        if (mins > maxMin) dailyViolations++;
+      const protectedDay = protectedMinutesByDay(state);
+      for (const [date, mins] of state.daily_minutes.entries()) {
+        if (mins <= maxMin) continue;
+        // Only the minutes the planner chose count against the limit: the
+        // protected ones are a fact it had no say in.
+        if (mins - (protectedDay.get(date) ?? 0) > maxMin) dailyViolations++;
+        else protectedWarnings.push(protectedLimitWarning(state, 'daily', `${date}: ${fmtHours(mins)} / ${state.effective_max_daily_hours}h`));
       }
       const cap = state.driver.max_monthly_hours;
-      if (cap != null && state.monthly_minutes > cap * 60) monthlyViolations++;
+      if (cap != null && state.monthly_minutes > cap * 60) {
+        if (state.monthly_minutes - protectedTotalMinutes(state) > cap * 60) monthlyViolations++;
+        else protectedWarnings.push(protectedLimitWarning(state, 'monthly', `${fmtHours(state.monthly_minutes)} / ${cap}h`));
+      }
     } else {
       // Inhaber: collect non-blocking time warnings only.
       const maxDayMin = Math.round(state.effective_max_daily_hours * 60);
@@ -1770,7 +1987,7 @@ export function assignBlocksPhase3(
   const multiPerDayDetails: Phase3Result['multiple_vehicles_per_day_details'] = [];
   let multiPerDayViolations = 0;
   if (opts.oneVehiclePerDriverDay) {
-    for (const state of driverStates) {
+    for (const state of allStates) {
       if (state.driver.employment_type === 'company_owner') continue;
       const byDay = new Map<string, Map<string, { identifier: string; blockIds: string[] }>>();
       for (const ab of state.assigned) {
@@ -1783,6 +2000,10 @@ export function assignBlocksPhase3(
       }
       for (const [day, vehicles] of byDay.entries()) {
         if (vehicles.size > 1) {
+          if (state.assigned.some(ab => ab.protected && startDayKey(ab) === day)) {
+            protectedWarnings.push(protectedLimitWarning(state, 'vehicles', day));
+            continue;
+          }
           multiPerDayViolations++;
           const ids: string[] = [];
           const identifiers: string[] = [];
@@ -1850,10 +2071,10 @@ export function assignBlocksPhase3(
   return {
     assigned,
     unassigned: afterAustausch,
-    driverStates,
+    driverStates: allStates,
     noteWarnings,
     inhaber_time_warnings: inhaberTimeWarnings,
-    window_violation_details: computeWindowViolationDetails(driverStates),
+    window_violation_details: computeWindowViolationDetails(allStates),
     options: {
       oneVehiclePerDriverDay: opts.oneVehiclePerDriverDay,
       vehicleSwitchBufferMinutes: opts.vehicleSwitchBufferMinutes,
@@ -1923,10 +2144,12 @@ export function assignBlocksPhase3(
     },
     note_violations: validateDriverNotesForPlanStep({
       stepName: 'Phase 3: Fahrer-Zuweisung',
-      rides: buildRideIntervalsFromBlocks(assigned),
+      rides: buildRideIntervalsFromBlocks(assigned.filter(a => !a.protected)),
       driverNotesMap: opts.driverNotesMap,
       driverProfiles: selectedDrivers,
     }).violations,
+    protected_warnings: protectedWarnings,
+    protected_without_driver: protectedWithoutDriver,
   };
 }
 
@@ -1961,6 +2184,9 @@ export function evaluateManualCandidate(
 ): { feasible: boolean; reason: string; reasonKey?: EngineMessageKey; blockingChecks: string[] } {
   const u = result.unassigned.find(b => b.block_id === blockId);
   if (!u) return { feasible: false, reason: 'Block nicht in Liste der offenen Blöcke', reasonKey: 'engine.phase3.manual.blockNotOpen', blockingChecks: [] };
+  if (u.protected) {
+    return { feasible: false, reason: 'Geschützte Fahrt: der Fahrer bleibt unverändert', reasonKey: 'engine.phase3.reject.protectedTrip', blockingChecks: ['Geschützte Fahrt'] };
+  }
   const state = result.driverStates.find(s => s.driver_id === driverId);
   if (!state) return { feasible: false, reason: 'Fahrer nicht in Auswahl', reasonKey: 'engine.phase3.manual.driverNotInPool', blockingChecks: ['non_selected'] };
 
@@ -2038,7 +2264,7 @@ function computeWindowViolationDetails(driverStates: DriverPlanState[]): Phase3R
   return out;
 }
 
-function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriver[]): { validation: Phase3Result['validation']; inhaber_time_warnings: Phase3Result['inhaber_time_warnings']; window_violation_details: Phase3Result['window_violation_details'] } {
+function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriver[]): { validation: Phase3Result['validation']; inhaber_time_warnings: Phase3Result['inhaber_time_warnings']; window_violation_details: Phase3Result['window_violation_details']; protected_warnings: ProtectedWarning[] } {
   let overlaps = 0;
   let switchViolations = 0;
   let dailyViolations = 0;
@@ -2048,9 +2274,10 @@ function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriv
   let multiPerDayViolations = 0;
   const inhaberTimeWarnings: Phase3Result['inhaber_time_warnings'] = [];
   const selectedSet = new Set(selectedDrivers.map(d => d.id));
+  const protectedWarnings: ProtectedWarning[] = [];
 
   for (const a of result.assigned) {
-    if (!selectedSet.has(a.driver_id)) nonSelectedAssignments++;
+    if (!a.protected && !selectedSet.has(a.driver_id)) nonSelectedAssignments++;
   }
 
   for (const state of result.driverStates) {
@@ -2064,20 +2291,29 @@ function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriv
         const b = sorted[j];
         const bs = blockStartMs(b);
         const be = blockEndMs(b);
-        if (as < be && ae > bs) overlaps++;
+        const involvesProtected = !!(a.protected || b.protected);
+        if (as < be && ae > bs) {
+          if (involvesProtected) protectedWarnings.push(protectedPairWarning(state, a, b, 'overlap'));
+          else overlaps++;
+        }
         if (a.vehicle_id !== b.vehicle_id) {
           let gap: number;
           if (ae <= bs) gap = (bs - ae) / 60000;
           else if (be <= as) gap = (as - be) / 60000;
           else gap = -1;
-          if (gap >= 0 && gap < result.options.vehicleSwitchBufferMinutes) switchViolations++;
+          if (gap >= 0 && gap < result.options.vehicleSwitchBufferMinutes) {
+            if (involvesProtected) protectedWarnings.push(protectedPairWarning(state, a, b, 'switch'));
+            else switchViolations++;
+          }
         }
       }
       // window violations: Inhaber exempt from hard count, collect as non-blocking warning.
       if (!a.manual_exception?.dienstzeit) {
         const wrong = checkWindow(state.driver, a);
         if (wrong) {
-          if (isOwner) {
+          if (a.protected) {
+            protectedWarnings.push(protectedBlockWarning(state, a, 'window'));
+          } else if (isOwner) {
             inhaberTimeWarnings.push({ driver_id: state.driver_id, driver_name: state.driver_name, kind: 'dienstzeit', detail: wrong.detail, detailKey: wrong.messageKey, detailVars: wrong.messageVars });
           } else {
             windowViolations++;
@@ -2090,13 +2326,19 @@ function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriv
       const dailyExceptionDates = new Set(
         state.assigned.filter(a => a.manual_exception?.daily).map(a => a.service_date),
       );
+      const protectedDay = protectedMinutesByDay(state);
       for (const [date, mins] of state.daily_minutes.entries()) {
         if (dailyExceptionDates.has(date)) continue;
-        if (mins > maxMin) dailyViolations++;
+        if (mins <= maxMin) continue;
+        if (mins - (protectedDay.get(date) ?? 0) > maxMin) dailyViolations++;
+        else protectedWarnings.push(protectedLimitWarning(state, 'daily', `${date}: ${fmtHours(mins)} / ${state.effective_max_daily_hours}h`));
       }
       const cap = state.driver.max_monthly_hours;
       const monthlyExcepted = state.assigned.some(a => a.manual_exception?.monthly);
-      if (cap != null && state.monthly_minutes > cap * 60 && !monthlyExcepted) monthlyViolations++;
+      if (cap != null && state.monthly_minutes > cap * 60 && !monthlyExcepted) {
+        if (state.monthly_minutes - protectedTotalMinutes(state) > cap * 60) monthlyViolations++;
+        else protectedWarnings.push(protectedLimitWarning(state, 'monthly', `${fmtHours(state.monthly_minutes)} / ${cap}h`));
+      }
     } else {
       // Inhaber: non-blocking time warnings.
       for (const [date, mins] of state.daily_minutes.entries()) {
@@ -2117,8 +2359,13 @@ function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriv
         set.add(a.vehicle_id);
         byDay.set(k, set);
       }
-      for (const vehicles of byDay.values()) {
-        if (vehicles.size > 1) multiPerDayViolations++;
+      for (const [day, vehicles] of byDay.entries()) {
+        if (vehicles.size <= 1) continue;
+        if (state.assigned.some(a => a.protected && startDayKey(a) === day)) {
+          protectedWarnings.push(protectedLimitWarning(state, 'vehicles', day));
+        } else {
+          multiPerDayViolations++;
+        }
       }
     }
   }
@@ -2145,6 +2392,7 @@ function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriv
     },
     inhaber_time_warnings: inhaberTimeWarnings,
     window_violation_details: computeWindowViolationDetails(result.driverStates),
+    protected_warnings: protectedWarnings,
   };
 }
 
@@ -2163,7 +2411,7 @@ function recomputeMultiVehicleDetails(result: Phase3Result): Phase3Result['multi
       byDay.set(k, dayMap);
     }
     for (const [day, vehicles] of byDay.entries()) {
-      if (vehicles.size > 1) {
+      if (vehicles.size > 1 && !state.assigned.some(a => a.protected && startDayKey(a) === day)) {
         const ids: string[] = [];
         const identifiers: string[] = [];
         for (const v of vehicles.values()) {
@@ -2266,7 +2514,7 @@ export function applyManualAssignment(
   const recomputed = recomputeValidation(intermediate, selectedDrivers);
   const manual_summary = recomputeManualSummary(intermediate);
   const multiple_vehicles_per_day_details = recomputeMultiVehicleDetails(intermediate);
-  return { ok: true, reason: manualReason, result: { ...intermediate, validation: recomputed.validation, inhaber_time_warnings: recomputed.inhaber_time_warnings, window_violation_details: recomputed.window_violation_details, manual_summary, multiple_vehicles_per_day_details } };
+  return { ok: true, reason: manualReason, result: { ...intermediate, validation: recomputed.validation, inhaber_time_warnings: recomputed.inhaber_time_warnings, window_violation_details: recomputed.window_violation_details, protected_warnings: recomputed.protected_warnings, manual_summary, multiple_vehicles_per_day_details } };
 }
 
 export function applyLeaveOpen(
@@ -2281,7 +2529,7 @@ export function applyLeaveOpen(
   const recomputed = recomputeValidation(intermediate, selectedDrivers);
   const manual_summary = recomputeManualSummary(intermediate);
   const multiple_vehicles_per_day_details = recomputeMultiVehicleDetails(intermediate);
-  return { ...intermediate, validation: recomputed.validation, inhaber_time_warnings: recomputed.inhaber_time_warnings, window_violation_details: recomputed.window_violation_details, manual_summary, multiple_vehicles_per_day_details };
+  return { ...intermediate, validation: recomputed.validation, inhaber_time_warnings: recomputed.inhaber_time_warnings, window_violation_details: recomputed.window_violation_details, protected_warnings: recomputed.protected_warnings, manual_summary, multiple_vehicles_per_day_details };
 }
 
 export function undoManualResolution(
@@ -2300,13 +2548,13 @@ export function undoManualResolution(
       ...intermediate,
       validation: recomputed.validation,
       inhaber_time_warnings: recomputed.inhaber_time_warnings,
-      window_violation_details: recomputed.window_violation_details,
+      window_violation_details: recomputed.window_violation_details, protected_warnings: recomputed.protected_warnings,
       manual_summary: recomputeManualSummary(intermediate),
       multiple_vehicles_per_day_details: recomputeMultiVehicleDetails(intermediate),
     };
   }
   // Case 2: block currently in assigned with manual_exception → move back to unassigned
-  const ab = current.assigned.find(b => b.block_id === blockId && b.manual_exception?.confirmed_by_user);
+  const ab = current.assigned.find(b => b.block_id === blockId && !b.protected && b.manual_exception?.confirmed_by_user);
   if (!ab) return current;
   const newAssigned = current.assigned.filter(b => b.block_id !== blockId);
   const newStates = current.driverStates.map(s => {
@@ -2337,7 +2585,7 @@ export function undoManualResolution(
     ...intermediate,
     validation: recomputed.validation,
     inhaber_time_warnings: recomputed.inhaber_time_warnings,
-    window_violation_details: recomputed.window_violation_details,
+    window_violation_details: recomputed.window_violation_details, protected_warnings: recomputed.protected_warnings,
     manual_summary: recomputeManualSummary(intermediate),
   };
 }
@@ -2378,7 +2626,7 @@ export function applyDienstzeitException(
     ...intermediate,
     validation: recomputed.validation,
     inhaber_time_warnings: recomputed.inhaber_time_warnings,
-    window_violation_details: recomputed.window_violation_details,
+    window_violation_details: recomputed.window_violation_details, protected_warnings: recomputed.protected_warnings,
     manual_summary,
     multiple_vehicles_per_day_details,
   };
@@ -2395,6 +2643,9 @@ export function unassignBlock(
 ): Phase3Result {
   const block = current.assigned.find(b => b.block_id === blockId);
   if (!block) return current;
+  // A protected block keeps its driver: taking it out of `assigned` would end the
+  // run's change row for a trip whose driver the database refuses to change.
+  if (block.protected) return current;
 
   // Reconstruct an UnassignedBlock from the AssignedBlock
   const { driver_id: _did, driver_name: _dn, assignment_reason: _ar, effective_max_daily_hours: _emh, used_default_max_daily: _udm, manual_exception: _me, ...rest } = block as AssignedBlock & { driver_id: string; driver_name: string; assignment_reason: string; effective_max_daily_hours: number; used_default_max_daily: boolean; manual_exception?: AssignedBlock['manual_exception'] };
@@ -2431,7 +2682,7 @@ export function unassignBlock(
     ...intermediate,
     validation: recomputed.validation,
     inhaber_time_warnings: recomputed.inhaber_time_warnings,
-    window_violation_details: recomputed.window_violation_details,
+    window_violation_details: recomputed.window_violation_details, protected_warnings: recomputed.protected_warnings,
     manual_summary,
     multiple_vehicles_per_day_details,
   };

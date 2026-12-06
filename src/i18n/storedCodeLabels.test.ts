@@ -51,6 +51,7 @@ import { FEATURE_LABEL_KEY } from '../pages/PlatformPlansPage';
 import { BILLING_STATUS_BADGE, BILLING_STATUS_LABEL_KEYS } from '../pages/SubscriptionBillingPage';
 import { APPROVAL_LOOK, STATUS_CFG as PLATFORM_COMPANY_STATUS, SUBSCRIPTION_LOOK } from '../components/admin/platformCompanyLook';
 import { UBER_PULL_OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
+import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path: string): string => readFileSync(fileURLToPath(new URL(path, ROOT)), 'utf8');
@@ -287,6 +288,19 @@ describe('every stored code has a word', () => {
     const copy: Record<string, string> = { ...UBER_PULL_OUTCOME_KEYS };
     delete copy.imported_with_gap;
     expect(missingFrom(Object.keys(copy), domainOf('uber_pull_runs_outcome_check'))).toEqual(['imported_with_gap']);
+  });
+
+  // One map since 06.12.2026: the Notes page's type list and the Fahrtenbuch's
+  // "Geschützt: <type>" badge both read it, so the two cannot name a type apart.
+  it('driver notes: every note type', () => {
+    expect(domainOf('driver_notes_note_type_known')).toContain('kontrolle');
+    expect(missingFrom(Object.keys(NOTE_TYPE_LABEL_KEYS), domainOf('driver_notes_note_type_known'))).toEqual([]);
+  });
+
+  it('control: the note type map without wait is caught', () => {
+    const copy: Record<string, string> = { ...NOTE_TYPE_LABEL_KEYS };
+    delete copy.wait;
+    expect(missingFrom(Object.keys(copy), domainOf('driver_notes_note_type_known'))).toEqual(['wait']);
   });
 });
 

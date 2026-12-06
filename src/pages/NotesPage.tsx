@@ -31,8 +31,13 @@ import {
   type EvidenceClient, type ReviewDecision,
 } from '../lib/driverNoteProvenance';
 import { ACTIVE_DRIVER_STATUS } from '../utils/driverStatus';
+import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
 import { NoteProvenanceFields } from '../components/notes/NoteProvenanceFields';
 import { NoteReviewPanel } from '../components/notes/NoteReviewPanel';
+import { NoteTripsDialog } from '../components/notes/NoteTripsDialog';
+import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
+import { protectedTripErrorText } from '../utils/protectedTrips';
+import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
 
 interface Driver {
   id: string;
@@ -131,16 +136,16 @@ function carPickerOptions(
 // here: utils/noteRules.ts holds it once, for this screen, the CHECK in the
 // database and the tests that keep them equal.
 const NOTE_TYPES = [
-  { value: 'general',   label: 'notes.type.general' as TranslationKey },
-  { value: 'sick',      label: 'notes.type.sick' as TranslationKey },
-  { value: 'vacation',  label: 'notes.type.vacation' as TranslationKey },
-  { value: 'off',       label: 'notes.type.unavailable' as TranslationKey },
-  { value: 'blitzer',   label: 'notes.type.speedCamera' as TranslationKey },
-  { value: 'accident',  label: 'notes.type.accident' as TranslationKey },
-  { value: 'kontrolle', label: 'notes.type.inspection' as TranslationKey },
-  { value: 'breakdown', label: 'notes.type.breakdown' as TranslationKey },
-  { value: 'wait',      label: 'notes.type.waiting' as TranslationKey },
-  { value: 'other',     label: 'notes.type.other' as TranslationKey },
+  { value: 'general',   label: NOTE_TYPE_LABEL_KEYS.general },
+  { value: 'sick',      label: NOTE_TYPE_LABEL_KEYS.sick },
+  { value: 'vacation',  label: NOTE_TYPE_LABEL_KEYS.vacation },
+  { value: 'off',       label: NOTE_TYPE_LABEL_KEYS.off },
+  { value: 'blitzer',   label: NOTE_TYPE_LABEL_KEYS.blitzer },
+  { value: 'accident',  label: NOTE_TYPE_LABEL_KEYS.accident },
+  { value: 'kontrolle', label: NOTE_TYPE_LABEL_KEYS.kontrolle },
+  { value: 'breakdown', label: NOTE_TYPE_LABEL_KEYS.breakdown },
+  { value: 'wait',      label: NOTE_TYPE_LABEL_KEYS.wait },
+  { value: 'other',     label: NOTE_TYPE_LABEL_KEYS.other },
 ];
 
 const PLANNING_BEHAVIOR_LABELS: Record<NotePlanningBehavior, TranslationKey> = {
@@ -243,7 +248,7 @@ function noteDateLabel(note: Note, t: (k: TranslationKey, vars?: Record<string, 
 }
 
 export function NotesPage() {
-  const { t } = useTranslation();
+  const { t, tPlural } = useTranslation();
   const exportPicker = useColumnPickerExport();
   const [notes, setNotes]           = useState<Note[]>([]);
   const [drivers, setDrivers]       = useState<Driver[]>([]);
@@ -267,6 +272,10 @@ export function NotesPage() {
   // also what a failed read leaves — and then the button is not drawn, which is
   // the honest outcome either way.
   const [partnerConnection, setPartnerConnection] = useState<{ partner: string; fleet: string } | null>(null);
+  // Live links per note (protected trips). null = not known: a failed read must
+  // not be drawn as "no links", which would invite deleting a note that protects.
+  const [linkCounts, setLinkCounts] = useState<Map<string, number> | null>(null);
+  const [tripsNote, setTripsNote] = useState<Note | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; noteId: string }>({ open: false, noteId: '' });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -300,6 +309,7 @@ export function NotesPage() {
     setNotes([]);
     setDrivers([]);
     setCars([]);
+    setLinkCounts(null);
     if (companyId) loadData();
   }, [companyId]);
 
@@ -361,7 +371,7 @@ export function NotesPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      await Promise.all([loadNotes(), loadDrivers(), loadCars(), loadWaitingForLink(), loadPeople()]);
+      await Promise.all([loadNotes(), loadLinkCounts(), loadDrivers(), loadCars(), loadWaitingForLink(), loadPeople()]);
     } catch (error: any) {
       showToast('error', error.message || t('salaries.loadFailed'));
     } finally {
@@ -389,6 +399,15 @@ export function NotesPage() {
       .order('note_date', { ascending: false });
     if (error) throw error;
     setNotes((data || []) as Note[]);
+  };
+
+  const loadLinkCounts = async () => {
+    try {
+      const links = await loadProtectedTripLinks(supabase, companyId as string, { label: t('noteTrips.loadLabel') });
+      setLinkCounts(linkCountsByNote(links));
+    } catch {
+      setLinkCounts(null);
+    }
   };
 
   const loadDrivers = async () => {
@@ -559,7 +578,8 @@ export function NotesPage() {
       }
       loadNotes();
     } catch (error: any) {
-      showToast('error', error.message || t('common.errorDelete'));
+      // A note that still protects trips is refused by the database; say so in words.
+      showToast('error', protectedTripErrorText(t, error) || error.message || t('common.errorDelete'));
     }
   };
 
@@ -1048,6 +1068,8 @@ export function NotesPage() {
                       {t('notes.prov.occurredLine', { date: momentLabel(note.occurred_at) })}
                     </p>
                   )}
+                  <ProtectedTripsLine note={note} count={linkCounts?.get(note.id) ?? 0} known={linkCounts !== null}
+                    mayEdit={mayEdit} t={t} tPlural={tPlural} onAssign={() => setTripsNote(note)} />
                   {note.note_planning_behavior && note.note_planning_behavior !== 'neutral' && (
                     <Badge className="mt-1"
                       tone={note.note_planning_behavior === 'exclude_from_plan' ? 'critical' : 'caution'}>
@@ -1267,6 +1289,17 @@ export function NotesPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <NoteTripsDialog
+        note={tripsNote && companyId ? {
+          id: tripsNote.id, driver_id: tripsNote.driver_id, driverName: tripsNote.drivers?.name ?? null,
+          note_date: tripsNote.note_date, start_date: tripsNote.start_date, end_date: tripsNote.end_date,
+          plate: tripsNote.cars?.kennzeichen ?? null,
+        } : null}
+        companyId={companyId ?? ''}
+        mayEdit={mayEdit}
+        onClose={() => setTripsNote(null)}
+        onChanged={() => { void loadLinkCounts(); }}
+      />
       <ConfirmDialog
         open={deleteConfirm.open}
         onClose={() => setDeleteConfirm({ open: false, noteId: '' })}
@@ -1276,6 +1309,42 @@ export function NotesPage() {
         confirmLabel={t('common.delete')}
         cancelLabel={t('common.cancel')}
       />
+    </div>
+  );
+}
+
+interface ProtectedTripsLineProps {
+  note: Note;
+  count: number;
+  /** False when the links could not be read: nothing is claimed either way. */
+  known: boolean;
+  mayEdit: boolean;
+  t: ReturnType<typeof useTranslation>['t'];
+  tPlural: ReturnType<typeof useTranslation>['tPlural'];
+  onAssign: () => void;
+}
+
+/** The note's protected trips: how many, the rejected-note warning, and the button that assigns them. */
+function ProtectedTripsLine({ note, count, known, mayEdit, t, tPlural, onAssign }: ProtectedTripsLineProps) {
+  const incident = (INCIDENT_NOTE_TYPES as readonly string[]).includes(note.note_type ?? '');
+  const rejectedStillProtects = known && rejectedNoteStillProtects(note.verification_status, count);
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+      {known && count > 0 && (
+        <Badge tone="positive">
+          {tPlural({ one: 'notes.trips.count.one', other: 'notes.trips.count.other' }, count)}
+        </Badge>
+      )}
+      {mayEdit && (
+        <Button type="button" size="sm" variant={incident ? 'primary' : 'secondary'} onClick={onAssign}>
+          {t('notes.trips.assign')}
+        </Button>
+      )}
+      {rejectedStillProtects && (
+        <p className="w-full text-xs text-critical">
+          {tPlural({ one: 'notes.trips.rejectedProtects.one', other: 'notes.trips.rejectedProtects.other' }, count)}
+        </p>
+      )}
     </div>
   );
 }

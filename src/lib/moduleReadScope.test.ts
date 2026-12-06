@@ -98,6 +98,7 @@ const TABLE_PAGE: Readonly<Record<string, string>> = {
   cash_transactions:       'cash-balance',
   werkstatt_checks:        'werkstatt',
   driver_notes:            'notes',
+  driver_note_trips:       'notes',
   salaries:                'salaries',
   salary_payments:         'salaries',
 };
@@ -142,6 +143,11 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // columns of drivers and the month's werkstatt_checks, all read BEFORE a ride
   // is placed (decision 5 of 29.10.2026). It serves the same module-less screen.
   'src/lib/simulationInputsClient.ts':  null,
+  // Protected trips (geschützte Fahrten): the live links are read by two screens of
+  // two modules (the Notes page and the Fahrtenbuch's trips list), so the shared
+  // reader belongs to none; the dialog's own reads are the Notes page's.
+  'src/lib/protectedTripLinks.ts':      null,
+  'src/lib/noteTripsClient.ts':         'notes',
   // Round 8: the imported Uber figures of the month the simulator plans
   // against (income, drivers, partner links), for the same module-less screen.
   'src/utils/simulatedRides/uberImportLoader.ts': null,
@@ -330,6 +336,10 @@ describe('the cross-module read set', () => {
       'monatsplan reads driver_notes (owned by notes)',
       'monatsplan reads drivers (owned by fahrer)',
       'no module reads cars (owned by cars)',
+      // Protected trips: the shared reader of the live links serves the Fahrtenbuch's
+      // trips list as well as the Notes page, so it belongs to no module. The backup
+      // carries the table and the gate reads stay open (owner, 27.10.2026).
+      'no module reads driver_note_trips (owned by notes)',
       'no module reads driver_notes (owned by notes)',
       'no module reads drivers (owned by fahrer)',
       'no module reads income (owned by umsaetze)',
@@ -582,8 +592,8 @@ describe('the Overview is no longer one of the blockers', () => {
     // Pinned as a pair so neither can move alone. If the crossing count changes
     // a read was added or removed; if only the blocking count changes, a reader
     // was taught or untaught.
-    expect(crossModuleReads()).toHaveLength(33);
-    expect(blockingCrossings()).toHaveLength(28);
+    expect(crossModuleReads()).toHaveLength(34);
+    expect(blockingCrossings()).toHaveLength(29);
   });
 
   it('`shared reads receipts` and `shared reads drivers` are NOT cleared', () => {
@@ -682,7 +692,7 @@ describe('three modules have no lexically visible blocker left', () => {
  * the gate reaches, and that one is the finding.
  */
 const VARIABLE_TABLE_READERS: Readonly<Record<string, string>> = {
-  // THE BLOCKER. `BACKUP_TABLES` + `BACKUP_CHILD_TABLES`, 50 tables, every one
+  // THE BLOCKER. `BACKUP_TABLES` + `BACKUP_CHILD_TABLES`, 51 tables, every one
   // of the gated ones among them. Module `datensicherung` — `lockable: false`.
   'src/utils/backup.ts': 'backup',
   // `drivers` and `cars`, as a literal union type, for the two head counts that
@@ -743,7 +753,7 @@ describe('every variable-table reader is accounted for', () => {
       iterates, so this cannot drift from the thing it describes.
     */
     const carried = [...BACKUP_TABLES, ...BACKUP_CHILD_TABLES.map(c => c.table)];
-    expect(carried.length).toBe(50);
+    expect(carried.length).toBe(51);
     expect(Object.keys(TABLE_PAGE).filter(table => !carried.includes(table))).toEqual([]);
   });
 

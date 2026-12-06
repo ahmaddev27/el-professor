@@ -146,6 +146,9 @@ export const BACKUP_TABLES: readonly string[] = [
   // Werkstatt, Notizen, Benachrichtigungen, Fahrtenanalyse.
   'werkstatt_checks',
   'driver_notes',
+  // The links from a note to the trips it protects (20261206140000). A restore
+  // that carried the trips but not their links would drop the protection.
+  'driver_note_trips',
   'notification_settings',
   'notification_deliveries',
   'trip_analysis_settings',

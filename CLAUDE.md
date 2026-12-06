@@ -493,7 +493,7 @@ Writes that RLS forbids go through `SECURITY DEFINER` RPCs: `apply_monthly_plann
 
 ### `fahrtenbuch_trips` is append-only by design
 
-A DB trigger (`protect_fahrtenbuch_immutable_fields`) raises an exception on any UPDATE to `trip_date`, `start_time`, `end_time`, `duration_minutes`, `car_id`, `car_identifier`, route/description, all amount columns, `raw_data_json`, `original_driver_*`, `import_id`, `company_id`. Only the `assigned_driver_*` / `assignment_*` columns are mutable, and **there is no UPDATE RLS policy at all** — every write must go through an RPC. Trips with `is_canceled = true` must never be reassigned or counted.
+A DB trigger (`protect_fahrtenbuch_immutable_fields`) raises an exception on any UPDATE to `trip_date`, `start_time`, `end_time`, `duration_minutes`, `car_id`, `car_identifier`, route/description, all amount columns, `raw_data_json`, `original_driver_*`, `import_id`, `company_id`. Only the `assigned_driver_*` / `assignment_*` columns are mutable, and **there is no UPDATE RLS policy at all** — every write must go through an RPC. Trips with `is_canceled = true` must never be reassigned or counted. Since `20261206140000` the two `assigned_driver_*` columns of a **protected** trip are refused too, by any path (see *A driver note can protect Fahrtenbuch trips* below).
 
 This constraint shapes the whole planning system: it is why planning is computed entirely in memory and committed in one apply step, and why time corrections in the historical wizard are stored as separate `historical_time_adjustments` rows rather than edits.
 
@@ -555,7 +555,7 @@ Phases 1–4 are **pure, in-memory, zero DB I/O**. Nothing is written until "Pla
 
 `utils/monatsplanungRepairPass.ts` (`repairFinalOverlaps`) and `utils/driverNoteValidation.ts` are pulled in by the preview component during phase 3/4 review.
 
-Phase 3 splits rejection reasons into **hard** constraints that can never be bypassed (`wrong_weekday`, `driver_overlap`, `vehicle_switch_buffer_violation`, `one_vehicle_per_day`, `note_constraint`) and **bypassable** ones a manual exception can override (`outside_working_time_window`, `daily_max_exceeded`, `monthly_max_exceeded`). Preserve that distinction — the bypassable ones are persisted as flags on the trip and audited in `monthly_planning_manual_exceptions`.
+Phase 3 splits rejection reasons into **hard** constraints that can never be bypassed (`wrong_weekday`, `driver_overlap`, `vehicle_switch_buffer_violation`, `one_vehicle_per_day`, `note_constraint`, and since 06.12.2026 `protected_trip`) and **bypassable** ones a manual exception can override (`outside_working_time_window`, `daily_max_exceeded`, `monthly_max_exceeded`). Preserve that distinction — the bypassable ones are persisted as flags on the trip and audited in `monthly_planning_manual_exceptions`.
 
 Phase 5 writes `company_planning_runs`, batch-updates trips via RPC, inserts manual exceptions, and stores an `apply_summary_json` whose `updated_trips` count is re-verified later during finalization. **One applied run per company/month/year**; a second apply offers "Bestehende Planung ersetzen" via `replace_monthly_planning_run`, which archives the old run.
 
@@ -706,6 +706,42 @@ Rules that are easy to undo:
   - every json column, searched for the id, except those `app_private.driver_reference_json_exclusions()` names with a reason.
 
   The list is read from the catalogue at call time, so a table added later is covered without a migration. `tests/rls/driver-delete-guard.sql` pins it as an exact set, so the addition is still seen. A live Reidey link is a reference. The guard stands aside once the company row is gone (the `20261016140000` pattern), so a company hard delete still removes its drivers. The `drivers_delete` policy is `is_company_admin()` with no page gate. An editor or a supervisor therefore deletes nothing: zero rows and no error, which is why the screen goes through `deleteChecked`. `is_company_admin()` is also true for a platform account in a support session. `public.driver_delete_check(p_driver_id)` answers `{ok, deletable, blockers:[{table, rows}]}`, and the dialog offers Deaktivieren when anything blocks. The eight cascades in `driverStatus.ts` are why: a delete that reached `salary_cash_receipts` would cut a gap into the GQ numbers a Steuerberater holds.
+- **A driver note can protect Fahrtenbuch trips, and a protected trip is carried, never planned** (owner, 06.12.2026; `20261206140000`, kit `tests/rls/driver-note-trips.sql`). This is PR 1 of 3: the historical wizards are PR 2, and the driver app referencing the ride at the time of the event is PR 3; both are listed in HANDOFF.md. The owner's reason: a driver showed the police the rides on his phone, and the company's record of them must never differ. `public.driver_note_trips` links a note to trips. A trip with a live link (`removed_at IS NULL`) is a geschützte Fahrt. Rules that are easy to undo:
+  - **Only an unchanged trip can be protected.**
+    - The INSERT trigger refuses a cancelled trip, a simulated trip, a trip already reassigned and a trip or note of another company.
+    - It is SECURITY DEFINER and runs before RLS, so it checks the caller's company **first** (`company_mismatch`, 42501) and answers a trip or note of another company exactly as one that does not exist. Otherwise the order of its refusals would tell a caller whether another company's trip is cancelled or simulated.
+    - "Reassigned" is `assigned_driver_id IS DISTINCT FROM original_driver_id`; the names are compared only when both ids are NULL.
+    - `protectableTripProblem()` (`src/utils/protectedTrips.ts`) is the browser's copy of the rule, and its test reads the trigger's body.
+    - Two cases are allowed on purpose. A trip of another driver than the note's may be linked; the dialog warns. A trip with no original driver may be linked; it stays without one.
+  - **The wall watches the two driver columns, never the lineage.**
+    - A BEFORE UPDATE trigger refuses any change of `assigned_driver_id` or `assigned_driver_name` on a protected trip, by any path (`trip_protected`).
+    - `assignment_planning_run_id`, `assignment_*` and `confirmed_*` stay writable. Without that, every apply, every replace and replace's detach would fail for a month holding a protected trip.
+    - `reassign_fahrtenbuch_trip` refuses a cancelled trip, then a protected one.
+    - `apply_monthly_planning_run` and `replace_monthly_planning_run` refuse the **whole** call (`protected_trip_in_change_set`) when one change row would move a protected trip. Their predicate is the wall's, exactly: the id `IS DISTINCT FROM` the stored one **or** the name `IS DISTINCT FROM` the stored one. With a weaker one (the name only when both ids are NULL), a row keeping the id under another spelling of the name passed the check and died on the wall with the generic `trip_protected`. Phase 4 writes a protected trip's row with the **stored** id and name, so the engine never trips it. They never skip a row silently, because `updated_trips` is re-verified at finalization.
+    - The migration's self-check captures each spliced function's owner, `prosecdef`, `proconfig` and ACL before the splice and requires them unchanged after it; a live body whose settings differ from the chain fails the release rather than being normalised.
+    - The three bodies were spliced from the catalogue. Their owner needs EXECUTE on `app_private.trip_is_protected`; the migration grants it and checks it.
+  - **A protected trip still gets its change row**, with `changed: false` and the **stored** driver id and name.
+    - That row keeps the trip in the run, so its hours stay in the driver's Stundennachweis and in finalization; both read a run's trips by `assignment_planning_run_id`.
+    - A protected trip whose original driver is unknown or not active gets no row and is reported as `protected_without_driver`, with the number of the block's unprotected trips that went open with it (`ordinary_trip_count`, a message var).
+    - That reading of the brief's "no change row" is the owner's to confirm (HANDOFF.md).
+  - **The engines plan around it.**
+    - Phase 1 splits a chain where protected trips of two original drivers meet. A block holding protected trips of one driver and unprotected trips of another stays one block and goes to the protected driver, **deliberately**: one vehicle, one chain, one driver, and splitting it would claim a mid-chain driver change the import never showed. The ordinary neighbours skip the planner's choice, and the preview's protected-trips panel counts them (`protectedCarriedCounts`).
+    - Phase 3 places protected blocks with their original driver before the greedy pass, force-including a driver who is deselected but active.
+    - `protected_trip` is a hard reject on every mover: greedy, move, swap, repair, manual candidate, unassign and undo.
+    - A rule the block breaks is a warning, "Geschützte Fahrt … Zuordnung unverändert", never a blocker.
+    - Phase 4's `protected_trip_changed` invalidates a change set that would move a protected trip.
+    - The transfer loop refuses a set holding a protected or cancelled trip before it starts (`tripTransferGuard.ts`).
+    - The forward plan places such a block with its original driver, and `monthlyPlanFahrtenbuchExport.ts` resolves a protected trip to the original driver at the join. **When it cannot** (that driver refused by a hard rule, or not selected, no known driver, or protected trips of two drivers, since the forward plan's blocks are not split by owner), the block is held **unassigned** and never reaches the ordinary pass, because the plan and the exported Fahrtenbuch would otherwise disagree on that trip. The plan shows it as the warning `protected_block_held`, naming the driver, the broken rule and the block's protected and ordinary trip counts. `refusalFor` answers `protected_trip` for every other driver, and the validator's `protected_trip_moved` violation catches an assignment that gets past it. Unlike Phase 3, the forward plan does **not** force a deselected owner in: it has no figures for a driver outside the pool, so the warning tells the operator to select them.
+  - **No export carries a mark** (audit 14-02 is not decided).
+    - The stored trip is the guarantee. Tests hold a protected trip's row equal to the original, and the `'original'` mode byte-identical.
+    - The screens show the protection instead: a badge naming the note type and a filter on the Fahrtenbuch view, a count and "Fahrten zuordnen" on the Notes page.
+  - **Removal is soft and one-way, and protection never lapses.**
+    - There is no DELETE policy. A removal writes `removed_at`, `removed_by` and `removed_reason` (1 to 500 characters, not blank, the operator's own words, not redacted in the support audit; like any value over 1 KiB, a reason of many multi-byte characters is copied there as `{"omitted": true, "bytes": n}`). Protecting the trip again takes a new link.
+    - A rejected note keeps protecting, and the Notes page says so.
+    - Deleting a note with live links, a protected trip, or an import holding one is refused; each guard stands aside once the company row is gone.
+    - `driver_notes.created_by` cascades, so deleting an office account whose notes protect trips is refused too. Changing that cascade is the owner's decision (HANDOFF.md).
+  - **No automatic link** by time, plate or GPS. A person chooses the trips.
+  - `NOTE_TYPE_LABEL_KEYS` (`src/utils/noteTypeLabelKeys.ts`) is the one map naming a note type, and `storedCodeLabels.test.ts` checks it covers the stored domain.
 - **Tankenquote** uses only receipts with Kategorie `Tanken` for that driver and period, and only the resulting percentage is displayed.
 - **Night/Sunday premiums**: Lohnart `1500` (25% steuerfrei) and `1501` (40% steuerfrei) are mutually exclusive — `1500 = nightSec − night0to4Sec`, `1501 = night0to4Sec`. Never double-count.
 - **Schicht compression** (max 3 shifts/day) is display- and export-only. It must not alter stored minutes, premium buckets, or Brutto figures.

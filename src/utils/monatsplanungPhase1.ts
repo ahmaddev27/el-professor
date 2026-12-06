@@ -20,7 +20,7 @@ export interface Phase1Options {
   maxBlockDurationMinutes?: number;
 }
 
-export type SplitReason = 'gap_gt_60' | 'max_duration_4_5h' | 'end_of_vehicle_day';
+export type SplitReason = 'gap_gt_60' | 'max_duration_4_5h' | 'end_of_vehicle_day' | 'protected_driver_change';
 export type MergeStatus = 'none' | 'merged_short' | 'short_warning';
 
 export interface Phase1Trip {
@@ -44,6 +44,23 @@ export interface Phase1Trip {
    * (Uhrzeit des Fahrtendes).
    */
   actual_end_ms?: number;
+  /**
+   * Present = the trip is protected (geschützte Fahrt, a driver note references
+   * it). The value is the trip's `original_driver_id`, which may be null (the
+   * import could not match the driver). Absent = an ordinary trip.
+   */
+  protectedOriginalDriverId?: string | null;
+}
+
+/** What a block carries when at least one of its trips is protected. */
+export interface Phase1ProtectedMarker {
+  /**
+   * The one original driver of the block's protected trips (null: unknown).
+   * A block never holds protected trips of two different original drivers.
+   */
+  originalDriverId: string | null;
+  /** The block's protected trips, in block order. */
+  tripIds: string[];
 }
 
 export interface Phase1TripRow {
@@ -81,6 +98,8 @@ export interface Phase1VehicleBlock {
   actual_start_ms?: number;
   /** UTC ms of block actual end (= curEnd.getTime()). Always set by Phase 1. */
   actual_end_ms?: number;
+  /** Set only when the block holds a protected trip; absent otherwise. */
+  protected?: Phase1ProtectedMarker;
 }
 
 export interface Phase1CoverageIssue {
@@ -184,6 +203,28 @@ interface ParsedTrip {
   startDt: Date;
   endDt: Date;
   excelRow: number | null;
+  /** undefined = ordinary trip; otherwise the protected trip's original driver. */
+  protectedOriginalDriverId?: string | null;
+}
+
+/** Protected trips of two different original drivers never share a block. */
+const protectedKey = (id: string | null | undefined): string => id ?? '\u0000none';
+
+function protectedMarkerOf(trips: Array<{ id: string; protectedOriginalDriverId?: string | null }>): Phase1ProtectedMarker | undefined {
+  const own = trips.filter(t => t.protectedOriginalDriverId !== undefined);
+  if (own.length === 0) return undefined;
+  return { originalDriverId: own[0].protectedOriginalDriverId ?? null, tripIds: own.map(t => t.id) };
+}
+
+function mergeMarkers(a?: Phase1ProtectedMarker, b?: Phase1ProtectedMarker): Phase1ProtectedMarker {
+  const first = a ?? b!;
+  return { originalDriverId: first.originalDriverId, tripIds: [...(a?.tripIds ?? []), ...(b?.tripIds ?? [])] };
+}
+
+/** True when the two blocks hold protected trips of different original drivers. */
+function protectedDriversConflict(a: Phase1VehicleBlock, b: Phase1VehicleBlock): boolean {
+  if (!a.protected || !b.protected) return false;
+  return protectedKey(a.protected.originalDriverId) !== protectedKey(b.protected.originalDriverId);
 }
 
 // ── main function ─────────────────────────────────────────────────────────────
@@ -263,6 +304,7 @@ export function buildPhase1VehicleBlocks(trips: Phase1Trip[], options: Phase1Opt
       startDt,
       endDt,
       excelRow: t.source_row_index,
+      ...(t.protectedOriginalDriverId !== undefined ? { protectedOriginalDriverId: t.protectedOriginalDriverId } : {}),
     });
   }
 
@@ -288,6 +330,7 @@ export function buildPhase1VehicleBlocks(trips: Phase1Trip[], options: Phase1Opt
       const gaps = [...internalGaps];
       const longestGap = gaps.length ? Math.max(...gaps) : 0;
       const tripIds = cur.map(t => t.id);
+      const protectedMarker = protectedMarkerOf(cur);
 
       // Excel rows: min/max across all trips in block (not first/last in sorted order).
       const excelNums = cur.map(t => t.excelRow).filter((r): r is number => r !== null);
@@ -327,6 +370,7 @@ export function buildPhase1VehicleBlocks(trips: Phase1Trip[], options: Phase1Opt
         merge_status: 'none',
         actual_start_ms: curStart.getTime(),
         actual_end_ms: curEnd.getTime(),
+        ...(protectedMarker ? { protected: protectedMarker } : {}),
       });
       cur = [];
       curStart = null;
@@ -351,7 +395,18 @@ export function buildPhase1VehicleBlocks(trips: Phase1Trip[], options: Phase1Opt
         curEnd = t.endDt;
         continue;
       }
-      const potentialEnd = t.endDt.getTime() > curEnd!.getTime() ? t.endDt : curEnd!;
+      // A protected trip is carried with its original driver, so two protected
+      // trips of different original drivers must not end up in one block.
+      const heldProtected = cur.find(c => c.protectedOriginalDriverId !== undefined);
+      if (heldProtected && t.protectedOriginalDriverId !== undefined
+          && protectedKey(heldProtected.protectedOriginalDriverId) !== protectedKey(t.protectedOriginalDriverId)) {
+        flush('protected_driver_change');
+        cur.push(t);
+        curStart = t.startDt;
+        curEnd = t.endDt;
+        continue;
+      }
+      const potentialEnd: Date = t.endDt.getTime() > curEnd!.getTime() ? t.endDt : curEnd!;
       const potentialDuration = minutesBetween(curStart!, potentialEnd);
       if (potentialDuration > maxBlockMinutes) {
         flush('max_duration_4_5h');
@@ -431,6 +486,7 @@ export function buildPhase1VehicleBlocks(trips: Phase1Trip[], options: Phase1Opt
         let mergedSomething = false;
         for (const c of candidates) {
           if (c.durAfter > maxBlockMinutes) continue;
+          if (protectedDriversConflict(cur, c.other)) continue;
           const left = bucket[c.atIdx];
           const right = bucket[c.atIdx + 1];
           const bridgeGap = gapTo(left, right);
@@ -471,6 +527,7 @@ export function buildPhase1VehicleBlocks(trips: Phase1Trip[], options: Phase1Opt
             merge_status: 'merged_short',
             actual_start_ms: left.actual_start_ms,
             actual_end_ms: right.actual_end_ms,
+            ...(left.protected || right.protected ? { protected: mergeMarkers(left.protected, right.protected) } : {}),
           };
           bucket.splice(c.atIdx, 2, merged);
           shortBlocksMerged++;

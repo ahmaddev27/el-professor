@@ -37,6 +37,7 @@ export const REFUSAL_KEYS: Record<AssignRefusal, TranslationKey> = {
   excluded_by_note: 'mplan.refusal.excludedByNote',
   vehicle_switch_gap: 'mplan.refusal.vehicleSwitchGap',
   no_usable_range: 'mplan.refusal.noUsableRange',
+  protected_trip: 'mplan.refusal.protectedTrip',
 };
 
 export const UNMET_REASON_KEYS: Record<UnmetInclusionReason, TranslationKey> = {
@@ -74,6 +75,7 @@ export const WARNING_KEYS: Record<PlanWarning['kind'], TranslationKey> = {
   source_overlap: 'mplan.warn.sourceOverlap',
   driver_without_range: 'mplan.warn.driverWithoutRange',
   driver_without_work: 'mplan.warn.driverWithoutWork',
+  protected_block_held: 'mplan.warn.protectedBlockHeld',
 };
 
 /** `2026-10-05` as `05.10.2026`; anything else was not a date worth repeating. */
@@ -122,6 +124,24 @@ export function describePlanWarning(warning: PlanWarning, context: PlanMessageCo
     }
     case 'driver_without_work':
       return t('mplan.warnDetail.driverWithoutWork', { driver });
+    case 'protected_block_held': {
+      const hold = facts.protectedHold;
+      if (!hold) return t('mplan.warn.protectedBlockHeld');
+      const counts = { block, protectedCount: hold.protectedTrips, ordinaryCount: hold.ordinaryTrips };
+      switch (hold.reason) {
+        case 'owner_refused':
+          return t('mplan.warnDetail.protectedHeldRefused', {
+            ...counts, driver, rule: hold.brokenRule ? t(REFUSAL_KEYS[hold.brokenRule]) : '',
+          });
+        case 'owner_not_selected':
+          return t('mplan.warnDetail.protectedHeldNotSelected', { ...counts, driver: hold.driverName || driver });
+        case 'owner_unknown':
+          return t('mplan.warnDetail.protectedHeldOwnerUnknown', counts);
+        case 'owners_differ':
+          return t('mplan.warnDetail.protectedHeldOwnersDiffer', counts);
+      }
+      return t('mplan.warn.protectedBlockHeld');
+    }
     case 'driver_without_range': {
       const problems = (facts.rangeProblems ?? []).map(p => t(RANGE_PROBLEM_KEYS[p])).join(', ');
       return problems
@@ -159,5 +179,7 @@ export function describePlanViolation(violation: PlanViolation, context: PlanMes
       return facts.assignedDriverId
         ? t('mplan.violationDetail.pinIgnoredOther', { block, driver, other: driverName(facts.assignedDriverId) })
         : t('mplan.violationDetail.pinIgnoredNobody', { block, driver });
+    case 'protected_trip_moved':
+      return t('mplan.violationDetail.protectedTripMoved', { block, driver });
   }
 }
