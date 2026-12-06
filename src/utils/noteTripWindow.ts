@@ -214,6 +214,3 @@ export function linkCountsByNote(links: readonly { noteId: string }[]): Map<stri
 export function rejectedNoteStillProtects(verificationStatus: string | null | undefined, linkCount: number): boolean {
   return verificationStatus === 'rejected' && linkCount > 0;
 }
-
-/** Note types that typically involve a ride shown to someone: the assign button is prominent there. */
-export const INCIDENT_NOTE_TYPES = ['accident', 'blitzer', 'kontrolle', 'breakdown', 'wait'] as const;

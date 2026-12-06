@@ -35,6 +35,7 @@ import MonatsplanungStundennachweisPreview from './MonatsplanungStundennachweisP
 import FinalizePlanningModal from './FinalizePlanningModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../contexts/LanguageContext';
+import { protectedTripErrorText } from '../utils/protectedTrips';
 import { transitionArrow, type TranslationKey } from '../i18n';
 import { engineText } from '../i18n/engineMessage';
 import { stripBidiIsolates } from '../utils/stripBidiIsolates';
@@ -60,6 +61,11 @@ interface Props {
   vehicleSwitchBufferMinutes?: number;
   sourceFileName: string;
   companyId: string;
+  /**
+   * Every driver of the company the planner may keep a protected block with, also
+   * one the selection left out. The engine never offers such a driver new work.
+   */
+  protectedDriverPool?: PlanningDriver[];
   onApplied?: () => void;
 }
 
@@ -94,6 +100,7 @@ const REASON_LABEL: Record<RejectReason, TranslationKey> = {
   vehicle_switch_buffer_violation: 'mp.reason.vehicleSwitchBuffer',
   one_vehicle_per_day: 'mp.reason.oneVehiclePerDay',
   note_constraint: 'mp.reason.noteConstraint',
+  protected_trip: 'mp.reason.protectedTrip',
 };
 
 // `evaluateManualCandidate` in monatsplanungPhase3.ts returns its blocking
@@ -109,6 +116,7 @@ const BLOCKING_CHECK_LABEL: Record<string, TranslationKey> = {
   'Fahrzeugwechsel-Puffer': 'mp.reason.vehicleSwitchBuffer',
   'Fahrer nutzt bereits anderes Fahrzeug an diesem Tag': 'mp.reason.oneVehiclePerDay',
   'Notiz-Einschränkung': 'mp.reason.noteConstraint',
+  'Geschützte Fahrt': 'mp.reason.protectedTrip',
   'Nicht ausgewählter Fahrer': 'mp.reason.driverNotSelected',
   'Fahrer nicht in Auswahl': 'mp.reason.driverNotInPool',
 };
@@ -261,6 +269,7 @@ export default function MonatsplanungAssignmentPreview({
   sourceFileName,
   companyId,
   onApplied,
+  protectedDriverPool,
 }: Props) {
   const { user } = useAuth();
   const { t, tPlural, language } = useTranslation();
@@ -731,7 +740,7 @@ export default function MonatsplanungAssignmentPreview({
     setRepairResult(null);
     try {
       const planningRunId = `${companyId}|${importId}|${month}|${year}`;
-      const r = assignBlocksPhase3(blocks, selectedDrivers, { oneVehiclePerDriverDay, vehicleSwitchBufferMinutes, driverNotesMap, planningRunId, inhaberSharePercent });
+      const r = assignBlocksPhase3(blocks, selectedDrivers, { oneVehiclePerDriverDay, vehicleSwitchBufferMinutes, driverNotesMap, planningRunId, inhaberSharePercent, protectedDriverPool });
 
       // Detect Inhaber driver name from the result
       const inhaberState = r.driverStates.find(s => s.driver.employment_type === 'company_owner');
@@ -868,7 +877,7 @@ export default function MonatsplanungAssignmentPreview({
       };
       const { data, error } = await supabase.rpc('apply_monthly_planning_run', { p_payload: payload });
       if (error) {
-        setApplyError(error.message);
+        setApplyError(protectedTripErrorText(t, error));
       } else {
         const summary = data as ApplyResultSummary;
         setApplyResult(summary);
@@ -935,7 +944,7 @@ export default function MonatsplanungAssignmentPreview({
         p_old_run_id: applyResult.planning_run_id,
       });
       if (error) {
-        setReplaceError(error.message);
+        setReplaceError(protectedTripErrorText(t, error));
         return;
       }
       const summary = data as ApplyResultSummary;
@@ -2685,6 +2694,23 @@ export default function MonatsplanungAssignmentPreview({
                       {phase4.consistencyIssues.length > 50 && (
                         <li>{t('mp.andMore', { count: phase4.consistencyIssues.length - 50 })}</li>
                       )}
+                    </ul>
+                  </details>
+                )}
+
+                {/* Protected trips (geschützte Fahrten): kept with their driver, never planned */}
+                {result && (result.protected_warnings.length > 0 || result.protected_without_driver.length > 0) && (
+                  <details className="rounded-xl glass-card" open>
+                    <summary className="px-4 py-3 text-sm font-semibold text-fg cursor-pointer">
+                      {t('mp.protected.title', { count: result.protected_warnings.length + result.protected_without_driver.length })}
+                    </summary>
+                    <ul className="px-4 pb-3 space-y-1 text-xs text-fg-muted">
+                      {result.protected_without_driver.map(p => (
+                        <li key={p.block_id}>• {p.vehicle_identifier} {fmtDate(p.service_date)}: {eng(p.reason, p.reasonKey)}</li>
+                      ))}
+                      {result.protected_warnings.slice(0, 50).map((w, i) => (
+                        <li key={`${w.block_id}-${i}`}>• {eng(w.detail, w.detailKey, w.detailVars)}</li>
+                      ))}
                     </ul>
                   </details>
                 )}

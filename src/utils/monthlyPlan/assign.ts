@@ -127,7 +127,8 @@ export interface UnassignedBlock {
 export interface PinConflict {
   blockId: string;
   driverId: string;
-  noteId: string;
+  /** Absent when the conflict comes from a protected trip's original driver rather than from a note's mandatory assignment. */
+  noteId?: string;
   brokenRule: AssignRefusal;
 }
 
@@ -185,6 +186,21 @@ export interface AssignOptions {
    * first, so the variant that places more blocks wins on its own merits.
    */
   ownerTakesSurplus?: boolean;
+}
+
+/**
+ * The one driver every protected trip of a block belongs to, or null when the
+ * block holds none, one with no known driver, or trips of different drivers.
+ */
+export function protectedOwnerOf(block: PlanBlock): string | null {
+  let owner: string | null = null;
+  for (const trip of block.trips) {
+    if (trip.protectedTripOwner === undefined) continue;
+    if (trip.protectedTripOwner === null) return null;
+    if (owner !== null && owner !== trip.protectedTripOwner) return null;
+    owner = trip.protectedTripOwner;
+  }
+  return owner;
 }
 
 export interface AssignResult {
@@ -729,6 +745,32 @@ export function assignBlocks(
       driverName: work.state.driver.name,
       reason: 'mandatory_note',
       noteId: pin.noteId,
+    });
+  }
+
+  // ── A protected trip stays with its own driver. A block holding protected trips
+  // of exactly one known driver goes to that driver, and a rule it would break is
+  // shown as a conflict, never forced through. Anything less certain (no known
+  // owner, two owners, an owner outside the pool) is left to the ordinary pass:
+  // the corrected Fahrtenbuch writes a protected ride's original driver whatever
+  // the plan says, so the plan cannot move that ride.
+  for (const block of blocks) {
+    if (taken.has(block.id)) continue;
+    const owner = protectedOwnerOf(block);
+    const work = owner === null ? undefined : works.get(owner);
+    if (!work) continue;
+    const refusal = refusalFor(work, block, availability, switchMinutes);
+    if (refusal) {
+      pinConflicts.push({ blockId: block.id, driverId: work.state.driver.id, brokenRule: refusal });
+      continue;
+    }
+    place(work, block);
+    taken.add(block.id);
+    assignments.push({
+      blockId: block.id,
+      driverId: work.state.driver.id,
+      driverName: work.state.driver.name,
+      reason: 'mandatory_note',
     });
   }
 

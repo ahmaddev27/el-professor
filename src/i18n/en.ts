@@ -7895,4 +7895,21 @@ export const en: PartialDictionary = {
   'protectedTrips.error.tripProtected':    'This trip is protected. Remove the protection in the note first.',
   'protectedTrips.error.tripSimulated':    'A simulated trip cannot be protected.',
   'protectedTrips.filter.only':            'Only protected trips',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.phase3.protected.warning.daily': 'Protected trip ({driver}, {vehicle} {date}): daily limit exceeded ({detail})',
+  'engine.phase3.protected.warning.monthly': 'Protected trip ({driver}, {vehicle} {date}): monthly limit exceeded ({detail})',
+  'engine.phase3.protected.warning.overlap': 'Protected trip ({driver}, {vehicle} {date}): overlaps with {other}',
+  'engine.phase3.protected.warning.switch': 'Protected trip ({driver}, {vehicle} {date}): vehicle switch gap to {other} too short',
+  'engine.phase3.protected.warning.vehicles': 'Protected trip ({driver}, {vehicle} {date}): several vehicles on one day ({detail})',
+  'engine.phase3.protected.warning.window': 'Protected trip ({driver}, {vehicle} {date}): outside the driver\'s working window',
+  'engine.phase3.protected.withoutDriver': 'Protected trip with no available driver: stays outside the plan',
+  'engine.phase3.reject.protectedTrip':    'Protected trip: the driver stays unchanged',
+  'engine.phase4.issue.protectedTripChanged': 'Protected trip {tripId}: the driver would be changed',
+  'mp.planner.splitProtectedDriver':       'Split: protected trip of another driver',
+  'mp.protected.title':                    'Protected trips ({count})',
+  'mp.reason.protectedTrip':               'Protected trip',
+  'stn.transfer.blockedByCanceled':        'Transfer not possible: {count} cancelled trip(s) cannot be reassigned.',
+  'stn.transfer.blockedByProtected':       'Transfer not possible: {count} protected trip(s) cannot change driver.',
+  'stn.transfer.protectedUnavailable':     'Protected trips could not be loaded. The transfer is not applied.',
 };

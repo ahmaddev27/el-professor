@@ -4,7 +4,7 @@ import type { NoteType } from './noteRules';
 /**
  * The dictionary key naming each `driver_notes.note_type`. One map, read by the
  * Notes page and by the Fahrtenbuch's protected-trip badge, so the two never
- * name the same stored code differently. `noteTripWindow.test.ts` pins that it
+ * name the same stored code differently. `noteTripWindow.test.ts` checks that it
  * covers every type `noteRules.ts` lists.
  */
 export const NOTE_TYPE_LABEL_KEYS: Readonly<Record<NoteType, TranslationKey>> = {

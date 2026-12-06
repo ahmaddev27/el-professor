@@ -37,7 +37,7 @@ import { NoteReviewPanel } from '../components/notes/NoteReviewPanel';
 import { NoteTripsDialog } from '../components/notes/NoteTripsDialog';
 import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
 import { protectedTripErrorText } from '../utils/protectedTrips';
-import { INCIDENT_NOTE_TYPES, linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
+import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
 
 interface Driver {
   id: string;
@@ -135,9 +135,18 @@ function carPickerOptions(
 // hook value. Every consumer resolves it. The effect each type carries is not
 // here: utils/noteRules.ts holds it once, for this screen, the CHECK in the
 // database and the tests that keep them equal.
-const NOTE_TYPES = ([
-  'general', 'sick', 'vacation', 'off', 'blitzer', 'accident', 'kontrolle', 'breakdown', 'wait', 'other',
-] as const).map(value => ({ value: value as string, label: NOTE_TYPE_LABEL_KEYS[value] }));
+const NOTE_TYPES = [
+  { value: 'general',   label: NOTE_TYPE_LABEL_KEYS.general },
+  { value: 'sick',      label: NOTE_TYPE_LABEL_KEYS.sick },
+  { value: 'vacation',  label: NOTE_TYPE_LABEL_KEYS.vacation },
+  { value: 'off',       label: NOTE_TYPE_LABEL_KEYS.off },
+  { value: 'blitzer',   label: NOTE_TYPE_LABEL_KEYS.blitzer },
+  { value: 'accident',  label: NOTE_TYPE_LABEL_KEYS.accident },
+  { value: 'kontrolle', label: NOTE_TYPE_LABEL_KEYS.kontrolle },
+  { value: 'breakdown', label: NOTE_TYPE_LABEL_KEYS.breakdown },
+  { value: 'wait',      label: NOTE_TYPE_LABEL_KEYS.wait },
+  { value: 'other',     label: NOTE_TYPE_LABEL_KEYS.other },
+];
 
 const PLANNING_BEHAVIOR_LABELS: Record<NotePlanningBehavior, TranslationKey> = {
   neutral: 'notes.effect.none',

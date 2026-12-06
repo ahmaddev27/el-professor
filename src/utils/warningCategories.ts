@@ -38,6 +38,10 @@ function extractDate(text: string): string | null {
  * one would silently move every warning it matched into `critical`.
  */
 function classify(text: string): WarningCategory {
+  // A protected trip is a fact a driver note refers to; what it breaks is a note
+  // for a person, not a defect in the plan, so it must not fall into `critical`.
+  if (text.includes('Geschützte Fahrt')) return 'note';
+
   if (
     text.includes('Ueberlappende Fahrten') ||
     text.includes('Mehr als 3 Schichten') ||
