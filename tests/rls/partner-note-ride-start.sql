@@ -407,7 +407,7 @@ BEGIN
   PERFORM _nr_rec('§4 the columns protectableTripProblem reads come back',
     (SELECT format('%s %s %s %s', p.is_canceled, p.is_simulated, p.original_driver_id = _nr_id('driver:d'), p.assigned_driver_id = _nr_id('driver:d2'))
        FROM note_trip_proposals(ARRAY[_nr_id('note:n1')]) p WHERE p.trip_id = _nr_id('trip:re')),
-    'false false true true');
+    'f f t t');
   PERFORM _nr_rec('§4 the distance is in seconds', (SELECT string_agg(p.distance_seconds::text, ',' ORDER BY p.proposal_rank)
        FROM note_trip_proposals(ARRAY[_nr_id('note:n1')]) p), '600,1200,1800,5400');
 
