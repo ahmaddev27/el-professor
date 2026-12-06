@@ -7924,4 +7924,13 @@ export const en: PartialDictionary = {
   'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: protected trips of two different drivers (count {protectedCount}). The block stays unassigned and goes to no driver; unprotected trips in it: {ordinaryCount}.',
   'mplan.warnDetail.protectedHeldRefused': '{block}: protected trips of {driver} (count {protectedCount}); that driver cannot take the block ({rule}). The block stays unassigned and goes to no other driver; unprotected trips in it: {ordinaryCount}.',
   'protectedTrips.error.generic':          'The database refused the change without giving a reason.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.protected.noOriginalDriver': 'Protected block {block} ({vehicle}) has no known original driver and stays unchanged.',
+  'engine.hwh.protected.notSelected':      'Protected block {block} ({vehicle}) stays with {driver}, although this driver is not selected for planning.',
+  'engine.hwh.protected.overTarget':       'Protected trips take {driver} over the hours target ({hours} h above).',
+  'engine.hwh.protected.planRefused':      'The plan would change {count} protected trip(s) (trips of a note). No file was created. Plan the month again.',
+  'engine.hwh.protected.savedPlanRefused': 'This saved plan changes {count} protected trip(s) (trips of a note). No file was created. Remove the link on the Notes page or plan the month again.',
+  'hwh.protected.exportRefused':           'A protected trip would change in the file ({count} cells). No file was created.',
+  'hwh.protected.occupancy':               'Protected',
 };

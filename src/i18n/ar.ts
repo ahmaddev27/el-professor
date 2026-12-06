@@ -7573,4 +7573,11 @@ export const ar: PartialDictionary = {
   'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: رحلات محمية لسائقَين مختلفَين (عددها {protectedCount}). تبقى الكتلة بلا سائق ولا تُعطى لأي سائق؛ الرحلات غير المحمية فيها: {ordinaryCount}.',
   'mplan.warnDetail.protectedHeldRefused': '{block}: رحلات محمية للسائق {driver} (عددها {protectedCount})، والسائق لا يستطيع أخذ الكتلة ({rule}). تبقى الكتلة بلا سائق ولا تُعطى لسائق آخر؛ الرحلات غير المحمية فيها: {ordinaryCount}.',
   'protectedTrips.error.generic': 'رفضت قاعدة البيانات التغيير دون ذكر سبب.',
+  'engine.hwh.protected.noOriginalDriver': 'الكتلة المحمية {block} ({vehicle}) ليس لها سائق أصلي معروف وتبقى دون تغيير.',
+  'engine.hwh.protected.notSelected': 'الكتلة المحمية {block} ({vehicle}) تبقى مع {driver}، مع أن هذا السائق غير مختار للتخطيط.',
+  'engine.hwh.protected.overTarget': 'الرحلات المحمية (geschützte Fahrten) تجعل {driver} يتجاوز هدف الساعات (بزيادة {hours} ساعة).',
+  'engine.hwh.protected.planRefused': 'الخطة ستغيّر {count} من الرحلات المحمية (geschützte Fahrten)، أي رحلات مرتبطة بملاحظة. لم يُنشأ أي ملف. خطّط الشهر من جديد.',
+  'engine.hwh.protected.savedPlanRefused': 'هذه الخطة المحفوظة تغيّر {count} من الرحلات المحمية (geschützte Fahrten)، أي رحلات مرتبطة بملاحظة. لم يُنشأ أي ملف. أزل الربط في صفحة الملاحظات أو خطّط الشهر من جديد.',
+  'hwh.protected.exportRefused': 'ستتغيّر رحلة محمية (geschützte Fahrt) في الملف ({count} خلايا). لم يُنشأ أي ملف.',
+  'hwh.protected.occupancy': 'محمية',
 };

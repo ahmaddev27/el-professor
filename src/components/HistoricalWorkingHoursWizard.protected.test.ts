@@ -94,9 +94,9 @@ describe('the Inhaber steps never take a protected trip', () => {
 
 describe('carried blocks stay occupancy in the free-window search', () => {
   const phase1 = buildVehicleBlocksForHistoricalWorkingHours([
-    // The owner's protected ride, 10:00–12:00, and d9's, on V-3, 14:00–16:00.
+    // The owner's protected ride, 10:00–12:00, and d9's, on V-3, 12:00–14:00.
     trip('t1', 'V-1', '2026-03-10', '10:00:00', '12:00:00', 'own', 'own'),
-    trip('t2', 'V-3', '2026-03-10', '14:00:00', '16:00:00', 'd9', 'd9'),
+    trip('t2', 'V-3', '2026-03-10', '12:00:00', '14:00:00', 'd9', 'd9'),
     // An ordinary ride on V-3 nobody takes: the Inhaber's to place.
     trip('t3', 'V-3', '2026-03-11', '14:00:00', '15:00:00', 'd5'),
   ]);
@@ -117,21 +117,20 @@ describe('carried blocks stay occupancy in the free-window search', () => {
     for (const w of fws.freeWindows) expect(w.startMs < end && w.endMs > start).toBe(false);
   });
 
+  // The owner is free again from 12:30 on the 10th; the Inhaber's one-hour ride
+  // placed there would run 12:30–13:30, while V-3 carries d9's protected ride.
+  const afterOwner = new Date(YEAR, MONTH - 1, 10, 12, 30).getTime();
+  const windowAt = (result: typeof fws) => result.candidateWindowsByBlock
+    .find(c => c.block.rides.some(r => r.tripId === 't3'))!
+    .candidateWindows.find(w => w.startMs === afterOwner)!;
+
   it('a carried block keeps its vehicle busy', () => {
-    const candidacy = fws.candidateWindowsByBlock.find(c => c.block.rides.some(r => r.tripId === 't3'))!;
-    const start = new Date(YEAR, MONTH - 1, 10, 14).getTime();
-    const end = new Date(YEAR, MONTH - 1, 10, 16).getTime();
-    const overlapping = candidacy.candidateWindows.filter(w => w.startMs < end && w.startMs + 3_600_000 > start);
-    expect(overlapping.length).toBeGreaterThan(0);
-    for (const w of overlapping) expect(w.vehicleFree).toBe(false);
+    expect(windowAt(fws).vehicleFree).toBe(false);
   });
 
-  it('control: without the carried blocks the same window is free', () => {
-    const bare = runInhaberFreeWindowSearch([], [], p2.surplusBlocks, phase1.blocks, p2.assignments, MONTH, YEAR);
-    expect(bare.inhaberOccupiedIntervals).toEqual([]);
-    const candidacy = bare.candidateWindowsByBlock.find(c => c.block.rides.some(r => r.tripId === 't3'))!;
-    const start = new Date(YEAR, MONTH - 1, 10, 14).getTime();
-    const end = new Date(YEAR, MONTH - 1, 10, 16).getTime();
-    expect(candidacy.candidateWindows.some(w => w.startMs < end && w.startMs + 3_600_000 > start && w.vehicleFree)).toBe(true);
+  it('control: the same window is free once d9’s block is not carried', () => {
+    const ownerOnly = runInhaberFreeWindowSearch([], [], p2.surplusBlocks, phase1.blocks, p2.assignments, MONTH, YEAR,
+      p2.protectedCarried.filter(c => c.isOwner));
+    expect(windowAt(ownerOnly).vehicleFree).toBe(true);
   });
 });

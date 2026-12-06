@@ -7998,4 +7998,13 @@ export const de = {
   'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: Geschützte Fahrten zweier verschiedener Fahrer (Anzahl {protectedCount}). Der Block bleibt unbesetzt und geht an keinen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
   'mplan.warnDetail.protectedHeldRefused': '{block}: Geschützte Fahrten von {driver} (Anzahl {protectedCount}), der Fahrer kann den Block nicht übernehmen ({rule}). Der Block bleibt unbesetzt und geht an keinen anderen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
   'protectedTrips.error.generic':          'Die Datenbank hat die Änderung abgelehnt, ohne einen Grund zu nennen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.protected.noOriginalDriver': 'Geschützter Block {block} ({vehicle}) hat keinen bekannten Originalfahrer und bleibt unverändert.',
+  'engine.hwh.protected.notSelected':      'Geschützter Block {block} ({vehicle}) bleibt bei {driver}, obwohl dieser Fahrer nicht zur Planung ausgewählt ist.',
+  'engine.hwh.protected.overTarget':       'Geschützte Fahrten bringen {driver} über das Stundenziel ({hours} Std. darüber).',
+  'engine.hwh.protected.planRefused':      'Der Plan würde {count} geschützte Fahrt(en) (Fahrten zur Notiz) ändern. Es wurde keine Datei erstellt. Planen Sie den Monat neu.',
+  'engine.hwh.protected.savedPlanRefused': 'Dieser gespeicherte Plan ändert {count} geschützte Fahrt(en) (Fahrten zur Notiz). Es wurde keine Datei erstellt. Entfernen Sie die Verknüpfung auf der Seite Notizen oder planen Sie den Monat neu.',
+  'hwh.protected.exportRefused':           'Eine geschützte Fahrt würde in der Datei geändert ({count} Zellen). Es wurde keine Datei erstellt.',
+  'hwh.protected.occupancy':               'Geschützt',
 } as const;
