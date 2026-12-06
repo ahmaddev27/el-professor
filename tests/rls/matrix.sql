@@ -2281,8 +2281,14 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 -- 20261206140000: page 'notes' like driver_notes, plus the created_by term on INSERT. No DELETE
 -- policy and no DELETE grant, so every delete cell is a privilege refusal. The guard refuses a
 -- move (and any change of company_id) for every writer, the owner included.
+-- I: the other company's row is T, not R. The INSERT trigger checks the caller's company
+-- first (review F4: a SECURITY DEFINER trigger must not tell a caller anything about another
+-- company's trip), and a BEFORE INSERT trigger runs ahead of the policy's WITH CHECK, so the
+-- trigger refuses that row (42501 company_mismatch) before the policy would. The boundary is
+-- unchanged: the same rows are refused, by an earlier wall. viewer's own row is still the
+-- page gate (R), and staff_view still the read-only context (TT).
 ('driver_note_trips',                  'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
-('driver_note_trips',                  'I', 'PP', 'RR', 'YR', 'YR', 'YR', 'RY', 'RR', NULL),
+('driver_note_trips',                  'I', 'PP', 'RT', 'YT', 'YT', 'YT', 'TY', 'TT', NULL),
 ('driver_note_trips',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 ('driver_note_trips',                  'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('driver_note_trips',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
