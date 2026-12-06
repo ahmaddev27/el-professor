@@ -7580,4 +7580,8 @@ export const ar: PartialDictionary = {
   'engine.hwh.protected.savedPlanRefused': 'هذه الخطة المحفوظة تغيّر {count} من الرحلات المحمية (geschützte Fahrten)، أي رحلات مرتبطة بملاحظة. لم يُنشأ أي ملف. أزل الربط في صفحة الملاحظات أو خطّط الشهر من جديد.',
   'hwh.protected.exportRefused': 'ستتغيّر رحلة محمية (geschützte Fahrt) في الملف ({count} خلايا). لم يُنشأ أي ملف.',
   'hwh.protected.occupancy': 'محمية',
+  'engine.hwh.export.protectedRowChanged': 'التصدير محظور: خلايا من رحلات محمية (geschützte Fahrten) مرتبطة بملاحظات تختلف عن الملف الأصلي (العدد: {count}). لم يُنشأ أي ملف.',
+  'engine.hwh.export.protectedRowPatched': 'التصدير محظور: كان تعديلٌ سيمسّ صفوف رحلات محمية (geschützte Fahrten) مرتبطة بملاحظات (العدد: {count}). لم يُنشأ أي ملف.',
+  'engine.hwh.export.protectedTripDriverChanged': 'رحلة محمية (geschützte Fahrt) مرتبطة بملاحظة أُسندت إلى سائق آخر: {driver}',
+  'engine.hwh.export.protectedTripTimeChanged': 'رحلة محمية (geschützte Fahrt) مرتبطة بملاحظة نُقل وقتها',
 };

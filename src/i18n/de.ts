@@ -8007,4 +8007,10 @@ export const de = {
   'engine.hwh.protected.savedPlanRefused': 'Dieser gespeicherte Plan ändert {count} geschützte Fahrt(en) (Fahrten zur Notiz). Es wurde keine Datei erstellt. Entfernen Sie die Verknüpfung auf der Seite Notizen oder planen Sie den Monat neu.',
   'hwh.protected.exportRefused':           'Eine geschützte Fahrt würde in der Datei geändert ({count} Zellen). Es wurde keine Datei erstellt.',
   'hwh.protected.occupancy':               'Geschützt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowChanged': 'Export blockiert: {count} Zelle(n) geschützter Fahrten (Fahrten zur Notiz) weichen von der Originaldatei ab. Es wurde keine Datei erstellt.',
+  'engine.hwh.export.protectedRowPatched': 'Export blockiert: Eine Änderung hätte {count} Zeile(n) geschützter Fahrten (Fahrten zur Notiz) betroffen. Es wurde keine Datei erstellt.',
+  'engine.hwh.export.protectedTripDriverChanged': 'Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: {driver}',
+  'engine.hwh.export.protectedTripTimeChanged': 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben',
 } as const;

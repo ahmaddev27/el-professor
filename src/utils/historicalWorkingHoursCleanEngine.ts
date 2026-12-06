@@ -2235,7 +2235,9 @@ export type FinalAssignmentType =
   | 'owner_surplus_assignment'
   | 'owner_overflow_time_shift'
   | 'invalid_original_block'
-  | 'unassigned';
+  | 'unassigned'
+  /** A protected trip (geschützte Fahrt) carried under its original driver at its original time. */
+  | 'protected_original';
 
 export interface FinalBlockAssignmentRow {
   sourceRowIndex: number | null;
@@ -2263,6 +2265,13 @@ export interface FinalBlockAssignmentRow {
   isExportable: boolean;
   validationReason: string | null;
   rawTrip: FahrtenbuchTrip;
+  /**
+   * Set only for a protected trip (geschützte Fahrt), with the trip's
+   * `original_driver_id` beside it: the row must keep that driver and its
+   * original time, or the validation refuses it (`PROTECTED_TRIP_CHANGED`).
+   */
+  protectedTrip?: true;
+  protectedOriginalDriverId?: string | null;
 }
 
 export interface FinalBlockAssignmentSnapshotValidation {
@@ -2410,6 +2419,9 @@ export function buildFinalBlockAssignmentSnapshot(
       isExportable,
       validationReason,
       rawTrip: ride.rawTrip,
+      ...(ride.protectedOriginalDriverId !== undefined
+        ? { protectedTrip: true as const, protectedOriginalDriverId: ride.protectedOriginalDriverId }
+        : {}),
     };
   };
 
@@ -2423,7 +2435,28 @@ export function buildFinalBlockAssignmentSnapshot(
       rows.push(buildRow(
         fullRide, a.blockId,
         a.driverId, a.driverName,
-        'regular', 'regular_block_assignment',
+        'regular', a.protectedTrip ? 'protected_original' : 'regular_block_assignment',
+        fullRide.originalStartMs, fullRide.originalEndMs,
+        true, null,
+      ));
+      assignedTripIds.add(ride.tripId);
+    }
+  }
+
+  // 1b. Protected blocks the regular assignment carried (owner, 06.12.2026, PR 2
+  // default 7): each ride under its original driver at its original time, the
+  // owner's as the Inhaber's. Never planned, so no later step reaches them.
+  for (const c of regularAssignmentResult.protectedCarried ?? []) {
+    const block = blockById.get(c.blockId);
+    if (!block) continue;
+    for (const ride of block.rides) {
+      if (assignedTripIds.has(ride.tripId)) continue;
+      const fullRide = rideByTripId.get(ride.tripId);
+      if (!fullRide) continue;
+      rows.push(buildRow(
+        fullRide, c.blockId,
+        c.originalDriverId, c.originalDriverName,
+        c.isOwner ? 'inhaber' : 'regular', 'protected_original',
         fullRide.originalStartMs, fullRide.originalEndMs,
         true, null,
       ));
@@ -2531,8 +2564,9 @@ export function buildFinalBlockAssignmentSnapshot(
   // Keep combined for backward compat
   const outsideMonthRows = [...appCreatedOutsideMonthRows, ...originalCrossMonthRows];
 
+  // A protected trip with no known driver keeps the file's name cell: no driver is missing.
   const missingFinalDriverCount = rows.filter(
-    r => r.isExportable && !r.finalDriverId
+    r => r.isExportable && !r.finalDriverId && !r.protectedTrip
   ).length;
 
   const invalidDatetimeCount = rows.filter(
@@ -2604,6 +2638,7 @@ export interface HistoricalWorkingHoursExportValidationResult {
     lohnartBucketsRespected: boolean;
     unshiftedTimesConsistent: boolean;
     noRegularDriverTimeChanged: boolean;
+    noProtectedTripChanged: boolean;
   };
   finalExportOverlaps: FinalExportOverlapResult;
 }
@@ -2859,7 +2894,7 @@ export function validateHistoricalWorkingHoursExportReadiness(
 
   const noMissingFinalDrivers = v.missingFinalDriverCount === 0;
   if (!noMissingFinalDrivers) {
-    const noDriver = rows.filter(r => r.isExportable && !r.finalDriverId);
+    const noDriver = rows.filter(r => r.isExportable && !r.finalDriverId && !r.protectedTrip);
     for (const r of noDriver.slice(0, 20)) {
       issues.push({ code: 'MISSING_FINAL_DRIVER', severity: 'error', message: 'Exportierbarer Eintrag ohne finalen Fahrer', row: r.sourceRowIndex, blockId: r.blockId, vehicle: r.vehicle, messageKey: 'engine.hwh.export.missingFinalDriver' });
     }
@@ -2882,7 +2917,9 @@ export function validateHistoricalWorkingHoursExportReadiness(
 
   let onlyAllowedDrivers = true;
   if (allowedSet.size > 0) {
-    const disallowed = rows.filter(r => r.isExportable && r.finalDriverId && !allowedSet.has(r.finalDriverId));
+    // A protected trip under its own original driver is carried, not chosen: it needs no place in the selection.
+    const disallowed = rows.filter(r => r.isExportable && r.finalDriverId && !allowedSet.has(r.finalDriverId)
+      && !(r.protectedTrip && r.finalDriverId === r.protectedOriginalDriverId));
     if (disallowed.length > 0) {
       onlyAllowedDrivers = false;
       const seen = new Set<string>();
@@ -2893,6 +2930,24 @@ export function validateHistoricalWorkingHoursExportReadiness(
           issues.push({ code: 'DRIVER_NOT_ALLOWED', severity: 'error', message: `Fahrer nicht in Auswahl: ${r.finalDriverName ?? r.finalDriverId}`, driverName: r.finalDriverName, vehicle: r.vehicle, messageKey: 'engine.hwh.export.driverNotAllowed', messageVars: { driver: r.finalDriverName ?? r.finalDriverId ?? '' } });
         }
       }
+    }
+  }
+
+  // ── 7b. Protected trips (geschützte Fahrten) ─────────────────────────────
+  // Rule preserved (owner, 06.12.2026, PR 2 default 7): a protected trip is
+  // carried, not planned. Its row keeps the original driver and the original
+  // time; anything else is a defect of ours and blocks the export.
+
+  let noProtectedTripChanged = true;
+  for (const r of rows) {
+    if (!r.protectedTrip) continue;
+    if (r.timeChanged) {
+      noProtectedTripChanged = false;
+      issues.push({ code: 'PROTECTED_TRIP_CHANGED', severity: 'error', message: 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben', row: r.sourceRowIndex, blockId: r.blockId, driverName: r.finalDriverName, vehicle: r.vehicle, messageKey: 'engine.hwh.export.protectedTripTimeChanged' });
+    }
+    if ((r.finalDriverId ?? null) !== (r.protectedOriginalDriverId ?? null)) {
+      noProtectedTripChanged = false;
+      issues.push({ code: 'PROTECTED_TRIP_CHANGED', severity: 'error', message: `Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: ${r.finalDriverName ?? '—'}`, row: r.sourceRowIndex, blockId: r.blockId, driverName: r.finalDriverName, vehicle: r.vehicle, messageKey: 'engine.hwh.export.protectedTripDriverChanged', messageVars: { driver: r.finalDriverName ?? '—' } });
     }
   }
 
@@ -3118,6 +3173,7 @@ export function validateHistoricalWorkingHoursExportReadiness(
     lohnartBucketsRespected,
     unshiftedTimesConsistent,
     noRegularDriverTimeChanged,
+    noProtectedTripChanged,
   };
 
   const isExportReady = errorCount === 0;

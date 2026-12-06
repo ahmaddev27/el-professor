@@ -89,7 +89,7 @@ describe('splitRidesByProtectedDriver', () => {
   });
 
   it('returns an ordinary chain as it came', () => {
-    const rides = [{ id: 'a' }, { id: 'b' }];
+    const rides: Array<{ id: string; protectedOriginalDriverId?: string | null }> = [{ id: 'a' }, { id: 'b' }];
     expect(splitRidesByProtectedDriver(rides)).toEqual([rides]);
   });
 });

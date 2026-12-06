@@ -7933,4 +7933,10 @@ export const en: PartialDictionary = {
   'engine.hwh.protected.savedPlanRefused': 'This saved plan changes {count} protected trip(s) (trips of a note). No file was created. Remove the link on the Notes page or plan the month again.',
   'hwh.protected.exportRefused':           'A protected trip would change in the file ({count} cells). No file was created.',
   'hwh.protected.occupancy':               'Protected',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.hwh.export.protectedRowChanged': 'Export blocked: {count} cell(s) of protected trips (trips linked to a note) differ from the original file. No file was created.',
+  'engine.hwh.export.protectedRowPatched': 'Export blocked: a change would have touched {count} row(s) of protected trips (trips linked to a note). No file was created.',
+  'engine.hwh.export.protectedTripDriverChanged': 'Protected trip (trip linked to a note) assigned to another driver: {driver}',
+  'engine.hwh.export.protectedTripTimeChanged': 'Protected trip (trip linked to a note) moved in time',
 };

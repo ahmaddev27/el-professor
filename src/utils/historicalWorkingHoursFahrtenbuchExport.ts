@@ -19,6 +19,9 @@ import type {
 } from './historicalWorkingHoursCleanEngine';
 import type { FinalExportRow } from './historicalRowLevelEngine';
 import { validateRowLevelOverlapsForExport } from './historicalRowLevelEngine';
+// Type-only: a refusal names a dictionary key beside its German text.
+import type { EngineMessageKey, EngineMessageVars } from '../i18n/engineMessageTypes';
+import { isProtectedRide, ProtectedTripPlanError } from './historicalProtectedTrips';
 
 // ── Column detection ──────────────────────────────────────────────────────────
 
@@ -366,6 +369,9 @@ export interface GeneratedWorksheetAuditResult {
 export interface FahrtenbuchExportResult {
   success: boolean;
   error?: string;
+  /** Set beside `error` where the refusal has a dictionary key (the protected-trip refusals). */
+  errorKey?: EngineMessageKey;
+  errorVars?: EngineMessageVars;
   fileName?: string;
   worksheetAudit?: GeneratedWorksheetAuditResult;
 }
@@ -1155,6 +1161,28 @@ function selfCheck(
   return violations;
 }
 
+/**
+ * The refs of every cell in the given rows that the patched worksheet does not
+ * carry byte for byte as the original: changed, removed or added.
+ */
+export function protectedRowCellChanges(
+  origWsXml: string,
+  patchedWsXml: string,
+  xmlRows: ReadonlySet<number>,
+): string[] {
+  const origCells    = extractCells(origWsXml);
+  const patchedCells = extractCells(patchedWsXml);
+  const changed: string[] = [];
+  for (const [ref, origInfo] of origCells) {
+    if (!xmlRows.has(parseCellRef(ref).row)) continue;
+    if (patchedCells.get(ref)?.fullMatch !== origInfo.fullMatch) changed.push(ref);
+  }
+  for (const ref of patchedCells.keys()) {
+    if (xmlRows.has(parseCellRef(ref).row) && !origCells.has(ref)) changed.push(ref);
+  }
+  return changed;
+}
+
 // ── Trigger download ──────────────────────────────────────────────────────────
 
 function triggerDownload(bytes: Uint8Array, fileName: string): void {
@@ -1355,6 +1383,48 @@ export async function exportHistoricalWorkingHoursFahrtenbuch(
       }
     }
 
+    // ── 8a. Protected trips (geschützte Fahrten) ─────────────────────────────
+    // Rule preserved (owner, 06.12.2026, PR 2 default 8): a protected trip's row
+    // is written exactly as imported. No cell of it is patched (driver, start,
+    // end, order time), none of its refs is allowed, so the self-check sees any
+    // change, and two assertions of their own stand before and after the patch.
+    // A plan that moved one is a defect of ours: no file. A month without
+    // protected trips has an empty set, and nothing below changes.
+    const protectedXmlRows = new Set<number>();
+    const protectedTripIdByXmlRow = new Map<number, string>();
+    for (const trip of allTrips) {
+      if (!isProtectedRide(trip) || trip.source_row_index == null) continue;
+      const xmlRow = xmlHeaderRow + 1 + trip.source_row_index;
+      protectedXmlRows.add(xmlRow);
+      protectedTripIdByXmlRow.set(xmlRow, trip.id);
+    }
+    if (protectedXmlRows.size > 0) {
+      // The row-level engine never exports a protected row; the snapshot carries
+      // one with its original driver and time. Either way, a protected row that
+      // reaches this list changed is a plan that moved it: refuse, never drop the
+      // change in silence. An unchanged snapshot row is simply not patched.
+      const protectedDriverByTripId = new Map(
+        allTrips.filter(isProtectedRide).map(t => [t.id, t.protectedOriginalDriverId ?? null] as const),
+      );
+      const moved = new Set<string>();
+      if (rowLevelFinalRows) {
+        for (const r of rowLevelFinalRows) {
+          const tripId = protectedTripIdByXmlRow.get(xmlHeaderRow + 1 + r.sourceRowIndex);
+          if (tripId && r.isExportable) moved.add(tripId);
+        }
+      } else {
+        for (const r of snapshotResult.rows) {
+          if (!r.isExportable || !protectedDriverByTripId.has(r.tripId)) continue;
+          if (r.timeChanged || (r.finalDriverId ?? null) !== protectedDriverByTripId.get(r.tripId)) moved.add(r.tripId);
+        }
+      }
+      if (moved.size > 0) {
+        const refusal = new ProtectedTripPlanError([...moved].sort(), 'live');
+        return { success: false, error: refusal.message, errorKey: refusal.messageKey, errorVars: refusal.messageVars };
+      }
+      patchableRows = patchableRows.filter(r => !protectedXmlRows.has(xmlHeaderRow + 1 + r.sourceRowIndex));
+    }
+
     interface CellPatch {
       cellRef: string;
       newStringValue: string;
@@ -1416,6 +1486,19 @@ export async function exportHistoricalWorkingHoursFahrtenbuch(
       };
     }
 
+    // ── 9a. No patch may reach a protected trip's row (before the patch) ─────
+    if (protectedXmlRows.size > 0) {
+      const reached = new Set(patches.map(p => parseCellRef(p.cellRef).row).filter(r => protectedXmlRows.has(r)));
+      if (reached.size > 0) {
+        return {
+          success: false,
+          error: `Export blockiert: Eine Änderung hätte ${reached.size} Zeile(n) geschützter Fahrten (Fahrten zur Notiz) betroffen. Es wurde keine Datei erstellt.`,
+          errorKey: 'engine.hwh.export.protectedRowPatched',
+          errorVars: { count: reached.size },
+        };
+      }
+    }
+
     // Pre-check: unshifted rows must not have time changes (redundant safety check, kept for safety)
     for (const row of patchableRows) {
       if (!row.timeChanged) {
@@ -1465,6 +1548,19 @@ export async function exportHistoricalWorkingHoursFahrtenbuch(
         success: false,
         error: `Export blockiert: Nicht erlaubte Zellwerte wurden verändert.\n${examples}`,
       };
+    }
+
+    // ── 11a. A protected trip's row is the original, cell for cell (after the patch) ──
+    if (protectedXmlRows.size > 0) {
+      const changed = protectedRowCellChanges(originalWsXml, patchedWsXml, protectedXmlRows);
+      if (changed.length > 0) {
+        return {
+          success: false,
+          error: `Export blockiert: ${changed.length} Zelle(n) geschützter Fahrten (Fahrten zur Notiz) weichen von der Originaldatei ab. Es wurde keine Datei erstellt.`,
+          errorKey: 'engine.hwh.export.protectedRowChanged',
+          errorVars: { count: changed.length },
+        };
+      }
     }
 
     // ── 11b. Generated worksheet self-audit ───────────────────────────────────

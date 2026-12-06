@@ -18,6 +18,7 @@ import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 // Type-only: the engine names a dictionary key beside its German text.
 import type { EngineMessageKey, EngineMessageVars } from '../i18n/engineMessageTypes';
 import { nextLocalMidnightMs } from './localDayWindow';
+import { isProtectedRide, withoutProtectedBlocks } from './historicalProtectedTrips';
 import {
   buildVehicleBlocksForHistoricalWorkingHours,
   assignRegularDriversToVehicleBlocks,
@@ -119,7 +120,9 @@ export type FinalAssignmentType =
   | 'inhaber_shifted'
   | 'invalid_original'
   | 'unassigned'
-  | 'canceled';
+  | 'canceled'
+  /** A protected trip (geschützte Fahrt): carried as imported, never patched. */
+  | 'protected_original';
 
 /**
  * Single source-of-truth row for the exported Fahrtenbuch.
@@ -160,8 +163,11 @@ export interface FinalExportRow {
   timeChanged: boolean;
   isExportable: boolean;
 
-  /** 'ok' | 'overlap_driver' | 'overlap_vehicle' | 'missing_time' | 'invalid_original' | 'unassigned' | 'canceled' */
+  /** 'ok' | 'overlap_driver' | 'overlap_vehicle' | 'missing_time' | 'invalid_original' | 'unassigned' | 'canceled' | 'protected' */
   validationStatus: string;
+
+  /** Set only for a protected trip (geschützte Fahrt). */
+  protectedTrip?: true;
 }
 
 // ── Overlap result ────────────────────────────────────────────────────────────
@@ -354,8 +360,10 @@ function placeInhaberOriginalTime(
   driverOccupied: Map<string, OccInterval[]>,
   vehicleOccupied: Map<string, OccInterval[]>,
 ): InhaberPlacementResult {
-  // Sort by earliest start, then longest block first
-  const sorted = [...surplusBlocks].sort((a, b) => {
+  // Sort by earliest start, then longest block first. A protected block is
+  // carried, never placed (PR 2 default 7): the surplus holds none by
+  // construction, and this filter keeps it so.
+  const sorted = [...withoutProtectedBlocks(surplusBlocks)].sort((a, b) => {
     if (a.blockStartMs !== b.blockStartMs) return a.blockStartMs - b.blockStartMs;
     return b.blockDurationSec - a.blockDurationSec;
   });
@@ -431,8 +439,9 @@ function shiftInhaberBlocks(
   const monthStart     = new Date(options.year, options.month - 1, 1, 0, 0, 0, 0).getTime();
   const nextMonthStart = new Date(options.year, options.month,     1, 0, 0, 0, 0).getTime();
 
-  // Sort: longest first, then earliest start
-  const sorted = [...blocksToShift].sort((a, b) => {
+  // Sort: longest first, then earliest start. A protected block is never
+  // shifted (PR 2 default 7).
+  const sorted = [...withoutProtectedBlocks(blocksToShift)].sort((a, b) => {
     if (b.blockDurationSec !== a.blockDurationSec) return b.blockDurationSec - a.blockDurationSec;
     return a.blockStartMs - b.blockStartMs;
   });
@@ -586,6 +595,7 @@ function buildRowForTrip(
   let validationStatus = 'ok';
   if (!isExportable) {
     if (assignmentType === 'canceled') validationStatus = 'canceled';
+    else if (assignmentType === 'protected_original') validationStatus = 'protected';
     else if (assignmentType === 'invalid_original') validationStatus = 'invalid_original';
     else validationStatus = 'unassigned';
   } else if (!usedStartMs || !usedEndMs) {
@@ -615,6 +625,7 @@ function buildRowForTrip(
     timeChanged,
     isExportable,
     validationStatus,
+    ...(isProtectedRide(trip) ? { protectedTrip: true as const } : {}),
   };
 }
 
@@ -835,7 +846,12 @@ export function runHistoricalArbeitsstundenRowLevelEngine(
   const vehicleOccupied = new Map<string, OccInterval[]>();
 
   // ── Step 4: Regular driver assignment ─────────────────────────────────────
-  const aResult = assignRegularDriversToVehicleBlocks(phase1, regularTargets, assignmentStrategy);
+  // The owner is named only so a protected block of the owner's is carried as
+  // the owner's; without protected trips the option changes nothing.
+  const aResult = assignRegularDriversToVehicleBlocks(
+    phase1, regularTargets, assignmentStrategy, undefined,
+    inhaber ? { ownerDriverId: inhaber.driverId } : undefined,
+  );
 
   // ── Step 4b: Validate and register regular assignments through shared occupancy ──
   // The clean engine checks driver-vs-driver overlaps but not vehicle overlaps.
@@ -848,7 +864,21 @@ export function runHistoricalArbeitsstundenRowLevelEngine(
     return a.blockId.localeCompare(b.blockId);
   });
 
+  // Protected blocks first (owner, 06.12.2026, PR 2 default 7): a protected trip
+  // is carried, not planned. It is never rejected into the Inhaber's surplus,
+  // and every block placed after it sees it as its driver's and its vehicle's
+  // busy time. A month without protected trips skips both loops.
   for (const assignment of sortedAssignments) {
+    if (!assignment.protectedTrip) continue;
+    addBlockToOccupancy(ridesByBlockId.get(assignment.blockId) ?? [], assignment.vehicle, assignment.driverName, 0, assignment.blockId, driverOccupied, vehicleOccupied);
+  }
+  for (const carried of aResult.protectedCarried ?? []) {
+    const occupant = carried.isOwner && inhaber ? inhaber.driverName : (carried.originalDriverName ?? '');
+    addBlockToOccupancy(ridesByBlockId.get(carried.blockId) ?? [], carried.vehicle, occupant, 0, carried.blockId, driverOccupied, vehicleOccupied);
+  }
+
+  for (const assignment of sortedAssignments) {
+    if (assignment.protectedTrip) continue;
     const rides = ridesByBlockId.get(assignment.blockId) ?? [];
 
     // Internal block overlap check: if a block's own rides overlap, skip it
@@ -1049,6 +1079,13 @@ export function runHistoricalArbeitsstundenRowLevelEngine(
     }
 
     const tripId = trip.id;
+
+    // A protected trip keeps the file's driver and times and is never patched:
+    // not exportable here means "the XLSX keeps the original value".
+    if (isProtectedRide(trip)) {
+      finalRows.push(buildRowForTrip(trip, 'protected_original', tripIdToBlockId.get(tripId) ?? null, '', 0, 0, false));
+      continue;
+    }
 
     // Regular assignment
     const regAssign = regularByTripId.get(tripId);
