@@ -313,6 +313,19 @@ function deserializeRows(rawRows: unknown[], month: number, year: number): DayRo
   }));
 }
 
+// The rows as `rows_json` keeps them after a save on this page. A sheet first
+// saved by the Monatsplanung carries `ausgleich_min` / `ausgleich_side`; the
+// rows here may have been edited by hand, so neither key survives the save.
+export function storageRowsOfPage(rows: DayRow[], year: number, month: number) {
+  return rows.map(({ date: _date, ...r }) => {
+    const { ausgleich_min: _min, ausgleich_side: _side, ...kept } = r as typeof r & Record<string, unknown>;
+    return {
+      ...kept,
+      date_key: `${year}-${String(month).padStart(2, '0')}-${String(r.dayIndex).padStart(2, '0')}`,
+    };
+  });
+}
+
 // ─── Time helpers ───────────────────────────────────────────────────────────
 
 function hhmm(h: number, m: number): string {
@@ -3518,10 +3531,7 @@ const StundennachweisPage: React.FC = () => {
     try {
       const workingDays = rows.filter(r => r.grundlohn).length;
       // Serialize rows with stable local date_key instead of raw Date objects
-      const rowsForStorage = rows.map(({ date: _date, ...r }) => ({
-        ...r,
-        date_key: `${selYear}-${String(selMonth).padStart(2, '0')}-${String(r.dayIndex).padStart(2, '0')}`,
-      }));
+      const rowsForStorage = storageRowsOfPage(rows, selYear, selMonth);
       const { error } = await supabase
         .from('saved_stundennachweise')
         .upsert({
@@ -3549,6 +3559,8 @@ const StundennachweisPage: React.FC = () => {
           totals_target_json:  genMode === 'totals' ? totalsTarget : null,
           work_window_json:    workWindow ?? null,
           is_simulated:        archiveSimulated,
+          // Rows edited here no longer carry the Monatsplanung's Ausgleich.
+          generation_settings_json: null,
           updated_at:          new Date().toISOString(),
         }, { onConflict: 'company_id,driver_id,month,year' });
       if (error) throw error;

@@ -44,6 +44,7 @@ const LABELS: ArchiveExportLabels = {
   personalnummer: 'Personalnr.',
   workingDays: 'Arbeitstage',
   grundlohn: 'Std. Grundlohn',
+  ausgleichUndistributed: 'Ausgleich-Rest (Std.)',
   nachtarbeit: 'Std. Nachtarbeit',
   nacht04: 'Std. Nacht 0–4 Uhr',
   samstag: 'Std. Samstag',
@@ -116,13 +117,13 @@ describe('the archive export declares a type on every numeric column', () => {
    * cell. The set is pinned exactly — a column added later without its `type`
    * fails here rather than reaching an accountant as a column of strings.
    */
-  it('types exactly the eleven figure columns and leaves the other five text', () => {
+  it('types exactly the twelve figure columns and leaves the other five text', () => {
     const { opts } = sheetOf([record()]);
-    expect(opts.columns).toHaveLength(16);
+    expect(opts.columns).toHaveLength(17);
     const typed = opts.columns.filter(c => c.type && c.type !== 'text').map(c => c.key);
     expect(typed).toEqual([
       'workingDays',
-      'grundlohn', 'nachtarbeit', 'nacht04', 'samstag', 'sonntag', 'feiertag', 'weihnachten',
+      'grundlohn', 'ausgleichUndistributed', 'nachtarbeit', 'nacht04', 'samstag', 'sonntag', 'feiertag', 'weihnachten',
       'totalHours', 'hourlyRate', 'gross',
     ]);
     // The five text columns are text on purpose: a name, two dates, a word, and
@@ -157,6 +158,19 @@ describe('the archive export writes each figure in the unit its column claims', 
     const { opts, ws } = sheetOf([record({ grundlohn_min: 480 })]);
     expect(at(ws, FIRST_DATA_ROW, col(opts, 'grundlohn')).v).toBe(8);
     expect(at(ws, FIRST_DATA_ROW, col(opts, 'grundlohn')).v).not.toBe(480);
+  });
+
+  it('writes the Ausgleich no day row took in its own column, out of every other figure', () => {
+    const settings = { ausgleich: { total_min: 150, amount_cents: 3500, placed_min: 120, days: 5, remainder_min: 30 } };
+    const withIt = record({ grundlohn_min: 480, generation_settings_json: settings });
+    const without = record({ driver_name: 'Bea Klein', grundlohn_min: 480 });
+    const { opts, ws } = sheetOf([withIt, without]);
+    expect(at(ws, FIRST_DATA_ROW, col(opts, 'ausgleichUndistributed')).v).toBe(0.5);
+    expect(at(ws, FIRST_DATA_ROW + 1, col(opts, 'ausgleichUndistributed')).v).toBe(0);
+    expect(at(ws, FIRST_DATA_ROW, col(opts, 'grundlohn')).v).toBe(8);
+    expect(at(ws, FIRST_DATA_ROW, col(opts, 'totalHours')).v).toBe(8);
+    const totalsRow = FIRST_DATA_ROW + 2 + 1;
+    expect(at(ws, totalsRow, col(opts, 'ausgleichUndistributed')).v).toBe(0.5);
   });
 
   it('sums every bucket into the total hours the same way', () => {

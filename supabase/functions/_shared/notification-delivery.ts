@@ -343,7 +343,13 @@ export async function loadRecipients(
   return byKind === null ? null : (byKind.get(kind) ?? []);
 }
 
-async function loadAdministratorAddresses(
+/**
+ * A company's administrators as mail recipients: active `admin` profiles of the
+ * company that are not platform staff, with a confirmed, undeleted, unbanned
+ * account (`selectNotificationRecipients`' company branch). Exported for
+ * send-document's Stundennachweis kind, which mails the same people.
+ */
+export async function loadAdministratorAddresses(
   admin: SupabaseClient,
   companyId: string,
   now: Date,
