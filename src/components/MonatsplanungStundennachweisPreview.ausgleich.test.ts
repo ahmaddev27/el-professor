@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // The screen module reads nothing at import; the client is only named.
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
 
-import { buildPdfRows, calcExpectedBrutto } from './MonatsplanungStundennachweisPreview';
+import { buildPdfRows, calcExpectedBrutto, storageRowsOf } from './MonatsplanungStundennachweisPreview';
 
 /**
  * The Ausgleich on the Stundennachweis rows of a Monatsplanung run (brief of
@@ -212,5 +212,42 @@ describe('buildPdfRows: the run\'s vehicle-switch buffer, across the month bound
     expect(wide.ausgleich!.days[0]).toMatchObject({ ausgleichMin: 60, side: 'after' });
     expect(wide.rows[0].von1).toBe('01:00');
     expect(wide.rows[0].bis1).toBe('06:00');
+  });
+});
+
+describe('storageRowsOf: what rows_json keeps beside the minutes', () => {
+  it('a padded day carries its minutes and side, an unpadded day 0 and null', () => {
+    const g = group([shift('b1', '2026-03-02', '08:00', '12:00'), shift('b2', '2026-03-03', '08:00', '12:00')], 0.25);
+    const { rows, ausgleich } = buildPdfRows(g, 3, 2026, null, 30);
+    const stored = storageRowsOf(rows, ausgleich, 3, 2026);
+    const padded = stored.filter(r => r.ausgleich_min > 0);
+    expect(padded).toHaveLength(1);
+    expect(padded[0]).toMatchObject({ ausgleich_min: 15, ausgleich_side: 'before' });
+    const plain = stored.filter(r => r.ausgleich_min === 0);
+    expect(plain.length).toBe(stored.length - 1);
+    expect(plain.every(r => r.ausgleich_side === null)).toBe(true);
+    expect(stored[1].date_key).toBe('2026-03-02');
+    expect('date' in stored[0]).toBe(false);
+  });
+
+  it('without an Ausgleich every row is 0 and null', () => {
+    const { rows, ausgleich } = buildPdfRows(group([shift('b1', '2026-03-02', '08:00', '12:00')]), 3, 2026, null, 30);
+    const stored = storageRowsOf(rows, ausgleich, 3, 2026);
+    expect(stored.every(r => r.ausgleich_min === 0 && r.ausgleich_side === null)).toBe(true);
+  });
+});
+
+describe('the night window the placer avoids is the one the sheet pays (D2)', () => {
+  // The two constants that bound 1500/1501 are read by the buckets and handed to
+  // the placer; these figures are worked out by hand from 23:00 to 06:00, so
+  // moving either bound fails here rather than only in the placer's own tests.
+  it('22:00 to 03:30 pays 1500 from 23:00 and 1501 to 03:30; 04:30 to 07:00 pays 1500 to 06:00', () => {
+    const { rows } = buildPdfRows(group([
+      shift('n1', '2026-11-05', '22:00', '03:30', 'FZ-1', '2026-11-06'),
+      shift('n2', '2026-11-10', '04:30', '07:00'),
+    ]), 11, 2026);
+    expect([rows[4].nachtarbeit, rows[4].nachtarbeit04]).toEqual(['01:00', '']);
+    expect([rows[5].nachtarbeit, rows[5].nachtarbeit04]).toEqual(['', '03:30']);
+    expect([rows[9].nachtarbeit, rows[9].nachtarbeit04]).toEqual(['01:30', '']);
   });
 });

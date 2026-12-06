@@ -373,6 +373,7 @@ const DocumentsPage: React.FC = () => {
       personalnummer:      t('doc.personalnummer'),
       workingDays:         t('doc.workingDays'),
       grundlohn:           t('doc.col.grundlohn'),
+      ausgleichUndistributed: t('doc.col.ausgleichUndistributed'),
       nachtarbeit:         t('doc.col.nachtarbeit'),
       nacht04:             t('doc.col.nacht04'),
       samstag:             t('doc.col.samstag'),

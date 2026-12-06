@@ -265,10 +265,18 @@ function minutesInBucket(startMs: number, endMs: number, bucketStartHour: number
   return Math.floor(total / 60000);
 }
 
+// The window of this sheet's Lohnart 1500 and 1501 (23:00 to 24:00 and 00:00 to
+// 06:00), read by `computeNightBuckets` below and by the Ausgleich placer, which
+// avoids it (rule d), so the two cannot part. The values are the ones the
+// buckets always used. The clean engine's band opens at 20:00 instead, see the
+// comment above.
+const NIGHT_PREMIUM_START_HOUR = 23;
+const NIGHT_PREMIUM_END_HOUR = 6;
+
 function computeNightBuckets(startMs: number, endMs: number) {
-  const n23 = minutesInBucket(startMs, endMs, 23, 24);
+  const n23 = minutesInBucket(startMs, endMs, NIGHT_PREMIUM_START_HOUR, 24);
   const n00 = minutesInBucket(startMs, endMs, 0, 4);
-  const n04 = minutesInBucket(startMs, endMs, 4, 6);
+  const n04 = minutesInBucket(startMs, endMs, 4, NIGHT_PREMIUM_END_HOUR);
   // Nachtarbeit = 23:00–00:00 plus 04:00–06:00 only.
   // Nacht 0–4 Uhr = 00:00–04:00 exclusively.
   // The two columns must be mutually exclusive — the same minute must not
@@ -946,6 +954,29 @@ function placementShiftsOf(shown: DisplaySegment[], raw: DisplaySegment[]): Ausg
   });
 }
 
+/**
+ * The day rows as `saved_stundennachweise.rows_json` keeps them: the date as a
+ * `date_key`, and beside it the Ausgleich minutes inside the day's Grundlohn
+ * (Lohnart 1000 only) with the side they were placed on. Extra keys are
+ * additive: every reader of `rows_json` reads named keys.
+ */
+export function storageRowsOf(
+  pdfRows: PdfDayRow[],
+  ausgleich: AusgleichPlacementResult | null,
+  month: number,
+  year: number,
+) {
+  return pdfRows.map((r, i) => {
+    const { date: rowDate, ...rest } = r;
+    return {
+      ...rest,
+      date_key: `${year}-${String(month).padStart(2, '0')}-${String(rowDate.getDate()).padStart(2, '0')}`,
+      ausgleich_min: ausgleich?.days[i]?.ausgleichMin ?? 0,
+      ausgleich_side: ausgleich?.days[i]?.side ?? null,
+    };
+  });
+}
+
 export interface PdfRowsResult {
   rows: PdfDayRow[];
   totals: PdfTotals;
@@ -998,6 +1029,7 @@ export function buildPdfRows(
       dayEndMs: new Date(year, month - 1, d + 1).getTime(),
       shifts: placementShiftsOf(merged, rawSegs),
       paidMinutes: minsFromHHMM(row.grundlohn),
+      premiumAllDay: row.isSun || row.isHol,
     });
   }
 
@@ -1009,7 +1041,11 @@ export function buildPdfRows(
     const otherShifts = [...byDate.entries()]
       .filter(([key]) => !monthKeys.has(key))
       .flatMap(([, segs]) => placementShiftsOf(mergeAndCompressDisplaySegments(segs), segs));
-    const { result, problems } = placeAusgleichChecked(placementDays, ausgleichMinutes, { switchBufferMinutes, otherShifts });
+    const { result, problems } = placeAusgleichChecked(placementDays, ausgleichMinutes, {
+      switchBufferMinutes,
+      otherShifts,
+      nightWindow: { startHour: NIGHT_PREMIUM_START_HOUR, endHour: NIGHT_PREMIUM_END_HOUR },
+    });
     if (problems.length > 0) console.warn('[Stundennachweis] Ausgleich not placed:', group.driver_id, problems);
     ausgleich = result;
     shownRows = applyAusgleichToRows(rows, result);
@@ -1792,15 +1828,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
       // Build all rows first (same snapshot used for PDF download)
       const built = targetGroups.map(g => {
         const { rows: pdfRows, totals, ausgleich } = buildPdfRows(g, run.month, run.year, companyBundesland, switchBufferMinutes);
-        const rowsForStorage = pdfRows.map((r, i) => {
-          const { date: rowDate, ...rest } = r;
-          return {
-            ...rest,
-            date_key: `${run.year}-${String(run.month).padStart(2, '0')}-${String(rowDate.getDate()).padStart(2, '0')}`,
-            // The Ausgleich minutes inside this day's Grundlohn (Lohnart 1000 only).
-            ausgleich_min: ausgleich?.days[i]?.ausgleichMin ?? 0,
-          };
-        });
+        const rowsForStorage = storageRowsOf(pdfRows, ausgleich, run.month, run.year);
         const ausgleichDisclosure = ausgleichDisclosureOf(g, ausgleich);
         const satMins = g.shifts
           .filter(s => new Date(s.service_date + 'T00:00:00').getDay() === 6)
@@ -2483,9 +2511,12 @@ function DriverCard({
                     { hours: (ausgleich.placedMin / 60).toFixed(2).replace('.', ','), rest: ausgleich.remainderMin },
                   )}
                 </span>
-                {ausgleich.remainderMin > 0 && (
+                {ausgleich.roundingRestMin > 0 && (
+                  <span>{t('stn.card.ausgleichRoundingRest', { minutes: ausgleich.roundingRestMin })}</span>
+                )}
+                {ausgleich.refusedMin > 0 && (
                   <span className="text-caution font-semibold">
-                    {t('stn.card.ausgleichUnplaceable', { minutes: ausgleich.remainderMin })}
+                    {t('stn.card.ausgleichUnplaceable', { minutes: ausgleich.refusedMin })}
                   </span>
                 )}
               </div>

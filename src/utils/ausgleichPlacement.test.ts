@@ -474,3 +474,108 @@ describe('guardAusgleichPlacement: a refused placement places nothing', () => {
 
 const ROW_A = { von1: '06:00', bis1: '11:00', von2: '11:30', bis2: '16:10', von3: '', bis3: '', grundlohn: '09:40' };
 const ROW_B = { von1: '08:00', bis1: '12:00', von2: '', bis2: '', von3: '', bis3: '', grundlohn: '04:00' };
+
+describe('placeAusgleich: the rounding rest and the refused quarters', () => {
+  it('100 minutes with room: a rest of 10, nothing refused', () => {
+    const r = placeAndCheck([dayOf('2026-03-02', [['08:00', '12:00']])], 100);
+    expect(r).toMatchObject({ placedMin: 90, remainderMin: 10, roundingRestMin: 10, refusedMin: 0 });
+  });
+
+  it('whole quarters the rules refuse are refused, not a rest', () => {
+    const r = placeAndCheck([dayOf('2026-03-02', [['08:00', '12:00']])], 1200);
+    expect(r.roundingRestMin).toBe(0);
+    expect(r.refusedMin).toBeGreaterThan(0);
+    expect(r.refusedMin).toBe(r.remainderMin);
+    expect(r.refusedMin % 15).toBe(0);
+  });
+
+  it('both at once', () => {
+    const r = placeAndCheck([dayOf('2026-03-02', [['08:00', '12:00']])], 1210);
+    expect(r.roundingRestMin).toBe(10);
+    expect(r.refusedMin).toBeGreaterThan(0);
+    expect(r.roundingRestMin + r.refusedMin).toBe(r.remainderMin);
+  });
+
+  it('the read-back refuses a result whose two parts do not add up', () => {
+    const days = [dayOf('2026-03-02', [['08:00', '12:00']])];
+    const r = placeAusgleich(days, 100, BUFFER_30);
+    expect(verifyAusgleichPlacement(days, 100, BUFFER_30, { ...r, refusedMin: 15 }).length).toBeGreaterThan(0);
+    expect(verifyAusgleichPlacement(days, 100, BUFFER_30, { ...r, roundingRestMin: 15, refusedMin: -5 }).length).toBeGreaterThan(0);
+  });
+
+  it('the fallback of the guard splits the whole request the same way', () => {
+    const days = [dayOf('2026-03-02', [['08:00', '12:00']])];
+    const r = placeAusgleich(days, 100, BUFFER_30);
+    const g = guardAusgleichPlacement(days, 100, BUFFER_30, { ...r, placedMin: 999 });
+    expect(g.problems.length).toBeGreaterThan(0);
+    expect(g.result).toMatchObject({ remainderMin: 100, roundingRestMin: 10, refusedMin: 90 });
+  });
+});
+
+describe('placeAusgleich: the switch buffer on the outer side after the last ride', () => {
+  it('a ride of another vehicle 40 minutes after the last ride (buffer 45) refuses the padding after it', () => {
+    const days = [dayOf('2026-03-02', [['08:00', '12:00', 'FZ-1']])];
+    const options: AusgleichPlacementOptions = {
+      switchBufferMinutes: 45,
+      otherShifts: [
+        { startMs: at('2026-03-02 06:00'), endMs: at('2026-03-02 07:20'), vehicle: 'FZ-2' },
+        { startMs: at('2026-03-02 12:40'), endMs: at('2026-03-02 13:00'), vehicle: 'FZ-2' },
+      ],
+    };
+    expect(ausgleichRuleFor(days, options, 0, 15, 'after')).toBe('buffer');
+    expect(ausgleichRuleFor(days, options, 0, 15, 'before')).not.toBeNull();
+    const r = placeAndCheck(days, 15, options);
+    expect(r.placedMin).toBe(0);
+    expect(r.refusedMin).toBe(15);
+  });
+});
+
+describe('placeAusgleich: the premium-window preference (rule d)', () => {
+  const NIGHT: AusgleichPlacementOptions = { switchBufferMinutes: 30, nightWindow: { startHour: 23, endHour: 6 } };
+  const SHIFTS: ShiftSpec[] = [['05:00', '08:00'], ['13:00', '16:00']];
+
+  it('a weekday with a 05:00 before-edge and a 16:00 after-edge places after', () => {
+    const r = placeAndCheck([dayOf('2026-03-02', SHIFTS)], 30, NIGHT);
+    expect(r.days[0]).toMatchObject({ ausgleichMin: 30, side: 'after' });
+    expect(clock(r.days[0].firstStartMs)).toBe('05:00');
+    expect(clock(r.days[0].lastEndMs)).toBe('16:30');
+  });
+
+  it('a Sunday places before, as today, and loses no minute', () => {
+    const r = placeAndCheck([{ ...dayOf('2026-03-01', SHIFTS), premiumAllDay: true }], 30, NIGHT);
+    expect(r.days[0]).toMatchObject({ ausgleichMin: 30, side: 'before' });
+    expect(r.remainderMin).toBe(0);
+  });
+
+  it('without a window or a premium day nothing changes: before first', () => {
+    const r = placeAndCheck([dayOf('2026-03-02', SHIFTS)], 30);
+    expect(r.days[0].side).toBe('before');
+  });
+
+  it('the hard rules win: an after-edge that breaks the buffer places before, inside the night', () => {
+    const days = [dayOf('2026-03-02', SHIFTS)];
+    const options: AusgleichPlacementOptions = {
+      ...NIGHT,
+      switchBufferMinutes: 45,
+      otherShifts: [{ startMs: at('2026-03-02 16:40'), endMs: at('2026-03-02 17:30'), vehicle: 'FZ-2' }],
+    };
+    expect(ausgleichRuleFor(days, options, 0, 15, 'after')).toBe('buffer');
+    const r = placeAndCheck(days, 15, options);
+    expect(r.days[0]).toMatchObject({ ausgleichMin: 15, side: 'before' });
+    expect(clock(r.days[0].firstStartMs)).toBe('04:45');
+  });
+
+  it('the read-back refuses a side that touches a premium window when the other does not', () => {
+    const days = [dayOf('2026-03-02', SHIFTS)];
+    const r = placeAusgleich(days, 30, NIGHT);
+    const forged = forge(days, r, 0, 30, 'before');
+    refused(days, 30, NIGHT, forged, 'keeps the pad out of a premium window');
+  });
+
+  it('a premium day with both sides in a window takes the same minutes as without the preference', () => {
+    const days = [dayOf('2026-03-02', SHIFTS), { ...dayOf('2026-03-01', SHIFTS), premiumAllDay: true }];
+    const withPref = placeAndCheck(days, 120, NIGHT);
+    const without = placeAndCheck(days, 120);
+    expect(withPref.placedMin).toBe(without.placedMin);
+  });
+});

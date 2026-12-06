@@ -49,6 +49,14 @@
  *      minutes together while each row's padding looked fine alone. So every
  *      stretch takes at most one padding.
  *   c. Padding never joins two stretches into one.
+ *   d. (owner, 06.12.2026, D2) A padded hour is Grundlohn only and never raises
+ *      a premium, but showing it inside a premium window invites the opposite
+ *      question. So when both sides satisfy every rule above and exactly one of
+ *      them lands the pad wholly outside the premium windows (the night window
+ *      the caller names, the whole of a Sunday or holiday) while the other
+ *      touches one, the outside side wins. Otherwise "before" stays the
+ *      default. The preference only chooses between sides that already fit, so
+ *      it never leaves a minute unplaced.
  *
  * `verifyAusgleichPlacement` is the read-back: it checks a result against the
  * rules, day by day and pad against pad, and checks the distribution without
@@ -82,6 +90,8 @@ export interface AusgleichDayInput {
   shifts: AusgleichShiftInput[];
   /** Paid minutes the row already shows (its Grundlohn before placement). */
   paidMinutes: number;
+  /** True on a Sunday or a public holiday: the whole day is a premium window (rule d). */
+  premiumAllDay?: boolean;
 }
 
 export interface AusgleichPlacementOptions {
@@ -92,6 +102,12 @@ export interface AusgleichPlacementOptions {
    * part of a shift). Never padded; they count for overlap, buffer and stretch.
    */
   otherShifts?: AusgleichShiftInput[];
+  /**
+   * The night premium window in local wall-clock hours, e.g. 23 to 6 (rule d).
+   * Passed in so the caller's own Lohnart bounds are the only ones; absent
+   * means no night window is avoided.
+   */
+  nightWindow?: { startHour: number; endHour: number };
 }
 
 export type AusgleichSide = 'before' | 'after';
@@ -124,6 +140,10 @@ export interface AusgleichPlacementResult {
   requestedMin: number;
   placedMin: number;
   remainderMin: number;
+  /** requested % 15: the part never offered to a day, a rounding rest. */
+  roundingRestMin: number;
+  /** remainderMin - roundingRestMin: whole quarters the caps and rules refused. */
+  refusedMin: number;
   /** Days that took at least one quarter. */
   daysUsed: number;
   /** Days carrying at least one shift. */
@@ -153,6 +173,7 @@ interface Context {
   bufferMs: number;
   /** Padding after the last shift ends at least this long before midnight (rule a). */
   dayEndWallMs: number;
+  nightWindow: { startHour: number; endHour: number } | null;
 }
 
 function vehicleOf(v: string | null | undefined): string {
@@ -208,6 +229,7 @@ function buildContext(days: AusgleichDayInput[], options: AusgleichPlacementOpti
     stretches: stretchesOf(all),
     bufferMs: bufferMinutes * MINUTE_MS,
     dayEndWallMs: Math.max(bufferMinutes, AUSGLEICH_BREAK_MINUTES) * MINUTE_MS,
+    nightWindow: options.nightWindow ?? null,
   };
 }
 
@@ -272,6 +294,36 @@ function ruleBroken(ctx: Context, i: number, minutes: number, side: AusgleichSid
   return null;
 }
 
+/** Whether a pad on day `i` touches a premium window: a premium day, or the night window of that date. */
+function padTouchesPremium(ctx: Context, i: number, pad: Interval): boolean {
+  const day = ctx.days[i];
+  if (day.premiumAllDay) return true;
+  const w = ctx.nightWindow;
+  if (!w) return false;
+  const [y, m, d] = day.dateKey.split('-').map(Number);
+  const at = (hour: number) => new Date(y, m - 1, d, hour).getTime();
+  const overlaps = (a: number, b: number) => pad.startMs < b && pad.endMs > a;
+  // Wall-clock hours of the pad's own date: the early window and the late one.
+  return overlaps(day.dayStartMs, at(w.endHour)) || overlaps(at(w.startHour), day.dayEndMs);
+}
+
+/**
+ * The side a day's `minutes` go on: the sides the hard rules allow, then rule
+ * d, then "before". Null when neither side fits.
+ */
+function chooseSide(ctx: Context, i: number, minutes: number): AusgleichSide | null {
+  const intervals = ctx.intervals[i];
+  if (intervals.length === 0 || minutes <= 0) return null;
+  const before = ruleBroken(ctx, i, minutes, 'before') === null;
+  const after = ruleBroken(ctx, i, minutes, 'after') === null;
+  if (before && after) {
+    const touchesBefore = padTouchesPremium(ctx, i, padFor(intervals[0], minutes, 'before'));
+    const touchesAfter = padTouchesPremium(ctx, i, padFor(intervals[intervals.length - 1], minutes, 'after'));
+    return touchesBefore && !touchesAfter ? 'after' : 'before';
+  }
+  return before ? 'before' : after ? 'after' : null;
+}
+
 /**
  * The first rule `minutes` of padding on `side` of day `index` would break, or
  * null when it fits. For tests and for a screen that wants to say why.
@@ -333,7 +385,9 @@ export function placeAusgleich(
     const first = intervals[0];
     const last = intervals[intervals.length - 1];
     const minutes = quarters[i] * AUSGLEICH_STEP_MINUTES;
-    const side: AusgleichSide | null = minutes === 0 ? null : quarters[i] <= caps[i].before ? 'before' : 'after';
+    const side: AusgleichSide | null = minutes === 0
+      ? null
+      : chooseSide(ctx, i, minutes) ?? (quarters[i] <= caps[i].before ? 'before' : 'after');
     return {
       dateKey: d.dateKey,
       ausgleichMin: minutes,
@@ -349,6 +403,8 @@ export function placeAusgleich(
     requestedMin: requested,
     placedMin: placed,
     remainderMin: requested - placed,
+    roundingRestMin: requested % AUSGLEICH_STEP_MINUTES,
+    refusedMin: requested - placed - (requested % AUSGLEICH_STEP_MINUTES),
     daysUsed: placedDays.filter(d => d.ausgleichMin > 0).length,
     workedDays: ctx.intervals.filter(iv => iv.length > 0).length,
   };
@@ -376,6 +432,9 @@ export function verifyAusgleichPlacement(
   if (result.placedMin !== placed) problems.push(`placedMin ${result.placedMin} is not the days' sum ${placed}`);
   if (placed + result.remainderMin !== requested) problems.push('placed + remainder is not the requested Ausgleich');
   if (result.remainderMin < 0) problems.push('the remainder is negative');
+  if (result.roundingRestMin + result.refusedMin !== result.remainderMin) problems.push('roundingRestMin + refusedMin is not the remainder');
+  if (result.roundingRestMin < 0 || result.roundingRestMin >= AUSGLEICH_STEP_MINUTES) problems.push(`roundingRestMin ${result.roundingRestMin} is not under one quarter`);
+  if (result.refusedMin < 0 || result.refusedMin % AUSGLEICH_STEP_MINUTES !== 0) problems.push(`refusedMin ${result.refusedMin} is not a whole number of quarters`);
   const used = result.days.filter(d => d.ausgleichMin > 0).length;
   if (result.daysUsed !== used) problems.push(`daysUsed ${result.daysUsed} is not ${used}`);
   const worked = ctx.intervals.filter(iv => iv.length > 0).length;
@@ -408,8 +467,11 @@ export function verifyAusgleichPlacement(
     if (d.side === null) { problems.push(`${label}: minutes without a side`); return; }
     const why = ruleBroken(ctx, i, d.ausgleichMin, d.side);
     if (why !== null) problems.push(`${label}: ${d.side} breaks ${why}`);
-    if (d.side === 'after' && fits(i, d.ausgleichMin, 'before')) {
-      problems.push(`${label}: placed after although before fits`);
+    const wanted = chooseSide(ctx, i, d.ausgleichMin);
+    if (wanted !== null && d.side !== wanted) {
+      problems.push(wanted === 'before'
+        ? `${label}: placed after although before fits`
+        : `${label}: placed before although after fits and keeps the pad out of a premium window`);
     }
     const wantStart = first.startMs - (d.side === 'before' ? d.ausgleichMin * MINUTE_MS : 0);
     const wantEnd = last.endMs + (d.side === 'after' ? d.ausgleichMin * MINUTE_MS : 0);
@@ -472,7 +534,13 @@ export function guardAusgleichPlacement(
   if (problems.length === 0) return { result: placement, problems };
   const nothing = placeAusgleich(days, 0, options);
   return {
-    result: { ...nothing, requestedMin: placement.requestedMin, remainderMin: placement.requestedMin },
+    result: {
+      ...nothing,
+      requestedMin: placement.requestedMin,
+      remainderMin: placement.requestedMin,
+      roundingRestMin: placement.requestedMin % AUSGLEICH_STEP_MINUTES,
+      refusedMin: placement.requestedMin - (placement.requestedMin % AUSGLEICH_STEP_MINUTES),
+    },
     problems,
   };
 }

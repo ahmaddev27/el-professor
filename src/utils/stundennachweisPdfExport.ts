@@ -243,6 +243,17 @@ export function ausgleichDisclosureFromSettings(settings: unknown): PdfAusgleich
   };
 }
 
+/**
+ * The Ausgleich minutes no day row took, total minus placed (owner D3,
+ * 06.12.2026); 0 for a sheet without a stored summary. Grundlohn plus this is
+ * the paid target. The archive export and the Fahrerübersicht both read it here,
+ * so their rest columns cannot part.
+ */
+export function ausgleichRestMinutesFromSettings(settings: unknown): number {
+  const d = ausgleichDisclosureFromSettings(settings);
+  return d ? Math.max(0, d.totalMinutes - d.placedMinutes) : 0;
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 const MONTH_NAMES_DE = [
