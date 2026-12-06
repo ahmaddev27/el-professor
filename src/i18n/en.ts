@@ -7939,4 +7939,12 @@ export const en: PartialDictionary = {
   'engine.hwh.export.protectedRowPatched': 'Export blocked: a change would have touched {count} row(s) of protected trips (trips linked to a note). No file was created.',
   'engine.hwh.export.protectedTripDriverChanged': 'Protected trip (trip linked to a note) assigned to another driver: {driver}',
   'engine.hwh.export.protectedTripTimeChanged': 'Protected trip (trip linked to a note) moved in time',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.brutto.protected.dayStays':   '{driver}, {date}: stays with the driver (protected trip)',
+  'engine.brutto.protected.overTarget': '{driver} stays above the target gross: {count} day(s) holding protected trips stay with the driver. The Stundennachweis stays blocked while the target gross is exceeded.',
+  'engine.brutto.protected.staysBody':  'A day holding a protected trip (a trip of a note) is not moved to the owner, and in the Fahrtenbuch the trip keeps its original driver. This does not block the export.',
+  'engine.brutto.protected.staysTitle': 'Protected trips: {count} day(s) stay with their driver',
+  'rec2.checkProtectedRows':            'Protected trips (unchanged)',
+  'rec2.protectedTripCount':            'Protected: {count}',
 };

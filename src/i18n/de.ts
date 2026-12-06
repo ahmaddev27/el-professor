@@ -8013,4 +8013,12 @@ export const de = {
   'engine.hwh.export.protectedRowPatched': 'Export blockiert: Eine Änderung hätte {count} Zeile(n) geschützter Fahrten (Fahrten zur Notiz) betroffen. Es wurde keine Datei erstellt.',
   'engine.hwh.export.protectedTripDriverChanged': 'Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: {driver}',
   'engine.hwh.export.protectedTripTimeChanged': 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.brutto.protected.dayStays':   '{driver}, {date}: bleibt beim Fahrer (geschützte Fahrt)',
+  'engine.brutto.protected.overTarget': '{driver} liegt weiter über dem Ziel-Brutto: {count} Tag(e) mit geschützten Fahrten bleiben beim Fahrer. Der Stundennachweis bleibt gesperrt, solange das Ziel-Brutto überschritten ist.',
+  'engine.brutto.protected.staysBody':  'Ein Tag mit einer geschützten Fahrt (Fahrt zur Notiz) wird nicht auf den Inhaber verschoben, und im Fahrtenbuch behält die Fahrt ihren ursprünglichen Fahrer. Das verhindert den Export nicht.',
+  'engine.brutto.protected.staysTitle': 'Geschützte Fahrten: {count} Tag(e) bleiben beim Fahrer',
+  'rec2.checkProtectedRows':            'Geschützte Fahrten (unverändert)',
+  'rec2.protectedTripCount':            'Geschützt: {count}',
 } as const;

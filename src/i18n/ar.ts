@@ -7584,4 +7584,10 @@ export const ar: PartialDictionary = {
   'engine.hwh.export.protectedRowPatched': 'التصدير محظور: كان تعديلٌ سيمسّ صفوف رحلات محمية (geschützte Fahrten) مرتبطة بملاحظات (العدد: {count}). لم يُنشأ أي ملف.',
   'engine.hwh.export.protectedTripDriverChanged': 'رحلة محمية (geschützte Fahrt) مرتبطة بملاحظة أُسندت إلى سائق آخر: {driver}',
   'engine.hwh.export.protectedTripTimeChanged': 'رحلة محمية (geschützte Fahrt) مرتبطة بملاحظة نُقل وقتها',
+  'engine.brutto.protected.dayStays': '{driver}، {date}: يبقى مع السائق (رحلة محمية)',
+  'engine.brutto.protected.overTarget': '{driver} ما زال فوق الراتب الإجمالي المستهدف (Ziel-Brutto): {count} يوم/أيام فيها رحلات محمية تبقى مع السائق. يبقى سجل ساعات العمل (Stundennachweis) مقفلًا ما دام الهدف متجاوزًا.',
+  'engine.brutto.protected.staysBody': 'اليوم الذي فيه رحلة محمية (رحلة مرتبطة بملاحظة) لا يُنقل إلى صاحب الشركة (Inhaber)، وفي سجل الرحلات (Fahrtenbuch) تحتفظ الرحلة بسائقها الأصلي. هذا لا يمنع التصدير.',
+  'engine.brutto.protected.staysTitle': 'الرحلات المحمية (geschützte Fahrten): {count} يوم/أيام تبقى مع سائقها',
+  'rec2.checkProtectedRows': 'الرحلات المحمية (geschützte Fahrten)، دون تغيير',
+  'rec2.protectedTripCount': 'محمية: {count}',
 };
