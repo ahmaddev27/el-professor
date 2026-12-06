@@ -2940,7 +2940,7 @@ type FwsModalData = {
   interval: InhaberOccupiedInterval;
 };
 
-function InhaberFreeWindowSearchView({
+export function InhaberFreeWindowSearchView({
   fwsResult, month, year, onBack, onRecompute, originalTrips, inhaberName, sourceSheetName, sourceColumnsJson, storagePath, originalFileName, driverConfigs, allDrivers, driverNotesMap,
   simplified = false, autoApply = false, onExportReadyCallback, onFinalAssignmentReady, onPlanDataReady, onDriverHourSummaryReady, onSalaryRangeSummaryReady, exportTriggerRef,
 }: InhaberFreeWindowSearchViewProps) {
