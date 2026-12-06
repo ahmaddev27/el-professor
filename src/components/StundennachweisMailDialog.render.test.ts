@@ -56,7 +56,7 @@ const SHEETS = [
 function answer(over: Partial<StundennachweisMailAnswer>): StundennachweisMailAnswer {
   return {
     ok: true, reason: null, month: 11, year: 2026, sheetCount: 2, recipientCount: 2, alreadyMailed: 0,
-    driverNames: SHEETS.map(s => s.driverName), refusedDriverNames: [], delivered: null, results: [], recorded: null,
+    driverNames: SHEETS.map(s => s.driverName), refusedDriverNames: [], delivered: null, results: [], restored: null,
     ...over,
   };
 }
@@ -97,8 +97,8 @@ describe('StundennachweisMailDialog', () => {
     const onSent = vi.fn();
     world.answers.push(answer({}));
     world.answers.push(answer({
-      ok: true, delivered: 2, recorded: true,
-      results: [{ to: 'a***@example.com', ok: true }, { to: 'b***@example.com', ok: true }],
+      ok: true, delivered: 2,
+      results: [{ to: 'a***@example.com', outcome: 'delivered' }, { to: 'b***@example.com', outcome: 'delivered' }],
     }));
     const tree = await open({ onSent });
 
@@ -111,41 +111,100 @@ describe('StundennachweisMailDialog', () => {
     expect(text).toContain('b***@example.com');
     expect(text).not.toContain('stn.mail.result.failed');
     expect(buttonsLabelled(tree, 'stn.mail.send')).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'stn.mail.retry')).toHaveLength(0);
     expect(onSent).toHaveBeenCalledTimes(1);
   });
 
-  it('a partial delivery names the mail that failed and still counts as sent', async () => {
+  it('a partial delivery is not recorded: it names who did not get it and offers a retry at once', async () => {
     const onSent = vi.fn();
     world.answers.push(answer({}));
     world.answers.push(answer({
-      ok: false, delivered: 1, recorded: false,
-      results: [{ to: 'a***@example.com', ok: true }, { to: 'b***@example.com', ok: false }],
+      ok: false, reason: 'partial_delivery', delivered: 1, restored: true,
+      results: [{ to: 'a***@example.com', outcome: 'delivered' }, { to: 'b***@example.com', outcome: 'failed' }],
     }));
     const tree = await open({ onSent });
     await press(buttonsLabelled(tree, 'stn.mail.send')[0]);
 
-    const text = textOf(tree);
+    let text = textOf(tree);
     expect(text).toContain('stn.mail.result.summary({"delivered":1,"total":2})');
     expect(text).toContain('stn.mail.result.failed');
-    expect(text).toContain('stn.mail.result.notRecorded');
+    expect(text).toContain('stn.mail.result.notReached');
+    expect(text).toContain('stn.mail.result.retryHint');
+    expect(text).not.toContain('stn.mail.result.notRestored');
+    // The record was put back, so the caller has nothing to reload.
+    expect(onSent).not.toHaveBeenCalled();
+
+    world.answers.push(answer({
+      ok: true, delivered: 2,
+      results: [{ to: 'a***@example.com', outcome: 'delivered' }, { to: 'b***@example.com', outcome: 'delivered' }],
+    }));
+    await press(buttonsLabelled(tree, 'stn.mail.retry')[0]);
+    expect(world.calls[2]).toEqual({ ids: ['sheet-1', 'sheet-2'], mode: 'send' });
+    text = textOf(tree);
+    expect(text).toContain('stn.mail.result.summary({"delivered":2,"total":2})');
+    expect(text).not.toContain('stn.mail.result.notReached');
+    expect(buttonsLabelled(tree, 'stn.mail.retry')).toHaveLength(0);
     expect(onSent).toHaveBeenCalledTimes(1);
   });
 
-  it('a send that reached nobody is a refusal, not a result', async () => {
+  it('says so when the record could not be put back, and lets the caller reload', async () => {
     const onSent = vi.fn();
     world.answers.push(answer({}));
     world.answers.push(answer({
-      ok: false, reason: 'send_failed',
-      results: [{ to: 'a***@example.com', ok: false }],
+      ok: false, reason: 'partial_delivery', delivered: 1, restored: false,
+      results: [{ to: 'a***@example.com', outcome: 'delivered' }, { to: 'b***@example.com', outcome: 'failed' }],
     }));
     const tree = await open({ onSent });
     await press(buttonsLabelled(tree, 'stn.mail.send')[0]);
 
     const text = textOf(tree);
-    expect(text).toContain('stn.mail.reason.sendFailed');
-    expect(text).toContain('a***@example.com');
-    expect(text).not.toContain('stn.mail.result.summary');
+    expect(text).toContain('stn.mail.result.notRestored');
+    expect(text).not.toContain('stn.mail.result.retryHint');
+    expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('a send that reached nobody lists every administrator as not reached and offers a retry', async () => {
+    const onSent = vi.fn();
+    world.answers.push(answer({}));
+    world.answers.push(answer({
+      ok: false, reason: 'send_failed', delivered: 0, restored: true,
+      results: [{ to: 'a***@example.com', outcome: 'failed' }, { to: 'b***@example.com', outcome: 'failed' }],
+    }));
+    const tree = await open({ onSent });
+    await press(buttonsLabelled(tree, 'stn.mail.send')[0]);
+
+    const text = textOf(tree);
+    expect(text).toContain('stn.mail.result.summary({"delivered":0,"total":2})');
+    expect(text).toContain('stn.mail.result.notReached');
+    expect(buttonsLabelled(tree, 'stn.mail.retry')).toHaveLength(1);
     expect(onSent).not.toHaveBeenCalled();
+  });
+
+  it('a claim that could not be written sent nothing: a refusal with no retry button', async () => {
+    const onSent = vi.fn();
+    world.answers.push(answer({}));
+    world.answers.push(answer({ ok: false, reason: 'record_failed' }));
+    const tree = await open({ onSent });
+    await press(buttonsLabelled(tree, 'stn.mail.send')[0]);
+
+    const text = textOf(tree);
+    expect(text).toContain('stn.mail.reason.recordFailed');
+    expect(text).not.toContain('stn.mail.result.summary');
+    expect(buttonsLabelled(tree, 'stn.mail.retry')).toHaveLength(0);
+    expect(onSent).not.toHaveBeenCalled();
+  });
+
+  it('an unknown outcome offers no second send and has the caller reload its badges', async () => {
+    const onSent = vi.fn();
+    world.answers.push(answer({}));
+    world.answers.push(answer({ ok: false, reason: 'unknown_outcome' }));
+    const tree = await open({ onSent });
+    await press(buttonsLabelled(tree, 'stn.mail.send')[0]);
+
+    expect(textOf(tree)).toContain('stn.mail.reason.unknownOutcome');
+    expect(buttonsLabelled(tree, 'stn.mail.send')).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'stn.mail.retry')).toHaveLength(0);
+    expect(onSent).toHaveBeenCalledTimes(1);
   });
 
   it('offers no send button when the company has no administrator to reach', async () => {
@@ -169,8 +228,8 @@ describe('StundennachweisMailDialog', () => {
     await press(buttonsLabelled(tree, 'stn.mail.single.check – Testfahrer Eins')[0]);
     expect(world.calls[1]).toEqual({ ids: ['sheet-1'], mode: 'preview' });
 
-    world.answers.push(answer({ sheetCount: 1, delivered: 2, recorded: true,
-      results: [{ to: 'a***@example.com', ok: true }, { to: 'b***@example.com', ok: true }] }));
+    world.answers.push(answer({ sheetCount: 1, delivered: 2,
+      results: [{ to: 'a***@example.com', outcome: 'delivered' }, { to: 'b***@example.com', outcome: 'delivered' }] }));
     await press(buttonsLabelled(tree, 'stn.mail.send – Testfahrer Eins')[0]);
     expect(world.calls[2]).toEqual({ ids: ['sheet-1'], mode: 'send' });
     text = textOf(tree);

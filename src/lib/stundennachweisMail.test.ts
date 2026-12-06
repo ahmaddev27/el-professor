@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { de } from '../i18n';
 import { mailedSinceSaved } from '../../supabase/functions/_shared/send-document-core';
@@ -16,12 +17,28 @@ describe('stundennachweisMailReasonKey', () => {
       'sheet_not_from_monatsplanung', 'sheet_without_pdf', 'sheet_changed_after_pdf', 'pdf_path_invalid',
       'pdf_missing', 'no_recipients', 'recently_mailed', 'too_large', 'send_failed', 'not_configured',
       'network', 'company_state_unavailable', 'permission_unavailable', 'sheets_unavailable',
-      'recipients_unavailable',
+      'recipients_unavailable', 'partial_delivery', 'record_failed', 'unknown_outcome',
     ];
     for (const reason of reasons) {
       const key = stundennachweisMailReasonKey(reason);
       expect(key, reason).not.toBe('stn.mail.reason.generic');
       expect(de[key], reason).toBeTruthy();
+    }
+  });
+
+  it('names a sentence for every reason the kind\'s own source can answer', () => {
+    // Read from the function's source, so a reason added there without a
+    // sentence here fails rather than reading as the generic failure.
+    const sources = [
+      '../../supabase/functions/send-document/stundennachweis.ts',
+      '../../supabase/functions/_shared/send-document-core.ts',
+    ].map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
+    const reasons = new Set([...sources.matchAll(/reason: ["']([a-z_]+)["']/g)].map(m => m[1]));
+    expect(reasons.size).toBeGreaterThan(15);
+    expect(reasons).toContain('record_failed');
+    expect(reasons).toContain('partial_delivery');
+    for (const reason of reasons) {
+      expect(stundennachweisMailReasonKey(reason), reason).not.toBe('stn.mail.reason.generic');
     }
   });
 

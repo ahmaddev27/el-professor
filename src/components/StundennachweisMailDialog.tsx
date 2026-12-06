@@ -30,7 +30,7 @@ export interface StundennachweisMailDialogProps {
   /** Sheets of the month left out because they cannot be mailed (another source, no PDF). */
   skippedCount?: number;
   onClose: () => void;
-  /** Called after any send that delivered at least one mail, so the caller reloads. */
+  /** Called after any send that may have changed the sheets' record, so the caller reloads. */
   onSent?: () => void;
 }
 
@@ -44,6 +44,20 @@ type SingleState =
   | { step: 'done'; answer: StundennachweisMailAnswer }
   | { step: 'refused'; answer: StundennachweisMailAnswer };
 
+/** The masked addresses a send did not reach. */
+function missed(answer: StundennachweisMailAnswer): string[] {
+  return answer.results.filter(result => result.outcome === 'failed').map(result => result.to);
+}
+
+/**
+ * A send changed the sheets' record when it reached everyone, or when a record
+ * it should have put back could not be; an unknown outcome may have done
+ * either. Then the caller reloads its badges.
+ */
+function recordMayHaveChanged(answer: StundennachweisMailAnswer): boolean {
+  return answer.ok || answer.restored === false || answer.reason === 'unknown_outcome';
+}
+
 /**
  * Mails a month's saved Stundennachweise to the company's administrators
  * (`send-document`, kind `stundennachweis`). It asks first and shows how many
@@ -51,6 +65,10 @@ type SingleState =
  * each mail afterwards. The recipients are the database's; nothing here names
  * an address. A Dialog, not ConfirmDialog: it stays open while it sends and
  * shows the outcome.
+ *
+ * A send that did not reach every administrator is not recorded (the function
+ * puts the record back), so the dialog names who did not get it and offers to
+ * send again at once, saying that those already reached get it a second time.
  */
 export default function StundennachweisMailDialog({
   periodLabel,
@@ -96,7 +114,7 @@ export default function StundennachweisMailDialog({
     if (!mounted.current) return;
     setResult(answer);
     setPhase(answer.delivered != null || answer.ok ? 'done' : 'refused');
-    if ((answer.delivered ?? 0) > 0) onSent?.();
+    if (recordMayHaveChanged(answer)) onSent?.();
   };
 
   const setSingle = (id: string, state: SingleState) => {
@@ -105,11 +123,11 @@ export default function StundennachweisMailDialog({
 
   const handleSingle = async (id: string) => {
     const state = singles[id];
-    if (state?.step === 'ready') {
+    if (state?.step === 'ready' || (state?.step === 'done' && !state.answer.ok)) {
       setSingle(id, { step: 'sending', answer: state.answer });
       const answer = await requestStundennachweisMail([id], 'send');
       setSingle(id, { step: answer.delivered != null || answer.ok ? 'done' : 'refused', answer });
-      if ((answer.delivered ?? 0) > 0) onSent?.();
+      if (recordMayHaveChanged(answer)) onSent?.();
       return;
     }
     setSingle(id, { step: 'checking' });
@@ -118,6 +136,7 @@ export default function StundennachweisMailDialog({
   };
 
   const refusal = phase === 'refused' ? (result ?? preview) : null;
+  const mayRetry = phase === 'done' && result !== null && !result.ok;
   const offersSingles = refusal !== null && stundennachweisMailOffersPerSheet(refusal.reason, sheets.length);
 
   // ── Presentation ─────────────────────────────────────────────────────────
@@ -128,12 +147,12 @@ export default function StundennachweisMailDialog({
     <ul className="grid grid-cols-1 gap-1 text-[13px]">
       {answer.results.map((delivery, index) => (
         <li key={`${delivery.to}-${index}`} className="flex items-center gap-2">
-          {delivery.ok
+          {delivery.outcome === 'delivered'
             ? <CheckCircle2 aria-hidden className="size-4 shrink-0 text-positive" />
             : <XCircle aria-hidden className="size-4 shrink-0 text-critical" />}
           <bdi dir="ltr" className="font-mono text-fg">{delivery.to}</bdi>
-          <span className={delivery.ok ? 'text-fg-muted' : 'text-critical'}>
-            {delivery.ok ? t('stn.mail.result.delivered') : t('stn.mail.result.failed')}
+          <span className={delivery.outcome === 'delivered' ? 'text-fg-muted' : 'text-critical'}>
+            {delivery.outcome === 'delivered' ? t('stn.mail.result.delivered') : t('stn.mail.result.failed')}
           </span>
         </li>
       ))}
@@ -148,8 +167,17 @@ export default function StundennachweisMailDialog({
       })}>
         {deliveries(answer)}
       </Alert>
-      {answer.recorded === false && (
-        <Alert tone="caution">{t('stn.mail.result.notRecorded')}</Alert>
+      {!answer.ok && missed(answer).length > 0 && (
+        <Alert tone="caution" title={t('stn.mail.result.notReached')}>
+          <ul className="grid grid-cols-1 gap-1">
+            {missed(answer).map((to, index) => (
+              <li key={`${to}-${index}`}><bdi dir="ltr" className="font-mono">{to}</bdi></li>
+            ))}
+          </ul>
+          <p className="mt-2">
+            {answer.restored === false ? t('stn.mail.result.notRestored') : t('stn.mail.result.retryHint')}
+          </p>
+        </Alert>
       )}
     </div>
   );
@@ -211,17 +239,19 @@ export default function StundennachweisMailDialog({
                     <li key={sheet.id} className="grid grid-cols-1 gap-1.5 rounded-control border border-line px-3 py-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-medium text-fg">{sheet.driverName}</span>
-                        {single?.step !== 'done' && (
+                        {(single?.step !== 'done' || !single.answer.ok) && (
                           <Button
                             size="sm"
-                            variant={single?.step === 'ready' ? 'primary' : 'secondary'}
+                            variant={single?.step === 'ready' || single?.step === 'done' ? 'primary' : 'secondary'}
                             loading={single?.step === 'checking' || single?.step === 'sending'}
                             disabled={single?.step === 'refused'}
                             onClick={() => void handleSingle(sheet.id)}
                           >
-                            {single?.step === 'ready' || single?.step === 'sending'
-                              ? t('stn.mail.send')
-                              : t('stn.mail.single.check')}
+                            {single?.step === 'done'
+                              ? t('stn.mail.retry')
+                              : single?.step === 'ready' || single?.step === 'sending'
+                                ? t('stn.mail.send')
+                                : t('stn.mail.single.check')}
                             <span className="sr-only"> – {sheet.driverName}</span>
                           </Button>
                         )}
@@ -254,6 +284,12 @@ export default function StundennachweisMailDialog({
             <Button loading={phase === 'sending'} onClick={() => void handleSend()}>
               <Mail aria-hidden />
               {phase === 'sending' ? t('stn.mail.sending') : t('stn.mail.send')}
+            </Button>
+          )}
+          {mayRetry && (
+            <Button onClick={() => void handleSend()}>
+              <Mail aria-hidden />
+              {t('stn.mail.retry')}
             </Button>
           )}
         </DialogFooter>

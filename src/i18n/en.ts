@@ -7816,7 +7816,7 @@ export const en: PartialDictionary = {
   'stn.mail.reason.recentlyMailed':   'These time records were sent just now. Wait two minutes before sending them again.',
   'stn.mail.reason.sendFailed':       'The email could not be delivered. Try again later.',
   'stn.mail.reason.sheetNotFound':    'A time record was not found. Reload the page.',
-  'stn.mail.reason.tooLarge':         'Together the PDFs are larger than 20 MB and do not fit in one email. Send them one by one.',
+  'stn.mail.reason.tooLarge':         'Together the PDFs are larger than 3 MB and do not fit in one email. Send them one by one.',
   'stn.mail.reason.tooManySheets':    'Too many time records for one send (at most 200).',
   'stn.mail.reason.unavailable':      'The check before sending failed. Try again.',
   'stn.mail.reason.withoutPdf':       'No PDF is saved for these time records. Save them again in the monthly planning. Affected: {names}',
@@ -7824,7 +7824,6 @@ export const en: PartialDictionary = {
   'stn.mail.recipients.other':        'Goes to {count} administrators',
   'stn.mail.result.delivered':        'delivered',
   'stn.mail.result.failed':           'not delivered',
-  'stn.mail.result.notRecorded':      'The email went out, but the send could not be recorded on the time records.',
   'stn.mail.result.summary':          'Delivered: {delivered} of {total}',
   'stn.mail.send':                    'Send now',
   'stn.mail.sending':                 'Sending …',
@@ -7836,4 +7835,17 @@ export const en: PartialDictionary = {
   'stn.mail.skipped.one':             '{count} more time record of this month is not sent: only time records from the monthly planning with a saved PDF go by email.',
   'stn.mail.skipped.other':           '{count} more time records of this month are not sent: only time records from the monthly planning with a saved PDF go by email.',
   'stn.mail.title':                   'Email the time records',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'doc.col.ausgleichUndistributed': 'Compensation rest (hrs)',
+  'stn.card.ausgleichRoundingRest': '{minutes} min left over, under 15 minutes, cannot be spread over days',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'stn.mail.reason.partialDelivery': 'The email did not reach every administrator. The send was not recorded, so you can send again right away.',
+  'stn.mail.reason.recordFailed':    'The send could not be noted on the time records, so no email was sent. Try again.',
+  'stn.mail.reason.unknownOutcome':  'Whether the email went out is not known: the server\'s answer did not arrive. Reload the page and check the "Emailed" note on the time records before sending again.',
+  'stn.mail.result.notReached':      'These administrators did not get the email',
+  'stn.mail.result.notRestored':     'The note could not be reset: the time records read as emailed although not every administrator got the email. A new send is possible after two minutes and goes to every administrator.',
+  'stn.mail.result.retryHint':       'The send is not recorded. You can send again right away; the email then goes to every administrator again, including those who already got it.',
+  'stn.mail.retry':                  'Send again',
 };

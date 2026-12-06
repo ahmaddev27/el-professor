@@ -7890,7 +7890,7 @@ export const de = {
   'stn.mail.reason.recentlyMailed':   'Diese Stundennachweise wurden gerade erst gesendet. Warten Sie zwei Minuten, bevor Sie sie noch einmal senden.',
   'stn.mail.reason.sendFailed':       'Die E-Mail konnte nicht zugestellt werden. Versuchen Sie es später noch einmal.',
   'stn.mail.reason.sheetNotFound':    'Ein Stundennachweis wurde nicht gefunden. Laden Sie die Seite neu.',
-  'stn.mail.reason.tooLarge':         'Zusammen sind die PDFs größer als 20 MB und passen nicht in eine E-Mail. Senden Sie sie einzeln.',
+  'stn.mail.reason.tooLarge':         'Zusammen sind die PDFs größer als 3 MB und passen nicht in eine E-Mail. Senden Sie sie einzeln.',
   'stn.mail.reason.tooManySheets':    'Zu viele Stundennachweise für einen Versand (höchstens 200).',
   'stn.mail.reason.unavailable':      'Die Prüfung vor dem Versand ist fehlgeschlagen. Versuchen Sie es noch einmal.',
   'stn.mail.reason.withoutPdf':       'Zu diesen Stundennachweisen ist kein PDF gespeichert. Speichern Sie sie in der Monatsplanung neu. Betroffen: {names}',
@@ -7898,7 +7898,6 @@ export const de = {
   'stn.mail.recipients.other':        'Geht an {count} Administratoren',
   'stn.mail.result.delivered':        'zugestellt',
   'stn.mail.result.failed':           'nicht zugestellt',
-  'stn.mail.result.notRecorded':      'Die E-Mail ist hinausgegangen, der Versand konnte aber nicht an den Stundennachweisen vermerkt werden.',
   'stn.mail.result.summary':          'Zugestellt: {delivered} von {total}',
   'stn.mail.send':                    'Jetzt senden',
   'stn.mail.sending':                 'Wird gesendet …',
@@ -7910,4 +7909,17 @@ export const de = {
   'stn.mail.skipped.one':             '{count} weiterer Stundennachweis dieses Monats wird nicht gesendet: nur Stundennachweise aus der Monatsplanung mit gespeichertem PDF gehen per E-Mail.',
   'stn.mail.skipped.other':           '{count} weitere Stundennachweise dieses Monats werden nicht gesendet: nur Stundennachweise aus der Monatsplanung mit gespeichertem PDF gehen per E-Mail.',
   'stn.mail.title':                   'Stundennachweise per E-Mail senden',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'doc.col.ausgleichUndistributed': 'Ausgleich-Rest (Std.)',
+  'stn.card.ausgleichRoundingRest': '{minutes} Min Rest unter 15 Minuten, nicht auf Tage verteilbar',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'stn.mail.reason.partialDelivery': 'Die E-Mail hat nicht alle Administratoren erreicht. Der Versand wurde nicht vermerkt, Sie können sofort noch einmal senden.',
+  'stn.mail.reason.recordFailed':    'Der Versand konnte nicht an den Stundennachweisen vorgemerkt werden, deshalb wurde keine E-Mail gesendet. Versuchen Sie es noch einmal.',
+  'stn.mail.reason.unknownOutcome':  'Ob die E-Mail hinausgegangen ist, ist nicht bekannt: Die Antwort des Servers ist nicht angekommen. Laden Sie die Seite neu und prüfen Sie den Vermerk „Per E-Mail“ an den Stundennachweisen, bevor Sie noch einmal senden.',
+  'stn.mail.result.notReached':      'Diese Administratoren haben die E-Mail nicht erhalten',
+  'stn.mail.result.notRestored':     'Der Vermerk konnte nicht zurückgesetzt werden: Die Stundennachweise gelten als per E-Mail gesendet, obwohl nicht alle Administratoren die E-Mail erhalten haben. Ein neuer Versand ist nach zwei Minuten möglich und geht an alle Administratoren.',
+  'stn.mail.result.retryHint':       'Der Versand ist nicht vermerkt. Sie können sofort noch einmal senden; die E-Mail geht dann wieder an alle Administratoren, auch an die, die sie schon erhalten haben.',
+  'stn.mail.retry':                  'Noch einmal senden',
 } as const;

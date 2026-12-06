@@ -30,6 +30,23 @@
  * keeps each of them from seeing the others' addresses. The mails go one after
  * another, not in parallel: each send builds its own MIME copy of every PDF, and
  * the worker has 256 MB.
+ *
+ * ## Claim, send, put back (review of PR #456, 06.12.2026)
+ *
+ * The record is claimed before the first mail, with one conditional UPDATE
+ * that only takes sheets not mailed in the last `RESEND_GUARD_MS`; a request
+ * that claims fewer sheets than it names sends nothing. When every
+ * administrator got the mail, the claim is the record. When any did not, the
+ * record each sheet held before is put back, so a partial send never reads as
+ * mailed and a retry is possible at once. A claim that cannot be written sends
+ * nothing (`record_failed`). The rules are `send-document-core.ts`'s, where
+ * vitest runs them.
+ *
+ * What this cannot cover: a worker stopped between the claim and the put-back
+ * (the 60 s limit, a crash). The sheets then read as mailed to every planned
+ * administrator although some mails may not have gone out, and the browser's
+ * answer is `unknown_outcome`. No mail is started `SEND_PHASE_BUDGET_MS` after
+ * the request began, which keeps the 60 s limit out of an ordinary send.
  */
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { sendMail } from "../_shared/mail.ts";
@@ -41,12 +58,17 @@ import {
   bytesToBase64,
   checkSheets,
   exceedsAttachmentLimit,
+  claimableFilter,
+  type DeliveryResult,
   maskAddress,
   MAX_TOTAL_PDF_BYTES,
+  mayStartAnotherSend,
   parseStundennachweisRequest,
   recentlyMailed,
   renderStundennachweisMail,
+  restoreGroups,
   type SavedSheetRow,
+  sendVerdict,
   STUNDENNACHWEIS_BUCKET,
 } from "../_shared/send-document-core.ts";
 
@@ -54,7 +76,7 @@ const FN = "send-document";
 const LOG_CONTEXT = { purpose: "stundennachweis" };
 
 const SHEET_COLUMNS =
-  "id, company_id, driver_id, driver_name, month, year, pdf_storage_path, generation_source, generated_at, updated_at, mailed_at";
+  "id, company_id, driver_id, driver_name, month, year, pdf_storage_path, generation_source, generated_at, updated_at, mailed_at, mailed_recipient_count";
 
 export interface StundennachweisContext {
   /** Service role: reads the rows, the files and the recipients; writes the record. */
@@ -138,6 +160,8 @@ export async function handleStundennachweis(ctx: StundennachweisContext): Promis
   if (mode === "preview") return answer(200, { ok: true, mode, ...summary });
 
   if (recipients.length === 0) return answer(409, { ok: false, reason: "no_recipients", ...summary });
+  // A cheap first refusal before anything is downloaded. The claim below is the
+  // check that holds against a second request running at the same time.
   if (recentlyMailed(sheetRows, now.getTime())) {
     return answer(409, { ok: false, reason: "recently_mailed", ...summary });
   }
@@ -192,34 +216,91 @@ export async function handleStundennachweis(ctx: StundennachweisContext): Promis
     (err) => logFailure(FN, "mail_settings", LOG_CONTEXT, err),
   );
 
-  const results: { to: string; ok: boolean }[] = [];
+  // The claim: one conditional write, before any mail. The time is the
+  // request's start, which is before the rows were read.
+  const sheetIds = check.sheets.map((sheet) => sheet.id);
+  const claimedAt = now.toISOString();
+  const { data: claimed, error: claimError } = await admin
+    .from("saved_stundennachweise")
+    .update({ mailed_at: claimedAt, mailed_recipient_count: recipients.length })
+    .in("id", sheetIds)
+    .eq("company_id", companyId)
+    .or(claimableFilter(now.getTime()))
+    .select("id");
+  if (claimError) {
+    logFailure(FN, "claim_send", LOG_CONTEXT, claimError);
+    // The statement is atomic, so normally nothing was written; a reply lost
+    // after the commit is the case this put-back covers.
+    await putBack(admin, companyId, sheetRows, sheetIds, claimedAt);
+    return answer(500, { ok: false, reason: "record_failed", ...summary });
+  }
+  const claimedIds = (claimed ?? []).map((row: { id: string }) => row.id);
+  if (claimedIds.length !== sheetIds.length) {
+    // Another request claimed some of them first; nothing has been sent.
+    await putBack(admin, companyId, sheetRows, claimedIds, claimedAt);
+    return answer(409, { ok: false, reason: "recently_mailed", ...summary });
+  }
+
+  const requestStartMs = now.getTime();
+  const results: DeliveryResult[] = [];
   for (const to of recipients) {
+    if (!mayStartAnotherSend(requestStartMs, Date.now())) {
+      results.push({ to: maskAddress(to), outcome: "failed" });
+      continue;
+    }
     try {
       await sendMail({ to, ...mail, fromName: settings.senderName, attachments });
-      results.push({ to: maskAddress(to), ok: true });
+      results.push({ to: maskAddress(to), outcome: "delivered" });
     } catch (err) {
       logFailure(FN, "send_mail", LOG_CONTEXT, err);
-      results.push({ to: maskAddress(to), ok: false });
+      results.push({ to: maskAddress(to), outcome: "failed" });
     }
   }
-  const delivered = results.filter((result) => result.ok).length;
-  if (delivered === 0) return answer(502, { ok: false, reason: "send_failed", results, ...summary });
+  const delivered = results.filter((result) => result.outcome === "delivered").length;
+  const verdict = sendVerdict(results);
 
-  // The record of the send, on exactly the rows that went out.
-  const { error: recordError } = await admin
-    .from("saved_stundennachweise")
-    .update({ mailed_at: now.toISOString(), mailed_recipient_count: delivered })
-    .in("id", check.sheets.map((sheet) => sheet.id))
-    .eq("company_id", companyId);
-  if (recordError) logFailure(FN, "record_send", LOG_CONTEXT, recordError);
+  if (verdict.ok) {
+    return answer(200, { ok: true, mode, ...summary, delivered, results, total_bytes: totalBytes });
+  }
 
-  return answer(200, {
-    ok: delivered === recipients.length,
+  // Not every administrator got it: the record goes back to what it was.
+  const restored = await putBack(admin, companyId, sheetRows, sheetIds, claimedAt);
+  return answer(verdict.status, {
+    ok: false,
+    reason: verdict.reason,
     mode,
     ...summary,
     delivered,
     results,
-    recorded: !recordError,
+    restored,
     total_bytes: totalBytes,
   });
+}
+
+/**
+ * Puts each claimed sheet's record back to what was read before the claim, one
+ * UPDATE per group, and only where the row still holds this request's claim.
+ * True when every group was written.
+ */
+async function putBack(
+  admin: SupabaseClient,
+  companyId: string,
+  before: readonly SavedSheetRow[],
+  claimedIds: readonly string[],
+  claimedAt: string,
+): Promise<boolean> {
+  let ok = true;
+  for (const group of restoreGroups(before, claimedIds)) {
+    const { error } = await admin
+      .from("saved_stundennachweise")
+      .update({ mailed_at: group.mailedAt, mailed_recipient_count: group.recipientCount })
+      .in("id", group.ids)
+      .eq("company_id", companyId)
+      .eq("mailed_at", claimedAt);
+    if (error) {
+      logFailure(FN, "restore_record", LOG_CONTEXT, error);
+      ok = false;
+    }
+  }
+  return ok;
 }

@@ -25,7 +25,7 @@
  * A request is one month of one company. Every administrator gets the same
  * single message with every sheet attached; the screen reports one result per
  * administrator. The sheets together may not exceed `MAX_TOTAL_PDF_BYTES`
- * (20 MB): above it the function refuses with `too_large`, and the screen
+ * (3 MiB, see there for the arithmetic): above it the function refuses with `too_large`, and the screen
  * offers to send the sheets one driver at a time.
  *
  * ## What the mail says
@@ -62,8 +62,40 @@ export const RESEND_GUARD_MS = 120_000;
 /** At most this many sheets in one request: a month of a large fleet, with room. */
 export const MAX_SHEETS_PER_REQUEST = 200;
 
-/** The attached PDFs together, before base64. Resend takes 40 MB after encoding. */
-export const MAX_TOTAL_PDF_BYTES = 20 * 1024 * 1024;
+/**
+ * The attached PDFs together, before base64: 3 MiB. Set by arithmetic, not by a
+ * measurement of the send (review of PR #456, 06.12.2026; it was 20 MB, which
+ * no figure defended):
+ *
+ * - **Size on the wire.** base64 is 4/3 of the bytes and `wrapBase64` adds a
+ *   CRLF per 76 characters, so a message carries 4/3 × 78/76 ≈ 1.37 × the raw
+ *   PDFs: 3 MiB is 4.3 MB per recipient. 20 MB was 27 MB.
+ * - **Time.** `sendMail` gives the whole SMTP exchange 10 s (`SEND_TIMEOUT_MS`
+ *   in `mail.ts`, shared with every one-time-code mail and not to be widened
+ *   for this). Allow 4 s for the dialogue around the data: about a dozen round
+ *   trips (connect, greeting, EHLO, STARTTLS, TLS, EHLO, AUTH, MAIL, RCPT,
+ *   DATA, the final reply) at up to 250 ms each, plus TCP slow start. At an
+ *   assumed floor of 10 Mbit/s (1.25 MB/s, a tenth of an ordinary data-centre
+ *   port) 4.3 MB take 3.4 s: 7.4 s of the 10, a quarter left over. 27 MB took
+ *   22 s at that floor.
+ * - **Memory.** The raw files, one base64 copy and one MIME copy per send:
+ *   3 + 4.2 + 2 × 4.3 ≈ 16 MB of the worker's 256 MB.
+ * - **What it holds.** A full month on one sheet (31 days, three shifts each)
+ *   measured 70 KB as jsPDF writes it, so 3 MiB is about 44 such sheets. Above
+ *   it the screen offers to send the sheets one driver at a time.
+ *
+ * The floor is the assumption: the VPS's real throughput to Resend is
+ * unmeasured. Measure a large month on staging, then raise it (HANDOFF.md).
+ */
+export const MAX_TOTAL_PDF_BYTES = 3 * 1024 * 1024;
+
+/**
+ * No further mail is started this long after the request began. The worker has
+ * 60 s and each mail may take its 10 s, so the last one started ends by about
+ * 50 s and the record can still be put back (`restoreGroups`) before the worker
+ * is stopped. An administrator not reached in time counts as `failed`.
+ */
+export const SEND_PHASE_BUDGET_MS = 40_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -119,6 +151,7 @@ export interface SavedSheetRow {
   generated_at: string | null;
   updated_at: string | null;
   mailed_at?: string | null;
+  mailed_recipient_count?: number | null;
 }
 
 export interface CheckedSheet {
@@ -358,4 +391,100 @@ export function maskAddress(address: string): string {
   const at = address.lastIndexOf('@');
   if (at <= 0) return '***';
   return `${address[0]}***${address.slice(at)}`;
+}
+
+/**
+ * ## Claim before send (review of PR #456, 06.12.2026)
+ *
+ * A send claims its sheets with ONE conditional UPDATE before the first mail:
+ * `mailed_at` = the request's start, `mailed_recipient_count` = the recipients
+ * it is about to mail, on exactly the sheets that were never mailed or were
+ * mailed at least `RESEND_GUARD_MS` before. When fewer rows come back than were
+ * asked for, another request got there first: the claimed ones are put back and
+ * nothing is sent (`recently_mailed`). Two requests can no longer both pass the
+ * check and both mail everyone.
+ *
+ * After the sends the claim IS the record when every administrator got the
+ * mail. When any did not, each sheet's previous `mailed_at` and count are put
+ * back (`restoreGroups`), so a partial send never reads as mailed and never
+ * blocks a retry; the answer lists who got it and who did not.
+ *
+ * `mailed_at` is the time the request began, which is before the rows were
+ * read: a re-save landing while the PDFs download or the mails go out then
+ * reads as "saved again after mailing" (`mailedSinceSaved`), never the other
+ * way round.
+ */
+
+/**
+ * The claim's PostgREST `or` filter: never mailed, or mailed at least
+ * `RESEND_GUARD_MS` before `nowMs`. The time is quoted, because a logic tree
+ * reserves the `.` and `:` an ISO timestamp holds.
+ */
+export function claimableFilter(nowMs: number): string {
+  const cutoff = new Date(nowMs - RESEND_GUARD_MS).toISOString();
+  return `mailed_at.is.null,mailed_at.lt."${cutoff}"`;
+}
+
+/** One group of sheets whose record goes back to the same pair of values. */
+export interface RestoreGroup {
+  mailedAt: string | null;
+  recipientCount: number | null;
+  ids: string[];
+}
+
+/**
+ * The claimed sheets grouped by the record they held before the claim, as
+ * read before it, so each group is one UPDATE. A claimed id with no row read
+ * before is left out: its claim stays, which errs towards "mailed" rather than
+ * towards a second copy in every inbox (it cannot happen: the claim only names
+ * rows that were read).
+ */
+export function restoreGroups(
+  before: readonly Pick<SavedSheetRow, 'id' | 'mailed_at' | 'mailed_recipient_count'>[],
+  claimedIds: readonly string[],
+): RestoreGroup[] {
+  const claimed = new Set(claimedIds);
+  const groups = new Map<string, RestoreGroup>();
+  for (const row of before) {
+    if (!claimed.has(row.id)) continue;
+    const mailedAt = row.mailed_at ?? null;
+    const recipientCount = row.mailed_recipient_count ?? null;
+    const key = JSON.stringify([mailedAt, recipientCount]);
+    const group = groups.get(key) ?? { mailedAt, recipientCount, ids: [] };
+    group.ids.push(row.id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** Whether another mail may still be started, `SEND_PHASE_BUDGET_MS` after the request began. */
+export function mayStartAnotherSend(requestStartMs: number, nowMs: number): boolean {
+  return nowMs - requestStartMs < SEND_PHASE_BUDGET_MS;
+}
+
+export type DeliveryOutcome = 'delivered' | 'failed';
+
+/** One administrator's result, as the screen may show it. */
+export interface DeliveryResult {
+  /** `maskAddress` of the recipient. */
+  to: string;
+  outcome: DeliveryOutcome;
+}
+
+export type SendVerdict =
+  | { ok: true; status: 200 }
+  | { ok: false; status: 200; reason: 'partial_delivery' }
+  | { ok: false; status: 502; reason: 'send_failed' };
+
+/**
+ * What a send ended as. Only every administrator reached is a success; none
+ * reached is a failed send (502); some reached is `partial_delivery` (200, the
+ * function did its work and the answer is the per-recipient list). Both
+ * failures put the record back.
+ */
+export function sendVerdict(results: readonly DeliveryResult[]): SendVerdict {
+  const delivered = results.filter((result) => result.outcome === 'delivered').length;
+  if (results.length > 0 && delivered === results.length) return { ok: true, status: 200 };
+  if (delivered === 0) return { ok: false, status: 502, reason: 'send_failed' };
+  return { ok: false, status: 200, reason: 'partial_delivery' };
 }

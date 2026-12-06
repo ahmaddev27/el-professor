@@ -11,6 +11,7 @@
     2. browser   an administrator, who may write the row, cannot set, change or
                  clear either column, on INSERT or UPDATE; the same writes that
                  leave the columns alone still pass (a change, not a mention)
+   2b. anon      the anon key writes neither column, by INSERT or by PATCH
     3. function  the service role sets both columns; the pair rule and the
                  count rule refuse half a record and a count of 0
     4. control   with the guard's role test removed, the administrator's write
@@ -143,6 +144,37 @@ BEGIN
     _sm_try('authenticated', adm,
       $q$UPDATE saved_stundennachweise SET mailed_recipient_count = 2, mailed_at = '2026-11-02T08:00:00Z'
           WHERE id = '51200000-0000-4000-8000-0000000000a2'$q$) = 'rows 1');
+END $$;
+
+-- ─── 2b. the anon key ───────────────────────────────────────────────────────
+-- Review of PR #456 (06.12.2026). The anon key ships in the bundle, so it is
+-- probed as its own principal. Any 42501 is a refusal here: a missing grant, the
+-- guard (its BEFORE ROW trigger runs before the policies' WITH CHECK) or RLS may
+-- be the wall, and which one answers depends on the stack's privileges, which
+-- the fixture does not carry. A PATCH can also be refused by RLS hiding the row
+-- (`rows 0`), which changes nothing. What must never come back is a row written.
+
+DO $$
+DECLARE v text;
+BEGIN
+  v := _sm_try('anon', NULL,
+    $q$INSERT INTO saved_stundennachweise (company_id, driver_id, driver_name, month, year, mailed_at, mailed_recipient_count)
+       VALUES ('c0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-00000000000a', 'Driver A', 8, 2026, now(), 1)$q$);
+  PERFORM _sm_ok('anon: an INSERT carrying a record is refused (got: ' || v || ')',
+    v LIKE 'ERR 42501 %');
+
+  v := _sm_try('anon', NULL,
+    $q$UPDATE saved_stundennachweise SET mailed_at = now(), mailed_recipient_count = 1 WHERE id = '51200000-0000-4000-8000-0000000000a1'$q$);
+  PERFORM _sm_ok('anon: a PATCH setting the record writes nothing (got: ' || v || ')',
+    v LIKE 'ERR 42501 %' OR v = 'rows 0');
+
+  v := _sm_try('anon', NULL,
+    $q$UPDATE saved_stundennachweise SET mailed_at = NULL, mailed_recipient_count = NULL WHERE id = '51200000-0000-4000-8000-0000000000a2'$q$);
+  PERFORM _sm_ok('anon: a PATCH clearing a record writes nothing (got: ' || v || ')',
+    v LIKE 'ERR 42501 %' OR v = 'rows 0');
+
+  PERFORM _sm_ok('anon: the mailed fixture still carries its record',
+    (SELECT mailed_recipient_count FROM saved_stundennachweise WHERE id = '51200000-0000-4000-8000-0000000000a2') = 2);
 END $$;
 
 -- ─── 3. the function ────────────────────────────────────────────────────────

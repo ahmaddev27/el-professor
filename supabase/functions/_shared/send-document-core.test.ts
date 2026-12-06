@@ -18,6 +18,12 @@ import {
   PDF_FRESHNESS_TOLERANCE_MS,
   recentlyMailed,
   maskAddress,
+  claimableFilter,
+  restoreGroups,
+  mayStartAnotherSend,
+  sendVerdict,
+  SEND_PHASE_BUDGET_MS,
+  type DeliveryResult,
   RESEND_GUARD_MS,
   MAX_SHEETS_PER_REQUEST,
   MAX_TOTAL_PDF_BYTES,
@@ -179,8 +185,8 @@ describe('pdfIsCurrent and mailedSinceSaved', () => {
 });
 
 describe('the attachment limit', () => {
-  it('is 20 MB, inclusive', () => {
-    expect(MAX_TOTAL_PDF_BYTES).toBe(20 * 1024 * 1024);
+  it('is 3 MiB, inclusive (the arithmetic is in the constant\'s comment)', () => {
+    expect(MAX_TOTAL_PDF_BYTES).toBe(3 * 1024 * 1024);
     expect(exceedsAttachmentLimit(MAX_TOTAL_PDF_BYTES)).toBe(false);
     expect(exceedsAttachmentLimit(MAX_TOTAL_PDF_BYTES + 1)).toBe(true);
   });
@@ -309,5 +315,85 @@ describe('maskAddress', () => {
   it('never echoes something that is not an address', () => {
     expect(maskAddress('@example.com')).toBe('***');
     expect(maskAddress('kein-at')).toBe('***');
+  });
+});
+
+describe('the claim before the send', () => {
+  const now = Date.parse('2026-12-06T10:00:00.000Z');
+
+  it('takes a sheet never mailed or mailed at least the guard ago, with the time quoted', () => {
+    expect(claimableFilter(now)).toBe('mailed_at.is.null,mailed_at.lt."2026-12-06T09:58:00.000Z"');
+    expect(Date.parse('2026-12-06T09:58:00.000Z')).toBe(now - RESEND_GUARD_MS);
+  });
+
+  it('agrees with the cheap pre-check at the edge of the guard', () => {
+    // mailed exactly RESEND_GUARD_MS ago: the pre-check lets it go, and the
+    // claim's `lt` on the same instant does not take it. The claim is the one
+    // that holds; it errs towards not mailing twice.
+    const edge = new Date(now - RESEND_GUARD_MS).toISOString();
+    expect(recentlyMailed([{ mailed_at: edge }], now)).toBe(false);
+    expect(claimableFilter(now)).toContain(`lt."${edge}"`);
+  });
+});
+
+describe('restoreGroups', () => {
+  const rows: Pick<SavedSheetRow, 'id' | 'mailed_at' | 'mailed_recipient_count'>[] = [
+    { id: 'a', mailed_at: null, mailed_recipient_count: null },
+    { id: 'b', mailed_at: '2026-11-02T08:00:00+00:00', mailed_recipient_count: 2 },
+    { id: 'c', mailed_at: null, mailed_recipient_count: null },
+    { id: 'd', mailed_at: '2026-11-02T08:00:00+00:00', mailed_recipient_count: 2 },
+    { id: 'e', mailed_at: '2026-11-02T08:00:00+00:00', mailed_recipient_count: 1 },
+    { id: 'f' },
+  ];
+
+  it('puts each claimed sheet back to the pair it held, one group per pair', () => {
+    expect(restoreGroups(rows, ['a', 'b', 'c', 'd', 'e', 'f'])).toEqual([
+      { mailedAt: null, recipientCount: null, ids: ['a', 'c', 'f'] },
+      { mailedAt: '2026-11-02T08:00:00+00:00', recipientCount: 2, ids: ['b', 'd'] },
+      { mailedAt: '2026-11-02T08:00:00+00:00', recipientCount: 1, ids: ['e'] },
+    ]);
+  });
+
+  it('touches only the sheets this request claimed', () => {
+    expect(restoreGroups(rows, ['b'])).toEqual([
+      { mailedAt: '2026-11-02T08:00:00+00:00', recipientCount: 2, ids: ['b'] },
+    ]);
+    expect(restoreGroups(rows, [])).toEqual([]);
+  });
+
+  it('leaves out a claimed id it never read, so that claim stays rather than being cleared', () => {
+    expect(restoreGroups(rows, ['zz'])).toEqual([]);
+  });
+});
+
+describe('sendVerdict', () => {
+  const d = (to: string): DeliveryResult => ({ to, outcome: 'delivered' });
+  const f = (to: string): DeliveryResult => ({ to, outcome: 'failed' });
+
+  it('is a success only when every administrator got the mail', () => {
+    expect(sendVerdict([d('a'), d('b')])).toEqual({ ok: true, status: 200 });
+  });
+
+  it('calls some delivered a partial delivery, and none a failed send', () => {
+    expect(sendVerdict([d('a'), f('b')])).toEqual({ ok: false, status: 200, reason: 'partial_delivery' });
+    expect(sendVerdict([f('a'), d('b')])).toEqual({ ok: false, status: 200, reason: 'partial_delivery' });
+    expect(sendVerdict([f('a'), f('b')])).toEqual({ ok: false, status: 502, reason: 'send_failed' });
+  });
+
+  it('never calls an empty list a success', () => {
+    expect(sendVerdict([])).toEqual({ ok: false, status: 502, reason: 'send_failed' });
+  });
+});
+
+describe('mayStartAnotherSend', () => {
+  it('starts no mail once the budget since the request began is spent', () => {
+    const start = Date.parse('2026-12-06T10:00:00.000Z');
+    expect(mayStartAnotherSend(start, start)).toBe(true);
+    expect(mayStartAnotherSend(start, start + SEND_PHASE_BUDGET_MS - 1)).toBe(true);
+    expect(mayStartAnotherSend(start, start + SEND_PHASE_BUDGET_MS)).toBe(false);
+  });
+
+  it('leaves room inside the worker\'s 60 s for one last 10 s mail and the put-back', () => {
+    expect(SEND_PHASE_BUDGET_MS + 10_000).toBeLessThanOrEqual(60_000 - 5_000);
   });
 });
