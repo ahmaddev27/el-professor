@@ -118,3 +118,126 @@ export async function sendAbrechnungMail(request: SendAbrechnungRequest): Promis
     return { ok: false, driverName: null, reason: 'network' };
   }
 }
+
+// ── Stundennachweise to the company's administrators (brief of 06.12.2026) ──
+
+export type StundennachweisMailMode = 'preview' | 'send';
+
+/** One administrator's mail, as the function reports it: a masked address. */
+export interface StundennachweisMailDelivery {
+  to: string;
+  ok: boolean;
+}
+
+/**
+ * The function's answer, read strictly. `reason` is the stable code of a
+ * refusal (null when `ok`); a body this build cannot read is a failed send,
+ * never a sent one.
+ */
+export interface StundennachweisMailAnswer {
+  ok: boolean;
+  reason: string | null;
+  month: number | null;
+  year: number | null;
+  sheetCount: number;
+  recipientCount: number;
+  alreadyMailed: number;
+  /** The sheets' drivers, in the order they are attached. */
+  driverNames: string[];
+  /** The drivers a refusal is about (no PDF, changed after its PDF, …). */
+  refusedDriverNames: string[];
+  delivered: number | null;
+  results: StundennachweisMailDelivery[];
+  /** False when the mail went out but the send could not be recorded on the rows. */
+  recorded: boolean | null;
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+function names(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+export function parseStundennachweisMailAnswer(body: unknown): StundennachweisMailAnswer {
+  const b = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+  const ok = b.ok === true;
+  const results = Array.isArray(b.results)
+    ? b.results
+      .filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null)
+      .map((r) => ({ to: typeof r.to === 'string' ? r.to : '***', ok: r.ok === true }))
+    : [];
+  return {
+    ok,
+    reason: ok ? null : (typeof b.reason === 'string' && b.reason !== '' ? b.reason : 'send_failed'),
+    month: typeof b.month === 'number' ? b.month : null,
+    year: typeof b.year === 'number' ? b.year : null,
+    sheetCount: count(b.sheet_count),
+    recipientCount: count(b.recipient_count),
+    alreadyMailed: count(b.already_mailed),
+    driverNames: names(b.driver_names),
+    refusedDriverNames: names(b.driverNames),
+    delivered: typeof b.delivered === 'number' ? count(b.delivered) : null,
+    results,
+    recorded: typeof b.recorded === 'boolean' ? b.recorded : null,
+  };
+}
+
+/**
+ * Asks the function about, or sends, these saved Stundennachweise. The
+ * recipients are the company's administrators as the database knows them;
+ * nothing here can name an address. `preview` sends nothing and answers how many
+ * administrators a send would reach.
+ */
+export async function requestStundennachweisMail(
+  recordIds: readonly string[],
+  mode: StundennachweisMailMode,
+): Promise<StundennachweisMailAnswer> {
+  const { data: session } = await supabase.auth.getSession();
+  const token = session.session?.access_token;
+  if (!token) return parseStundennachweisMailAnswer({ ok: false, reason: 'not_authenticated' });
+
+  try {
+    const response = await fetch(
+      `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-document`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ kind: 'stundennachweis', record_ids: recordIds, mode }),
+      },
+    );
+    const body = await response.json().catch(() => null);
+    return parseStundennachweisMailAnswer(body);
+  } catch {
+    return parseStundennachweisMailAnswer({ ok: false, reason: 'network' });
+  }
+}
+
+/**
+ * The saved Monatsplanung sheets of one month for these drivers, as the mail
+ * dialog names them: a read after a save, so the save's own write stays exactly
+ * as it was. Null when the read is refused or fails.
+ */
+export async function loadSavedSheetsForMail(
+  companyId: string,
+  month: number,
+  year: number,
+  driverIds: readonly string[],
+): Promise<Array<{ id: string; driverName: string }> | null> {
+  if (driverIds.length === 0) return [];
+  const { data, error } = await supabase
+    .from('saved_stundennachweise')
+    .select('id, driver_name')
+    .eq('company_id', companyId)
+    .eq('month', month)
+    .eq('year', year)
+    .eq('generation_source', 'monatsplanung')
+    .in('driver_id', [...driverIds])
+    .order('driver_name');
+  if (error || !data) return null;
+  return (data as Array<{ id: string; driver_name: string }>).map(row => ({ id: row.id, driverName: row.driver_name }));
+}

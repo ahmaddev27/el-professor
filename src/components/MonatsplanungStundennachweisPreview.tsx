@@ -19,6 +19,7 @@ import {
   Download,
   FileSpreadsheet,
   Loader2,
+  Mail,
   RefreshCw,
   Save,
   Users,
@@ -52,6 +53,8 @@ import { noteExclusionIntervals } from '../utils/driverNoteValidation';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey, TranslationVars } from '../i18n';
 import { localHourMs, localMidnightMs, nextLocalMidnightMs } from '../utils/localDayWindow';
+import StundennachweisMailDialog, { type MailSheet } from './StundennachweisMailDialog';
+import { loadSavedSheetsForMail } from '../lib/sendDocumentClient';
 
 // Screen-text month names for the preview heading. TranslationKeys, because
 // this table is module-level and t() is a hook value. The PDF keeps its own
@@ -1315,6 +1318,12 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
   const [showPdfDriverSelect, setShowPdfDriverSelect] = useState(false);
   const [savingStundennachweise, setSavingStundennachweise] = useState(false);
   const [saveError, setSaveError] = useState('');
+  // The drivers of the last successful save, for "Per E-Mail an die Verwaltung
+  // senden" after it; the mail dialog reads their saved rows afresh.
+  const [savedDriverIds, setSavedDriverIds] = useState<string[]>([]);
+  const [mailSheets, setMailSheets] = useState<MailSheet[] | null>(null);
+  const [mailLoading, setMailLoading] = useState(false);
+  const [mailLoadFailed, setMailLoadFailed] = useState(false);
   const [saveSuccessCount, setSaveSuccessCount] = useState(0);
   const [debug, setDebug] = useState<{
     planning_run_id: string;
@@ -1778,6 +1787,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     setSavingStundennachweise(true);
     setSaveError('');
     setSaveSuccessCount(0);
+    setSavedDriverIds([]);
     try {
       // Build all rows first (same snapshot used for PDF download)
       const built = targetGroups.map(g => {
@@ -1883,11 +1893,24 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
         .upsert(upsertRows, { onConflict: 'company_id,driver_id,month,year' });
       if (error) throw error;
       setSaveSuccessCount(targetGroups.length);
+      setSavedDriverIds(targetGroups.map(g => g.driver_id));
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : t('stn.err.saveFailed'));
     } finally {
       setSavingStundennachweise(false);
     }
+  };
+
+  const handleOpenMail = async () => {
+    setMailLoading(true);
+    setMailLoadFailed(false);
+    const sheets = await loadSavedSheetsForMail(run.company_id, run.month, run.year, savedDriverIds);
+    setMailLoading(false);
+    if (!sheets || sheets.length === 0) {
+      setMailLoadFailed(true);
+      return;
+    }
+    setMailSheets(sheets);
   };
 
   const handlePruefExportXlsx = () => {
@@ -2183,6 +2206,22 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
                     )}
                   </p>
                 )}
+                {saveSuccessCount > 0 && !savingStundennachweise && savedDriverIds.length > 0 && (
+                  <div className="flex items-center gap-3 pt-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenMail()}
+                      disabled={mailLoading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50 transition-opacity bg-brand-soft text-brand-text border border-brand/30"
+                    >
+                      {mailLoading ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}
+                      {t('stn.mail.button')}
+                    </button>
+                    {mailLoadFailed && (
+                      <span className="text-xs text-critical">{t('stn.mail.reason.unavailable')}</span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2317,6 +2356,13 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
           </button>
         </div>
       </div>
+      {mailSheets && (
+        <StundennachweisMailDialog
+          periodLabel={`${t(MONTH_NAME_KEYS[run.month - 1])} ${run.year}`}
+          sheets={mailSheets}
+          onClose={() => setMailSheets(null)}
+        />
+      )}
     </div>
   );
 }
