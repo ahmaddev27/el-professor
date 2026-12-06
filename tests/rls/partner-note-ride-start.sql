@@ -190,8 +190,8 @@ BEGIN
                                  car_id, car_identifier, is_canceled)
   VALUES (_nr_id('trip:' || p_tag), p_company, _nr_id('import:' || p_import),
           (v_start AT TIME ZONE 'Europe/Berlin')::date,
-          to_char(v_start AT TIME ZONE 'Europe/Berlin', 'HH24:MI'),
-          to_char((v_start + interval '30 minutes') AT TIME ZONE 'Europe/Berlin', 'HH24:MI'),
+          (v_start AT TIME ZONE 'Europe/Berlin')::time,
+          ((v_start + interval '30 minutes') AT TIME ZONE 'Europe/Berlin')::time,
           v_start, v_start + interval '30 minutes', 'Europe/Berlin', 'source_start_end',
           _nr_id('driver:' || p_orig), 'NR ' || p_orig, 'NR ' || p_orig,
           CASE WHEN p_car IS NULL THEN NULL ELSE _nr_id('car:' || p_car) END, p_identifier, p_canceled);
