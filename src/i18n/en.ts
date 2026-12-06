@@ -7947,4 +7947,13 @@ export const en: PartialDictionary = {
   'engine.brutto.protected.staysTitle': 'Protected trips: {count} day(s) stay with their driver',
   'rec2.checkProtectedRows':            'Protected trips (unchanged)',
   'rec2.protectedTripCount':            'Protected: {count}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'hwh.protected.checkRows':        'Protected trips (unchanged)',
+  'hwh.protected.inExclusionBody':  'The trip took place and stays as imported. The note\'s exclusion applies to planning, not to the Fahrtenbuch entry. This does not prevent the export.',
+  'hwh.protected.inExclusionTitle': 'Protected trips inside a note\'s exclusion period: {count}',
+  'hwh.protected.noOriginalDriver': 'Original driver unknown',
+  'hwh.protected.statBlocks':       'Protected blocks',
+  'hwh.protected.warningsBody':     'Original-data warning: protected trips (trips of a note) stay as imported. This does not prevent the export.',
+  'hwh.protected.warningsTitle':    'Protected trips: {count} note(s)',
 };

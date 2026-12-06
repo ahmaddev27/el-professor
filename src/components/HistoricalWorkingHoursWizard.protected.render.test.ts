@@ -20,9 +20,14 @@
  *  - drop the `isProtectedRide(trip)` branch of the exclusion loop, the
  *    `protectedIds` filter of `driverNoteAlternatives` and both loops'
  *    `continue` → "never hands a protected trip to another driver because of a note"
+ *  - drop the `isProtectedRide(trip)` branch of the exclusion loop alone
+ *    → "counts the protected trips as unchanged and lists the one in a note
+ *       window as amber" (the amber entry is gone)
+ *  - render the simplified view's old row alone (`return actions;`), the one
+ *    the auto-run modal shows → the same test (nothing tells the operator)
  */
 import { createElement } from 'react';
-import { act, create } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
@@ -31,7 +36,13 @@ vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0));
 import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 import { buildVehicleBlocksForHistoricalWorkingHours } from '../utils/historicalWorkingHoursCleanEngine';
 import type { StructuredNote } from '../utils/monatsplanungPhase3';
+import { de } from '../i18n/de';
 import { InhaberFreeWindowSearchView, runInhaberFreeWindowSearch } from './HistoricalWorkingHoursWizard';
+
+const textOf = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(textOf).join('');
+/** The rendered text of the last view `renderPlan` mounted. */
+let renderedText = '';
 
 const MONTH = 3;
 const YEAR = 2026;
@@ -106,8 +117,9 @@ async function renderPlan(): Promise<PlanData> {
 
   const drivers = ['own', 'dX', 'dY', 'd5', 'd6'];
   let latest: PlanData | null = null;
+  let root!: ReactTestRenderer;
   await act(async () => {
-    create(createElement(InhaberFreeWindowSearchView, {
+    root = create(createElement(InhaberFreeWindowSearchView, {
       fwsResult: fws,
       month: MONTH,
       year: YEAR,
@@ -128,6 +140,7 @@ async function renderPlan(): Promise<PlanData> {
     }));
     await new Promise(resolve => setTimeout(resolve, 0));
   });
+  renderedText = textOf(root.root);
   expect(latest).not.toBeNull();
   return latest!;
 }
@@ -148,5 +161,13 @@ describe('the free-window view never plans a protected trip', () => {
     expect(handed).not.toContain('t1');
     // Control: the ordinary ride inside the same note window is handed on.
     expect(handed).toContain('t2');
+  });
+
+  it('counts the protected trips as unchanged and lists the one in a note window as amber', async () => {
+    await renderPlan();
+    // The test's translator leaves placeholders, so a template shows as itself.
+    expect(renderedText).toContain(`${de['hwh.protected.checkRows']}2`);
+    expect(renderedText).toContain(de['hwh.protected.inExclusionTitle']);
+    expect(renderedText).toContain(de['hwh.protected.inExclusionBody']);
   });
 });

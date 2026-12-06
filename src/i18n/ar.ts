@@ -7590,4 +7590,11 @@ export const ar: PartialDictionary = {
   'engine.brutto.protected.staysTitle': 'الرحلات المحمية (geschützte Fahrten): {count} يوم/أيام تبقى مع سائقها',
   'rec2.checkProtectedRows': 'الرحلات المحمية (geschützte Fahrten)، دون تغيير',
   'rec2.protectedTripCount': 'محمية: {count}',
+  'hwh.protected.checkRows': 'الرحلات المحمية (geschützte Fahrten)، دون تغيير',
+  'hwh.protected.inExclusionBody': 'الرحلة حدثت وتبقى كما استوردت. استبعاد الملاحظة يخص التخطيط، لا القيد في دفتر الرحلات (Fahrtenbuch). هذا لا يمنع التصدير.',
+  'hwh.protected.inExclusionTitle': 'رحلات محمية (geschützte Fahrten) داخل فترة استبعاد في ملاحظة: {count}',
+  'hwh.protected.noOriginalDriver': 'السائق الأصلي غير معروف',
+  'hwh.protected.statBlocks': 'الكتل المحمية (geschützte Blöcke)',
+  'hwh.protected.warningsBody': 'تحذير البيانات الأصلية (Originaldaten-Warnung): تبقى الرحلات المحمية كما استوردت. هذا لا يمنع التصدير.',
+  'hwh.protected.warningsTitle': 'الرحلات المحمية (geschützte Fahrten): ملاحظات، العدد {count}',
 };

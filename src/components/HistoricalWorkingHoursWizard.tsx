@@ -46,6 +46,7 @@ import {
   type RegularDriverAssignmentResult,
   type RegularBlockAssignment,
   type ProtectedCarriedBlock,
+  type ProtectedAssignmentWarning,
   type RegularDriverAssignmentSummary,
   type InhaberTarget,
   type InhaberAssignmentResult,
@@ -93,6 +94,7 @@ import {
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { engineText } from '../i18n/engineMessage';
+import { Badge } from './ui';
 import type { TranslationKey, TranslationVars } from '../i18n';
 
 /** Signature of the `t` from useTranslation(), for helpers that take it. */
@@ -745,6 +747,7 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
     shortBlockCount:   result?.shortBlockCount   ?? 0,
     longBlockCount:    result?.longBlockCount    ?? 0,
     invalidBlockCount: result?.invalidBlockCount ?? 0,
+    protectedBlockCount: blocks.filter(b => b.protected).length,
   };
 
   const options = result?.options;
@@ -798,6 +801,10 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
           { label: t('hwh.statShort'),      value: stats.shortBlockCount,   color: 'text-caution' },
           { label: t('hwh.statLong'),       value: stats.longBlockCount,    color: 'text-caution' },
           { label: t('hwh.statInvalid'),    value: stats.invalidBlockCount, color: 'text-critical' },
+          // Shown only for a month that holds a protected trip, so every other month is unchanged.
+          ...(stats.protectedBlockCount > 0
+            ? [{ label: t('hwh.protected.statBlocks'), value: stats.protectedBlockCount, color: 'text-positive' }]
+            : []),
         ].map(s => (
           <div key={s.label} className="px-3 py-1.5 flex items-baseline gap-1.5 glass-card rounded-surface">
             <span className={`font-bold text-sm ${s.color ?? (s.dim ? 'text-fg-muted' : 'text-fg')}`}>{s.value}</span>
@@ -888,6 +895,7 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
                             {' · '}<span className="font-semibold">{block.vehicle}</span>
                             {' · '}{formatBlockDuration(block.blockDurationSec)}
                             {' · '}{tPlural({ one: 'hwh.rideCountOne', other: 'hwh.rideCountOther' }, block.rides?.length ?? 0)}
+                            {block.protected && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
                           </button>
                         );
                       })}
@@ -929,7 +937,10 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
             {/* Modal header */}
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-bold text-fg">{t('hwh.blockDetails')}</div>
+                <div className="text-sm font-bold text-fg">
+                  {t('hwh.blockDetails')}
+                  {modalBlock.protected && <Badge tone="positive" className="ms-2">{t('protectedTrips.badge')}</Badge>}
+                </div>
                 <div className="text-xs font-mono mt-0.5 text-fg-muted">{modalBlock.blockId}</div>
               </div>
               <button
@@ -990,6 +1001,55 @@ interface RegularDriverAssignmentViewProps {
   onApplyNonConflictStep: () => void;
 }
 
+// ── Protected trips (geschützte Fahrten), PR 2 defaults 3–5 ──────────────────
+// Originaldaten-Warnung class: amber, never an export blocker. A protected trip
+// is carried, not planned, so these only say what stayed as imported and why.
+
+function ProtectedWarningsNotice({ warnings }: { warnings: readonly ProtectedAssignmentWarning[] }) {
+  const { t } = useTranslation();
+  if (warnings.length === 0) return null;
+  return (
+    <div className="rounded-xl px-4 py-3 text-xs bg-caution-soft/60 border border-caution/25 text-caution">
+      <div className="font-bold mb-1.5 text-caution">{t('hwh.protected.warningsTitle', { count: warnings.length })}</div>
+      <div className="mb-1.5 opacity-80">{t('hwh.protected.warningsBody')}</div>
+      <ul className="space-y-0.5">
+        {warnings.map((w, i) => (
+          <li key={`${w.kind}-${w.blockId ?? w.driverId ?? ''}-${i}`}>{engineText(t, w.text, w.messageKey, w.messageVars)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProtectedTripsCheck({ rideCount, inWindow, className }: {
+  rideCount: number;
+  inWindow: SectionFData['protectedInExclusionWindow'];
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  if (rideCount === 0) return null;
+  return (
+    <div className={className}>
+      <div className="px-4 py-2 flex items-start gap-3 text-xs">
+        <span className="font-bold w-5 text-center flex-shrink-0 text-positive">✓</span>
+        <span className="w-56 flex-shrink-0 text-fg">{t('hwh.protected.checkRows')}</span>
+        <span className="font-bold flex-shrink-0 text-positive">{rideCount}</span>
+      </div>
+      {inWindow.length > 0 && (
+        <div className="mx-4 mb-3 rounded-xl px-4 py-3 text-xs bg-caution-soft/60 border border-caution/25 text-caution">
+          <div className="font-bold mb-1.5">{t('hwh.protected.inExclusionTitle', { count: inWindow.length })}</div>
+          <div className="mb-1.5 opacity-80">{t('hwh.protected.inExclusionBody')}</div>
+          <ul className="space-y-0.5">
+            {inWindow.map(r => (
+              <li key={r.tripId}>{r.driver} · {r.vehicle} · {fmtDatetime(r.startMs)}: {r.detail}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RegularDriverAssignmentView({
   result, phase1Result, driverConfigs, inhaberName, month, year, onBack, onRecompute, onApplyNonConflictStep,
 }: RegularDriverAssignmentViewProps) {
@@ -1005,6 +1065,13 @@ function RegularDriverAssignmentView({
   const summaries      = result?.driverSummaries ?? [];
   const validation     = result?.validation;
   const rejections     = result?.rejectedAssignments ?? [];
+  // Protected blocks (geschützte Fahrten): carried, never planned (PR 2 default 3).
+  // A block of a selected driver is an assignment marked protectedTrip; any
+  // other is carried under its original driver and is neither assigned nor surplus.
+  const protectedCarried  = result?.protectedCarried  ?? [];
+  const protectedWarnings = result?.protectedWarnings ?? [];
+  const carriedMap = useMemo(() => new Map(protectedCarried.map(c => [c.blockId, c])), [protectedCarried]);
+  const protectedBlockCount = protectedCarried.length + assignments.filter(a => a.protectedTrip).length;
 
   const allBlocks      = phase1Result?.blocks ?? [];
   const validBlocks    = allBlocks.filter(b => b.status === 'valid');
@@ -1248,6 +1315,9 @@ function RegularDriverAssignmentView({
         </div>
       )}
 
+      {/* Protected trips: Originaldaten-Warnung class, never an export blocker */}
+      <ProtectedWarningsNotice warnings={protectedWarnings} />
+
       {/* Summary stats */}
       <div className="flex flex-wrap gap-2 text-xs">
         {[
@@ -1261,6 +1331,9 @@ function RegularDriverAssignmentView({
           { label: t('hwh.statOwnerBlocks'),      value: 0, color: 'text-positive' },
           { label: t('hwh.statOwnerRides'),       value: 0, color: 'text-positive' },
           { label: t('hwh.statRegularDriversMoved'), value: 0, color: 'text-positive' },
+          ...(protectedBlockCount > 0
+            ? [{ label: t('hwh.protected.statBlocks'), value: protectedBlockCount, color: 'text-positive' }]
+            : []),
         ].map(s => (
           <div key={s.label} className="px-3 py-1.5 flex items-baseline gap-1.5 glass-card rounded-surface">
             <span className={`font-bold text-sm ${s.color ?? 'text-fg'}`}>{s.value}</span>
@@ -1520,6 +1593,21 @@ function RegularDriverAssignmentView({
                                     {' · '}<span className="font-semibold">{asgn.driverName.split(' ')[0]}</span>
                                     {' · '}{formatBlockDuration(block.blockDurationSec)}
                                     {' · '}{rides}{t('hwh.ridesSuffix')}
+                                    {asgn.protectedTrip && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
+                                  </button>
+                                );
+                              }
+                              // Carried under its original driver: neither assigned nor surplus.
+                              const carried = carriedMap.get(block.blockId);
+                              if (carried) {
+                                return (
+                                  <button key={block.blockId} onClick={() => setModalBlock(block)}
+                                    className="w-full text-start rounded px-1.5 py-0.5 text-xs leading-snug transition-all hover:brightness-90 bg-positive-soft/40 border border-positive/30 text-fg">
+                                    <span className="font-semibold">{fmtTime(block.blockStartMs)}–{fmtTime(block.blockEndMs)}</span>
+                                    {' · '}<span className="font-semibold">{carried.originalDriverName ?? t('hwh.protected.noOriginalDriver')}</span>
+                                    {' · '}{formatBlockDuration(block.blockDurationSec)}
+                                    {' · '}{rides}{t('hwh.ridesSuffix')}
+                                    <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>
                                   </button>
                                 );
                               }
@@ -1746,13 +1834,17 @@ function RegularDriverAssignmentView({
       {/* Block detail modal */}
       {modalBlock && (() => {
         const asgn = assignedMap.get(modalBlock.blockId);
+        const carried = carriedMap.get(modalBlock.blockId);
         const lk = modalBlock.lohnart;
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim" onClick={() => setModalBlock(null)}>
             <div className="rounded-2xl p-6 w-full max-w-lg space-y-3 glass-strong" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-bold text-fg">{t('hwh.blockDetails')}</div>
+                  <div className="text-sm font-bold text-fg">
+                    {t('hwh.blockDetails')}
+                    {(asgn?.protectedTrip || carried) && <Badge tone="positive" className="ms-2">{t('protectedTrips.badge')}</Badge>}
+                  </div>
                   <div className="text-xs font-mono mt-0.5 text-fg-muted">{modalBlock.blockId}</div>
                 </div>
                 <button onClick={() => setModalBlock(null)} className="text-xs px-2 py-1 rounded-lg text-fg-muted border border-edge bg-sunken">{t('common.close')}</button>
@@ -1760,8 +1852,9 @@ function RegularDriverAssignmentView({
               <div className="rounded-xl overflow-hidden border border-edge">
                 {[
                   [t('hwh.colVehicle'),     modalBlock.vehicle],
-                  [t('common.driver'),      asgn ? asgn.driverName : t('hwh.unassigned')],
-                  [t('hwh.colAssignment'),  asgn ? t('hwh.statAssigned') : unassignedLabel(modalBlock)],
+                  // A carried protected block keeps its original driver; it is neither assigned nor open.
+                  [t('common.driver'),      asgn ? asgn.driverName : carried ? (carried.originalDriverName ?? t('hwh.protected.noOriginalDriver')) : t('hwh.unassigned')],
+                  [t('hwh.colAssignment'),  asgn ? t('hwh.statAssigned') : carried ? t('protectedTrips.badge') : unassignedLabel(modalBlock)],
                   [t('hwh.colStart'),       fmtDatetime(modalBlock.blockStartMs)],
                   [t('hwh.colEnd'),         fmtDatetime(modalBlock.blockEndMs)],
                   [t('hwh.colDuration'),    formatBlockDuration(modalBlock.blockDurationSec)],
@@ -1983,6 +2076,7 @@ function InhaberNonConflictView({
                                   {' · '}<span className="font-semibold">{regAsgn.driverName.split(' ')[0]}</span>
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  {regAsgn.protectedTrip && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
                                 </div>
                               );
                             }
@@ -1993,6 +2087,18 @@ function InhaberNonConflictView({
                                   {' · '}<span className="font-semibold">{inhaberName || t('hwh.owner')}</span>
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
+                                </div>
+                              );
+                            }
+                            // A protected block carried under its original driver: never the owner's, never open.
+                            if (block.protected) {
+                              return (
+                                <div key={block.blockId} className="w-full text-start rounded px-1.5 py-0.5 text-xs leading-snug bg-positive-soft/40 border border-positive/30 text-fg">
+                                  <span className="font-semibold">{fmtTime(block.blockStartMs)}–{fmtTime(block.blockEndMs)}</span>
+                                  {' · '}<span className="font-semibold">{block.protected.originalDriverName ?? t('hwh.protected.noOriginalDriver')}</span>
+                                  {' · '}{formatBlockDuration(block.blockDurationSec)}
+                                  {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>
                                 </div>
                               );
                             }
@@ -2347,6 +2453,7 @@ function InhaberLongestConflictView({
                                   {' · '}<span className="font-semibold">{regAsgn.driverName.split(' ')[0]}</span>
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  {regAsgn.protectedTrip && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
                                 </div>
                               );
                             }
@@ -2370,6 +2477,18 @@ function InhaberLongestConflictView({
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
                                   <span className="ms-1 px-1 py-px rounded font-bold bg-brand text-brand-fg text-[0.6rem]">{t('hwh.ownerConflictPick', { group: groupId })}</span>
+                                </div>
+                              );
+                            }
+                            // A protected block carried under its original driver: never the owner's, never open.
+                            if (block.protected) {
+                              return (
+                                <div key={block.blockId} className="w-full text-start rounded px-1.5 py-0.5 text-xs leading-snug bg-positive-soft/40 border border-positive/30 text-fg">
+                                  <span className="font-semibold">{fmtTime(block.blockStartMs)}–{fmtTime(block.blockEndMs)}</span>
+                                  {' · '}<span className="font-semibold">{block.protected.originalDriverName ?? t('hwh.protected.noOriginalDriver')}</span>
+                                  {' · '}{formatBlockDuration(block.blockDurationSec)}
+                                  {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>
                                 </div>
                               );
                             }
@@ -4613,9 +4732,12 @@ export function InhaberFreeWindowSearchView({
     setNoteReassignments(newMap);
   }, [driverNoteAlternatives, noteReassignments, protectedIds]);
 
+  // Protected trips of the month, all carried unchanged: the count both renders show.
+  const protectedRideCount = useMemo(() => (originalTrips ?? []).filter(isProtectedRide).length, [originalTrips]);
+
   // Simplified render: only the download button, no technical sections
   if (simplified) {
-    return (
+    const actions = (
       <div className="flex items-center gap-3">
         {!sectionFData && (
           <div className="flex items-center gap-2 text-sm text-fg-muted">
@@ -4631,6 +4753,14 @@ export function InhaberFreeWindowSearchView({
             <Download size={15} /> {t('hwh.downloadNewFahrtenbuch')}
           </button>
         )}
+      </div>
+    );
+    // A month with no protected trip renders exactly the old row.
+    if (!sectionFData || protectedRideCount === 0) return actions;
+    return (
+      <div className="space-y-3">
+        <ProtectedTripsCheck className="rounded-xl bg-sunken border border-edge" rideCount={protectedRideCount} inWindow={sectionFData.protectedInExclusionWindow} />
+        {actions}
       </div>
     );
   }
@@ -5611,6 +5741,9 @@ export function InhaberFreeWindowSearchView({
                         <span className="text-fg-subtle">{sectionFData.columnOrderReady ? t('hwh.sourceColumnsAvailable') : t('hwh.sourceColumnsMissing')}</span>
                       </div>
                     </div>
+
+                    {/* Protected trips: carried unchanged; one in a note's exclusion window is amber, never a blocker (PR 2 default 5) */}
+                    <ProtectedTripsCheck className="border-b border-edge" rideCount={protectedRideCount} inWindow={sectionFData.protectedInExclusionWindow} />
 
                     {/* Export status + button */}
                     {(() => {
@@ -8560,6 +8693,11 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* Protected trips: amber notes from the regular assignment, never a blocker */}
+              {autoRunExportReady !== null && (
+                <ProtectedWarningsNotice warnings={assignmentResult?.protectedWarnings ?? []} />
               )}
 
               {/* Vehicle month-boundary summary — shown when export is ready or failed */}

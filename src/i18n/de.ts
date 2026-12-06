@@ -8021,4 +8021,13 @@ export const de = {
   'engine.brutto.protected.staysTitle': 'Geschützte Fahrten: {count} Tag(e) bleiben beim Fahrer',
   'rec2.checkProtectedRows':            'Geschützte Fahrten (unverändert)',
   'rec2.protectedTripCount':            'Geschützt: {count}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'hwh.protected.checkRows':        'Geschützte Fahrten (unverändert)',
+  'hwh.protected.inExclusionBody':  'Die Fahrt hat stattgefunden und bleibt wie importiert. Der Ausschluss der Notiz gilt für die Planung, nicht für den Eintrag im Fahrtenbuch. Das verhindert den Export nicht.',
+  'hwh.protected.inExclusionTitle': 'Geschützte Fahrten im Ausschlusszeitraum einer Notiz: {count}',
+  'hwh.protected.noOriginalDriver': 'Originalfahrer unbekannt',
+  'hwh.protected.statBlocks':       'Geschützte Blöcke',
+  'hwh.protected.warningsBody':     'Originaldaten-Warnung: Geschützte Fahrten (Fahrten zur Notiz) bleiben wie importiert. Das verhindert den Export nicht.',
+  'hwh.protected.warningsTitle':    'Geschützte Fahrten: {count} Hinweis(e)',
 } as const;
