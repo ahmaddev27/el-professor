@@ -1,10 +1,13 @@
 /**
  * Sends a document this product produced to the person it is about.
  *
- * Today that is one kind — the weekly Abrechnung to its driver — and the name is
- * general on purpose: the Gehaltsquittung and the Stundennachweis are the obvious
- * next ones, and each is a `kind` here rather than another function with another
- * line in `FUNCTION_ENV` and another service in the compose file.
+ * Two kinds: `abrechnung`, the weekly Abrechnung to its driver, and since
+ * 06.12.2026 `stundennachweis`, a month's saved Stundennachweise to the
+ * company's administrators (`stundennachweis.ts`, whose header carries its own
+ * rules). The name is general on purpose: each document is a `kind` here rather
+ * than another function with another line in `FUNCTION_ENV` and another service
+ * in the compose file. Everything below up to the profile check is shared by both
+ * kinds; the sections after it are the Abrechnung's.
  *
  * ## The rule that makes this safe, and it is one line
  *
@@ -49,9 +52,13 @@ import {
   renderAbrechnungMail,
   type AbrechnungFigures,
 } from "../_shared/abrechnung-mail.ts";
+import { handleStundennachweis } from "./stundennachweis.ts";
 
 interface SendRequest {
   kind?: string;
+  /** Kind `stundennachweis`: the saved sheets' ids, and `preview` or `send`. */
+  record_ids?: unknown;
+  mode?: unknown;
   driver_id?: string;
   period_label?: string;
   period_range?: string;
@@ -110,22 +117,28 @@ Deno.serve(async (req: Request) => {
     return respond({ ok: false, reason: "invalid_request" }, 400);
   }
 
-  if (body.kind !== "abrechnung") return respond({ ok: false, reason: "unknown_kind" }, 400);
-  if (typeof body.driver_id !== "string" || body.driver_id.trim() === "") {
-    return respond({ ok: false, reason: "invalid_request" }, 400);
+  if (body.kind !== "abrechnung" && body.kind !== "stundennachweis") {
+    return respond({ ok: false, reason: "unknown_kind" }, 400);
   }
+  const isAbrechnung = body.kind === "abrechnung";
+
+  // The Abrechnung's own fields; the Stundennachweis kind reads its body in
+  // stundennachweis.ts after the caller is known.
   const periodLabel = (body.period_label ?? "").trim();
   const periodRange = (body.period_range ?? "").trim();
-  if (periodLabel === "" || periodRange === "") {
-    return respond({ ok: false, reason: "invalid_request" }, 400);
-  }
-
-  const figures = readFigures(body.figures);
-  if (!figures) return respond({ ok: false, reason: "invalid_figures" }, 400);
-
+  const figures = isAbrechnung ? readFigures(body.figures) : null;
   const image = (body.image_base64 ?? "").replace(/\s+/g, "");
-  if (image.length > MAX_IMAGE_BASE64) {
-    return respond({ ok: false, reason: "image_too_large" }, 413);
+  if (isAbrechnung) {
+    if (typeof body.driver_id !== "string" || body.driver_id.trim() === "") {
+      return respond({ ok: false, reason: "invalid_request" }, 400);
+    }
+    if (periodLabel === "" || periodRange === "") {
+      return respond({ ok: false, reason: "invalid_request" }, 400);
+    }
+    if (!figures) return respond({ ok: false, reason: "invalid_figures" }, 400);
+    if (image.length > MAX_IMAGE_BASE64) {
+      return respond({ ok: false, reason: "image_too_large" }, 413);
+    }
   }
 
   const url = Deno.env.get("SUPABASE_URL") ?? "";
@@ -157,6 +170,22 @@ Deno.serve(async (req: Request) => {
   if (!profile?.company_id) return respond({ ok: false, reason: "no_company" }, 403);
   if (profile.status && profile.status !== "active") {
     return respond({ ok: false, reason: "account_not_active" }, 403);
+  }
+
+  if (!isAbrechnung) {
+    const result = await handleStundennachweis({
+      admin,
+      asCaller,
+      companyId: profile.company_id,
+      body,
+      appUrl: Deno.env.get("APP_URL") ?? "",
+      now: new Date(),
+    });
+    return respond(result.body, result.status);
+  }
+  // Checked above for this kind; restated so the types know it.
+  if (!figures || typeof body.driver_id !== "string") {
+    return respond({ ok: false, reason: "invalid_request" }, 400);
   }
 
   // ── The one rule: the address comes from the database, scoped to the caller's
