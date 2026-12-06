@@ -99,6 +99,7 @@ const noteAnswer = {
     partner: 'reidey',
     external_submission_id: '7c1d9b02-3f54-4a18-8e7b-0d5c2a9f1e34',
     external_driver_id: '41',
+    ride_start_at: '2026-10-07T08:15:00+02:00',
   },
 }
 
@@ -236,6 +237,17 @@ describe("Reidey's note answer, through our parser", () => {
     expect(parsed.value.start_time).toBe('08:00')
     expect(parsed.value.end_time).toBe('10:30')
     expect(parsed.value.is_full_day).toBe(false)
+    expect(parsed.value.ride_start_at).toBe('2026-10-07T08:15:00+02:00')
+  })
+
+  it('still lands from an app that sends no ride start', () => {
+    const older: Record<string, unknown> = { ...noteAnswer.data }
+    delete older.ride_start_at
+    const unwrapped = readSubmissionAnswer({ data: older }, 'note')
+    expect(unwrapped.ok).toBe(true)
+    if (!unwrapped.ok) return
+    const parsed = parseNoteSubmission(unwrapped.payload)
+    expect(parsed.ok && parsed.value.ride_start_at).toBeNull()
   })
 
   // The ring decided which of our two tables was about to be written, so this

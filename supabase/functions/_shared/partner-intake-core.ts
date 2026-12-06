@@ -61,6 +61,12 @@ export interface NoteSubmissionInput {
   /** The plate from the partner's fleet list. Required by the database for the
    *  incident types, so it is read here and judged there. */
   vehicle_plate: string | null
+  /** When the ride the note is about began, as the driver gave it
+   *  (20261206160000). Read as text and judged by the database, which stores
+   *  only an instant with an offset inside the note's days and otherwise keeps
+   *  the note without it. It never refuses a note here: a value that is not
+   *  text is read as absent. */
+  ride_start_at: string | null
 }
 
 export type ParseResult =
@@ -170,6 +176,7 @@ export function parseNoteSubmission(body: unknown): ParseResult {
       start_time: text(b.start_time),
       end_time: text(b.end_time),
       vehicle_plate: text(b.vehicle_plate),
+      ride_start_at: text(b.ride_start_at),
     },
   }
 }
