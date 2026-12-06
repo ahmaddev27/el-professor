@@ -6,8 +6,9 @@
 --  refuses a change of the trip's driver on every path, and the deletion of the
 --  trip, of the note and of the import around it. This file is the evidence.
 --
---    §1  the insert trigger: every refusal with its hint, the good path, the
---        unknown trip left to the foreign key, a duplicate live link.
+--    §1  the insert trigger: every refusal with its hint, the good path, a
+--        caller naming another company refused first, an unknown trip or note
+--        answering like another company's, a duplicate live link.
 --    §2  the update guard: a link is only ever removed, once, and the SET NULL
 --        of a deleted account still passes it.
 --    §3  the seven principals read and write the table as the policies say.
@@ -247,8 +248,12 @@ BEGIN
     _nt_try('owner', format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by, removed_at, removed_reason)
       VALUES ('c0000000-0000-4000-8000-00000000000a', %L, %L, 'a0000000-0000-4000-8000-000000000001', now(), 'x')$q$,
       _nt_id('note:n1'), _nt_id('trip:ok'))), 'ERR P0001 link_removal_only');
-  PERFORM _nt_rec('§1 an unknown trip is left to the foreign key (23503)', _nt_try('owner', format(v_ins, _nt_id('note:n1'), _nt_id('trip:nowhere'))), 'ERR 23503 %', true);
-  PERFORM _nt_rec('§1 an unknown note is left to the foreign key (23503)', _nt_try('owner', format(v_ins, _nt_id('note:nowhere'), _nt_id('trip:ok'))), 'ERR 23503 %', true);
+  PERFORM _nt_rec('§1 an unknown trip answers like another company''s', _nt_try('owner', format(v_ins, _nt_id('note:n1'), _nt_id('trip:nowhere'))), 'ERR P0001 company_mismatch');
+  PERFORM _nt_rec('§1 an unknown note answers like another company''s', _nt_try('owner', format(v_ins, _nt_id('note:nowhere'), _nt_id('trip:ok'))), 'ERR P0001 company_mismatch');
+  PERFORM _nt_rec('§1 a member naming another company is refused before any of its rows is read',
+    _nt_try('a0000000-0000-4000-8000-000000000001', format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by)
+      VALUES ('c0000000-0000-4000-8000-00000000000b', %L, %L, 'a0000000-0000-4000-8000-000000000001')$q$, _nt_id('note:nb'), _nt_id('trip:b'))),
+    'ERR 42501 company_mismatch');
   PERFORM _nt_rec('§1 the good path: one live link', _nt_link('l1', 'n1', 'ok'), 'rows 1');
   PERFORM _nt_rec('§1 the same live link twice is refused by the partial unique index', _nt_try('owner', format(v_ins, _nt_id('note:n1'), _nt_id('trip:ok'))), 'ERR 23505 %', true);
   PERFORM _nt_rec('§1 another note may link the same trip', _nt_try('owner', format(v_ins, _nt_id('note:n2'), _nt_id('trip:ok'))), 'rows 1');
@@ -336,10 +341,7 @@ BEGIN
     _nt_try('owner', format(v_set, format('assigned_driver_id = %L', _nt_id('driver:a2')), _nt_id('trip:free2'))), 'rows 1');
 END $$;
 
--- a removed link protects nothing
-SELECT _nt_link('lx', 'n1', 'sim');
-DELETE FROM driver_note_trips WHERE id = _nt_id('link:lx');
-
+-- a removed link protects nothing: trip:rm is protected, then its link removed
 INSERT INTO fahrtenbuch_trips (id, company_id, import_id, trip_date, start_time, end_time, original_driver_id, original_driver_name, assigned_driver_name, is_canceled, is_simulated)
 VALUES (_nt_id('trip:rm'), 'c0000000-0000-4000-8000-00000000000a', _nt_id('import:a2'), DATE '2026-06-04', '08:00', '09:00',
         'd0000000-0000-4000-8000-00000000000a', 'NT Orig', 'NT Orig', false, false);
@@ -397,11 +399,14 @@ SELECT _nt_trip('p1', 'p', 'c0000000-0000-4000-8000-00000000000a');
 SELECT _nt_trip('p2', 'p', 'c0000000-0000-4000-8000-00000000000a');
 SELECT _nt_link('lp1', 'n2', 'p1');
 
-CREATE OR REPLACE FUNCTION _nt_payload(p_trip text, p_driver uuid, p_name text) RETURNS text
+/* p_month: §6 applies month 8 for good, so a probe that must reach apply's
+   change-row loop after it names month 9; month 8 would end at the
+   already_applied answer and measure nothing. */
+CREATE OR REPLACE FUNCTION _nt_payload(p_trip text, p_driver uuid, p_name text, p_month int DEFAULT 8) RETURNS text
 LANGUAGE sql AS $$
-  SELECT format($q$jsonb_build_object('import_id', %L, 'month', 8, 'year', 2026, 'source_file_name', 'nt-p.xlsx',
+  SELECT format($q$jsonb_build_object('import_id', %L, 'month', %s, 'year', 2026, 'source_file_name', 'nt-p.xlsx',
     'change_rows', jsonb_build_array(jsonb_build_object('trip_id', %L, 'driver_id', %L, 'driver_name', %L,
-    'assignment_source', 'auto', 'block_id', 'b1')))$q$, _nt_id('import:p'), _nt_id('trip:' || p_trip), p_driver, p_name)
+    'assignment_source', 'auto', 'block_id', 'b1')))$q$, _nt_id('import:p'), p_month, _nt_id('trip:' || p_trip), p_driver, p_name)
 $$;
 
 DO $$
@@ -425,6 +430,15 @@ BEGIN
   PERFORM _nt_rec('§6 apply: a change set of unprotected trips only passes the wall', _nt_try(v_admin,
     format('SELECT left(apply_monthly_planning_run(%s)::text, 0)', _nt_payload('p2', _nt_id('driver:a2'), 'x'))), '', false);
 
+  PERFORM _nt_rec('§6 apply: the same driver id under another spelling of the name is refused by the pre-check', _nt_try(v_admin,
+    format('SELECT apply_monthly_planning_run(%s)::text', _nt_payload('p1', v_drv, 'nt orig'))), 'ERR P0001 protected_trip_in_change_set');
+  -- The predicate the pre-check had before: the name counted only when both ids were NULL.
+  PERFORM _nt_rec('§6 control: the earlier pre-check predicate let that row through',
+    (SELECT (CASE WHEN v_drv IS NULL AND t.assigned_driver_id IS NULL
+                  THEN 'nt orig' IS DISTINCT FROM t.assigned_driver_name
+                  ELSE v_drv IS DISTINCT FROM t.assigned_driver_id END)::text
+       FROM fahrtenbuch_trips t WHERE t.id = _nt_id('trip:p1')), 'false');
+
   PERFORM _nt_as(v_admin);
   EXECUTE format('SELECT (apply_monthly_planning_run(%s) ->> ''planning_run_id'')', _nt_payload('p1', v_drv, 'NT Orig')) INTO v_run;
   PERFORM _nt_reset();
@@ -434,6 +448,8 @@ BEGIN
 
   PERFORM _nt_rec('§6 replace: another driver for the protected trip is refused', _nt_try(v_admin,
     format('SELECT replace_monthly_planning_run(%s, %L)::text', _nt_payload('p1', _nt_id('driver:a2'), 'x'), v_run)), 'ERR P0001 protected_trip_in_change_set');
+  PERFORM _nt_rec('§6 replace: the same driver id under another spelling of the name is refused by the pre-check', _nt_try(v_admin,
+    format('SELECT replace_monthly_planning_run(%s, %L)::text', _nt_payload('p1', v_drv, 'nt orig'), v_run)), 'ERR P0001 protected_trip_in_change_set');
   PERFORM _nt_rec('§6 replace: the same driver passes, and its detach UPDATE of the old run still works', _nt_try(v_admin,
     format('SELECT left(replace_monthly_planning_run(%s, %L)::text, 0)', _nt_payload('p1', v_drv, 'NT Orig'), v_run)), '', false);
 END $$;
@@ -493,12 +509,22 @@ BEGIN
     format($q$SELECT 'ok' FROM (SELECT reassign_fahrtenbuch_trip(%L, %L, 'x')) qq$q$, _nt_id('trip:p1'), _nt_id('driver:a2')), 'a0000000-0000-4000-8000-000000000001', 'NULL;',
     v_fn_trip, 'trip_protected', 'RETURN NEW;'));
   PERFORM _nt_ctl('apply wall (the trips trigger behind it cut as well)', _nt_mutant('public.apply_monthly_planning_run(jsonb)'::regprocedure, 'protected_trip_in_change_set',
-    format($q$SELECT 'ok' FROM (SELECT apply_monthly_planning_run(%s)) qq$q$, _nt_payload('p1', _nt_id('driver:a2'), 'x')), 'a0000000-0000-4000-8000-000000000001', 'NULL;',
+    format($q$SELECT CASE WHEN r ? 'planning_run_id' AND NOT (r ? 'already_applied' AND (r->>'already_applied')::boolean) THEN 'ok' ELSE r::text END
+      FROM (SELECT apply_monthly_planning_run(%s) AS r) qq$q$, _nt_payload('p1', _nt_id('driver:a2'), 'x', 9)), 'a0000000-0000-4000-8000-000000000001', 'NULL;',
     v_fn_trip, 'trip_protected', 'RETURN NEW;'));
   PERFORM _nt_ctl('replace wall (the trips trigger behind it cut as well)', _nt_mutant('public.replace_monthly_planning_run(jsonb,uuid)'::regprocedure, 'protected_trip_in_change_set',
     format($q$SELECT 'ok' FROM (SELECT replace_monthly_planning_run(%s, %L)) qq$q$, _nt_payload('p1', _nt_id('driver:a2'), 'x'),
       (SELECT assignment_planning_run_id FROM fahrtenbuch_trips WHERE id = _nt_id('trip:p1'))),
     'a0000000-0000-4000-8000-000000000001', 'NULL;', v_fn_trip, 'trip_protected', 'RETURN NEW;'));
+  PERFORM _nt_rec('control: the caller''s company test cut, the policy refuses with no hint',
+    _nt_mutant(v_fn_ins, 'company_mismatch',
+      format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by)
+        VALUES ('c0000000-0000-4000-8000-00000000000b', %L, %L, 'a0000000-0000-4000-8000-000000000001')$q$, _nt_id('note:nb'), _nt_id('trip:b')),
+      'a0000000-0000-4000-8000-000000000001'), 'ERR 42501 (no hint)');
+  PERFORM _nt_rec('control: the apply pre-check cut, a renamed driver reaches the trips wall instead',
+    _nt_mutant('public.apply_monthly_planning_run(jsonb)'::regprocedure, 'protected_trip_in_change_set',
+      format('SELECT apply_monthly_planning_run(%s)::text', _nt_payload('p1', 'd0000000-0000-4000-8000-00000000000a', 'nt orig', 9)),
+      'a0000000-0000-4000-8000-000000000001'), 'ERR P0001 trip_protected');
   PERFORM _nt_rec('control: the insert trigger dropped lets a canceled trip in',
     CASE WHEN _nt_nodrop('public.driver_note_trips', 'driver_note_trips_check_insert', format(v_ins, _nt_id('note:n1'), _nt_id('trip:can'))) = 'rows 1' THEN 'passes' ELSE 'refused' END, 'passes');
   PERFORM _nt_rec('control: the trips trigger dropped lets another driver in',

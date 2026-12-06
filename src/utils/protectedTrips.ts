@@ -112,10 +112,31 @@ export function protectedTripHintKey(hint: string | null | undefined): (typeof P
  * the HINT is one of ours, otherwise the database's own message.
  */
 export function protectedTripErrorText(
-  t: (key: (typeof PROTECTED_TRIP_HINT_KEYS)[ProtectedTripHint]) => string,
+  t: (key: (typeof PROTECTED_TRIP_HINT_KEYS)[ProtectedTripHint] | 'protectedTrips.error.generic') => string,
   error: { message?: string | null; hint?: string | null } | null | undefined,
 ): string {
   const key = protectedTripHintKey(error?.hint);
   if (key) return t(key);
-  return error?.message ?? '';
+  // Never an empty sentence: a caller that shows it as a toast would show nothing.
+  return error?.message?.trim() || t('protectedTrips.error.generic');
+}
+
+/**
+ * The protected blocks a Phase 3 result kept with their original driver, and
+ * what they carried: the protected trips and the block's ordinary trips, which
+ * went with them rather than through the planner's choice.
+ */
+export function protectedCarriedCounts(
+  assigned: ReadonlyArray<{ trip_ids: readonly string[]; protected?: { tripIds: readonly string[] } }>,
+): { blocks: number; protectedTrips: number; ordinaryTrips: number } {
+  let blocks = 0;
+  let protectedTrips = 0;
+  let ordinaryTrips = 0;
+  for (const block of assigned) {
+    if (!block.protected) continue;
+    blocks++;
+    protectedTrips += block.protected.tripIds.length;
+    ordinaryTrips += block.trip_ids.length - block.protected.tripIds.length;
+  }
+  return { blocks, protectedTrips, ordinaryTrips };
 }

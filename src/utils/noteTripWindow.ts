@@ -35,9 +35,31 @@ export function addDays(isoDate: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-/** The operating day of a stored note moment, or null when it cannot be read. */
+/** A date and a clock time followed by an offset; a bare `YYYY-MM-DD` never matches. */
+const MOMENT_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+const BERLIN_WALL = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+});
+
+/** A moment with an explicit offset as Berlin wall time (`YYYY-MM-DDTHH`); any other text as written. */
+function berlinWallText(moment: string): string {
+  if (!MOMENT_WITH_OFFSET.test(moment.trim())) return moment;
+  const instant = new Date(moment);
+  if (Number.isNaN(instant.getTime())) return moment;
+  const part = (type: string) => BERLIN_WALL.formatToParts(instant).find(p => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}`;
+}
+
+/**
+ * The operating day of a stored note moment, or null when it cannot be read.
+ *
+ * The 04:00 rule is read on the Berlin clock, named explicitly rather than taken
+ * from the browser, because the product is German and `note_date` is a
+ * timestamptz that PostgREST returns in UTC: read off the text as it comes, a
+ * note made at 04:30 in Berlin would land on the day before.
+ */
 export function operatingDayOf(moment: string): string | null {
-  const match = DATE_PART.exec(moment);
+  const match = DATE_PART.exec(berlinWallText(moment));
   if (!match) return null;
   const hour = match[2] === undefined ? OPERATING_DAY_START_HOUR : Number(match[2]);
   return hour < OPERATING_DAY_START_HOUR ? addDays(match[1], -1) : match[1];

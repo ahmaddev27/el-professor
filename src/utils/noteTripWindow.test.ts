@@ -27,6 +27,20 @@ describe('noteTripWindow', () => {
     expect(noteTripWindow({ note_date: '2026-12-05T04:00:00' })).toEqual({ from: '2026-12-04', to: '2026-12-06' });
     expect(operatingDayOf('2026-12-05')).toBe('2026-12-05');
   });
+  it('reads a stored moment with an offset on the Berlin clock, in winter and in summer', () => {
+    // PostgREST's shape for a timestamptz: 03:30 UTC is 04:30 in Berlin (CET), the same day.
+    expect(operatingDayOf('2026-12-05T03:30:00+00:00')).toBe('2026-12-05');
+    expect(operatingDayOf('2026-12-05T02:59:00Z')).toBe('2026-12-04');
+    // CEST: 02:30 UTC is 04:30 in Berlin; 01:59 UTC is 03:59.
+    expect(operatingDayOf('2026-07-05T02:30:00+00:00')).toBe('2026-07-05');
+    expect(operatingDayOf('2026-07-05T01:59:00+00')).toBe('2026-07-04');
+    // Midnight in Berlin is the evening before in UTC; the operating day is still the day before.
+    expect(operatingDayOf('2026-12-04T23:30:00+00:00')).toBe('2026-12-04');
+  });
+  it('control: the same instants read off the text as written would move to the wrong day', () => {
+    expect(operatingDayOf('2026-12-05T03:30:00')).toBe('2026-12-04');
+    expect(operatingDayOf('2026-07-05T02:30:00')).toBe('2026-07-04');
+  });
   it('crosses month and year ends', () => {
     expect(noteTripWindow({ note_date: '2026-12-31' })).toEqual({ from: '2026-12-30', to: '2027-01-01' });
   });

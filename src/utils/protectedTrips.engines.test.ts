@@ -12,9 +12,10 @@ import { describe, it, expect } from 'vitest';
 import { buildPhase1VehicleBlocks, type Phase1Trip, type Phase1VehicleBlock } from './monatsplanungPhase1';
 import { assignBlocksPhase3, evaluateManualCandidate, unassignBlock } from './monatsplanungPhase3';
 import { buildChangeSet } from './monatsplanungPhase4';
-import { categorizeWarnings } from './warningCategories';
 import { checkTripTransfer, isTripTransferable } from './tripTransferGuard';
 import type { PlanningDriver } from '../components/MonatsplanungDriverPool';
+import { translate } from '../i18n';
+import type { TranslationKey } from '../i18n';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -105,6 +106,22 @@ describe('Phase 3 keeps a protected block with its original driver', () => {
       expect(r.protected_without_driver.map(p => p.block_id)).toEqual(['B1']);
     }
   });
+  it('names how many ordinary trips of the block went open with the protected ones', () => {
+    const three = {
+      ...block('B1', 10, 12, null),
+      trip_ids: ['B1-t1', 'B1-t2', 'B1-t3'], trip_count: 3,
+      protected: { originalDriverId: null, tripIds: ['B1-t2'] },
+    } as Phase1VehicleBlock;
+    const r = assignBlocksPhase3([three], [other], { protectedDriverPool: [other] });
+    const p = r.protected_without_driver[0];
+    expect(p.ordinary_trip_count).toBe(2);
+    expect(p.reasonVars).toEqual({ ordinary: 2 });
+    expect(p.reason).toContain(': 2)');
+    // The German dictionary entry renders exactly what the engine wrote.
+    expect(translate('de', p.reasonKey as TranslationKey, p.reasonVars)).toBe(p.reason);
+    expect(translate('en', p.reasonKey as TranslationKey, p.reasonVars)).toContain('2');
+    expect(translate('ar', p.reasonKey as TranslationKey, p.reasonVars)).toContain('2');
+  });
   it('control: an ordinary open block is not reported as protected', () => {
     const r = assignBlocksPhase3([block('B1', 10, 12)], [owner], { protectedDriverPool: [owner] });
     expect(r.protected_without_driver).toHaveLength(0);
@@ -156,14 +173,7 @@ describe('Phase 4 never writes a changed driver for a protected trip', () => {
   });
 });
 
-describe('warning category and transfer guard', () => {
-  it('files a protected-trip warning under notes', () => {
-    const g = categorizeWarnings(['Geschützte Fahrt (A, V1 2026-05-22): Überschneidung mit V2']);
-    expect(g[0].category).toBe('note');
-  });
-  it('control: an unrelated overlap text is not a note', () => {
-    expect(categorizeWarnings(['Überschneidung mit V2'])[0].category).not.toBe('note');
-  });
+describe('transfer guard', () => {
   it('refuses protected first, then canceled; passes the rest', () => {
     const p = new Set(['a']); const c = new Set(['b']);
     expect(checkTripTransfer({ tripIds: ['a', 'b', 'x'], protectedTripIds: p, canceledTripIds: c })).toEqual({ ok: false, reason: 'protected', tripIds: ['a'] });

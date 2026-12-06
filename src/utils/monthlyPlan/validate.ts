@@ -27,7 +27,8 @@ import {
   type AvailabilityResult,
   type UnmetInclusionReason,
 } from './availability';
-import type { AssignRefusal, AssignResult, PlanDriverInput } from './assign';
+import { protectionAdmits, protectionOf } from './assign';
+import type { AssignRefusal, AssignResult, PlanDriverInput, ProtectedHold } from './assign';
 import type { TripProblem } from './blocks';
 import type { HoursRangeProblem } from './hoursRange';
 
@@ -43,7 +44,8 @@ export interface PlanViolation {
     | 'exceeds_hours_cap'           // §7 rule 3
     | 'assigned_inside_exclusion'   // §7 rule 4
     | 'vehicle_switch_gap'          // the derived cross-vehicle check
-    | 'pin_ignored';                // §7 rule 5: pinned block went to someone else
+    | 'pin_ignored'                 // §7 rule 5: pinned block went to someone else
+    | 'protected_trip_moved';       // a block with protected trips went to a driver not their own
   blockId: string | null;
   driverId: string | null;
   detail: string;
@@ -74,6 +76,7 @@ export interface PlanWarningFacts {
   vehicleId?: string;
   minutes?: number;
   rangeProblems?: HoursRangeProblem[];
+  protectedHold?: ProtectedHold;
 }
 
 export interface PlanWarning {
@@ -86,7 +89,8 @@ export interface PlanWarning {
     | 'rejected_trip'               // §14: a ride that could not be blocked
     | 'source_overlap'              // §14: overlapping rides in the source data
     | 'driver_without_range'        // §5/§14: a selected driver the plan could not use
-    | 'driver_without_work';        // §14: a selected driver who received no block
+    | 'driver_without_work'         // §14: a selected driver who received no block
+    | 'protected_block_held';       // protected trips whose own driver cannot take the block here
   detail: string;
   blockId?: string;
   driverId?: string;
@@ -165,6 +169,16 @@ export function validatePlan(input: ValidateInput): ValidationResult {
   for (const a of result.assignments) {
     const block = blockById.get(a.blockId);
     if (!block || !driverById.has(a.driverId)) continue;
+
+    // Protected trips — re-derived from the block's trips, not from the assigner.
+    if (!protectionAdmits(protectionOf(block), a.driverId)) {
+      violations.push({
+        rule: 'protected_trip_moved',
+        blockId: a.blockId,
+        driverId: a.driverId,
+        detail: `block holds protected trips that are not this driver's`,
+      });
+    }
 
     // Rule 4 — re-derived from the notes, not from the assigner's verdict.
     const excluded = findExclusion(availability, a.driverId, block.startMs, block.endMs);
@@ -254,6 +268,18 @@ export function validatePlan(input: ValidateInput): ValidationResult {
   // ── The warnings: everything the summary screen must show (§1 screen 3),
   // none of which blocks confirmation.
   for (const u of result.unassigned) {
+    if (u.protectedHold) {
+      warnings.push({
+        kind: 'protected_block_held',
+        blockId: u.blockId,
+        driverId: u.protectedHold.driverId,
+        detail: u.protectedHold.brokenRule
+          ? `${u.protectedHold.reason}: ${u.protectedHold.brokenRule}`
+          : u.protectedHold.reason,
+        facts: { protectedHold: u.protectedHold },
+      });
+      continue;
+    }
     warnings.push({
       kind: 'unassigned_block',
       blockId: u.blockId,

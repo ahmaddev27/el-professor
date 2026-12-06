@@ -238,6 +238,7 @@ const VIOLATION_KEYS: Record<PlanViolation['rule'], TranslationKey> = {
   assigned_inside_exclusion: 'mplan.violation.assignedInsideExclusion',
   vehicle_switch_gap: 'mplan.violation.vehicleSwitchGap',
   pin_ignored: 'mplan.violation.pinIgnored',
+  protected_trip_moved: 'mplan.violation.protectedTripMoved',
 };
 
 /** The rides the engine reads, and the original driver kept for the suggestion. */

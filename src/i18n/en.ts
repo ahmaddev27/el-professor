@@ -7903,7 +7903,7 @@ export const en: PartialDictionary = {
   'engine.phase3.protected.warning.switch': 'Protected trip ({driver}, {vehicle} {date}): vehicle switch gap to {other} too short',
   'engine.phase3.protected.warning.vehicles': 'Protected trip ({driver}, {vehicle} {date}): several vehicles on one day ({detail})',
   'engine.phase3.protected.warning.window': 'Protected trip ({driver}, {vehicle} {date}): outside the driver\'s working window',
-  'engine.phase3.protected.withoutDriver': 'Protected trip with no available driver: stays outside the plan',
+  'engine.phase3.protected.withoutDriver': 'Protected trip with no available driver: stays outside the plan (unprotected trips of the same block, also open: {ordinary})',
   'engine.phase3.reject.protectedTrip':    'Protected trip: the driver stays unchanged',
   'engine.phase4.issue.protectedTripChanged': 'Protected trip {tripId}: the driver would be changed',
   'mp.planner.splitProtectedDriver':       'Split: protected trip of another driver',
@@ -7912,4 +7912,16 @@ export const en: PartialDictionary = {
   'stn.transfer.blockedByCanceled':        'Transfer not possible: {count} cancelled trip(s) cannot be reassigned.',
   'stn.transfer.blockedByProtected':       'Transfer not possible: {count} protected trip(s) cannot change driver.',
   'stn.transfer.protectedUnavailable':     'Protected trips could not be loaded. The transfer is not applied.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'mp.protected.carried':                  'Kept with the original driver: blocks with protected trips {blocks}, protected trips {protectedTrips}, unprotected trips of the same blocks, carried along without a planner choice {ordinaryTrips}',
+  'mplan.refusal.protectedTrip':           'holds a protected trip',
+  'mplan.violation.protectedTripMoved':    'Protected trip assigned to another driver',
+  'mplan.violationDetail.protectedTripMoved': '{block}: holds protected trips that are not {driver}\'s.',
+  'mplan.warn.protectedBlockHeld':         'Block with protected trips left unassigned',
+  'mplan.warnDetail.protectedHeldNotSelected': '{block}: protected trips of {driver} (count {protectedCount}); that driver is not selected. The block stays unassigned and goes to no other driver; unprotected trips in it: {ordinaryCount}.',
+  'mplan.warnDetail.protectedHeldOwnerUnknown': '{block}: protected trips with no known original driver (count {protectedCount}). The block stays unassigned and goes to no driver; unprotected trips in it: {ordinaryCount}.',
+  'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: protected trips of two different drivers (count {protectedCount}). The block stays unassigned and goes to no driver; unprotected trips in it: {ordinaryCount}.',
+  'mplan.warnDetail.protectedHeldRefused': '{block}: protected trips of {driver} (count {protectedCount}); that driver cannot take the block ({rule}). The block stays unassigned and goes to no other driver; unprotected trips in it: {ordinaryCount}.',
+  'protectedTrips.error.generic':          'The database refused the change without giving a reason.',
 };

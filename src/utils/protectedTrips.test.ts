@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { de } from '../i18n/de';
 import {
-  PROTECTED_TRIP_HINT_KEYS, protectableTripProblem, protectedTripErrorText, protectedTripHintKey,
+  PROTECTED_TRIP_HINT_KEYS, protectableTripProblem, protectedCarriedCounts, protectedTripErrorText, protectedTripHintKey,
   type ProtectableTripFields,
 } from './protectedTrips';
 
@@ -178,6 +178,20 @@ describe('protectedTripHintKey and protectedTripErrorText', () => {
     expect(protectedTripErrorText(t, { hint: 'note_has_protected_trips', message: 'raw' }))
       .toBe('T(protectedTrips.error.noteHasProtectedTrips)');
     expect(protectedTripErrorText(t, { hint: 'unknown', message: 'Datenbank sagt nein' })).toBe('Datenbank sagt nein');
-    expect(protectedTripErrorText(t, null)).toBe('');
+    expect(protectedTripErrorText(t, null)).toBe('T(protectedTrips.error.generic)');
+    expect(protectedTripErrorText(t, { hint: null, message: '  ' })).toBe('T(protectedTrips.error.generic)');
+  });
+});
+
+describe('protectedCarriedCounts', () => {
+  it('counts the kept blocks, their protected trips and the ordinary trips they carried', () => {
+    expect(protectedCarriedCounts([
+      { trip_ids: ['a', 'b', 'c'], protected: { tripIds: ['b'] } },
+      { trip_ids: ['d', 'e'], protected: { tripIds: ['d', 'e'] } },
+      { trip_ids: ['f', 'g'] },
+    ])).toEqual({ blocks: 2, protectedTrips: 3, ordinaryTrips: 2 });
+  });
+  it('control: a plan with no protected block counts nothing', () => {
+    expect(protectedCarriedCounts([{ trip_ids: ['f', 'g'] }])).toEqual({ blocks: 0, protectedTrips: 0, ordinaryTrips: 0 });
   });
 });

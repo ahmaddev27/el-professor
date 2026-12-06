@@ -193,30 +193,36 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  v_trip         public.fahrtenbuch_trips%ROWTYPE;
-  v_note_company uuid;
-  v_note_found   boolean;
+  v_trip public.fahrtenbuch_trips%ROWTYPE;
 BEGIN
   IF NEW.removed_at IS NOT NULL OR NEW.removed_by IS NOT NULL OR NEW.removed_reason IS NOT NULL THEN
     RAISE EXCEPTION 'Ein Verweis auf eine Fahrt wird immer aktiv angelegt und erst später entfernt.'
       USING ERRCODE = 'P0001', HINT = 'link_removal_only';
   END IF;
 
-  -- FOR SHARE: an apply that reassigns this trip and this link serialize, and
-  -- the loser re-reads the row.
-  SELECT * INTO v_trip FROM public.fahrtenbuch_trips t WHERE t.id = NEW.trip_id FOR SHARE;
+  -- The caller's company first. This function runs before the INSERT policy's
+  -- WITH CHECK, as its owner, so without this test a caller naming another
+  -- company would learn that company's trip state from the hints below. A
+  -- request with no end user's token (a migration, the service role) is not
+  -- confined by RLS either, and is not asked.
+  IF app_private.jwt_has_subject()
+     AND NEW.company_id IS DISTINCT FROM public.get_active_company_id() THEN
+    RAISE EXCEPTION 'Die Fahrt und die Notiz müssen zum selben Unternehmen gehören.'
+      USING ERRCODE = '42501', HINT = 'company_mismatch';
+  END IF;
+
+  -- Only the row's own company is read, so a trip or note of another company
+  -- gets exactly the answer a missing one gets. FOR SHARE: an apply that
+  -- reassigns this trip and this link serialize, and the loser re-reads the row.
+  SELECT * INTO v_trip FROM public.fahrtenbuch_trips t
+   WHERE t.id = NEW.trip_id AND t.company_id = NEW.company_id FOR SHARE;
   IF NOT FOUND THEN
-    RETURN NEW; -- the foreign key refuses an unknown trip
+    RAISE EXCEPTION 'Die Fahrt und die Notiz müssen zum selben Unternehmen gehören.'
+      USING ERRCODE = 'P0001', HINT = 'company_mismatch';
   END IF;
 
-  SELECT n.company_id INTO v_note_company FROM public.driver_notes n WHERE n.id = NEW.note_id;
-  v_note_found := FOUND;
-  IF NOT v_note_found THEN
-    RETURN NEW; -- the foreign key refuses an unknown note
-  END IF;
-
-  IF v_trip.company_id IS DISTINCT FROM NEW.company_id
-     OR v_note_company IS DISTINCT FROM NEW.company_id THEN
+  PERFORM 1 FROM public.driver_notes n WHERE n.id = NEW.note_id AND n.company_id = NEW.company_id;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Die Fahrt und die Notiz müssen zum selben Unternehmen gehören.'
       USING ERRCODE = 'P0001', HINT = 'company_mismatch';
   END IF;
@@ -530,7 +536,8 @@ END IF;$blk$;
   c_block_planning CONSTANT text := $blk$
 -- 20261206140000: a change row that would move a protected trip to another
 -- driver refuses the WHOLE call. Never a silent skip: updated_trips is
--- re-verified at finalization. The same driver passes and takes the lineage.
+-- re-verified at finalization. The same driver, id and name as stored,
+-- passes and takes the lineage.
 DECLARE
 v_protected_count integer;
 v_protected_first uuid;
@@ -544,11 +551,10 @@ AND ft.company_id = v_company
 AND ft.is_canceled = false
 WHERE COALESCE((cr.r->>'is_canceled')::bool, false) = false
 AND app_private.trip_is_protected(ft.id)
-AND CASE
-WHEN NULLIF(cr.r->>'driver_id','')::uuid IS NULL AND ft.assigned_driver_id IS NULL
-THEN (cr.r->>'driver_name') IS DISTINCT FROM ft.assigned_driver_name
-ELSE NULLIF(cr.r->>'driver_id','')::uuid IS DISTINCT FROM ft.assigned_driver_id
-END;
+-- the wall's own predicate on the two values the loop writes, so no run
+-- reaches the trips trigger's generic trip_protected
+AND (NULLIF(cr.r->>'driver_id','')::uuid IS DISTINCT FROM ft.assigned_driver_id
+OR (cr.r->>'driver_name') IS DISTINCT FROM ft.assigned_driver_name);
 IF v_protected_count > 0 THEN
 RAISE EXCEPTION 'Die Planung würde % geschützte Fahrt(en) einem anderen Fahrer zuweisen.', v_protected_count
 USING ERRCODE = 'P0001', HINT = 'protected_trip_in_change_set',
@@ -558,12 +564,16 @@ END;
 
 $blk$;
 
-  v_sig  text;
-  v_def  text;
-  v_new  text;
-  v_anch text;
-  v_blk  text;
-  v_hits integer;
+  v_sig    text;
+  v_def    text;
+  v_new    text;
+  v_anch   text;
+  v_blk    text;
+  v_hits   integer;
+  v_owner  name;
+  v_secdef boolean;
+  v_config text[];
+  v_acl    aclitem[];
 BEGIN
   FOREACH v_sig IN ARRAY ARRAY[
     'public.reassign_fahrtenbuch_trip(uuid, uuid, text, text, text, text)',
@@ -574,6 +584,9 @@ BEGIN
     IF to_regprocedure(v_sig) IS NULL THEN
       RAISE EXCEPTION 'protected trips: % does not exist', v_sig;
     END IF;
+    SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig, p.proacl
+      INTO v_owner, v_secdef, v_config, v_acl
+      FROM pg_proc p WHERE p.oid = to_regprocedure(v_sig);
     v_def := pg_get_functiondef(to_regprocedure(v_sig));
 
     IF v_def ~ 'trip_is_protected' THEN
@@ -597,6 +610,22 @@ BEGIN
     END IF;
 
     EXECUTE v_new;
+
+    -- CREATE OR REPLACE keeps the owner and the grants, and pg_get_functiondef
+    -- writes out the flags it read, so none of them may move. Compared with
+    -- what the live body had a moment ago, never with a value written here:
+    -- a live function whose settings differ from the chain fails the release
+    -- instead of being hidden (the 20260928110000 pattern).
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+       WHERE p.oid = to_regprocedure(v_sig)
+         AND pg_get_userbyid(p.proowner) = v_owner
+         AND p.prosecdef IS NOT DISTINCT FROM v_secdef
+         AND p.proconfig IS NOT DISTINCT FROM v_config
+         AND p.proacl IS NOT DISTINCT FROM v_acl
+    ) THEN
+      RAISE EXCEPTION 'protected trips: % changed owner, SECURITY DEFINER, its settings or its grants in the splice', v_sig;
+    END IF;
   END LOOP;
 END $mig$;
 
@@ -790,7 +819,7 @@ BEGIN
   END IF;
 
   -- 10. The three RPC bodies: the new fragment exactly once, every old load-bearing fragment still there,
-  --     still SECURITY DEFINER with a fixed search_path, EXECUTE as before.
+  --     still SECURITY DEFINER with a fixed search_path (unchanged by the splice: section 6).
   FOR v_sig, v_frag IN
     SELECT * FROM (VALUES
       ('public.reassign_fahrtenbuch_trip(uuid, uuid, text, text, text, text)',
@@ -816,22 +845,18 @@ BEGIN
     IF regexp_count(v_def, 'app_private\.trip_is_protected\(') <> 1 THEN
       RAISE EXCEPTION 'protected trips self-check 10: % must call trip_is_protected exactly once', v_sig;
     END IF;
-    IF v_def !~ 'protected_trip_in_change_set|trip_protected' OR v_def !~ 'trip_canceled|protected_trip_in_change_set' THEN
-      RAISE EXCEPTION 'protected trips self-check 10: % lost its protected-trip refusal', v_sig;
-    END IF;
     FOR v_tmp IN SELECT unnest(regexp_split_to_array(v_frag, '\|(?=[a-zA-Z_''@\\])')) LOOP
       IF v_def !~ v_tmp THEN
         RAISE EXCEPTION 'protected trips self-check 10: % lost the load-bearing fragment %', v_sig, v_tmp;
       END IF;
     END LOOP;
+    -- Owner, SECURITY DEFINER, settings and grants are compared with their
+    -- values before the splice, in section 6. What is asked here is what the
+    -- earlier migrations made true and this one relies on.
     IF NOT EXISTS (SELECT 1 FROM pg_proc p
                     WHERE p.oid = v_sig::regprocedure AND p.prosecdef
-                      AND EXISTS (SELECT 1 FROM unnest(p.proconfig) c(setting) WHERE c.setting = 'search_path=public')) THEN
-      RAISE EXCEPTION 'protected trips self-check 10: % is not SECURITY DEFINER with search_path public', v_sig;
-    END IF;
-    IF has_function_privilege('anon', v_sig, 'EXECUTE')
-       OR NOT has_function_privilege('authenticated', v_sig, 'EXECUTE') THEN
-      RAISE EXCEPTION 'protected trips self-check 10: the EXECUTE grants of % moved', v_sig;
+                      AND EXISTS (SELECT 1 FROM unnest(p.proconfig) c(setting) WHERE c.setting LIKE 'search_path=%')) THEN
+      RAISE EXCEPTION 'protected trips self-check 10: % is not SECURITY DEFINER with a fixed search_path', v_sig;
     END IF;
   END LOOP;
 

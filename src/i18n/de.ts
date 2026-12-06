@@ -7977,7 +7977,7 @@ export const de = {
   'engine.phase3.protected.warning.switch': 'Geschützte Fahrt ({driver}, {vehicle} {date}): Fahrzeugwechsel-Abstand zu {other} zu kurz',
   'engine.phase3.protected.warning.vehicles': 'Geschützte Fahrt ({driver}, {vehicle} {date}): mehrere Fahrzeuge am Tag ({detail})',
   'engine.phase3.protected.warning.window': 'Geschützte Fahrt ({driver}, {vehicle} {date}): außerhalb der Dienstzeit des Fahrers',
-  'engine.phase3.protected.withoutDriver': 'Geschützte Fahrt ohne verfügbaren Fahrer: bleibt außerhalb des Plans',
+  'engine.phase3.protected.withoutDriver': 'Geschützte Fahrt ohne verfügbaren Fahrer: bleibt außerhalb des Plans (ungeschützte Fahrten desselben Blocks, ebenfalls offen: {ordinary})',
   'engine.phase3.reject.protectedTrip':    'Geschützte Fahrt: der Fahrer bleibt unverändert',
   'engine.phase4.issue.protectedTripChanged': 'Geschützte Fahrt {tripId}: Der Fahrer würde geändert',
   'mp.planner.splitProtectedDriver':       'Split: Geschützte Fahrt eines anderen Fahrers',
@@ -7986,4 +7986,16 @@ export const de = {
   'stn.transfer.blockedByCanceled':        'Transfer nicht möglich: {count} stornierte Fahrt(en) dürfen nicht umgebucht werden.',
   'stn.transfer.blockedByProtected':       'Transfer nicht möglich: {count} geschützte Fahrt(en) können den Fahrer nicht wechseln.',
   'stn.transfer.protectedUnavailable':     'Geschützte Fahrten konnten nicht geladen werden. Der Transfer wird nicht angewendet.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'mp.protected.carried':                  'Beim ursprünglichen Fahrer behalten: Blöcke mit geschützten Fahrten {blocks}, geschützte Fahrten {protectedTrips}, ungeschützte Fahrten derselben Blöcke, mitgeführt ohne Planerwahl {ordinaryTrips}',
+  'mplan.refusal.protectedTrip':           'enthält eine geschützte Fahrt',
+  'mplan.violation.protectedTripMoved':    'Geschützte Fahrt einem anderen Fahrer zugeteilt',
+  'mplan.violationDetail.protectedTripMoved': '{block}: enthält geschützte Fahrten, die nicht zu {driver} gehören.',
+  'mplan.warn.protectedBlockHeld':         'Block mit geschützten Fahrten bleibt unbesetzt',
+  'mplan.warnDetail.protectedHeldNotSelected': '{block}: Geschützte Fahrten von {driver} (Anzahl {protectedCount}), der Fahrer ist nicht ausgewählt. Der Block bleibt unbesetzt und geht an keinen anderen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
+  'mplan.warnDetail.protectedHeldOwnerUnknown': '{block}: Geschützte Fahrten ohne bekannten ursprünglichen Fahrer (Anzahl {protectedCount}). Der Block bleibt unbesetzt und geht an keinen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
+  'mplan.warnDetail.protectedHeldOwnersDiffer': '{block}: Geschützte Fahrten zweier verschiedener Fahrer (Anzahl {protectedCount}). Der Block bleibt unbesetzt und geht an keinen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
+  'mplan.warnDetail.protectedHeldRefused': '{block}: Geschützte Fahrten von {driver} (Anzahl {protectedCount}), der Fahrer kann den Block nicht übernehmen ({rule}). Der Block bleibt unbesetzt und geht an keinen anderen Fahrer; ungeschützte Fahrten darin: {ordinaryCount}.',
+  'protectedTrips.error.generic':          'Die Datenbank hat die Änderung abgelehnt, ohne einen Grund zu nennen.',
 } as const;

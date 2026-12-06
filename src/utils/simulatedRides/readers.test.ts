@@ -39,6 +39,12 @@ const INVENTORY: Record<string, Disposition> = {
   'components/MonthlyPlanDocumentsStep.tsx': 'counts', // renders builder output; every builder is wrapped by markSimulated
   'hooks/useFahrtenbuch.ts': 'marks',
   'lib/driverDelete.ts': 'counts', // deletion preview: labels a reference count, reads no trip
+  // 06.12.2026: the "Fahrten zuordnen" dialog's loader. It lists a note's
+  // candidate trips (and the trips a note already protects) to link, and
+  // produces no document and no figure. It reads `is_simulated` and
+  // `is_canceled` so the dialog can refuse both: a simulated or cancelled trip
+  // is never protectable (protectableTripProblem, the link trigger's rule).
+  'lib/noteTripsClient.ts': 'counts',
   'lib/platformCompanyDeletion.ts': 'counts',
   'lib/tripAnalysisClient.ts': 'marks',
   'pages/AbnahmeDiagnosticPage.tsx': 'counts',

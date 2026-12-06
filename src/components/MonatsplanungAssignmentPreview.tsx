@@ -35,7 +35,7 @@ import MonatsplanungStundennachweisPreview from './MonatsplanungStundennachweisP
 import FinalizePlanningModal from './FinalizePlanningModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../contexts/LanguageContext';
-import { protectedTripErrorText } from '../utils/protectedTrips';
+import { protectedCarriedCounts, protectedTripErrorText } from '../utils/protectedTrips';
 import { transitionArrow, type TranslationKey } from '../i18n';
 import { engineText } from '../i18n/engineMessage';
 import { stripBidiIsolates } from '../utils/stripBidiIsolates';
@@ -278,6 +278,8 @@ export default function MonatsplanungAssignmentPreview({
   const eng = (text: string | null | undefined, key?: string, vars?: Record<string, string | number>) =>
     engineText(t, text, key, vars);
   const [result, setResult] = useState<Phase3Result | null>(null);
+  // The protected blocks kept with their driver, and the ordinary trips they carried along.
+  const protectedCarried = useMemo(() => (result ? protectedCarriedCounts(result.assigned) : null), [result]);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string>('');
   const [phase4, setPhase4] = useState<Phase4Result | null>(null);
@@ -1364,6 +1366,7 @@ export default function MonatsplanungAssignmentPreview({
   // they are matched against, never rendered — BLOCKING_CHECK_LABEL supplies
   // the text that is shown.
   const HARD_BLOCKERS = [
+    'Geschützte Fahrt',
     'Fahrer-Überlappung',
     'Fahrzeugwechsel-Puffer',
     'Fahrer nutzt bereits anderes Fahrzeug an diesem Tag',
@@ -1373,6 +1376,7 @@ export default function MonatsplanungAssignmentPreview({
     'Notiz-Einschränkung',
   ] as const;
   const HARD_PRIORITY: Record<string, number> = {
+    'Geschützte Fahrt': 0,
     'Fahrer-Überlappung': 1,
     'Fahrzeugwechsel-Puffer': 2,
     'Fahrer nutzt bereits anderes Fahrzeug an diesem Tag': 2,
@@ -2699,14 +2703,17 @@ export default function MonatsplanungAssignmentPreview({
                 )}
 
                 {/* Protected trips (geschützte Fahrten): kept with their driver, never planned */}
-                {result && (result.protected_warnings.length > 0 || result.protected_without_driver.length > 0) && (
+                {result && protectedCarried && (protectedCarried.blocks > 0 || result.protected_warnings.length > 0 || result.protected_without_driver.length > 0) && (
                   <details className="rounded-xl glass-card" open>
                     <summary className="px-4 py-3 text-sm font-semibold text-fg cursor-pointer">
                       {t('mp.protected.title', { count: result.protected_warnings.length + result.protected_without_driver.length })}
                     </summary>
                     <ul className="px-4 pb-3 space-y-1 text-xs text-fg-muted">
+                      {protectedCarried.blocks > 0 && (
+                        <li>• {t('mp.protected.carried', protectedCarried)}</li>
+                      )}
                       {result.protected_without_driver.map(p => (
-                        <li key={p.block_id}>• {p.vehicle_identifier} {fmtDate(p.service_date)}: {eng(p.reason, p.reasonKey)}</li>
+                        <li key={p.block_id}>• {p.vehicle_identifier} {fmtDate(p.service_date)}: {eng(p.reason, p.reasonKey, p.reasonVars)}</li>
                       ))}
                       {result.protected_warnings.slice(0, 50).map((w, i) => (
                         <li key={`${w.block_id}-${i}`}>• {eng(w.detail, w.detailKey, w.detailVars)}</li>

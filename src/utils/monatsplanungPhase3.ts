@@ -304,7 +304,7 @@ export interface ProtectedWarning {
   block_id: string;
   driver_id: string;
   driver_name: string;
-  /** German, as the engine writes it. The `classify()` fragment is "Geschützte Fahrt". */
+  /** German, as the engine writes it. */
   detail: string;
   detailKey?: EngineMessageKey;
   detailVars?: EngineMessageVars;
@@ -316,8 +316,11 @@ export interface ProtectedWithoutDriver {
   service_date: string;
   trip_ids: string[];
   trip_count: number;
+  /** The block's unprotected trips, left open with the protected ones. */
+  ordinary_trip_count: number;
   reason: string;
   reasonKey: EngineMessageKey;
+  reasonVars: EngineMessageVars;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -1523,14 +1526,17 @@ export function assignBlocksPhase3(
     if (owner) {
       commitBlockTo(owner, block, 'Geschützte Fahrt (Fahrer unverändert)', false);
     } else {
+      const ordinary = block.trip_ids.length - block.protected.tripIds.length;
       protectedWithoutDriver.push({
         block_id: block.block_id,
         vehicle_identifier: block.vehicle_identifier,
         service_date: block.service_date,
         trip_ids: block.trip_ids,
         trip_count: block.trip_count,
-        reason: 'Geschützte Fahrt ohne verfügbaren Fahrer: bleibt außerhalb des Plans',
+        ordinary_trip_count: ordinary,
+        reason: `Geschützte Fahrt ohne verfügbaren Fahrer: bleibt außerhalb des Plans (ungeschützte Fahrten desselben Blocks, ebenfalls offen: ${ordinary})`,
         reasonKey: 'engine.phase3.protected.withoutDriver',
+        reasonVars: { ordinary },
       });
     }
   }

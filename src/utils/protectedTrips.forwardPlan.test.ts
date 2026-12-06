@@ -4,7 +4,10 @@
  *
  * Rule preserved: a trip a driver note refers to keeps its imported driver. The
  * forward plan hands a block with such a trip to that driver before any ordinary
- * choice and shows a broken hard rule as a conflict; the planned Fahrtenbuch
+ * choice; when it cannot (a broken hard rule, the driver not selected, no known
+ * driver, two drivers) the block is held unassigned, never given to anyone else,
+ * and the plan says why with the block's protected and ordinary trip counts. The
+ * planned Fahrtenbuch
  * writes the original driver for it, and the two Original-format exports write
  * the same name the import held. Each group has a control that behaves the old
  * way, so the assertions cannot pass for any input.
@@ -33,7 +36,9 @@ vi.mock('../lib/supabase', () => ({
 
 import { buildBlocks, type PlanTripInput } from './monthlyPlan/blocks';
 import { buildAvailability, type PlanNote } from './monthlyPlan/availability';
-import { assignBlocks, protectedOwnerOf, type PlanDriverInput } from './monthlyPlan/assign';
+import { assignBlocks, protectionAdmits, protectionOf, type PlanDriverInput } from './monthlyPlan/assign';
+import { validatePlan } from './monthlyPlan/validate';
+import { describePlanViolation, describePlanWarning } from './monthlyPlanMessages';
 import { buildPlannedFahrtenbuch, type PlannedFahrtenbuchInput } from './monthlyPlanFahrtenbuchExport';
 import { exportFahrtenbuch, FAHRTENBUCH_ORIGINAL_COLUMNS } from './fahrtenbuchExport';
 import { exportAppliedRunXlsx, type AppliedRunSummary } from './monatsplanungXlsxExport';
@@ -65,26 +70,105 @@ describe('forward plan: a protected trip stays with its driver', () => {
     const { result } = plan([trip('t1')], drivers);
     expect(result.assignments.map(a => a.driverId)).toEqual(['bob']);
   });
-  it('a broken hard rule is a conflict, never forced', () => {
+  it('a broken hard rule holds the block unassigned, never forced and never given to another driver', () => {
     const { result } = plan([trip('t1', { protectedTripOwner: 'bob' })], drivers, [sickNote('bob')]);
-    expect(result.pinConflicts.map(c => [c.driverId, c.brokenRule])).toEqual([['bob', 'excluded_by_note']]);
-    expect(result.assignments.find(a => a.driverId === 'bob')).toBeUndefined();
+    expect(result.assignments).toHaveLength(0);
+    expect(result.pinConflicts).toHaveLength(0);
+    expect(result.unassigned.map(u => u.protectedHold)).toEqual([{
+      reason: 'owner_refused', driverId: 'bob', brokenRule: 'excluded_by_note', protectedTrips: 1, ordinaryTrips: 0,
+    }]);
   });
-  it('an owner outside the pool, or none, leaves the ordinary pass in charge', () => {
-    for (const owner of ['gone', null]) {
-      const { result } = plan([trip('t1', { protectedTripOwner: owner })], drivers);
-      expect(result.pinConflicts).toHaveLength(0);
-      expect(result.assignments).toHaveLength(1);
-    }
+  it('an owner outside the pool, or no known owner, holds the block unassigned too', () => {
+    const notSelected = plan([trip('t1', { protectedTripOwner: 'gone', originalDriverName: 'Gone' })], drivers).result;
+    expect(notSelected.assignments).toHaveLength(0);
+    expect(notSelected.unassigned[0].protectedHold).toMatchObject({ reason: 'owner_not_selected', driverId: 'gone', driverName: 'Gone' });
+    const unknown = plan([trip('t1', { protectedTripOwner: null })], drivers).result;
+    expect(unknown.assignments).toHaveLength(0);
+    expect(unknown.unassigned[0].protectedHold).toMatchObject({ reason: 'owner_unknown' });
   });
-  it('protectedOwnerOf is the one driver, or null when trips disagree', () => {
+  it('protected trips of two drivers in one block hold it, and the ordinary trips are counted', () => {
+    const trips = [
+      trip('t1', { startTime: '08:00', endTime: '09:00', protectedTripOwner: 'ali' }),
+      trip('t2', { startTime: '09:10', endTime: '10:00' }),
+      trip('t3', { startTime: '10:10', endTime: '11:00' }),
+      trip('t4', { startTime: '11:10', endTime: '12:00', protectedTripOwner: 'bob' }),
+    ];
+    const { blocks, result } = plan(trips, drivers);
+    // Phase 1 of the forward plan does not split by owner, so this is one block.
+    expect(blocks).toHaveLength(1);
+    expect(result.assignments).toHaveLength(0);
+    expect(result.unassigned[0].protectedHold).toEqual({ reason: 'owners_differ', protectedTrips: 2, ordinaryTrips: 2 });
+  });
+  it('control: an ordinary neighbour of an admitted protected trip goes with it to the owner', () => {
+    const trips = [
+      trip('t1', { startTime: '08:00', endTime: '09:00', protectedTripOwner: 'ali' }),
+      trip('t2', { startTime: '09:10', endTime: '10:00' }),
+    ];
+    const { result } = plan(trips, drivers);
+    expect(result.assignments.map(a => a.driverId)).toEqual(['ali']);
+    expect(result.unassigned).toHaveLength(0);
+  });
+  it('the ordinary pass refuses every other driver for a protected block', () => {
+    const { blocks, result } = plan([trip('t1', { protectedTripOwner: 'gone' })], drivers);
+    expect(result.unassigned[0].refusals).toEqual([]);
+    expect(protectionAdmits(protectionOf(blocks[0]), 'ali')).toBe(false);
+    expect(protectionAdmits(protectionOf(blocks[0]), 'gone')).toBe(true);
+  });
+  it('protectionOf: one driver, no known driver, two drivers, or no protection at all', () => {
     const mk = (owners: (string | null | undefined)[]) => ({
       trips: owners.map(o => (o === undefined ? {} : { protectedTripOwner: o })),
     }) as never;
-    expect(protectedOwnerOf(mk(['a', undefined, 'a']))).toBe('a');
-    expect(protectedOwnerOf(mk(['a', 'b']))).toBeNull();
-    expect(protectedOwnerOf(mk(['a', null]))).toBeNull();
-    expect(protectedOwnerOf(mk([undefined]))).toBeNull();
+    expect(protectionOf(mk(['a', undefined, 'a']))).toEqual({ kind: 'owner', driverId: 'a' });
+    expect(protectionOf(mk(['a', 'b']))).toEqual({ kind: 'owners_differ' });
+    // A trip whose driver is unknown means no driver can take the block.
+    expect(protectionOf(mk(['a', null]))).toEqual({ kind: 'owner_unknown' });
+    expect(protectionOf(mk([null]))).toEqual({ kind: 'owner_unknown' });
+    expect(protectionOf(mk([undefined]))).toBeNull();
+    expect(protectionAdmits(null, 'anyone')).toBe(true);
+  });
+});
+
+describe('forward plan: the held block is shown, and a moved protected trip is a violation', () => {
+  const drivers = [driver('ali'), driver('bob')];
+  const tr = (key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ''}`;
+  const ctx = {
+    t: tr as never, driverName: (id: string | null | undefined) => `Name(${id})`,
+    blockLabel: (id: string | null | undefined) => `Block(${id})`, vehicleLabel: () => null,
+  };
+  const validate = (trips: PlanTripInput[], notes: PlanNote[] = [], swap?: string) => {
+    const { blocks } = buildBlocks(trips, { switchMinutes: 30 });
+    const availability = buildAvailability(notes, blocks, new Set(drivers.map(d => d.id)));
+    const result = assignBlocks(blocks, drivers, availability, { switchMinutes: 30, seed: 0 });
+    const assignments = swap
+      ? result.assignments.map(a => ({ ...a, driverId: swap, driverName: swap }))
+      : result.assignments;
+    return validatePlan({ blocks, drivers, availability, result: { ...result, assignments }, switchMinutes: 30 });
+  };
+
+  it('a held block is a warning that names the driver, the rule and both trip counts', () => {
+    const v = validate([trip('t1', { protectedTripOwner: 'bob' })], [sickNote('bob')]);
+    const held = v.warnings.filter(w => w.kind === 'protected_block_held');
+    expect(held).toHaveLength(1);
+    expect(held[0].driverId).toBe('bob');
+    const text = describePlanWarning(held[0], ctx);
+    expect(text).toContain('mplan.warnDetail.protectedHeldRefused');
+    expect(text).toContain('"protectedCount":1');
+    expect(text).toContain('"ordinaryCount":0');
+    expect(text).toContain('mplan.refusal.excludedByNote');
+  });
+  it('control: an ordinary open block is no protected warning', () => {
+    const v = validate([trip('t1')], [sickNote('ali'), sickNote('bob')]);
+    expect(v.warnings.some(w => w.kind === 'protected_block_held')).toBe(false);
+  });
+  it('a plan that gives a protected block to another driver is a violation', () => {
+    const moved = validate([trip('t1', { protectedTripOwner: 'ali' })], [], 'bob');
+    expect(moved.violations.map(x => x.rule)).toContain('protected_trip_moved');
+    const text = describePlanViolation(moved.violations.find(x => x.rule === 'protected_trip_moved')!, ctx);
+    expect(text).toContain('mplan.violationDetail.protectedTripMoved');
+  });
+  it('control: the same plan left with the owner has no such violation', () => {
+    const kept = validate([trip('t1', { protectedTripOwner: 'ali' })]);
+    expect(kept.violations.map(x => x.rule)).not.toContain('protected_trip_moved');
   });
 });
 
