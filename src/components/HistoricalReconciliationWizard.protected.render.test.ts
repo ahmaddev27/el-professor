@@ -36,7 +36,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 import { de } from '../i18n/de';
-import { createFakeSupabase, type FakeCall } from '../test-utils/fakeSupabase';
+import type { FakeCall } from '../test-utils/fakeSupabase';
 import { protectedTestTrip as trip } from '../test-utils/historicalProtectedTrips';
 
 const fake = vi.hoisted(() => ({
