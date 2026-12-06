@@ -13,8 +13,11 @@ import {
   type NoteTripFilter, type NoteTripListFields,
 } from '../../utils/noteTripWindow';
 import {
+  PROPOSAL_WINDOW_MINUTES, proposalDisabledReason, proposalLabelKey, type Proposal,
+} from '../../utils/noteTripProposals';
+import {
   Alert, Badge, Button, Checkbox, DataTable, Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle, Field, Input, LtrFigure, NativeSelect, cn, type DataTableColumn,
+  DialogHeader, DialogTitle, Field, Input, LtrFigure, NativeSelect, cn, ltrFigureText, type DataTableColumn,
 } from '../ui';
 import { controlFrameClass } from '../ui/Input';
 
@@ -33,6 +36,8 @@ export interface NoteTripsDialogProps {
   note: NoteTripsDialogNote | null;
   companyId: string;
   mayEdit: boolean;
+  /** The database's trips for the note's ride start, best first; asked again on every load, never stored. */
+  proposals?: readonly Proposal[];
   onClose: () => void;
   /** The links changed; the Notes page reads its counts again. */
   onChanged: () => void;
@@ -49,7 +54,7 @@ const textareaClass = cn(controlFrameClass, 'h-auto resize-none py-2 [@media(poi
  * database refuses anything the rules do not allow, and its refusal is shown
  * in the user's language.
  */
-export function NoteTripsDialog({ note, companyId, mayEdit, onClose, onChanged }: NoteTripsDialogProps) {
+export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onClose, onChanged }: NoteTripsDialogProps) {
   const { t, tPlural } = useTranslation();
   const { showToast } = useToast();
   const [trips, setTrips] = useState<NoteTripListFields[]>([]);
@@ -238,6 +243,13 @@ export function NoteTripsDialog({ note, companyId, mayEdit, onClose, onChanged }
           </DialogDescription>
         </DialogHeader>
 
+        {proposals.length > 0 && (
+          <ProposalList
+            proposals={proposals} noteDriverId={note?.driver_id ?? ''} driverName={note?.driverName ?? ''}
+            selected={selected} disabled={!mayEdit || saving} onToggle={toggle} t={t}
+          />
+        )}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label={t('imp.trips.plate')}>
             <NativeSelect value={filter.plate} onChange={e => setFilter(f => ({ ...f, plate: e.target.value }))}>
@@ -323,5 +335,70 @@ function TripState({ state, t }: TripStateProps) {
         <Badge key={warning} tone="caution" className="whitespace-normal">{t(TRIP_WARNING_KEYS[warning])}</Badge>
       ))}
     </span>
+  );
+}
+
+interface ProposalListProps {
+  proposals: readonly Proposal[];
+  noteDriverId: string;
+  driverName: string;
+  selected: ReadonlySet<string>;
+  disabled: boolean;
+  onToggle: (tripId: string) => void;
+  t: ReturnType<typeof useTranslation>['t'];
+}
+
+/** Trips near the ride start the driver gave. Unticked until the office ticks one; saving is the dialog's. */
+function ProposalList({ proposals, noteDriverId, driverName, selected, disabled, onToggle, t }: ProposalListProps) {
+  return (
+    <section className="grid gap-2 rounded-control border border-line p-3" aria-labelledby="note-trip-proposals">
+      <div>
+        <h3 id="note-trip-proposals" className="text-sm font-medium text-fg">{t('noteTrips.proposal.title')}</h3>
+        <p className="text-xs text-fg-muted">
+          {t('noteTrips.proposal.hint', { driver: driverName, minutes: ltrFigureText(String(PROPOSAL_WINDOW_MINUTES)) })}
+        </p>
+      </div>
+      <ul className="grid gap-2">
+        {proposals.map(proposal => {
+          const reasonKey = proposalDisabledReason(proposal, noteDriverId);
+          return (
+            <li key={proposal.trip_id} className="grid gap-1 border-t border-line pt-2 first:border-t-0 first:pt-0">
+              <Checkbox
+                label={<span className="sr-only">{t('noteTrips.proposal.select')}</span>}
+                checked={selected.has(proposal.trip_id)}
+                disabled={reasonKey !== null || disabled}
+                onChange={() => { if (reasonKey === null && !disabled) onToggle(proposal.trip_id); }}
+              />
+              <ProposalDetails proposal={proposal} reasonKey={reasonKey} t={t} />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function ProposalDetails({ proposal, reasonKey, t }: {
+  proposal: Proposal; reasonKey: string | null; t: ProposalListProps['t'];
+}) {
+  const driver = proposal.assigned_driver_name ?? proposal.original_driver_name;
+  return (
+    <div className="grid gap-0.5 ps-[26px] text-xs text-fg-muted">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <LtrFigure>{germanDate(proposal.trip_date)}</LtrFigure>
+        <LtrFigure>
+          {proposal.start_time ? proposal.start_time.slice(0, 5) : '—'}–{proposal.end_time ? proposal.end_time.slice(0, 5) : '—'}
+        </LtrFigure>
+        {proposal.car_identifier && <LtrFigure>{proposal.car_identifier}</LtrFigure>}
+        {driver && <span>{driver}</span>}
+        <span>
+          <LtrFigure>±{Math.round(proposal.distance_seconds / 60)}</LtrFigure> {t('noteTrips.proposal.minutesUnit')}
+        </span>
+        <Badge>{t(proposalLabelKey(proposal.vehicle_match))}</Badge>
+        {proposal.previously_removed && <Badge tone="caution">{t('noteTrips.proposal.removedBefore')}</Badge>}
+      </span>
+      <span>{proposal.route_start || '—'} / {proposal.route_end || '—'}</span>
+      {reasonKey && <span className="text-fg-muted">{t(reasonKey as never)}</span>}
+    </div>
   );
 }

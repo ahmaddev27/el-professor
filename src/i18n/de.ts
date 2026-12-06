@@ -8033,4 +8033,17 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'engine.hwh.export.protectedRowUnlocated': 'Export blockiert: {count} geschützte Fahrt(en) (Fahrten zur Notiz) haben keine Zeile in der Originaldatei und können nicht geprüft werden. Es wurde keine Datei erstellt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.proposal.hint':            'Fahrten von {driver} innerhalb von {minutes} Minuten um den Fahrtbeginn laut Fahrer. Es wird erst etwas zugeordnet, wenn Sie speichern.',
+  'noteTrips.proposal.match.sameCar':   'Dasselbe Fahrzeug',
+  'noteTrips.proposal.match.samePlate': 'Dasselbe Kennzeichen',
+  'noteTrips.proposal.match.unchecked': 'Fahrzeug nicht geprüft',
+  'noteTrips.proposal.minutesUnit':     'Min.',
+  'noteTrips.proposal.removedBefore':   'Früher entfernt',
+  'noteTrips.proposal.select':          'Vorschlag auswählen',
+  'noteTrips.proposal.title':           'Vorschläge zum Fahrtbeginn',
+  'notes.trips.proposals.one':          '{count} Vorschlag',
+  'notes.trips.proposals.other':        '{count} Vorschläge',
+  'notes.trips.rideStart':              'Fahrtbeginn laut Fahrer: {date}',
 } as const;

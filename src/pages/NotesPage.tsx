@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Search, Trash2, Pencil as Edit2, StickyNote, Calendar, ChevronLeft, ChevronRight, Download, DownloadCloud, Loader2, Paperclip } from 'lucide-react';
 import {
   Alert, Badge, Button, ConfirmDialog, Dialog, DialogContent, DialogHeader, DialogTitle, EmptyState, Field, Input,
-  NativeSelect, PageHeader, cn,
+  NativeSelect, PageHeader, cn, ltrFigureText,
 } from '../components/ui';
 import { controlFrameClass } from '../components/ui/Input';
 import { usePartnerCatchUp } from '../hooks/usePartnerCatchUp';
@@ -38,6 +38,8 @@ import { NoteTripsDialog } from '../components/notes/NoteTripsDialog';
 import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
 import { protectedTripErrorText } from '../utils/protectedTrips';
 import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
+import { fetchNoteTripProposals } from '../lib/noteTripsClient';
+import { groupProposals, proposalCount, type Proposal } from '../utils/noteTripProposals';
 
 interface Driver {
   id: string;
@@ -83,6 +85,8 @@ interface Note extends NoteProvenance {
    * it, and no planning code ever sees it (see `loadNotes`).
    */
   car_id?: string | null;
+  /** When the driver says the ride the event happened on began (an instant); the proposals read it. */
+  ride_start_at?: string | null;
   drivers?: { name: string };
   cars?: { kennzeichen: string } | null;
 }
@@ -227,6 +231,17 @@ function momentLabel(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : format(date, 'dd.MM.yyyy HH:mm');
 }
 
+const BERLIN_MOMENT = new Intl.DateTimeFormat('de-DE', {
+  timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/** `dd.MM.yyyy, HH:mm` on the Berlin clock whatever the browser's zone: the ride is a German one. */
+function berlinMomentLabel(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : BERLIN_MOMENT.format(date);
+}
+
 // Takes the translator explicitly: this is module scope, where t() is not a
 // value. Currently unreferenced, kept because it encodes the label rule.
 function noteDisplayLabel(note: Note, t: (k: TranslationKey) => string): string {
@@ -275,6 +290,8 @@ export function NotesPage() {
   // Live links per note (protected trips). null = not known: a failed read must
   // not be drawn as "no links", which would invite deleting a note that protects.
   const [linkCounts, setLinkCounts] = useState<Map<string, number> | null>(null);
+  // Trip proposals per note. null = not known: a failed read shows no count, never "0 suggestions".
+  const [proposals, setProposals] = useState<Map<string, Proposal[]> | null>(null);
   const [tripsNote, setTripsNote] = useState<Note | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; noteId: string }>({ open: false, noteId: '' });
   const [exporting, setExporting] = useState(false);
@@ -398,7 +415,16 @@ export function NotesPage() {
       .eq('company_id', companyId)
       .order('note_date', { ascending: false });
     if (error) throw error;
-    setNotes((data || []) as Note[]);
+    const loaded = (data || []) as Note[];
+    setNotes(loaded);
+    void loadProposals(loaded);
+  };
+
+  const loadProposals = async (list: readonly Note[]) => {
+    const ids = list.filter(n => n.ride_start_at).map(n => n.id);
+    if (ids.length === 0) { setProposals(new Map()); return; }
+    const result = await fetchNoteTripProposals(supabase, ids);
+    setProposals(result.ok ? groupProposals(result.rows) : null);
   };
 
   const loadLinkCounts = async () => {
@@ -1068,7 +1094,13 @@ export function NotesPage() {
                       {t('notes.prov.occurredLine', { date: momentLabel(note.occurred_at) })}
                     </p>
                   )}
+                  {note.ride_start_at && (
+                    <p className="text-xs tabular-nums text-fg-subtle">
+                      {t('notes.trips.rideStart', { date: ltrFigureText(berlinMomentLabel(note.ride_start_at)) })}
+                    </p>
+                  )}
                   <ProtectedTripsLine note={note} count={linkCounts?.get(note.id) ?? 0} known={linkCounts !== null}
+                    proposalCount={proposals ? proposalCount(proposals, note.id) : 0}
                     mayEdit={mayEdit} t={t} tPlural={tPlural} onAssign={() => setTripsNote(note)} />
                   {note.note_planning_behavior && note.note_planning_behavior !== 'neutral' && (
                     <Badge className="mt-1"
@@ -1298,7 +1330,8 @@ export function NotesPage() {
         companyId={companyId ?? ''}
         mayEdit={mayEdit}
         onClose={() => setTripsNote(null)}
-        onChanged={() => { void loadLinkCounts(); }}
+        proposals={tripsNote ? proposals?.get(tripsNote.id) ?? [] : []}
+        onChanged={() => { void loadLinkCounts(); void loadProposals(notes); }}
       />
       <ConfirmDialog
         open={deleteConfirm.open}
@@ -1318,6 +1351,8 @@ interface ProtectedTripsLineProps {
   count: number;
   /** False when the links could not be read: nothing is claimed either way. */
   known: boolean;
+  /** Trips the database proposes for the driver's ride start; 0 also when they could not be read. */
+  proposalCount: number;
   mayEdit: boolean;
   t: ReturnType<typeof useTranslation>['t'];
   tPlural: ReturnType<typeof useTranslation>['tPlural'];
@@ -1325,7 +1360,7 @@ interface ProtectedTripsLineProps {
 }
 
 /** The note's protected trips: how many, the rejected-note warning, and the button that assigns them. */
-function ProtectedTripsLine({ note, count, known, mayEdit, t, tPlural, onAssign }: ProtectedTripsLineProps) {
+function ProtectedTripsLine({ note, count, known, proposalCount, mayEdit, t, tPlural, onAssign }: ProtectedTripsLineProps) {
   const incident = (INCIDENT_NOTE_TYPES as readonly string[]).includes(note.note_type ?? '');
   const rejectedStillProtects = known && rejectedNoteStillProtects(note.verification_status, count);
   return (
@@ -1334,6 +1369,11 @@ function ProtectedTripsLine({ note, count, known, mayEdit, t, tPlural, onAssign 
         <Badge tone="positive">
           {tPlural({ one: 'notes.trips.count.one', other: 'notes.trips.count.other' }, count)}
         </Badge>
+      )}
+      {mayEdit && proposalCount > 0 && (
+        <Button type="button" size="sm" variant="secondary" onClick={onAssign}>
+          {tPlural({ one: 'notes.trips.proposals.one', other: 'notes.trips.proposals.other' }, proposalCount)}
+        </Button>
       )}
       {mayEdit && (
         <Button type="button" size="sm" variant={incident ? 'primary' : 'secondary'} onClick={onAssign}>

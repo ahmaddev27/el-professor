@@ -15,6 +15,9 @@ import {
   type NoteTripListFields,
   type TripWindow,
 } from '../utils/noteTripWindow';
+import {
+  PROPOSAL_LIMIT, PROPOSAL_WINDOW_MINUTES, chunkNoteIds, type Proposal,
+} from '../utils/noteTripProposals';
 
 const TRIP_COLUMNS = [
   'id', 'trip_date', 'start_time', 'end_time', 'car_identifier', 'route_start', 'route_end',
@@ -119,4 +122,26 @@ export function removeNoteTripLink(
     { removed_at: new Date().toISOString(), removed_reason: reason },
     q => q.eq('id', linkId).eq('company_id', companyId).is('removed_at', null),
   );
+}
+
+export type ProposalsResult = { ok: true; rows: Proposal[] } | { ok: false; error: { message: string } };
+
+/**
+ * The database's trip proposals for the given notes, one call per chunk of
+ * notes. Any failed chunk fails the whole answer: a partial list shown as
+ * complete would read as "no proposals" for the notes after it.
+ */
+export async function fetchNoteTripProposals(
+  client: SupabaseClient,
+  noteIds: readonly string[],
+): Promise<ProposalsResult> {
+  const rows: Proposal[] = [];
+  for (const chunk of chunkNoteIds(noteIds)) {
+    const { data, error } = await client.rpc('note_trip_proposals', {
+      p_note_ids: chunk, p_window_minutes: PROPOSAL_WINDOW_MINUTES, p_limit: PROPOSAL_LIMIT,
+    });
+    if (error) return { ok: false, error };
+    rows.push(...((data ?? []) as Proposal[]));
+  }
+  return { ok: true, rows };
 }
