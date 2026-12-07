@@ -115,3 +115,36 @@ export function monthlyGivenCents(
 export function sumGivenCents(states: HandoverState[]): number {
   return states.reduce((sum, s) => sum + s.givenCents, 0);
 }
+
+/** One business week of a driver's month, with what the week owes. */
+export interface HandoverWeekDue {
+  week_number: number;
+  dueCents: number;
+}
+
+export interface HandoverWeekAmount {
+  week_number: number;
+  amountCents: number;
+}
+
+/**
+ * Splits a handover typed for a whole month over the driver's business weeks.
+ *
+ * Oldest week first, each up to what that week owes (`max(dueCents, 0)`: a
+ * week the company owes the driver takes nothing), and whatever is left after
+ * the last week is put on the last week, so the recorded sum equals exactly
+ * what was typed. Every week is returned, with 0 where nothing is allocated,
+ * so the weekly view shows the split and a week is never left "unrecorded".
+ * Integer cents throughout.
+ */
+export function allocateMonthlyHandover(weeks: HandoverWeekDue[], totalCents: number): HandoverWeekAmount[] {
+  const sorted = [...weeks].sort((a, b) => a.week_number - b.week_number);
+  let remaining = Math.max(totalCents, 0);
+  const out = sorted.map(week => {
+    const amountCents = Math.min(remaining, Math.max(week.dueCents, 0));
+    remaining -= amountCents;
+    return { week_number: week.week_number, amountCents };
+  });
+  if (out.length > 0) out[out.length - 1].amountCents += remaining;
+  return out;
+}
