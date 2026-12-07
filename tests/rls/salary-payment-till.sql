@@ -204,7 +204,10 @@ BEGIN
   PERFORM _pt_eq('1.6 company is the caller''s', m.company_id, 'c0000000-0000-4000-8000-00000000000a'::uuid);
   PERFORM _pt_eq('1.7 created_by is the caller', m.created_by, admin_a);
   PERFORM _pt_eq('1.8 description names driver and period',
-    m.description, 'Gehaltszahlung Driver A 06.02.2023–05.03.2023');
+    m.description, 'Gehaltszahlung '
+      || (SELECT d.name FROM salary_payments sp JOIN salaries s ON s.id = sp.salary_id
+            JOIN drivers d ON d.id = s.driver_id WHERE sp.id = p1)
+      || ' 06.02.2023–05.03.2023');
   PERFORM _pt_eq('1.9 the till gained exactly one row', (SELECT count(*) FROM cash_movements)::integer, base + 1);
   first_id := m.id;
 
