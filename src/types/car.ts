@@ -3,6 +3,8 @@ export interface Car {
   kennzeichen: string;
   tuev_gueltig_bis: string | null;
   letzte_hu: string | null;
+  /** The vehicle type the simulator writes in the Fahrzeugtyp column (07.12.2026); NULL writes Mietwagen. */
+  fahrzeugtyp?: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;

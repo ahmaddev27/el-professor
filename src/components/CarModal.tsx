@@ -50,6 +50,7 @@ export default function CarModal({ car, onClose, onSuccess }: CarModalProps) {
     car?.tuev_gueltig_bis || defaultTuevDate()
   );
   const [letzteHu, setLetzteHu] = useState(car?.letzte_hu || '');
+  const [fahrzeugtyp, setFahrzeugtyp] = useState(car?.fahrzeugtyp || '');
   const [selectedDriverIds, setSelectedDriverIds] = useState<string[]>(
     car?.drivers.map(d => d.id) || []
   );
@@ -104,6 +105,7 @@ export default function CarModal({ car, onClose, onSuccess }: CarModalProps) {
         kennzeichen:      kennzeichen.trim().toUpperCase(),
         tuev_gueltig_bis: tuevGueltigBis || null,
         letzte_hu:        letzteHu || null,
+        fahrzeugtyp:      fahrzeugtyp.trim() || null,
       };
 
       if (car) {
@@ -191,6 +193,17 @@ export default function CarModal({ car, onClose, onSuccess }: CarModalProps) {
                 onChange={(e) => setKennzeichen(e.target.value.toUpperCase())}
                 placeholder={t('fleet.kennzeichenPlaceholder')}
                 required
+                disabled={loading}
+              />
+            </Field>
+
+            <Field label={t('cars.fahrzeugtyp')} hint={t('cars.fahrzeugtypHint')}>
+              <Input
+                type="text"
+                value={fahrzeugtyp}
+                onChange={(e) => setFahrzeugtyp(e.target.value)}
+                placeholder={t('cars.fahrzeugtypPlaceholder')}
+                maxLength={80}
                 disabled={loading}
               />
             </Field>

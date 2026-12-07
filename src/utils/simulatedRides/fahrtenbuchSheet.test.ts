@@ -88,6 +88,13 @@ describe('the rides in Uber\'s formats', () => {
     for (const n of [11, 12, 13]) expect(typeof first[n]).toBe('number');
   });
 
+  it("writes the car's own Fahrzeugtyp in its column, whatever the run's vehicle carries", async () => {
+    const rows = sheetOf(buildMonthReport(await month()).payload).rows;
+    const at = HEADER.indexOf('Fahrzeugtyp');
+    const types = new Set(rows.slice(1, -2).map(r => r[at]));
+    expect([...types]).toEqual(['Limousine']);
+  });
+
   it('writes a cancelled ride with no clock times, destination, tip or kilometres', async () => {
     const rows = sheetOf(buildMonthReport(await month()).payload).rows;
     const cancelled = rows.slice(1, -2).filter(r => r[4] === 'storniert');

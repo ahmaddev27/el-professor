@@ -100,7 +100,7 @@ describe('placing a binding', () => {
   it('a car that is not free gives no shift and no other car: sheet H says why, with the note id', () => {
     const n = note({ car_id: CAR2 });
     const start = Date.parse('2026-09-07T00:00:00Z');
-    const blocked = run(notesOf(n), { vehicleUnavailability: [{ id: 'w', carId: CAR2, startMs: start, endMs: start + 3 * 86_400_000, reason: 'Werkstatt', widened: false }] });
+    const blocked = run(notesOf(n), { vehicleUnavailability: [{ id: 'w', carId: CAR2, startMs: start, endMs: start + 3 * 86_400_000, reason: 'Werkstatt', widened: false, unreadable: false }] });
     expect(platesOn(blocked, ID_A, DAY)).toEqual([]);
     const rows = rowsOf(blocked, 'vehicle_bound_unavailable');
     expect(rows).toHaveLength(1);

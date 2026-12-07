@@ -6,6 +6,8 @@
 
 - خانة «In Kassenbuch eintragen» بنافذة الدفعة الجديدة وسويتش بكل صف نقدي بسجل الدفعات؛ الإطفاء بيمسح القيد وما بيعمل Storno، والدفعة بتنقفل ما دامت بالصندوق.
 
+## 07.12.2026 — المحاكي: ملاحظة السيارة بتربط يوم السائق، وصار لكل سيارة نوع (Fahrzeugtyp)، وورقة التقرير اسمها Sheet1 (فرع `feat/simulator-note-vehicle-uber-shape`، migration `20261207120000`، `full-month/4.6.0`).
+
 ## 07.12.2026 — تنضيف: انمسحت الدوال السبعة اللي ما حدا بيناديها و`extendShiftsForSalary` (فرع `chore/delete-uncalled-engine-functions`، [PR #463](https://github.com/ahmaddev27/el-professor/pull/463))
 
 - بعد نشر الإنتاج `912ad38`، انمسحت الدوال اللي الـwizard كان يستوردها وما يناديها أبداً (وتلات ملفات كاملة)، وتقريباً ٦١٠٠ سطر راحوا. ولا رقم بالـStundennachweis أو الـFahrtenbuch أو الرواتب بيتغيّر. ولا migration، والـPR عـstaging ومش مدموج.
