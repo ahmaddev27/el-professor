@@ -13,6 +13,14 @@ import * as XLSX from 'xlsx';
  * The wording is German in both languages, like every generated document.
  */
 export const SIMULATED_SHEET_NAME = 'SIMULIERT';
+/**
+ * The one sheet of the Fahrtenbuch report is named like Uber's export sheet
+ * (owner, 07.12.2026), so the file opens the way Uber's does. It is no longer a
+ * sign by itself: the report says SIMULIERT inside the data (column S and the
+ * notice row), and `findSimulationMarker` still refuses any workbook that
+ * holds a sheet NAMED SIMULIERT, so a copy renamed back is refused as before.
+ */
+export const FAHRTENBUCH_REPORT_SHEET_NAME = 'Sheet1';
 export const SIMULATED_FILE_PREFIX = 'SIMULIERT_';
 export const SIMULATED_NOTICE =
   'SIMULIERT – Diese Fahrten wurden vom Fahrtengenerator erzeugt. Es sind keine echten Fahrten. '
@@ -89,7 +97,8 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
  * A simulated file must never be taken in as a real one, however it got there:
  * a Fahrtenbuch is a statutory record. Three independent signs, any of which
  * refuses the file, so removing one (renaming the notice sheet, deleting the
- * label column of a copied sheet) is not enough to launder it:
+ * label column of a copied sheet) is not enough to launder it. The Fahrtenbuch
+ * report itself writes the last two only (its sheet is `Sheet1`, 07.12.2026):
  *  - a sheet named `SIMULIERT`;
  *  - in the sheet that will be read, a `Kennzeichnung` header cell with a
  *    `SIMULIERT`, `IMPORTIERT` or `ABGELEITET` cell below it in the same

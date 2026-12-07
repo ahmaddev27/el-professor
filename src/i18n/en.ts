@@ -7956,4 +7956,12 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'salaries.payment.tillInvalidAmount': 'A payment without a positive amount cannot be entered in the Kassenbuch.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cars.fahrzeugtyp':            'Vehicle type',
+  'cars.fahrzeugtypHint':        'Written in the Fahrzeugtyp column of the Fahrtenbuch exports and simulated reports. Leave empty if unknown.',
+  'cars.fahrzeugtypPlaceholder': 'e.g. Toyota Corolla Touring Sports',
+  'simrides.cars.noType.one':    '{count} vehicle without a vehicle type: the Fahrzeugtyp column writes “Mietwagen” for it.',
+  'simrides.cars.noType.other':  '{count} vehicles without a vehicle type: the Fahrzeugtyp column writes “Mietwagen” for them.',
+  'simrides.cars.noTypeLink':    'Go to vehicles',
 };

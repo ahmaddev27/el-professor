@@ -4,7 +4,7 @@ import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from '.
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
-  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
+  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
 } from './marker';
 import {
   TOTAL_LABEL,
@@ -320,6 +320,9 @@ function limitLines(result: FullMonthResult): Row[] {
     line('davon harte Sperren', c.hardBlocks),
     line('davon manuelle Pruefung', c.humanReview),
     ...(result.constraintConflicts > 0 ? [line('Konflikte zur Pruefung (Blatt H)', result.constraintConflicts)] : []),
+    ...(result.provenance.vehicleBindings.seen > 0
+      ? [line('Fahrzeugbindungen aus Notizen', `${result.provenance.vehicleBindings.seen}, davon nicht erfuellt: ${result.provenance.vehicleBindings.notHonoured}`)]
+      : []),
     line('Verweigerungen der Kapazitaet', result.refusals.length),
     line('Tage ohne Fahrt', result.days.filter(d => d.zeroRideDay).length),
     line('Nicht eingeplante Schichten', result.month.droppedShifts),
@@ -552,6 +555,8 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Betriebssitz Laenge', p.base.lon],
     ['Rueckkehr zum Betriebssitz am Schichtende', yesNo(p.returnToBase)],
     // The real trips are records; this file holds the simulation only and names how many it left alone.
+    // Cars with no Fahrzeugtyp: the column Fahrzeugtyp reads the word Mietwagen there (07.12.2026).
+    ...(p.vehiclesWithoutType.length > 0 ? [['Fahrzeuge ohne Fahrzeugtyp (Spalte schreibt Mietwagen)', p.vehiclesWithoutType.join(', ')] as Row] : []),
     ['Echte Fahrten im Monat (IMPORTIERT, unveraendert, nicht in dieser Datei)', p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
     ['Fahrertage mit echten Fahrten (nicht simuliert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
     ['Echte Fahrten ohne eindeutigen Fahrer', p.realTrips ? p.realTrips.unattributed : 'nicht gelesen'],
@@ -715,7 +720,7 @@ export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = fal
   const sheetRows = [...rows, [], ...noticeRows].map(r => r.map(toPayloadCell));
   const payload: WorkbookPayload = {
     version: CONTRACT_VERSION,
-    sheets: [{ name: SIMULATED_SHEET_NAME, header: true, rows: sheetRows }],
+    sheets: [{ name: FAHRTENBUCH_REPORT_SHEET_NAME, header: true, rows: sheetRows }],
   };
   const problem = contractProblem(payloadCost(payload));
   if (problem) throw new Error(problem);
@@ -724,12 +729,13 @@ export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = fal
 
 /**
  * The Fahrtenbuch report of a simulated month, as the payload the export
- * service writes: ONE sheet, `SIMULIERT`, in Uber's 18 columns (owner,
- * 01.12.2026: "only 1 page", the cancellation in the Fahrpreis column too).
- * It still says SIMULIERT inside the data, three ways, each enough alone for
- * `findSimulationMarker`: the sheet's name, the `Kennzeichnung` column S with
- * SIMULIERT in every row, and the notice sentence under the data. It is never
- * a file a real Fahrtenbuch import takes.
+ * service writes: ONE sheet, `Sheet1` like Uber's export (owner, 07.12.2026),
+ * in Uber's 18 columns (owner, 01.12.2026: "only 1 page", the cancellation in
+ * the Fahrpreis column too). It still says SIMULIERT inside the data, two ways,
+ * each enough alone for `findSimulationMarker`: the `Kennzeichnung` column S
+ * with SIMULIERT in every row, and the notice sentence under the data (the
+ * marker also still refuses a sheet NAMED SIMULIERT). It is never a file a
+ * real Fahrtenbuch import takes.
  *
  * Everything else the month produced (the breakdowns, the checks, the route
  * sheet, the decisions) is in the operational report. Throws a German message

@@ -5,7 +5,7 @@ import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import type { PayloadCell, WorkbookPayload } from '../../lib/workbookContract';
 import {
-  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, findSimulationMarker,
+  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, findSimulationMarker,
 } from './marker';
 import {
   FAHRTENBUCH_NO_VALUE, assembleBookPayload, bookRows, buildMonthReport, contractProblem, fareTariffLines, payloadCost,
@@ -16,7 +16,7 @@ import { OPERATIONAL_SHEET_ORDER, buildOperationalReport } from './operationalRe
 
 /**
  * The Fahrtenbuch report is ONE sheet in Uber's 18 columns (owner, 01.12.2026)
- * and still says SIMULIERT three ways inside it. Every test here has a mutation
+ * and, since 07.12.2026, is named Sheet1 like Uber's; it says SIMULIERT two ways inside it. Every test here has a mutation
  * control: the change that would break it, and the message it then fails with,
  * is written in the PR that introduced the file.
  */
@@ -32,9 +32,10 @@ const book = (rows: PayloadCell[][], name = 'Sheet1'): XLSX.WorkBook => {
 };
 
 describe('the Fahrtenbuch report is one sheet', () => {
-  it('has exactly one sheet, named SIMULIERT, with a bold header row', async () => {
+  it('has exactly one sheet, named Sheet1 like Uber\'s export, with a bold header row', async () => {
     const { payload } = buildMonthReport(await month());
-    expect(payload.sheets.map(s => s.name)).toEqual([SIMULATED_SHEET_NAME]);
+    expect(payload.sheets.map(s => s.name)).toEqual(['Sheet1']);
+    expect(FAHRTENBUCH_REPORT_SHEET_NAME).toBe('Sheet1');
     expect(sheetOf(payload).header).toBe(true);
   });
 
@@ -121,7 +122,7 @@ describe('the rides in Uber\'s formats', () => {
   });
 });
 
-describe('findSimulationMarker finds each of the three signs alone', () => {
+describe('findSimulationMarker finds each of the signs alone', () => {
   const rowsOf = async () => sheetOf(buildMonthReport(await month()).payload).rows;
 
   it('the sheet name', async () => {
@@ -154,9 +155,10 @@ describe('the real Fahrtenbuch import refuses the file', () => {
     const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
     const read = XLSX.read(bytes, { type: 'array' });
     expect(findSimulationMarker(read, read.SheetNames[0])).not.toBeNull();
-    // Rename the sheet and drop the label column and the notice: not a plausible file, but the proof that the
-    // checks are independent is in the three tests above; here the bytes alone are refused.
-    expect(read.SheetNames).toEqual([SIMULATED_SHEET_NAME]);
+    // The sheet is Sheet1 (07.12.2026): what refuses the bytes is the label column and the notice inside the data;
+    // the independence of each sign is pinned in the tests above and in importGuard.test.ts.
+    expect(read.SheetNames).toEqual(['Sheet1']);
+    expect(read.SheetNames).not.toContain(SIMULATED_SHEET_NAME);
   });
 });
 

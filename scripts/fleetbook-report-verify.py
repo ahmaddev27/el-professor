@@ -5,7 +5,7 @@
     python scripts/fleetbook-report-verify.py --cents < values.json   (the rounding seam its vitest uses)
 
 External audit round 6. The month comes as two files: the Fahrtenbuch report
-(one sheet, `SIMULIERT`, in Uber's 18 columns plus the label column S, since
+(one sheet, `Sheet1`, like Uber's export since 07.12.2026, in Uber's 18 columns plus the label column S, since
 01.12.2026) and the operational report, which holds the sheets A to H2 that
 were the Fahrtenbuch report until then, beside the empty drives and the
 scheduling. The one sheet is read against sheet A: its header, its label, its
@@ -70,7 +70,7 @@ from zoneinfo import ZoneInfo
 
 BERLIN = ZoneInfo("Europe/Berlin")
 UTC = ZoneInfo("UTC")
-REPORT_SHEETS = ["SIMULIERT"]
+REPORT_SHEETS = ["Sheet1"]
 OPERATIONAL_SHEETS = [
     "A Fahrten", "B Monatsuebersicht", "C Summe je Fahrer", "D Summe je Fahrzeug",
     "E Stornierungen", "F Pruefung und Grenzen", "G Routenpruefung",
@@ -147,8 +147,8 @@ class Checks:
 
 
 def check_book(check, report, rides):
-    """The Fahrtenbuch report: one sheet, Uber's 18 columns, SIMULIERT three ways, one row per ride of A."""
-    ws = report["SIMULIERT"]
+    """The Fahrtenbuch report: one sheet, Uber's 18 columns, SIMULIERT two ways (column S and the notice row), one row per ride of A."""
+    ws = report["Sheet1"]
     rows = list(ws.iter_rows(values_only=True))
     check(list(rows[0]) == BOOK_HEADER, "report: row 1 is Uber's 18 headers and Kennzeichnung")
     data = rows[1:1 + len(rides)]
@@ -209,7 +209,7 @@ def verify(report_path, ops_path):
     report = load_workbook(report_path, read_only=False)
     ops = load_workbook(ops_path, read_only=False)
     book = ops  # sheets A to H2 live in the operational report since 01.12.2026
-    check(report.sheetnames == REPORT_SHEETS, "report: exactly one sheet, SIMULIERT", " | ".join(report.sheetnames))
+    check(report.sheetnames == REPORT_SHEETS, "report: exactly one sheet, Sheet1", " | ".join(report.sheetnames))
     check(ops.sheetnames == OPERATIONAL_SHEETS, "operational: sheets and their order", " | ".join(ops.sheetnames))
     labels(check, ops, OPERATIONAL_SHEETS, "operational")
     formulas = sum(1 for ws in report.worksheets for row in ws.iter_rows() for c in row if c.data_type == "f")
