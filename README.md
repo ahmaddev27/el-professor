@@ -25,6 +25,11 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **The seven uncalled engine functions and `extendShiftsForSalary` are deleted (07.12.2026, [PR #463](https://github.com/ahmaddev27/el-professor/pull/463), branch `chore/delete-uncalled-engine-functions`, no migration, no behaviour change).**
+> - The Arbeitsstunden wizard imported these engine functions and never called them.
+> - Four clean-engine functions went, and three whole modules: the row-level engine, the final XLSX builder and the Stundennachweis preview. So did the uncalled Brutto salary extension, their tests and 33 dictionary keys per language. About 6,100 lines in all.
+> - The live path is untouched: block build and regular assignment, then the wizard's own Inhaber steps. The golden masters are unchanged.
+
 > **The driver names the ride, and the office is offered its trips (06.12.2026, [PR #460](https://github.com/ahmaddev27/el-professor/pull/460), branch `feat/note-trip-ride-reference`, migration `20261206160000`, additive; `partner-intake` changes; PR 3 of 3, the El-Professor half).**
 > - A driver note from Reidey may carry `ride_start_at`, the start of the ride it is about. The note is kept when the value has no offset or lies outside the note's days, but the value is dropped and logged.
 > - After the month's import, the Notes page shows "Fahrtbeginn laut Fahrer" and "n Vorschläge". The trips come from `note_trip_proposals`: same driver, same car or plate, within 90 minutes.

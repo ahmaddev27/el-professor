@@ -31,7 +31,6 @@ import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 export const BLOCK_SEPARATOR_GAP_MINUTES = 90;
 export const BUFFER_MIN_MINUTES = 5;
 export const BUFFER_MAX_MINUTES = 15;
-export const MAX_DAILY_WORK_MINUTES = 600;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -657,117 +656,6 @@ export function insertPflichtnotiz(
   }
 
   return { inserted: false, warning: 'Pflichtnotiz nicht darstellbar (alle Schichten belegt)' };
-}
-
-// ─── Salary-first extension ─────────────────────────────────────────────────
-
-function dayShiftMinutes(shifts: Schicht[]): number {
-  return shifts.reduce((s, sh) => s + (timeToMinutes(sh.bis) - timeToMinutes(sh.von)), 0);
-}
-
-export function extendShiftsForSalary(
-  schichtenByDate: Map<string, Schicht[]>,
-  config: DriverShiftConfig,
-  currentTotalMinutes: number,
-  holidays: Set<string>,
-): { extraMinutesAdded: number; warnings: string[] } {
-  const warnings: string[] = [];
-
-  if (!config.hourlyRate || config.hourlyRate <= 0) {
-    if (config.targetSalary) warnings.push('Stundensatz fehlt');
-    return { extraMinutesAdded: 0, warnings };
-  }
-
-  let targetMinutes: number | null = null;
-
-  if (config.targetSalary && config.targetSalary > 0) {
-    targetMinutes = Math.ceil((config.targetSalary / config.hourlyRate) * 60);
-  } else if (config.targetMonthlyHours && config.targetMonthlyHours > 0) {
-    targetMinutes = Math.ceil(config.targetMonthlyHours * 60);
-  }
-
-  if (!targetMinutes || currentTotalMinutes >= targetMinutes) {
-    return { extraMinutesAdded: 0, warnings };
-  }
-
-  let neededMinutes = targetMinutes - currentTotalMinutes;
-  let addedTotal = 0;
-  const maxMonthlyMin = config.maxMonthlyHours ? config.maxMonthlyHours * 60 : Infinity;
-
-  const windowStart = config.workWindowStart ?? 0;
-  const windowEnd = config.workWindowEnd ?? 1439;
-
-  const dates = [...schichtenByDate.keys()].sort();
-
-  for (const date of dates) {
-    if (neededMinutes <= 0) break;
-    if (currentTotalMinutes + addedTotal >= maxMonthlyMin) break;
-
-    const shifts = schichtenByDate.get(date)!;
-    if (shifts.length === 0) continue;
-
-    const dayMins = dayShiftMinutes(shifts);
-    const dayRemaining = MAX_DAILY_WORK_MINUTES - dayMins;
-    if (dayRemaining <= 0) continue;
-
-    const sorted = [...shifts].sort((a, b) => timeToMinutes(a.von) - timeToMinutes(b.von));
-    const firstStart = timeToMinutes(sorted[0].von);
-    const lastEnd = timeToMinutes(sorted[sorted.length - 1].bis);
-
-    // Priority 1: before first block
-    if (config.allowExtraBefore && firstStart > windowStart) {
-      const canAdd = Math.min(firstStart - windowStart, neededMinutes, dayRemaining);
-      if (canAdd > 0) {
-        sorted[0].von = minutesToTime(firstStart - canAdd);
-        neededMinutes -= canAdd;
-        addedTotal += canAdd;
-      }
-    }
-
-    // Priority 2: after last block
-    if (neededMinutes > 0 && config.allowExtraAfter && lastEnd < windowEnd) {
-      const updatedDayMins = dayShiftMinutes(sorted);
-      const updatedRemaining = MAX_DAILY_WORK_MINUTES - updatedDayMins;
-      const canAdd = Math.min(windowEnd - lastEnd, neededMinutes, updatedRemaining);
-      if (canAdd > 0) {
-        sorted[sorted.length - 1].bis = minutesToTime(lastEnd + canAdd);
-        neededMinutes -= canAdd;
-        addedTotal += canAdd;
-      }
-    }
-
-    // Priority 3: between blocks (fill gaps)
-    if (neededMinutes > 0 && sorted.length >= 2) {
-      for (let i = 0; i < sorted.length - 1 && neededMinutes > 0; i++) {
-        const gapStart = timeToMinutes(sorted[i].bis);
-        const gapEnd = timeToMinutes(sorted[i + 1].von);
-        const gapSize = gapEnd - gapStart;
-        if (gapSize > 10) {
-          const updatedDayMins2 = dayShiftMinutes(sorted);
-          const updatedRemaining2 = MAX_DAILY_WORK_MINUTES - updatedDayMins2;
-          const canAdd = Math.min(gapSize, neededMinutes, updatedRemaining2);
-          if (canAdd > 0) {
-            sorted[i].bis = minutesToTime(gapStart + canAdd);
-            neededMinutes -= canAdd;
-            addedTotal += canAdd;
-          }
-        }
-      }
-    }
-
-    schichtenByDate.set(date, sorted);
-  }
-
-  if (addedTotal > 0) {
-    warnings.push(`${Math.round(addedTotal / 6) / 10} Std. Mehrarbeit hinzugefuegt (Gehaltsanpassung)`);
-  }
-
-  if (neededMinutes > 0 && targetMinutes) {
-    const reachedPct = Math.round(((targetMinutes - neededMinutes) / targetMinutes) * 100);
-    warnings.push(`Zielgehalt nicht vollstaendig erreichbar (${reachedPct}% erreicht)`);
-  }
-
-  return { extraMinutesAdded: addedTotal, warnings };
 }
 
 // ─── Block coverage invariant ───────────────────────────────────────────────

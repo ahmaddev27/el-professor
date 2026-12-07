@@ -125,7 +125,7 @@ const EXTENSION_HINT: Record<MonthlyPlanDocumentKind, string> = {
 /**
  * The repo's Blob-download shape, with the anchor attached to the document:
  * Firefox ignores a detached anchor's click (`styledWorkbookDownload.ts` says so
- * too, and `historicalWorkingHoursFahrtenbuchExport.ts` is the one that forgets).
+ * too).
  */
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
