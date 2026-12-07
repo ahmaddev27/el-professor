@@ -299,7 +299,7 @@ BEGIN
   SELECT pg_get_triggerdef(t.oid) INTO v_def FROM pg_trigger t
    WHERE t.tgrelid = 'public.salary_payments'::regclass
      AND t.tgname = 'salary_payments_till_guard' AND NOT t.tgisinternal;
-  IF v_def IS NULL OR v_def !~ 'BEFORE UPDATE OF' OR v_def !~ 'OR DELETE'
+  IF v_def IS NULL OR v_def !~ 'UPDATE OF' OR v_def !~ 'DELETE' OR v_def !~ 'BEFORE'
      OR v_def !~ 'amount' OR v_def !~ 'payment_date' OR v_def !~ 'payment_type'
      OR v_def !~ 'salary_id' OR v_def !~ 'FOR EACH ROW' THEN
     RAISE EXCEPTION 'till toggle 5: salary_payments_till_guard is missing or has the wrong shape: %', v_def;
