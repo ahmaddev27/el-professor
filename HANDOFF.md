@@ -1,8 +1,30 @@
 # Handoff
 
-Last updated: **06.12.2026**
+Last updated: **07.12.2026**
 
-- **06.12.2026 (latest) — the driver names the ride, and the office is offered its trips: PR 3 of 3, the El-Professor half** (branch `feat/note-trip-ride-reference`, [PR #460](https://github.com/ahmaddev27/el-professor/pull/460) against `staging`). The change carries migration `20261206160000_partner_note_ride_start.sql`: additive, nullable columns only, no `SCHEMA_EPOCH` change. It also changes the `partner-intake` edge function, which ships with the release. There is no host step. Brief: `pr3-driver-app-ride-reference-2026-12-06.md`. Its defaults 1–9 are the owner's to correct by number. CLAUDE.md has the rules under *A driver note can protect Fahrtenbuch trips*.
+- **07.12.2026 (latest) — the seven uncalled engine functions and `extendShiftsForSalary` are deleted** (branch `chore/delete-uncalled-engine-functions`, [PR #463](https://github.com/ahmaddev27/el-professor/pull/463) against `staging`; **no migration**, no edge function, no host step, no behaviour change; brief `cleanup-uncalled-engine-2026-12-07.md`). This carries out point 2 of the protected-trips PR 2 entry below, after production `912ad38`.
+  1. **What went.** Each name was re-verified with `git grep` over src, tests, scripts, design-harness, e2e and Docs: imported by the Arbeitsstunden wizard, called by tests only.
+     - Four clean-engine functions with their types and private helpers. The file went from 3182 to 1537 lines; everything kept is byte for byte, `computeLohnartSeconds` and the holiday tables included.
+     - The row-level engine, the final XLSX builder and the Stundennachweis preview, each deleted whole because none kept a live export.
+     - `extendShiftsForSalary` with `dayShiftMinutes` and `MAX_DAILY_WORK_MINUTES`.
+     - In the wizard: the dead imports, eight state hooks nothing read, and the uncalled `buildVehicleMonthBoundarySummaryFromSnapshot`.
+  2. **Tests and keys.**
+     - The four test files of deleted code went: three protected tests and `inhaberShiftWindowDst.test.ts`, whose subject was the two deleted slot searches.
+     - So did the two test helpers only they used.
+     - So did 33 dictionary keys per language that only deleted code produced (`engine.hwh.export.*`, `engine.rowLevel.exportBlocked.*`).
+     - Every live protected test stays, and the golden masters are untouched.
+  3. **Verified here.**
+     - Targeted vitest: 53 files, 749 passed and 2 skipped (the live export-service test).
+     - Typecheck: 155 → 124, baseline lowered, none new.
+     - Styles: at the baseline.
+     - Lint on the touched files: 61 → 38, none new.
+     - Reachability from `src/main.tsx`: the same 12 files are unreachable before and after.
+     - **Left to CI:** the full suite and the build.
+  4. **Seen, not changed.**
+     - Four product files were already unreachable before this PR: `conflictReviewRecord.ts`, `monthlyRevenueShare.ts`, `planPriceInput.ts` and `vehicleDayPlanPersistence.ts` (the last is known: no screen calls it yet). CLAUDE.md's "every file under `src/` is reachable" is therefore not quite true.
+     - The live wizard's five day views build a day window as midnight plus a fixed `86_400_000`, so a 23- or 25-hour DST day is cut an hour off. The deleted DST test never covered them.
+     - `shiftBlockEngine.ts` still has a comment that lists a "salary extension" among the modifications.
+- **06.12.2026 — the driver names the ride, and the office is offered its trips: PR 3 of 3, the El-Professor half** (branch `feat/note-trip-ride-reference`, [PR #460](https://github.com/ahmaddev27/el-professor/pull/460) against `staging`). The change carries migration `20261206160000_partner_note_ride_start.sql`: additive, nullable columns only, no `SCHEMA_EPOCH` change. It also changes the `partner-intake` edge function, which ships with the release. There is no host step. Brief: `pr3-driver-app-ride-reference-2026-12-06.md`. Its defaults 1–9 are the owner's to correct by number. CLAUDE.md has the rules under *A driver note can protect Fahrtenbuch trips*.
   1. **What it holds.**
      - `ride_start_at timestamptz NULL` on `partner_note_submissions` and `driver_notes` (default 1).
      - The door `partner_note_submission_record` gains a 14th argument, `p_ride_start_at text DEFAULT NULL`. It keeps the note and drops a value it cannot use, answering `ride_start_at_dropped` (default 2).
@@ -46,6 +68,7 @@ Last updated: **06.12.2026**
   2. **Finding for the owner: seven engine functions the live Arbeitsstunden wizard never calls** (re-verified with `git grep` on this branch, 06.12.2026). `buildFinalBlockAssignmentSnapshot`, `validateHistoricalWorkingHoursExportReadiness`, `assignSurplusBlocksToInhaberWithoutTimeChange`, `shiftOverlappingInhaberBlocks` (clean engine), `exportHistoricalWorkingHoursFahrtenbuch` (`historicalWorkingHoursFahrtenbuchExport.ts`), `runHistoricalArbeitsstundenRowLevelEngine` (`historicalRowLevelEngine.ts`) and `buildStundennachweisPreview` (`historicalWorkingHoursStundennachweisPreview.ts`) are imported by `HistoricalWorkingHoursWizard.tsx` and called by nothing but tests; the typecheck lists each import as unused. CLAUDE.md said the snapshot was the **sole** source of every document; it is not run at all. What runs is the clean engine's block build and regular assignment, then the wizard's own Inhaber steps and `InhaberFreeWindowSearchView`, whose `shiftMap` and `noteReassignments` drive the XLSX patch, the saved plan and `buildDriverHourSummary`. CLAUDE.md is corrected. Until they are deleted they stay, each with the protected-trip guard, so whoever wires one back in later inherits the rule. `extendShiftsForSalary` (`shiftBlockEngine.ts`, the Brutto engine) is the same case: nothing calls it, and it edits only Schicht objects, never a trip. **Decided 06.12.2026** by the coordinator under the owner's delegation ("do what is right"):
      - The seven functions and `extendShiftsForSalary` are **deleted in a cleanup PR of their own, after the next production release**, never inside the protected-trips release.
      - The reason: a thousand-line deletion adds risk to a payroll release and nothing for the customer.
+     - **Done 07.12.2026** in [PR #463](https://github.com/ahmaddev27/el-professor/pull/463), after production `912ad38`: all eight are deleted (see the 07.12.2026 entry above).
   3. **One owner question (Brutto, default 9).** The default speaks of an "under-target" note; a day that cannot move leaves its driver **over** the target, not under. The over-target gate is kept as it is: such a driver's row is marked "Über Ziel", and their Stundennachweis PDF is withheld, exactly as for any driver over target today. The edited Fahrtenbuch is **not** blocked. The result step names the driver in amber (`engine.brutto.protected.overTarget`). Should a driver kept over target only by protected days get their Stundennachweis anyway, with gross above the target that then no longer reconciles with the Steuerberater's figure? Default: no, the gate stays. **Decided 06.12.2026** by the coordinator under the owner's delegation ("do what is right"):
      - **The gate stays.** Such a driver gets no Stundennachweis from this wizard until the target figure is corrected.
      - The reason: a time record that disagrees with the payroll it reconciles against is the defect this wizard exists to prevent.
