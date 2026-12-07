@@ -614,12 +614,14 @@ BEGIN
     _pt_try(admin_a, format('UPDATE salary_payments SET amount = amount WHERE id = %L', p1)), 'ok');
 
   -- M11: the stand-aside once the company is gone.
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   INSERT INTO companies (id, name, slug, approval_status, status, plan, subscription_status)
   VALUES ('cd2b0000-0000-4000-8000-0000000000c1', 'Test D', 'test-d-till', 'approved', 'active', 'basic', 'active');
   INSERT INTO drivers (id, company_id, name) VALUES ('cd2b0000-0000-4000-8000-0000000000d1', 'cd2b0000-0000-4000-8000-0000000000c1', 'Driver D');
-  INSERT INTO salaries (id, company_id, driver_id, period_start, period_end, amount_due)
+  INSERT INTO salaries (id, company_id, driver_id, period_start, period_end, amount_due, created_by)
   VALUES ('cd2b0000-0000-4000-8000-0000000000e1', 'cd2b0000-0000-4000-8000-0000000000c1', 'cd2b0000-0000-4000-8000-0000000000d1',
-          '2023-06-05', '2023-07-02', 100.00);
+          '2023-06-05', '2023-07-02', 100.00, 'a0000000-0000-4000-8000-000000000001');
   INSERT INTO salary_payments (id, salary_id, company_id, payment_type, amount, payment_date, description, payment_category, source_type)
   VALUES ('cd2b0000-0000-4000-8000-0000000000f1', 'cd2b0000-0000-4000-8000-0000000000e1', 'cd2b0000-0000-4000-8000-0000000000c1',
           'cash', 40.00, '2023-06-20', 'Bar D', 'Bargehalt', 'manual');
