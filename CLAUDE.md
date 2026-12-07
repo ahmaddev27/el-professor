@@ -752,6 +752,27 @@ Rules that are easy to undo:
     - Deleting a note with live links, a protected trip, or an import holding one is refused; each guard stands aside once the company row is gone.
     - `driver_notes.created_by` cascades, so deleting an office account whose notes protect trips is refused too. Changing that cascade is the owner's decision (HANDOFF.md).
   - **No automatic link** by time, plate or GPS. A person chooses the trips.
+  - **The driver may name the ride, and the office is then offered trips. It still chooses** (PR 3, 06.12.2026; `20261206160000`, kit `tests/rls/partner-note-ride-start.sql`). This is the El-Professor half. The driver app's half is ridy's branch `feat/elprofessor-note-ride-start`, not built yet.
+    - **The field is `ride_start_at`, never `occurred_at`.** `driver_notes.occurred_at` already means the time of the event.
+      - `ride_start_at timestamptz NULL` sits on `partner_note_submissions` and `driver_notes`, with no default and no CHECK.
+      - The door writes it once and `partner_note_apply` copies it, on arrival and on a link confirmed later.
+      - It is shown read-only as "Fahrtbeginn laut Fahrer", and it is not on the provenance guard's lists.
+    - **The door keeps the note and drops a value it cannot use.** This is brief default 2; the owner may choose refusal instead.
+      - It stores only an ISO instant **with an offset** (`Z` or ±hh[:mm]), because a bare wall time is a different instant in every zone.
+      - The window runs from Berlin midnight of the day before the note's first day to Berlin midnight two days after its last day, upper end exclusive. With no dates it is now − 35 days to now + 1 day.
+      - Anything else is stored NULL, and the answer carries `ride_start_at_dropped` (`unparseable` | `outside_window`). `partner-intake` logs it with ids and the reason only.
+      - A retry rewrites nothing.
+    - **`public.note_trip_proposals(note_ids, window = 90, limit = 10)` is a read: SECURITY INVOKER, granted to authenticated alone.**
+      - The caller's own policies are the tenant boundary. The kit's control shows it: with the function's company term removed, the owner sees the other company's trip and the other company's administrator still sees nothing.
+      - It covers each note with a ride start and no live link. It returns trips of the same company and original driver that start within the window (both edges inclusive), are completed rides (`trip_status = 'completed'` and not cancelled) and are not simulated. A row of unknown status (a file with no status column) and a declined order are not proposed; the manual picker still lists them.
+      - The vehicle matches by `car_id`. When the trip has none it matches by plate, in plain SQL: the twin of `app_private.plate_key`, which an invoker may not name. A note with no car checks no vehicle (`unchecked`).
+      - A trip already planned onto another driver is **returned**, so the dialog can show it disabled with `protectableTripProblem`'s reason.
+      - A call takes at most 100 notes (22023 beyond). The browser asks in chunks of 50, because 50 × 10 rows stays under PostgREST's silent 1000-row cap.
+    - **Nothing is preselected and nothing is stored.**
+      - The Notes page shows "n Vorschläge" from one call.
+      - The dialog lists the proposals unticked and recomputes them on every open. A trip whose link was removed before is proposed again and marked "früher entfernt".
+      - The write is PR 1's, on the office's click.
+    - There is no new table, no `SCHEMA_EPOCH` bump and no `page_key`. A rollback is safe: the old edge code calls the door by name, and the new argument has a default.
   - `NOTE_TYPE_LABEL_KEYS` (`src/utils/noteTypeLabelKeys.ts`) is the one map naming a note type, and `storedCodeLabels.test.ts` checks it covers the stored domain.
 - **Tankenquote** uses only receipts with Kategorie `Tanken` for that driver and period, and only the resulting percentage is displayed.
 - **Night/Sunday premiums**: Lohnart `1500` (25% steuerfrei) and `1501` (40% steuerfrei) are mutually exclusive — `1500 = nightSec − night0to4Sec`, `1501 = night0to4Sec`. Never double-count.

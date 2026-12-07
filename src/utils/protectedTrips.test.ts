@@ -70,7 +70,8 @@ const triggerBody = (): string => {
   const defining = readdirSync(MIGRATIONS)
     .filter(file => file.endsWith('.sql'))
     .sort()
-    .filter(file => readFileSync(MIGRATIONS + file, 'utf8').includes('driver_note_trips_check_insert'));
+    // The definition, not a mention: a later self-check may name the trigger.
+    .filter(file => readFileSync(MIGRATIONS + file, 'utf8').includes('FUNCTION app_private.driver_note_trips_check_insert'));
   expect(defining.length, 'no migration defines app_private.driver_note_trips_check_insert()').toBeGreaterThan(0);
   const sql = readFileSync(MIGRATIONS + defining[defining.length - 1], 'utf8');
   const start = sql.indexOf('FUNCTION app_private.driver_note_trips_check_insert');

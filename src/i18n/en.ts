@@ -7959,4 +7959,17 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'engine.hwh.export.protectedRowUnlocated': 'Export blocked: {count} protected trip(s) (trips linked to a note) have no row in the original file and cannot be checked. No file was created.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.proposal.hint':            'Trips of {driver} within {minutes} minutes of the ride start the driver gave. Nothing is assigned until you save.',
+  'noteTrips.proposal.match.sameCar':   'Same vehicle',
+  'noteTrips.proposal.match.samePlate': 'Same plate',
+  'noteTrips.proposal.match.unchecked': 'Vehicle not checked',
+  'noteTrips.proposal.minutesUnit':     'min',
+  'noteTrips.proposal.removedBefore':   'Removed earlier',
+  'noteTrips.proposal.select':          'Select suggestion',
+  'noteTrips.proposal.title':           'Suggestions for the ride start',
+  'notes.trips.proposals.one':          '{count} suggestion',
+  'notes.trips.proposals.other':        '{count} suggestions',
+  'notes.trips.rideStart':              'Ride start according to the driver: {date}',
 };
