@@ -319,6 +319,19 @@ END $$;
 
 -- ─── 5. a platform context, either mode ─────────────────────────────────────
 
+-- GoTrue's session table is not in the fixture; platform_context_open resolves
+-- the caller's session against it (company-roles.sql and matrix.sql stub it the
+-- same way). It goes with this file's ROLLBACK.
+CREATE TABLE IF NOT EXISTS auth.sessions (
+  id         uuid PRIMARY KEY,
+  user_id    uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  created_at timestamptz DEFAULT now(),
+  not_after  timestamptz
+);
+INSERT INTO auth.sessions (id, user_id)
+VALUES ('5e2b0000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000001')
+ON CONFLICT (id) DO NOTHING;
+
 DO $$
 DECLARE
   co_a    uuid := 'c0000000-0000-4000-8000-00000000000a';
