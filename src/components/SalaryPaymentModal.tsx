@@ -12,6 +12,7 @@ import {
 import {
   Alert,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -35,7 +36,10 @@ import {
 interface SalaryPaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (payment: Omit<SalaryPayment, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => Promise<void>;
+  onSave: (
+    payment: Omit<SalaryPayment, 'id' | 'created_by' | 'created_at' | 'updated_at'>,
+    options?: { inTill: boolean },
+  ) => Promise<void>;
   salaryId: string;
   remainingBalance: number;
   payment?: SalaryPayment;
@@ -47,6 +51,14 @@ interface SalaryPaymentModalProps {
    * `salary_payments_issued_receipt_guard`, which refuses the UPDATE.
    */
   issuedReceiptId?: string | null;
+  /**
+   * Whether this form may offer "In Kassenbuch eintragen" for a new cash
+   * payment: the caller's own company and edit rights on salaries
+   * (`salary_payment_till_set` refuses every other caller). False hides it.
+   */
+  tillAvailable?: boolean;
+  /** The payment is in the Kassenbuch now, so its amount, date and type are locked until it is taken out. */
+  bookedInTill?: boolean;
 }
 
 const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
@@ -57,6 +69,8 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
   remainingBalance,
   payment,
   issuedReceiptId = null,
+  tillAvailable = false,
+  bookedInTill = false,
 }) => {
   const { t } = useTranslation();
   const [formData, setFormData] = useState({
@@ -67,6 +81,8 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Unticked by default: nothing reaches the till unless the person says so.
+  const [inTill, setInTill] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -86,6 +102,7 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
         });
       }
       setError('');
+      setInTill(false);
     }
   }, [isOpen, payment]);
 
@@ -95,6 +112,7 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
         source_type: payment.source_type ?? null,
         amount: payment.amount,
         issued_receipt_id: issuedReceiptId,
+        in_till: bookedInTill,
       }
     : null;
 
@@ -115,6 +133,10 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
   // change is possible and merely disallowed today.
   const fieldLock = paymentFieldLock(existing);
   const lockMessage = fieldLock === 'none' ? null : t(PAYMENT_FIELD_LOCK_KEYS[fieldLock]);
+
+  // Only a new cash payment: an existing one is put in and out of the till from
+  // its row in the payment history, where the booking is visible.
+  const offersTill = tillAvailable && !payment && formData.payment_type === 'cash';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +163,7 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
         amount,
         payment_date: formData.payment_date,
         description: formData.description.trim(),
-      });
+      }, { inTill: offersTill && inTill });
       onClose();
     } catch (err: any) {
       setError(err.message || t('sal.payment.errorSave'));
@@ -242,7 +264,7 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
                 value={formData.payment_date}
                 onChange={(e) => setFormData({ ...formData, payment_date: e.target.value })}
                 className="ps-9"
-                disabled={loading}
+                disabled={loading || fieldLock !== 'none'}
                 required
               />
             </div>
@@ -265,6 +287,17 @@ const SalaryPaymentModal: React.FC<SalaryPaymentModalProps> = ({
               />
             </div>
           </Field>
+
+          {offersTill && (
+            <Checkbox
+              role="switch"
+              checked={inTill}
+              onChange={(e) => setInTill(e.target.checked)}
+              disabled={loading}
+              label={t('salaries.payment.addToTill')}
+              hint={t('salaries.payment.addToTillHint')}
+            />
+          )}
 
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>

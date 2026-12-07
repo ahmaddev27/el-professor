@@ -2,7 +2,11 @@
 
 آخر تحديث: **07.12.2026**
 
-## 07.12.2026 (أحدث) — تنضيف: انمسحت الدوال السبعة اللي ما حدا بيناديها و`extendShiftsForSalary` (فرع `chore/delete-uncalled-engine-functions`، [PR #463](https://github.com/ahmaddev27/el-professor/pull/463))
+## 07.12.2026 (أحدث) — الدفعة النقدية للراتب بتنكتب بدفتر الصندوق (Kassenbuch) بزرّ تشغيل وإطفاء (فرع `feat/salary-payment-kassenbuch-toggle`، migration `20261207130000`)
+
+- خانة «In Kassenbuch eintragen» بنافذة الدفعة الجديدة وسويتش بكل صف نقدي بسجل الدفعات؛ الإطفاء بيمسح القيد وما بيعمل Storno، والدفعة بتنقفل ما دامت بالصندوق.
+
+## 07.12.2026 — تنضيف: انمسحت الدوال السبعة اللي ما حدا بيناديها و`extendShiftsForSalary` (فرع `chore/delete-uncalled-engine-functions`، [PR #463](https://github.com/ahmaddev27/el-professor/pull/463))
 
 - بعد نشر الإنتاج `912ad38`، انمسحت الدوال اللي الـwizard كان يستوردها وما يناديها أبداً (وتلات ملفات كاملة)، وتقريباً ٦١٠٠ سطر راحوا. ولا رقم بالـStundennachweis أو الـFahrtenbuch أو الرواتب بيتغيّر. ولا migration، والـPR عـstaging ومش مدموج.
 

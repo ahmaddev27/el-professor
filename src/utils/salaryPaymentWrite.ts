@@ -70,6 +70,14 @@ export interface ExistingPayment {
    * never coexist, which is why both are asked separately below.
    */
   issued_receipt_id?: string | null;
+  /**
+   * True while the payment is booked in the Kassenbuch (a `salary_payment`
+   * row in `cash_movements`, 20261207130000). Not a column on `salary_payments`:
+   * the screen reads it from the ledger. `salary_payments_till_guard` refuses
+   * an edit of the amount, date, type or salary under such a booking, so the
+   * form says so first and the row is edited after it is taken out.
+   */
+  in_till?: boolean;
 }
 
 /**
@@ -96,6 +104,7 @@ export type PaymentWriteRefusal =
   | 'receipt_payment_locked'
   /** A numbered receipt has been issued for the row; the database refuses to change it. */
   | 'issued_receipt_locked'
+  | 'in_till_locked'
   /** An edit with no stored row to edit. */
   | 'payment_not_found';
 
@@ -128,6 +137,8 @@ export function decidePaymentWrite(request: PaymentWriteRequest): PaymentWriteDe
     return { kind: 'refused', refusal: 'issued_receipt_locked' };
   }
 
+  if (existing.in_till) return { kind: 'refused', refusal: 'in_till_locked' };
+
   return { kind: 'update' };
 }
 
@@ -141,21 +152,24 @@ export function decidePaymentWrite(request: PaymentWriteRequest): PaymentWriteDe
  * Every lock here freezes the whole row, because that is what both database
  * triggers do — neither refuses a column, both refuse the statement.
  */
-export type PaymentFieldLock = 'none' | 'receipt' | 'issued_receipt';
+export type PaymentFieldLock = 'none' | 'receipt' | 'issued_receipt' | 'in_till';
 
 export function paymentFieldLock(existing: ExistingPayment | null | undefined): PaymentFieldLock {
   if (!existing) return 'none';
   if (existing.source_type === 'gehaltsquittung') return 'receipt';
-  return existing.issued_receipt_id?.trim() ? 'issued_receipt' : 'none';
+  if (existing.issued_receipt_id?.trim()) return 'issued_receipt';
+  return existing.in_till ? 'in_till' : 'none';
 }
 
 export const PAYMENT_FIELD_LOCK_KEYS: Record<Exclude<PaymentFieldLock, 'none'>, TranslationKey> = {
   receipt: 'gq.refusal.receiptPaymentLocked',
   issued_receipt: 'sal.payment.issuedReceiptLocked',
+  in_till: 'salaries.payment.removeFromTillFirst',
 };
 
 export const PAYMENT_WRITE_REFUSAL_KEYS: Record<PaymentWriteRefusal, TranslationKey> = {
   receipt_payment_locked: 'gq.refusal.receiptPaymentLocked',
   issued_receipt_locked: 'sal.payment.issuedReceiptLocked',
+  in_till_locked: 'salaries.payment.removeFromTillFirst',
   payment_not_found: 'sal.payment.rowNotFound',
 };

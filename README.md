@@ -25,6 +25,10 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **A cash salary payment can go into the Kassenbuch with a switch (07.12.2026, migration `20261207130000`).**
+> - A checkbox in the new-payment dialog and a switch per cash row in the payment history book or remove one `salary_payment` entry on the payment date.
+> - While it is in the Kassenbuch the payment cannot be changed or deleted; the Bargeldbestand counts it as a payout.
+
 > **The seven uncalled engine functions and `extendShiftsForSalary` are deleted (07.12.2026, [PR #463](https://github.com/ahmaddev27/el-professor/pull/463), branch `chore/delete-uncalled-engine-functions`, no migration, no behaviour change).**
 > - The Arbeitsstunden wizard imported these engine functions and never called them.
 > - Four clean-engine functions went, and three whole modules: the row-level engine, the final XLSX builder and the Stundennachweis preview. So did the uncalled Brutto salary extension, their tests and 33 dictionary keys per language. About 6,100 lines in all.

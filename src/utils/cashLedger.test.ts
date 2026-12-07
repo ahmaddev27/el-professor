@@ -19,6 +19,7 @@ const labels: CashLedgerLabels = {
   gehaltsquittungStorno: 'Storno Gehaltsquittung',
   manualIn: 'Bargeld eingelegt',
   manualOut: 'Barzahlung',
+  salaryPayment: 'Gehaltszahlung',
   other: 'Bargeldbewegung',
 };
 

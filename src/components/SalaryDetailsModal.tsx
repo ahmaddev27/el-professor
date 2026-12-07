@@ -17,6 +17,7 @@ import {
   loadReceiptForPreview,
   paymentRowActions,
   paymentRowCanBeIssued,
+  paymentRowOffersTill,
   paymentRowOffersView,
   paymentRowStorno,
   stornoStep,
@@ -42,11 +43,13 @@ import {
   type SalaryCashReceiptWithDriver,
 } from '../lib/salaryCashReceipts';
 import { ReceiptAlert, useRefusalMessage } from './GehaltsquittungParts';
+import { TILL_REASON_KEYS, loadTillPaymentIds, setPaymentInTill } from '../lib/salaryPaymentTill';
 import { toCents } from '../utils/money';
 import {
   Alert,
   Badge,
   Button,
+  Checkbox,
   ConfirmDialog,
   Dialog,
   DialogClose,
@@ -135,6 +138,10 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
    * receipt in source_reference and is not in here.
    */
   const [issuedReceipts, setIssuedReceipts] = useState<Record<string, string>>({});
+  /** Ids of the payments that are in the Kassenbuch now (a salary_payment row in cash_movements). */
+  const [tillPayments, setTillPayments] = useState<ReadonlySet<string>>(new Set());
+  /** The payment whose Kassenbuch switch is waiting for the database; one at a time. */
+  const [tillBusyId, setTillBusyId] = useState<string | null>(null);
   /**
    * The Gehaltsquittung this screen is about to void; null while none is.
    *
@@ -291,7 +298,11 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
       const issued = companyId
         ? await loadIssuedReceiptIds(companyId, rows.map((row: { id: string }) => row.id))
         : {};
+      const inTill = companyId
+        ? await loadTillPaymentIds(companyId, rows.map((row: { id: string }) => row.id))
+        : new Set<string>();
       setIssuedReceipts(issued);
+      setTillPayments(inTill);
       setPayments(rows);
     } catch {
       showToast('error', t('sal.error.loadPayments'));
@@ -519,7 +530,10 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
     return null;
   })();
 
-  const handleSavePayment = async (paymentData: Omit<SalaryPayment, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
+  const handleSavePayment = async (
+    paymentData: Omit<SalaryPayment, 'id' | 'created_by' | 'created_at' | 'updated_at'>,
+    options?: { inTill: boolean },
+  ) => {
     // Owner decision, 04.10.2026, reversing 17.09.2026: a cash payment added
     // here is a plain row again, saved and closed, with no Gehaltsquittung step
     // in between. The rule is still keyed on the origin and on the stored row,
@@ -538,6 +552,7 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
             // Not a column on salary_payments: the live receipt issued for a
             // payment after the fact is looked up into `issuedReceipts` by id.
             issued_receipt_id: issuedReceipts[selectedPayment.id] ?? null,
+            in_till: tillPayments.has(selectedPayment.id),
           }
         : null,
     });
@@ -565,11 +580,22 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
       if (error) throw error;
       showToast('success', t('sal.payment.updated'));
     } else if (decision.kind === 'insert') {
-      const { error } = await supabase
+      const { data: inserted, error } = await supabase
         .from('salary_payments')
-        .insert({ ...paymentData, created_by: authUser.id, company_id: companyId });
+        .insert({ ...paymentData, created_by: authUser.id, company_id: companyId })
+        .select('id')
+        .single();
       if (error) throw error;
       showToast('success', t('sal.payment.added'));
+      // The payment is saved. The Kassenbuch entry is a second, explicit act, and
+      // its failure never inserts the payment again: the person sees the payment
+      // in the list and switches it on there.
+      if (options?.inTill && paymentData.payment_type === 'cash') {
+        const booked = await setPaymentInTill(inserted.id as string, true);
+        if (!booked.ok) {
+          showToast('error', `${t('salaries.payment.tillFailed')} ${t(TILL_REASON_KEYS[booked.reason])}`);
+        }
+      }
     } else {
       throw new Error(t('sal.payment.errorSave'));
     }
@@ -595,8 +621,30 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
     await onUpdate();
   };
 
+  /** The row's Kassenbuch switch: books or removes the payment's `salary_payment` row, then re-reads the list. */
+  const handleToggleTill = async (paymentId: string, next: boolean) => {
+    setTillBusyId(paymentId);
+    try {
+      const outcome = await setPaymentInTill(paymentId, next);
+      if (!outcome.ok) {
+        showToast('error', t(TILL_REASON_KEYS[outcome.reason]));
+        return;
+      }
+      showToast('success', t(outcome.inTill ? 'salaries.payment.tillAdded' : 'salaries.payment.tillRemoved'));
+    } finally {
+      setTillBusyId(null);
+      await fetchPayments();
+    }
+  };
+
   const handleDeletePayment = async () => {
     if (!paymentToDelete) return;
+    // The guard trigger would refuse it with a database sentence; say it first.
+    if (tillPayments.has(paymentToDelete.id)) {
+      showToast('error', t('salaries.payment.removeFromTillFirst'));
+      setPaymentToDelete(null);
+      return;
+    }
     try {
       // A raised refusal (receipt guards) throws and is shown below; the silent
       // one, a policy hiding the row, comes back as 'refused'.
@@ -1051,6 +1099,16 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
                           </td>
                           <td className="px-4 py-3 text-sm text-fg-muted">
                             {payment.description || '-'}
+                            {paymentRowOffersTill(payment, { scope: receiptsScope, mayEditSalaries: rolePermits('salaries', 'edit') }) && (
+                              <Checkbox
+                                role="switch"
+                                className="mt-1"
+                                checked={tillPayments.has(payment.id)}
+                                disabled={tillBusyId !== null}
+                                onChange={(e) => handleToggleTill(payment.id, e.target.checked)}
+                                label={t('salaries.payment.inTill')}
+                              />
+                            )}
                           </td>
                           <td className="px-4 py-3 text-end">
                             {rowActions.kind === 'receipt' ? (
@@ -1145,6 +1203,8 @@ const SalaryDetailsModal: React.FC<SalaryDetailsModalProps> = ({
         remainingBalance={remainingBalance}
         payment={selectedPayment}
         issuedReceiptId={selectedPayment ? issuedReceipts[selectedPayment.id] ?? null : null}
+        tillAvailable={receiptsScope === 'own_company' && rolePermits('salaries', 'edit')}
+        bookedInTill={selectedPayment ? tillPayments.has(selectedPayment.id) : false}
       />
 
       <SalaryPaymentCashView

@@ -2,7 +2,12 @@
 
 Last updated: **07.12.2026**
 
-- **07.12.2026 (latest) — the seven uncalled engine functions and `extendShiftsForSalary` are deleted** (branch `chore/delete-uncalled-engine-functions`, [PR #463](https://github.com/ahmaddev27/el-professor/pull/463) against `staging`; **no migration**, no edge function, no host step, no behaviour change; brief `cleanup-uncalled-engine-2026-12-07.md`). This carries out point 2 of the protected-trips PR 2 entry below, after production `912ad38`.
+- **07.12.2026 (latest) — a cash salary payment can go into the Kassenbuch with a switch** (branch `feat/salary-payment-kassenbuch-toggle`, migration `20261207130000`, PR to `staging`).
+  1. **What it does.** A checkbox in the new-payment dialog and a switch per cash row in Zahlungshistorie call `salary_payment_till_set`, which books or removes one `salary_payment` movement on the payment date. See the CLAUDE.md bullet after `issue_salary_cash_receipt`.
+  2. **Reversible choices.** Taking it out deletes the row (no Storno row); a payment with an issued receipt is bookable; `salaries` is the only page gate; "Bar zurück" and Gehaltsquittung payments are refused.
+  3. **Verification.** The kit file `tests/rls/salary-payment-till.sql` and the new `matrix.sql` line run only in CI's `rls-kit` job.
+  4. **Open.** Staging has not been shown the switch by a person yet.
+- **07.12.2026 — the seven uncalled engine functions and `extendShiftsForSalary` are deleted** (branch `chore/delete-uncalled-engine-functions`, [PR #463](https://github.com/ahmaddev27/el-professor/pull/463) against `staging`; **no migration**, no edge function, no host step, no behaviour change; brief `cleanup-uncalled-engine-2026-12-07.md`). This carries out point 2 of the protected-trips PR 2 entry below, after production `912ad38`.
   1. **What went.** Each name was re-verified with `git grep` over src, tests, scripts, design-harness, e2e and Docs: imported by the Arbeitsstunden wizard, called by tests only.
      - Four clean-engine functions with their types and private helpers. The file went from 3182 to 1537 lines; everything kept is byte for byte, `computeLohnartSeconds` and the holiday tables included.
      - The row-level engine, the final XLSX builder and the Stundennachweis preview, each deleted whole because none kept a live export.
