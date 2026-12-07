@@ -51,7 +51,7 @@ describe('loadDriverNotes: the query', () => {
     expect(state.calls).toHaveLength(1);
     expect(state.calls[0]).toEqual([
       ['from', 'driver_notes'],
-      ['select', 'id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, verification_status'],
+      ['select', 'id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, ride_start_at, verification_status'],
       ['eq', 'company_id', COMPANY],
       ['neq', 'note_planning_behavior', 'neutral'],
       ['or', 'end_date.is.null,end_date.gte.2026-08-25'],
