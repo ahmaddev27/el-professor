@@ -309,6 +309,7 @@ const DRIVER_WARNING_KINDS: ReadonlySet<string> = new Set([
   'unmet_mandatory_note',
   'note_conflict',
   'pin_conflict',
+  'protected_block_held', // carries a driver only when that driver's protected trips are held
 ]);
 
 /**

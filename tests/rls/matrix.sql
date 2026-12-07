@@ -1464,7 +1464,15 @@ INSERT INTO _mx_spec VALUES
   $q$INSERT INTO company_simulation_settings (id, company_id, share_mode, share_percent) VALUES ({id}, {co}, 'fixed', 32)$q$,
   $q$DELETE FROM company_simulation_settings WHERE company_id = {co}$q$,
   $q$INSERT INTO company_simulation_settings (company_id, share_mode, share_scope, seed) VALUES ({co}, 'random', 'month', 7)$q$,
-  $q$return_to_base = return_to_base$q$);
+  $q$return_to_base = return_to_base$q$),
+-- 20261206140000: the fixture is a REMOVED link (made live, then removed, because the insert
+-- trigger refuses a row that arrives removed), so the INSERT probe's live link on the same note
+-- and trip meets no live-unique collision and the cell measures the policy.
+(86, 'driver_note_trips', $q$id = {id}$q$,
+  $q$INSERT INTO driver_note_trips (id, company_id, note_id, trip_id, created_by) VALUES ({id}, {co}, {ref:driver_notes}, {ref:fahrtenbuch_trips}, {admin});
+     UPDATE driver_note_trips SET removed_at = now(), removed_reason = 'mx' WHERE id = {id}$q$, NULL,
+  $q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by) VALUES ({co}, {ref:driver_notes}, {ref:fahrtenbuch_trips}, coalesce(auth.uid(), {admin}))$q$,
+  $q$removed_reason = removed_reason$q$);
 
 ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text;
 UPDATE _mx_spec
@@ -1652,7 +1660,8 @@ INSERT INTO _mx_move VALUES
                                          $q$DELETE FROM company_modules WHERE company_id = {other_co} AND module_key = 'werkstatt'$q$,
                                          'Y', 'one decision per company and module'),
 ('company_simulation_settings',          $q$company_id = {other_co}$q$,
-                                         $q$DELETE FROM company_simulation_settings WHERE company_id = {other_co}$q$, 'Y', 'one settings row per company');
+                                         $q$DELETE FROM company_simulation_settings WHERE company_id = {other_co}$q$, 'Y', 'one settings row per company'),
+('driver_note_trips',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_trips_guard_update refuses it even for the owner');
 
 -- Fixtures go in once; the file can be re-run against a kept container.
 DO $$
@@ -2269,6 +2278,20 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('company_simulation_settings',        'U', 'PP', '..', '..', '..', 'Y.', '.Y', '..', NULL),
 ('company_simulation_settings',        'D', 'PP', '..', '..', '..', 'Y.', '.Y', '..', NULL),
 ('company_simulation_settings',        'M', 'PP', '..', '..', '..', 'R.', '.R', '..', NULL),
+-- 20261206140000: page 'notes' like driver_notes, plus the created_by term on INSERT. No DELETE
+-- policy and no DELETE grant, so every delete cell is a privilege refusal. The guard refuses a
+-- move (and any change of company_id) for every writer, the owner included.
+-- I: the other company's row is T, not R. The INSERT trigger checks the caller's company
+-- first (review F4: a SECURITY DEFINER trigger must not tell a caller anything about another
+-- company's trip), and a BEFORE INSERT trigger runs ahead of the policy's WITH CHECK, so the
+-- trigger refuses that row (42501 company_mismatch) before the policy would. The boundary is
+-- unchanged: the same rows are refused, by an earlier wall. viewer's own row is still the
+-- page gate (R), and staff_view still the read-only context (TT).
+('driver_note_trips',                  'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_trips',                  'I', 'PP', 'RT', 'YT', 'YT', 'YT', 'TY', 'TT', NULL),
+('driver_note_trips',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_trips',                  'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('driver_note_trips',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
 ('user_profiles',                      'S', '..', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 -- anon and super: since 20260916110010 the profile guard refuses a JWT putting a
 -- profile into a company before RLS is asked; both were RR
@@ -2505,7 +2528,9 @@ UPDATE _mx_expected x
      -- context, the supported company's own in a support session.
      'receipt_edits',
      -- 20261127200000: the same shape and the same two triggers
-     'company_simulation_settings');
+     'company_simulation_settings',
+     -- 20261206140000: page 'notes', and a trigger that refuses a move for every writer
+     'driver_note_trips');
 
 -- The account shell, where the rule above does not apply and the column
 -- copied from `super` is wrong: these predicates read get_user_company_id(),
@@ -4483,7 +4508,15 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     -- no EXECUTE. tests/rls/driver-delete-guard.sql reads the whole answer.
     ('driver_delete_check(driver of A)',
      $q$SELECT (driver_delete_check({ref:drivers}) ->> 'ok')$q$,
-     'PNNNYNN', NULL);
+     'PNNNYNN', NULL),
+    -- 20261206160000, the trips a driver note's ride start proposes. SECURITY
+    -- INVOKER and authenticated only: anon has no EXECUTE, every signed-in
+    -- principal may ask and gets what its own policies show. An empty list is
+    -- the shape probe; what it proposes, and to whom, is
+    -- tests/rls/partner-note-ride-start.sql.
+    ('note_trip_proposals(empty list)',
+     $q$SELECT count(*)::text FROM note_trip_proposals('{}'::uuid[])$q$,
+     'PYYYYYY', NULL);
 
 -- What an open context changes, RPC by RPC. Everything not named here answers
 -- the same with a context as without one, so it takes `super`'s character

@@ -45,6 +45,8 @@ import {
   type RegularDriverTarget,
   type RegularDriverAssignmentResult,
   type RegularBlockAssignment,
+  type ProtectedCarriedBlock,
+  type ProtectedAssignmentWarning,
   type RegularDriverAssignmentSummary,
   type InhaberTarget,
   type InhaberAssignmentResult,
@@ -78,9 +80,21 @@ import * as XLSX from 'xlsx';
 import { hasSimulatedRides, writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import { type StructuredNote } from '../utils/monatsplanungPhase3';
 import { fetchAllPaginated } from '../utils/fetchAllPaginated';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
+import { stampProtectedTrips } from '../utils/protectedTrips';
+import {
+  assertPlanSparesProtectedTrips,
+  blockHoldsProtectedTrip,
+  isProtectedRide,
+  protectedCellUnchanged,
+  ProtectedTripPlanError,
+  protectedTripIds,
+  withoutProtectedBlocks,
+} from '../utils/historicalProtectedTrips';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { engineText } from '../i18n/engineMessage';
+import { Badge } from './ui';
 import type { TranslationKey, TranslationVars } from '../i18n';
 
 /** Signature of the `t` from useTranslation(), for helpers that take it. */
@@ -321,7 +335,9 @@ async function fetchAllTrips(companyId: string, importId: string): Promise<Fahrt
     const rows = (data ?? []) as FahrtenbuchTrip[];
     all.push(...rows); if (rows.length < BATCH_SIZE) break; offset += BATCH_SIZE;
   }
-  return all;
+  // A trip a driver note refers to is carried as imported (geschützte Fahrt).
+  // A failed read stops the run: planning without the links would move such a trip.
+  return stampProtectedTrips(all, await loadProtectedTripIndex(supabase, companyId));
 }
 
 
@@ -342,7 +358,7 @@ function StepDots({ current, total }: { current: number; total: number }) {
 interface InhaberNonConflictBlock {
   block: VehicleBlock;
   hasNzConflict: boolean;
-  nzConflictWith: string[];   // blockIds of conflicting not-assigned blocks
+  nzConflictWith: string[];   // blockIds of conflicting not-assigned blocks, or of the owner's protected blocks it overlaps
 }
 
 interface InhaberNonConflictDiagnostics {
@@ -364,10 +380,27 @@ interface InhaberNonConflictStepResult {
   diagnostics: InhaberNonConflictDiagnostics;
 }
 
-function runInhaberNonConflictStep(
+/**
+ * The blocks the regular assignment carried for the owner: the owner's own
+ * protected trips. They are the Inhaber's fixed occupancy in steps 3 and 4, as
+ * they are in the free-window search: the owner drives them, so no block that
+ * overlaps one in time goes to the Inhaber, whatever vehicle it is on.
+ */
+export function ownerProtectedBlocks(
+  allBlocks: ReadonlyArray<VehicleBlock>,
+  protectedCarried: ReadonlyArray<Pick<ProtectedCarriedBlock, 'blockId' | 'isOwner'>> | undefined,
+): VehicleBlock[] {
+  const ids = new Set((protectedCarried ?? []).filter(c => c.isOwner).map(c => c.blockId));
+  return allBlocks.filter(b => ids.has(b.blockId));
+}
+
+export function runInhaberNonConflictStep(
   unassignedBlocks: VehicleBlock[],
   inhaberName: string,
+  ownerOccupancy: ReadonlyArray<VehicleBlock>,
 ): InhaberNonConflictStepResult {
+  // A protected trip is carried, not planned: no block holding one goes to the Inhaber.
+  unassignedBlocks = withoutProtectedBlocks(unassignedBlocks);
   // Build NZ-conflict map (unassigned vs unassigned, cross-vehicle, time overlap)
   const conflictsWith = new Map<string, string[]>();
   for (const b of unassignedBlocks) conflictsWith.set(b.blockId, []);
@@ -381,6 +414,13 @@ function runInhaberNonConflictStep(
         conflictsWith.get(a.blockId)!.push(b.blockId);
         conflictsWith.get(b.blockId)!.push(a.blockId);
       }
+    }
+  }
+  // The owner's own protected blocks are fixed Inhaber occupancy: a block that
+  // overlaps one in time, on any vehicle, is not free for the Inhaber.
+  for (const b of unassignedBlocks) {
+    for (const o of ownerOccupancy) {
+      if (blocksOverlap(b, o)) conflictsWith.get(b.blockId)!.push(o.blockId);
     }
   }
 
@@ -480,11 +520,14 @@ function blocksOverlap(a: VehicleBlock, b: VehicleBlock): boolean {
   return a.blockStartMs < b.blockEndMs && b.blockStartMs < a.blockEndMs;
 }
 
-function runInhaberLongestConflictStep(
+export function runInhaberLongestConflictStep(
   remainingConflictedBlocks: VehicleBlock[],
   step3InhaberBlocks: VehicleBlock[],
   inhaberName: string,
+  ownerOccupancy: ReadonlyArray<VehicleBlock>,
 ): InhaberLongestConflictStepResult {
+  // A protected trip is carried, not planned: no block holding one goes to the Inhaber.
+  remainingConflictedBlocks = withoutProtectedBlocks(remainingConflictedBlocks);
   const n = remainingConflictedBlocks.length;
 
   // Build adjacency (NZ-conflict): cross-vehicle, time overlap
@@ -541,7 +584,8 @@ function runInhaberLongestConflictStep(
   }
 
   // Now assign: iterate groups and try candidates in rank order
-  const inhaberBlocks: VehicleBlock[] = [...step3InhaberBlocks]; // grows as we assign step4 blocks
+  // The owner's own protected blocks are fixed Inhaber occupancy: a candidate overlapping one is refused.
+  const inhaberBlocks: VehicleBlock[] = [...step3InhaberBlocks, ...ownerOccupancy]; // grows as we assign step4 blocks
   const selectedBlocks: VehicleBlock[] = [];
   const rejectedCandidates: LcRejectedCandidate[] = [];
 
@@ -727,6 +771,7 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
     shortBlockCount:   result?.shortBlockCount   ?? 0,
     longBlockCount:    result?.longBlockCount    ?? 0,
     invalidBlockCount: result?.invalidBlockCount ?? 0,
+    protectedBlockCount: blocks.filter(b => b.protected).length,
   };
 
   const options = result?.options;
@@ -780,6 +825,10 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
           { label: t('hwh.statShort'),      value: stats.shortBlockCount,   color: 'text-caution' },
           { label: t('hwh.statLong'),       value: stats.longBlockCount,    color: 'text-caution' },
           { label: t('hwh.statInvalid'),    value: stats.invalidBlockCount, color: 'text-critical' },
+          // Shown only for a month that holds a protected trip, so every other month is unchanged.
+          ...(stats.protectedBlockCount > 0
+            ? [{ label: t('hwh.protected.statBlocks'), value: stats.protectedBlockCount, color: 'text-positive' }]
+            : []),
         ].map(s => (
           <div key={s.label} className="px-3 py-1.5 flex items-baseline gap-1.5 glass-card rounded-surface">
             <span className={`font-bold text-sm ${s.color ?? (s.dim ? 'text-fg-muted' : 'text-fg')}`}>{s.value}</span>
@@ -870,6 +919,7 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
                             {' · '}<span className="font-semibold">{block.vehicle}</span>
                             {' · '}{formatBlockDuration(block.blockDurationSec)}
                             {' · '}{tPlural({ one: 'hwh.rideCountOne', other: 'hwh.rideCountOther' }, block.rides?.length ?? 0)}
+                            {block.protected && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
                           </button>
                         );
                       })}
@@ -911,7 +961,10 @@ function VehicleBlocksView({ result, month, year, onRecompute, onAssign }: Vehic
             {/* Modal header */}
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-bold text-fg">{t('hwh.blockDetails')}</div>
+                <div className="text-sm font-bold text-fg">
+                  {t('hwh.blockDetails')}
+                  {modalBlock.protected && <Badge tone="positive" className="ms-2">{t('protectedTrips.badge')}</Badge>}
+                </div>
                 <div className="text-xs font-mono mt-0.5 text-fg-muted">{modalBlock.blockId}</div>
               </div>
               <button
@@ -972,6 +1025,55 @@ interface RegularDriverAssignmentViewProps {
   onApplyNonConflictStep: () => void;
 }
 
+// ── Protected trips (geschützte Fahrten), PR 2 defaults 3–5 ──────────────────
+// Originaldaten-Warnung class: amber, never an export blocker. A protected trip
+// is carried, not planned, so these only say what stayed as imported and why.
+
+function ProtectedWarningsNotice({ warnings }: { warnings: readonly ProtectedAssignmentWarning[] }) {
+  const { t } = useTranslation();
+  if (warnings.length === 0) return null;
+  return (
+    <div className="rounded-xl px-4 py-3 text-xs bg-caution-soft/60 border border-caution/25 text-caution">
+      <div className="font-bold mb-1.5 text-caution">{t('hwh.protected.warningsTitle', { count: warnings.length })}</div>
+      <div className="mb-1.5 opacity-80">{t('hwh.protected.warningsBody')}</div>
+      <ul className="space-y-0.5">
+        {warnings.map((w, i) => (
+          <li key={`${w.kind}-${w.blockId ?? w.driverId ?? ''}-${i}`}>{engineText(t, w.text, w.messageKey, w.messageVars)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProtectedTripsCheck({ rideCount, inWindow, className }: {
+  rideCount: number;
+  inWindow: SectionFData['protectedInExclusionWindow'];
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  if (rideCount === 0) return null;
+  return (
+    <div className={className}>
+      <div className="px-4 py-2 flex items-start gap-3 text-xs">
+        <span className="font-bold w-5 text-center flex-shrink-0 text-positive">✓</span>
+        <span className="w-56 flex-shrink-0 text-fg">{t('hwh.protected.checkRows')}</span>
+        <span className="font-bold flex-shrink-0 text-positive">{rideCount}</span>
+      </div>
+      {inWindow.length > 0 && (
+        <div className="mx-4 mb-3 rounded-xl px-4 py-3 text-xs bg-caution-soft/60 border border-caution/25 text-caution">
+          <div className="font-bold mb-1.5">{t('hwh.protected.inExclusionTitle', { count: inWindow.length })}</div>
+          <div className="mb-1.5 opacity-80">{t('hwh.protected.inExclusionBody')}</div>
+          <ul className="space-y-0.5">
+            {inWindow.map(r => (
+              <li key={r.tripId}>{r.driver} · {r.vehicle} · {fmtDatetime(r.startMs)}: {r.detail}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RegularDriverAssignmentView({
   result, phase1Result, driverConfigs, inhaberName, month, year, onBack, onRecompute, onApplyNonConflictStep,
 }: RegularDriverAssignmentViewProps) {
@@ -987,6 +1089,13 @@ function RegularDriverAssignmentView({
   const summaries      = result?.driverSummaries ?? [];
   const validation     = result?.validation;
   const rejections     = result?.rejectedAssignments ?? [];
+  // Protected blocks (geschützte Fahrten): carried, never planned (PR 2 default 3).
+  // A block of a selected driver is an assignment marked protectedTrip; any
+  // other is carried under its original driver and is neither assigned nor surplus.
+  const protectedCarried  = result?.protectedCarried  ?? [];
+  const protectedWarnings = result?.protectedWarnings ?? [];
+  const carriedMap = useMemo(() => new Map(protectedCarried.map(c => [c.blockId, c])), [protectedCarried]);
+  const protectedBlockCount = protectedCarried.length + assignments.filter(a => a.protectedTrip).length;
 
   const allBlocks      = phase1Result?.blocks ?? [];
   const validBlocks    = allBlocks.filter(b => b.status === 'valid');
@@ -1230,6 +1339,9 @@ function RegularDriverAssignmentView({
         </div>
       )}
 
+      {/* Protected trips: Originaldaten-Warnung class, never an export blocker */}
+      <ProtectedWarningsNotice warnings={protectedWarnings} />
+
       {/* Summary stats */}
       <div className="flex flex-wrap gap-2 text-xs">
         {[
@@ -1243,6 +1355,9 @@ function RegularDriverAssignmentView({
           { label: t('hwh.statOwnerBlocks'),      value: 0, color: 'text-positive' },
           { label: t('hwh.statOwnerRides'),       value: 0, color: 'text-positive' },
           { label: t('hwh.statRegularDriversMoved'), value: 0, color: 'text-positive' },
+          ...(protectedBlockCount > 0
+            ? [{ label: t('hwh.protected.statBlocks'), value: protectedBlockCount, color: 'text-positive' }]
+            : []),
         ].map(s => (
           <div key={s.label} className="px-3 py-1.5 flex items-baseline gap-1.5 glass-card rounded-surface">
             <span className={`font-bold text-sm ${s.color ?? 'text-fg'}`}>{s.value}</span>
@@ -1502,6 +1617,21 @@ function RegularDriverAssignmentView({
                                     {' · '}<span className="font-semibold">{asgn.driverName.split(' ')[0]}</span>
                                     {' · '}{formatBlockDuration(block.blockDurationSec)}
                                     {' · '}{rides}{t('hwh.ridesSuffix')}
+                                    {asgn.protectedTrip && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
+                                  </button>
+                                );
+                              }
+                              // Carried under its original driver: neither assigned nor surplus.
+                              const carried = carriedMap.get(block.blockId);
+                              if (carried) {
+                                return (
+                                  <button key={block.blockId} onClick={() => setModalBlock(block)}
+                                    className="w-full text-start rounded px-1.5 py-0.5 text-xs leading-snug transition-all hover:brightness-90 bg-positive-soft/40 border border-positive/30 text-fg">
+                                    <span className="font-semibold">{fmtTime(block.blockStartMs)}–{fmtTime(block.blockEndMs)}</span>
+                                    {' · '}<span className="font-semibold">{carried.originalDriverName ?? t('hwh.protected.noOriginalDriver')}</span>
+                                    {' · '}{formatBlockDuration(block.blockDurationSec)}
+                                    {' · '}{rides}{t('hwh.ridesSuffix')}
+                                    <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>
                                   </button>
                                 );
                               }
@@ -1728,13 +1858,17 @@ function RegularDriverAssignmentView({
       {/* Block detail modal */}
       {modalBlock && (() => {
         const asgn = assignedMap.get(modalBlock.blockId);
+        const carried = carriedMap.get(modalBlock.blockId);
         const lk = modalBlock.lohnart;
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim" onClick={() => setModalBlock(null)}>
             <div className="rounded-2xl p-6 w-full max-w-lg space-y-3 glass-strong" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-bold text-fg">{t('hwh.blockDetails')}</div>
+                  <div className="text-sm font-bold text-fg">
+                    {t('hwh.blockDetails')}
+                    {(asgn?.protectedTrip || carried) && <Badge tone="positive" className="ms-2">{t('protectedTrips.badge')}</Badge>}
+                  </div>
                   <div className="text-xs font-mono mt-0.5 text-fg-muted">{modalBlock.blockId}</div>
                 </div>
                 <button onClick={() => setModalBlock(null)} className="text-xs px-2 py-1 rounded-lg text-fg-muted border border-edge bg-sunken">{t('common.close')}</button>
@@ -1742,8 +1876,9 @@ function RegularDriverAssignmentView({
               <div className="rounded-xl overflow-hidden border border-edge">
                 {[
                   [t('hwh.colVehicle'),     modalBlock.vehicle],
-                  [t('common.driver'),      asgn ? asgn.driverName : t('hwh.unassigned')],
-                  [t('hwh.colAssignment'),  asgn ? t('hwh.statAssigned') : unassignedLabel(modalBlock)],
+                  // A carried protected block keeps its original driver; it is neither assigned nor open.
+                  [t('common.driver'),      asgn ? asgn.driverName : carried ? (carried.originalDriverName ?? t('hwh.protected.noOriginalDriver')) : t('hwh.unassigned')],
+                  [t('hwh.colAssignment'),  asgn ? t('hwh.statAssigned') : carried ? t('protectedTrips.badge') : unassignedLabel(modalBlock)],
                   [t('hwh.colStart'),       fmtDatetime(modalBlock.blockStartMs)],
                   [t('hwh.colEnd'),         fmtDatetime(modalBlock.blockEndMs)],
                   [t('hwh.colDuration'),    formatBlockDuration(modalBlock.blockDurationSec)],
@@ -1965,6 +2100,7 @@ function InhaberNonConflictView({
                                   {' · '}<span className="font-semibold">{regAsgn.driverName.split(' ')[0]}</span>
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  {regAsgn.protectedTrip && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
                                 </div>
                               );
                             }
@@ -1975,6 +2111,18 @@ function InhaberNonConflictView({
                                   {' · '}<span className="font-semibold">{inhaberName || t('hwh.owner')}</span>
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
+                                </div>
+                              );
+                            }
+                            // A protected block carried under its original driver: never the owner's, never open.
+                            if (block.protected) {
+                              return (
+                                <div key={block.blockId} className="w-full text-start rounded px-1.5 py-0.5 text-xs leading-snug bg-positive-soft/40 border border-positive/30 text-fg">
+                                  <span className="font-semibold">{fmtTime(block.blockStartMs)}–{fmtTime(block.blockEndMs)}</span>
+                                  {' · '}<span className="font-semibold">{block.protected.originalDriverName ?? t('hwh.protected.noOriginalDriver')}</span>
+                                  {' · '}{formatBlockDuration(block.blockDurationSec)}
+                                  {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>
                                 </div>
                               );
                             }
@@ -2329,6 +2477,7 @@ function InhaberLongestConflictView({
                                   {' · '}<span className="font-semibold">{regAsgn.driverName.split(' ')[0]}</span>
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  {regAsgn.protectedTrip && <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>}
                                 </div>
                               );
                             }
@@ -2352,6 +2501,18 @@ function InhaberLongestConflictView({
                                   {' · '}{formatBlockDuration(block.blockDurationSec)}
                                   {' · '}{rides}{t('hwh.ridesSuffix')}
                                   <span className="ms-1 px-1 py-px rounded font-bold bg-brand text-brand-fg text-[0.6rem]">{t('hwh.ownerConflictPick', { group: groupId })}</span>
+                                </div>
+                              );
+                            }
+                            // A protected block carried under its original driver: never the owner's, never open.
+                            if (block.protected) {
+                              return (
+                                <div key={block.blockId} className="w-full text-start rounded px-1.5 py-0.5 text-xs leading-snug bg-positive-soft/40 border border-positive/30 text-fg">
+                                  <span className="font-semibold">{fmtTime(block.blockStartMs)}–{fmtTime(block.blockEndMs)}</span>
+                                  {' · '}<span className="font-semibold">{block.protected.originalDriverName ?? t('hwh.protected.noOriginalDriver')}</span>
+                                  {' · '}{formatBlockDuration(block.blockDurationSec)}
+                                  {' · '}{rides}{t('hwh.ridesSuffix')}
+                                  <Badge tone="positive" className="ms-1">{t('protectedTrips.badge')}</Badge>
                                 </div>
                               );
                             }
@@ -2522,7 +2683,7 @@ interface InhaberOccupiedInterval {
   durationSec: number;
   rides: number;
   rows: string;
-  sourceStep: 'Step 3' | 'Step 4';
+  sourceStep: 'Step 3' | 'Step 4' | 'protected';
 }
 
 interface FreeWindow {
@@ -2608,7 +2769,7 @@ interface InhaberFreeWindowSearchStepResult {
   diagnostics: FwsDiagnostics;
 }
 
-function runInhaberFreeWindowSearch(
+export function runInhaberFreeWindowSearch(
   step3Blocks: VehicleBlock[],
   step4Blocks: VehicleBlock[],
   remainingOpenBlocks: VehicleBlock[],
@@ -2616,11 +2777,18 @@ function runInhaberFreeWindowSearch(
   regularAssignments: RegularBlockAssignment[],
   month: number,
   year: number,
+  protectedCarried: ReadonlyArray<Pick<ProtectedCarriedBlock, 'blockId' | 'isOwner'>> = [],
 ): InhaberFreeWindowSearchStepResult {
+  // A protected trip is carried, not planned: no block holding one is moved into a free
+  // window, and the protected blocks nobody plans stay occupancy below — the Inhaber's
+  // own for the free windows, and every one of them for its vehicle.
+  remainingOpenBlocks = withoutProtectedBlocks(remainingOpenBlocks);
   // Build Inhaber occupied intervals
   const occupiedIntervals: InhaberOccupiedInterval[] = [];
   for (const b of step3Blocks) occupiedIntervals.push({ blockId: b.blockId, vehicle: b.vehicle, startMs: b.blockStartMs ?? 0, endMs: b.blockEndMs ?? 0, durationSec: b.blockDurationSec, rides: b.rides?.length ?? 0, rows: blockSourceRowRange(b), sourceStep: 'Step 3' });
   for (const b of step4Blocks) occupiedIntervals.push({ blockId: b.blockId, vehicle: b.vehicle, startMs: b.blockStartMs ?? 0, endMs: b.blockEndMs ?? 0, durationSec: b.blockDurationSec, rides: b.rides?.length ?? 0, rows: blockSourceRowRange(b), sourceStep: 'Step 4' });
+  const ownerProtectedIds = new Set(protectedCarried.filter(c => c.isOwner).map(c => c.blockId));
+  for (const b of allBlocks) if (ownerProtectedIds.has(b.blockId)) occupiedIntervals.push({ blockId: b.blockId, vehicle: b.vehicle, startMs: b.blockStartMs ?? 0, endMs: b.blockEndMs ?? 0, durationSec: b.blockDurationSec, rides: b.rides?.length ?? 0, rows: blockSourceRowRange(b), sourceStep: 'protected' });
   occupiedIntervals.sort((a, b) => a.startMs - b.startMs);
 
   // Month boundaries
@@ -2690,6 +2858,7 @@ function runInhaberFreeWindowSearch(
 
   // Vehicle occupancy map: vehicle → sorted intervals (regular + Inhaber)
   const regularSet = new Set(regularAssignments.map(a => a.blockId));
+  for (const c of protectedCarried) regularSet.add(c.blockId);
   const vehicleIntervals = new Map<string, Array<{ start: number; end: number }>>();
   for (const b of allBlocks) {
     if (!b.vehicle || !b.blockStartMs || !b.blockEndMs) continue;
@@ -2869,6 +3038,9 @@ interface SectionFData {
   unresolvedExcludedRides: Array<{ tripId: string; driver: string; vehicle: string; startMs: number; endMs: number; detail: string }>;
   // Legacy alias kept for backward compat — same as unresolvedExcludedRides as a Map
   excludedDriverRideMap: Map<string, { driver: string; vehicle: string; detail: string }>;
+  // Protected trips (geschützte Fahrten) inside their own driver's note window: they stay
+  // with that driver as imported, so they are an amber note and never block the export.
+  protectedInExclusionWindow: Array<{ tripId: string; driver: string; vehicle: string; startMs: number; endMs: number; detail: string }>;
 }
 
 interface InhaberFreeWindowSearchViewProps {
@@ -2911,7 +3083,7 @@ type FwsModalData = {
   interval: InhaberOccupiedInterval;
 };
 
-function InhaberFreeWindowSearchView({
+export function InhaberFreeWindowSearchView({
   fwsResult, month, year, onBack, onRecompute, originalTrips, inhaberName, sourceSheetName, sourceColumnsJson, storagePath, originalFileName, driverConfigs, allDrivers, driverNotesMap,
   simplified = false, autoApply = false, onExportReadyCallback, onFinalAssignmentReady, onPlanDataReady, onDriverHourSummaryReady, onSalaryRangeSummaryReady, exportTriggerRef,
 }: InhaberFreeWindowSearchViewProps) {
@@ -2953,6 +3125,8 @@ function InhaberFreeWindowSearchView({
   // Resolve the real owner driver name from allDrivers (full DB list) then driverConfigs fallback
   const ownerResolution = useMemo(() => resolveOwnerDriverNameFull(allDrivers, driverConfigs), [allDrivers, driverConfigs]);
   const resolvedOwnerName = ownerResolution.status === 'ok' ? ownerResolution.name : null;
+  // A protected trip is carried, not planned: no step below may move it or hand it to another driver.
+  const protectedIds = useMemo(() => protectedTripIds(originalTrips), [originalTrips]);
 
   // name → driverId map for exclusion lookups (normalized lowercase)
   const driverNameToId = useMemo(() => {
@@ -3152,7 +3326,7 @@ function InhaberFreeWindowSearchView({
       crossesMidnight: boolean;
       score: number;
     };
-    const fullCandsByBlock = candidateWindowsByBlock.map(({ block, candidateWindows }) => {
+    const fullCandsByBlock = candidateWindowsByBlock.filter(c => !blockHoldsProtectedTrip(c.block)).map(({ block, candidateWindows }) => {
       const blockDurMs = block.blockDurationSec * 1000;
       const allValid: ScoredCand[] = [];
       for (const cw of candidateWindows) {
@@ -3617,7 +3791,7 @@ function InhaberFreeWindowSearchView({
 
     // Group rides into logical blocks: same driver + vehicle, starts within 30 min gap
     const GAP_MS = 30 * 60 * 1000;
-    const sorted = [...sectionFData.unresolvedExcludedRides].sort((a, b) => a.startMs - b.startMs);
+    const sorted = [...sectionFData.unresolvedExcludedRides].filter(r => !protectedIds.has(r.tripId)).sort((a, b) => a.startMs - b.startMs);
     const blocks: ConflictBlock[] = [];
     for (const ride of sorted) {
       const existing = blocks.find(b =>
@@ -3706,7 +3880,7 @@ function InhaberFreeWindowSearchView({
     const blocksWithout = blocks.length - blocksWithAlternative;
 
     return { blocks, blocksWithAlternative, blocksWithout, totalBlocks: blocks.length };
-  }, [sectionFData, allDrivers, driverNotesMap, driverNameToId, inhaberOccupiedIntervals, resolvedOwnerName, t]);
+  }, [sectionFData, allDrivers, driverNotesMap, driverNameToId, inhaberOccupiedIntervals, resolvedOwnerName, protectedIds, t]);
 
   // Rides still unresolved after user applies note alternatives
   const effectiveUnresolvedRides = useMemo(() => {
@@ -3753,7 +3927,7 @@ function InhaberFreeWindowSearchView({
   const handleApplyPlan = useCallback(() => {
     if (!originalTrips || originalTrips.length === 0) return;
     const tripById = new Map(originalTrips.map(trip => [trip.id, trip]));
-    const selectedEntries = autoSelection.filter(e => e.chosen !== null);
+    const selectedEntries = autoSelection.filter(e => e.chosen !== null && !blockHoldsProtectedTrip(e.block));
 
     // Helper: parse a raw_data_json timestamp string → ms (null if invalid/missing)
     const parseRawTs = (val: unknown): number | null => {
@@ -3950,6 +4124,7 @@ function InhaberFreeWindowSearchView({
     // These rides are UNRESOLVED — export must be blocked, not cleared to empty Fahrername.
     const excludedDriverRideMap = new Map<string, { driver: string; vehicle: string; detail: string }>();
     const unresolvedExcludedRides: Array<{ tripId: string; driver: string; vehicle: string; startMs: number; endMs: number; detail: string }> = [];
+    const protectedInExclusionWindow: SectionFData['protectedInExclusionWindow'] = [];
     if (driverNotesMap.size > 0 && originalTrips) {
       // Build a quick tripId → vehicle lookup from the candidate blocks (open blocks)
       // candidateWindowsByBlock holds all remaining open blocks, each with full VehicleBlock data
@@ -3985,6 +4160,11 @@ function InhaberFreeWindowSearchView({
         const startMs = parseTsXD(dateStr, startStr), endMs = parseTsXD(dateStr, endStr);
         if (!startMs || !endMs || endMs <= startMs) continue;
         const excl = isDriverExcludedFromPlanning(driverId, driverName, startMs, endMs, driverNotesMap, driverNameToId, t);
+        if (excl.excluded && isProtectedRide(trip)) {
+          // A protected trip is carried, not planned: it stays with its driver even inside the note's window.
+          protectedInExclusionWindow.push({ tripId: trip.id, driver: driverName, vehicle: trip.car_identifier ?? '', startMs, endMs, detail: excl.detail });
+          continue;
+        }
         if (excl.excluded) {
           const startMs2 = startMs, endMs2 = endMs;
           excludedDriverRideMap.set(trip.id, { driver: driverName, vehicle: tripVehicleMap.get(trip.id) ?? '', detail: excl.detail });
@@ -4065,6 +4245,7 @@ function InhaberFreeWindowSearchView({
       shiftMap,
       unresolvedExcludedRides,
       excludedDriverRideMap,
+      protectedInExclusionWindow,
     });
   }, [autoSelection, originalTrips, inhaberName, resolvedOwnerName, sourceColumnsJson, driverNotesMap, driverNameToId, allDrivers, candidateWindowsByBlock, t]);
 
@@ -4081,6 +4262,15 @@ function InhaberFreeWindowSearchView({
       // Screen message, not document text — the byte-for-byte export rules below
       // cover the workbook contents, not this alert.
       alert(t('hwh.exportLockedInvalidDrivers', { count: stillUnresolved.length }));
+      return;
+    }
+
+    // A protected trip is carried, not planned: a plan that would move or reassign one writes no file.
+    try {
+      assertPlanSparesProtectedTrips(originalTrips, shiftMap, noteReassignments, 'live');
+    } catch (err) {
+      if (!(err instanceof ProtectedTripPlanError)) throw err;
+      alert(engineText(t, err.message, err.messageKey, err.messageVars));
       return;
     }
 
@@ -4222,12 +4412,15 @@ function InhaberFreeWindowSearchView({
       const wsFahrpreisCol = FAHRPREIS_KEYS.map(k => wsColByName.get(k)).find(v => v !== undefined) ?? -1;
       const wsKilometerCol = KILOMETER_KEYS.map(k => wsColByName.get(k)).find(v => v !== undefined) ?? -1;
       let invalidPriceKmCount = 0;
+      let changedProtectedCellCount = 0;
 
       // Write sorted data rows
       for (let i = 0; i < rowEntries.length; i++) {
         const { wsRow, trip } = rowEntries[i];
         const dstRow = i + 1;
         const s = trip ? shiftMap.get(trip.id) : undefined;
+        // A protected trip's row is written exactly as imported: no cell of it is patched.
+        const keepRow = isProtectedRide(trip);
 
         for (let c = range.s.c; c <= range.e.c; c++) {
           const srcAddr = XLSX.utils.encode_cell({ r: wsRow, c: c });
@@ -4236,7 +4429,7 @@ function InhaberFreeWindowSearchView({
           // Clone original cell (preserves type, raw value, numFmt, etc.)
           const cell: XLSX.CellObject = srcCell ? { ...srcCell } : { t: 'z' };
 
-          if (s) {
+          if (s && !keepRow) {
             // Patch only the allowed columns; every other cell is cloned verbatim
             if (c === wsDriverCol  && wsDriverCol  >= 0)
               { cell.t = 's'; cell.v = ownerDriverName; delete cell.w; }
@@ -4254,7 +4447,7 @@ function InhaberFreeWindowSearchView({
               { cell.t = 's'; cell.v = formatExportDateTime(s.geplanteAbholzeitMs); delete cell.w; }
           }
           // Patch driver name for rides reassigned via Fahrer-Notiz alternatives
-          if (!s && trip && noteReassignments.has(trip.id)) {
+          if (!s && !keepRow && trip && noteReassignments.has(trip.id)) {
             if (c === wsDriverCol && wsDriverCol >= 0) {
               cell.t = 's'; cell.v = noteReassignments.get(trip.id)!; delete cell.w;
             }
@@ -4265,6 +4458,7 @@ function InhaberFreeWindowSearchView({
           if ((c === wsFahrpreisCol && wsFahrpreisCol >= 0) || (c === wsKilometerCol && wsKilometerCol >= 0)) {
             if (srcCell && cell.v !== srcCell.v) invalidPriceKmCount++;
           }
+          if (keepRow && !protectedCellUnchanged(srcCell, cell)) changedProtectedCellCount++;
 
           newWs[dstAddr] = cell;
         }
@@ -4273,6 +4467,10 @@ function InhaberFreeWindowSearchView({
       if (invalidPriceKmCount > 0) {
         // Screen alert, not workbook content.
         alert(t('hwh.exportLockedPriceKmChanged', { count: invalidPriceKmCount }));
+        return;
+      }
+      if (changedProtectedCellCount > 0) {
+        alert(t('hwh.protected.exportRefused', { count: changedProtectedCellCount }));
         return;
       }
 
@@ -4287,6 +4485,8 @@ function InhaberFreeWindowSearchView({
     const allRows = originalTrips.map(trip => {
       const row: Record<string, unknown> = { ...(trip.raw_data_json ?? {}) };
       const s = shiftMap.get(trip.id);
+      // A protected trip's row is written exactly as imported.
+      if (isProtectedRide(trip)) return row;
       if (s) {
         const driverCol  = driverColIdx  >= 0 ? headers[driverColIdx]  : null;
         const startCol   = startColIdx   >= 0 ? headers[startColIdx]   : null;
@@ -4533,6 +4733,7 @@ function InhaberFreeWindowSearchView({
       const best = block.candidates.find(c => c.status === 'best');
       if (!best) continue;
       for (const ride of block.rides) {
+        if (protectedIds.has(ride.tripId)) continue;
         newMap.set(ride.tripId, best.driverName);
       }
     }
@@ -4548,15 +4749,19 @@ function InhaberFreeWindowSearchView({
       const best = block.candidates.find(c => c.status === 'best');
       if (!best) continue;
       for (const ride of block.rides) {
+        if (protectedIds.has(ride.tripId)) continue;
         newMap.set(ride.tripId, best.driverName);
       }
     }
     setNoteReassignments(newMap);
-  }, [driverNoteAlternatives, noteReassignments]);
+  }, [driverNoteAlternatives, noteReassignments, protectedIds]);
+
+  // Protected trips of the month, all carried unchanged: the count both renders show.
+  const protectedRideCount = useMemo(() => (originalTrips ?? []).filter(isProtectedRide).length, [originalTrips]);
 
   // Simplified render: only the download button, no technical sections
   if (simplified) {
-    return (
+    const actions = (
       <div className="flex items-center gap-3">
         {!sectionFData && (
           <div className="flex items-center gap-2 text-sm text-fg-muted">
@@ -4572,6 +4777,14 @@ function InhaberFreeWindowSearchView({
             <Download size={15} /> {t('hwh.downloadNewFahrtenbuch')}
           </button>
         )}
+      </div>
+    );
+    // A month with no protected trip renders exactly the old row.
+    if (!sectionFData || protectedRideCount === 0) return actions;
+    return (
+      <div className="space-y-3">
+        <ProtectedTripsCheck className="rounded-xl bg-sunken border border-edge" rideCount={protectedRideCount} inWindow={sectionFData.protectedInExclusionWindow} />
+        {actions}
       </div>
     );
   }
@@ -4668,7 +4881,7 @@ function InhaberFreeWindowSearchView({
                               {' · '}{o.vehicle}
                               {' · '}{formatBlockDuration(o.durationSec)}
                               <span className={`ms-1 px-1 py-px rounded font-bold text-[0.55rem] ${isStep3 ? 'bg-violet-soft' : 'bg-brand'} ${isStep3 ? 'text-violet' : 'text-brand-fg'}`}>
-                                {o.sourceStep}
+                                {o.sourceStep === 'protected' ? t('hwh.protected.occupancy') : o.sourceStep}
                               </span>
                             </button>
                           );
@@ -5314,7 +5527,7 @@ function InhaberFreeWindowSearchView({
                                     <span className="font-bold text-fg">{occ.vehicle}</span>
                                     <span className="font-mono text-positive">{fmtTime(occ.startMs)}–{fmtTime(occ.endMs)}</span>
                                     <span className="text-fg-muted">{fmtDurSec(occ.durationSec)}</span>
-                                    <span className="text-fg-muted">{occ.sourceStep}</span>
+                                    <span className="text-fg-muted">{occ.sourceStep === 'protected' ? t('hwh.protected.occupancy') : occ.sourceStep}</span>
                                   </div>
                                 );
                               }
@@ -5552,6 +5765,9 @@ function InhaberFreeWindowSearchView({
                         <span className="text-fg-subtle">{sectionFData.columnOrderReady ? t('hwh.sourceColumnsAvailable') : t('hwh.sourceColumnsMissing')}</span>
                       </div>
                     </div>
+
+                    {/* Protected trips: carried unchanged; one in a note's exclusion window is amber, never a blocker (PR 2 default 5) */}
+                    <ProtectedTripsCheck className="border-b border-edge" rideCount={protectedRideCount} inWindow={sectionFData.protectedInExclusionWindow} />
 
                     {/* Export status + button */}
                     {(() => {
@@ -5828,7 +6044,7 @@ function InhaberFreeWindowSearchView({
                       [t('hwh.colDuration'),      formatBlockDuration(o.durationSec)],
                       [t('hwh.colRides'),    String(o.rides)],
                       [t('hwh.colRows'),     o.rows],
-                      [t('hwh.colOrigin'),   o.sourceStep],
+                      [t('hwh.colOrigin'),   o.sourceStep === 'protected' ? t('hwh.protected.occupancy') : o.sourceStep],
                     ].map(([k, v]) => (
                       <div key={k} className="flex items-start justify-between gap-4">
                         <span className="text-fg-muted">{k}</span>
@@ -6370,6 +6586,10 @@ interface SavedPlanExportParams {
 
 async function reExportFahrtenbuchFromSavedPlan(params: SavedPlanExportParams): Promise<void> {
   const { trips, shiftMapEntries, noteReassignmentsEntries, ownerDriverName, storagePath, sourceSheetName, sourceColumnsJson, originalFileName, month, year, t } = params;
+  // A plan saved before a note protected one of its trips may move that trip. It is
+  // refused whole, before anything is downloaded: dropping the move would export a
+  // Fahrtenbuch the plan never made (PR 2 default 6).
+  assertPlanSparesProtectedTrips(trips, shiftMapEntries, noteReassignmentsEntries, 'saved');
   const shiftMap = new Map(shiftMapEntries);
   const noteReassignments = new Map(noteReassignmentsEntries);
 
@@ -7251,7 +7471,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
         // Interpolated into fetchAllPaginated's error text. A caller's label
         // arrives already translated; the sentence around it carries its own key.
         { label: t('hwh.colRides') },
-      );
+      ).then(async rows => stampProtectedTrips(rows, await loadProtectedTripIndex(supabase, companyId ?? '')));
 
       // Resolve owner driver name from saved driver_configs_json
       const ownerConfig = (plan.driver_configs_json as WzDriverConfig[] | null)?.find(c => c.isOwner);
@@ -7272,6 +7492,10 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
         t,
       });
     } catch (e) {
+      if (e instanceof ProtectedTripPlanError) {
+        alert(engineText(t, e.message, e.messageKey, e.messageVars));
+        return;
+      }
       alert(t('hwh.downloadFailed', { message: e instanceof Error ? e.message : String(e) }));
     } finally {
       setDownloadingPlanId(null);
@@ -7431,7 +7655,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
         }
         return m.size > 0 ? m : undefined;
       })();
-      const p2 = assignRegularDriversToVehicleBlocks(p1, regularDrivers, assignmentStrategy, excls);
+      const p2 = assignRegularDriversToVehicleBlocks(p1, regularDrivers, assignmentStrategy, excls, { ownerDriverId: driverConfigs.find(c => c.isOwner)?.driverId ?? null });
       setAssignmentResult(p2);
 
       // 3: Driver notes (visual step — already processed above)
@@ -7441,7 +7665,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
       await step(4);
       const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
       const unassigned = p2.surplusBlocks.filter(b => !p2.assignments.some(a => a.blockId === b.blockId));
-      const ncResult = runInhaberNonConflictStep(unassigned, inhaberName);
+      const ncResult = runInhaberNonConflictStep(unassigned, inhaberName, ownerProtectedBlocks(p1.blocks, p2.protectedCarried));
       setInhaberNcResult(ncResult);
 
       // 5: Free window search (longest conflict step)
@@ -7450,6 +7674,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
         ncResult.remainingConflictedBlocks,
         ncResult.assignedToInhaberBlocks,
         inhaberName,
+        ownerProtectedBlocks(p1.blocks, p2.protectedCarried),
       );
       setInhaberLcResult(lcResult);
 
@@ -7463,6 +7688,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
         p2.assignments,
         month,
         year,
+        p2.protectedCarried,
       );
       setInhaberFwsResult(fwsResult);
 
@@ -7567,7 +7793,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
           if (intervals.length > 0) excls.set(driverId, intervals);
         }
         return excls.size > 0 ? excls : undefined;
-      })());
+      })(), { ownerDriverId: driverConfigs.find(c => c.isOwner)?.driverId ?? null });
 
       if (import.meta.env.DEV) {
         const v = result.validation;
@@ -8291,7 +8517,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
             try {
               const unassigned = assignmentResult.surplusBlocks.filter(b => !assignmentResult.assignments.some(a => a.blockId === b.blockId));
               const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
-              const ncResult = runInhaberNonConflictStep(unassigned, inhaberName);
+              const ncResult = runInhaberNonConflictStep(unassigned, inhaberName, ownerProtectedBlocks(phase1Result.blocks, assignmentResult.protectedCarried));
               if (import.meta.env.DEV) {
                 console.log('[InhaberNonConflictStep]', {
                   step2NotAssigned:           unassigned.length,
@@ -8340,6 +8566,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
                 inhaberNcResult.remainingConflictedBlocks,
                 inhaberNcResult.assignedToInhaberBlocks,
                 inhaberName,
+                ownerProtectedBlocks(phase1Result.blocks, assignmentResult.protectedCarried),
               );
               if (import.meta.env.DEV) {
                 console.log('[InhaberLongestConflictStep]', {
@@ -8405,6 +8632,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
                 assignmentResult.assignments,
                 month,
                 year,
+                assignmentResult.protectedCarried,
               );
               if (import.meta.env.DEV) {
                 console.log('[InhaberFreeWindowSearch]', {
@@ -8491,6 +8719,11 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* Protected trips: amber notes from the regular assignment, never a blocker */}
+              {autoRunExportReady !== null && (
+                <ProtectedWarningsNotice warnings={assignmentResult?.protectedWarnings ?? []} />
               )}
 
               {/* Vehicle month-boundary summary — shown when export is ready or failed */}

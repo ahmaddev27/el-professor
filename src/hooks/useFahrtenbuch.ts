@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabase';
 import { inGroups, sourceRowKeyChunks } from '../utils/postgrestLookup';
 import { useAuth } from '../contexts/AuthContext';
 import { deleteChecked } from '../lib/writeOutcome';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
+import { protectedTripHintKey, type ProtectedTripIndex } from '../utils/protectedTrips';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type {
@@ -128,6 +130,13 @@ export interface FahrtenbuchTrip extends Omit<TripImportFacts, 'time_source' | '
   updated_at: string;
   /** Copied from the import by trigger; a simulated ride says so wherever it is shown. */
   is_simulated?: boolean;
+  /**
+   * Not a column. Stamped in the browser by a loader that read the company's
+   * live note–trip links (`loadProtectedTripIndex`): present = a protected trip
+   * (geschützte Fahrt), carried exactly as imported; the value is its
+   * `original_driver_id`, which may be null. Absent = an ordinary trip.
+   */
+  protectedOriginalDriverId?: string | null;
 }
 
 export interface TripInsertRow extends TripImportFacts {
@@ -224,6 +233,9 @@ export function useFahrtenbuch() {
   const isReadOnlyPlatformSession = companyScope.isPlatformSession && companyScope.readOnly;
   const [imports, setImports] = useState<FahrtenbuchImport[]>([]);
   const [trips, setTrips] = useState<FahrtenbuchTrip[]>([]);
+  // Trip id to its live note links (geschützte Fahrten), read with the trips and
+  // replaced with them, so a badge never belongs to another month's trips.
+  const [protectedTrips, setProtectedTrips] = useState<ProtectedTripIndex>(new Map());
   const [loadingImports, setLoadingImports] = useState(false);
   const [loadingTrips, setLoadingTrips] = useState(false);
 
@@ -268,6 +280,10 @@ export function useFahrtenbuch() {
         return q;
       });
 
+      // A failed read throws like the trips' own: a screen that cannot say which
+      // trips are protected must not draw the others as unprotected.
+      const protectedIndex = await loadProtectedTripIndex(supabase, companyId);
+
       let filtered = result;
       if (!importId && month !== undefined && year !== undefined) {
         filtered = result.filter(t => {
@@ -277,6 +293,7 @@ export function useFahrtenbuch() {
       }
 
       setTrips(filtered);
+      setProtectedTrips(protectedIndex);
     } finally {
       setLoadingTrips(false);
     }
@@ -570,7 +587,12 @@ export function useFahrtenbuch() {
       .eq('id', importId)
       .eq('company_id', companyId)
       .select('id');
-    if (error) throw error;
+    if (error) {
+      // A protected trip in the import (import_has_protected_trips) is refused
+      // by the database; say which note links to remove first, in words.
+      const key = protectedTripHintKey((error as { hint?: string | null }).hint);
+      throw key ? new Error(t(key)) : error;
+    }
 
     if ((removedImport?.length ?? 0) === 0) {
       // Nothing was removed and nothing was refused out loud. Either the import
@@ -683,6 +705,7 @@ export function useFahrtenbuch() {
   return {
     imports,
     trips,
+    protectedTrips,
     loadingImports,
     loadingTrips,
     fetchImports,

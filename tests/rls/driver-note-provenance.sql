@@ -799,7 +799,7 @@ END $$;
 DO $$
 DECLARE
   v_co   constant uuid := _dp_id('co_a');
-  v_door constant text := 'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text)';
+  v_door constant text := 'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text,text)';
   v_resp text;
 BEGIN
   IF current_setting('dp.skip_partner', true) = 'on' THEN

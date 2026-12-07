@@ -85,6 +85,12 @@ export interface PlanTripInput {
   /** `original_driver_name`, kept for the pre-selection suggestion only (آ§2). */
   originalDriverName?: string | null;
   originalDriverId?: string | null;
+  /**
+   * Set (even to null) only on a protected trip, one a driver note refers to.
+   * The value is the driver the trip keeps: its original driver, or null when
+   * there is none the plan could name. Absent means an ordinary ride.
+   */
+  protectedTripOwner?: string | null;
 }
 
 /** Why a ride could not be placed. Each is surfaced, never swallowed (آ§14). */
@@ -119,6 +125,8 @@ export interface PlanBlockTrip {
   minutes: number;
   timeSource: TripTimeSource;
   originalDriverName: string | null;
+  /** Present only on a protected trip, see `PlanTripInput.protectedTripOwner`. */
+  protectedTripOwner?: string | null;
 }
 
 export interface PlanBlock {
@@ -480,6 +488,7 @@ export function buildBlocks(
         minutes: minutesBetween(r.startMs, r.endMs),
         timeSource: r.timeSource,
         originalDriverName: r.trip.originalDriverName ?? null,
+        ...(r.trip.protectedTripOwner !== undefined ? { protectedTripOwner: r.trip.protectedTripOwner } : {}),
       }));
 
       blocks.push({

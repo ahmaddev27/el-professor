@@ -31,6 +31,13 @@ export interface CleanHistoricalRide {
   originalEndMs: number;
   durationSec: number;
   rawTrip: FahrtenbuchTrip;
+  /**
+   * Present = a protected trip (geschützte Fahrt: a driver note references it),
+   * stamped by the loader; the value is the trip's `original_driver_id`, which
+   * may be null. Absent = an ordinary trip. Set only when present, so a month
+   * without protected trips builds exactly the objects it built before.
+   */
+  protectedOriginalDriverId?: string | null;
 }
 
 export interface VehicleBlockRide {
@@ -41,6 +48,20 @@ export interface VehicleBlockRide {
   originalStartMs: number;
   originalEndMs: number;
   durationSec: number;
+  /** As on `CleanHistoricalRide`: present only for a protected trip. */
+  protectedOriginalDriverId?: string | null;
+}
+
+/**
+ * What a block carries when at least one of its rides is protected. A block
+ * never holds protected rides of two original drivers, so the first protected
+ * ride names the driver for all of them.
+ */
+export interface HistoricalProtectedMarker {
+  originalDriverId: string | null;
+  /** The imported name of that driver, for a block carried under it. */
+  originalDriverName: string | null;
+  tripIds: string[];
 }
 
 export type VehicleBlockWarning =
@@ -192,6 +213,8 @@ export interface VehicleBlock {
   longReason?: string;
   /** Lohnart-split seconds for this block */
   lohnart: LohnartSeconds;
+  /** Set only when the block holds a protected ride; carried, not planned. */
+  protected?: HistoricalProtectedMarker;
 }
 
 export interface OriginalOverlapRecord {
@@ -378,6 +401,59 @@ function splitChain(chain: RideChain, maxBlockMs: number, minBlockMs: number): R
   ];
 }
 
+// ── Protected rides: one original driver per block ───────────────────────────
+//
+// Rule preserved (PR 1's Phase 1 rule, owner 06.12.2026): a block never holds
+// protected rides of two original drivers, and a block that holds protected
+// rides goes whole to that driver. Ordinary rides are untouched by this: a
+// chain without a protected ride, or with protected rides of one driver, is
+// returned as it came.
+
+/** The key two protected rides are compared by; an unknown driver is its own key. */
+export function protectedDriverKey(id: string | null | undefined): string {
+  return id ?? '\u0000none';
+}
+
+/**
+ * Cuts a vehicle's chain of rides wherever the next protected ride belongs to
+ * another original driver than a protected ride the current piece already
+ * holds. Applied after chaining and before the split and merge steps, which
+ * only ever cut further or join across `chainsHoldDifferentProtectedDrivers`.
+ */
+export function splitRidesByProtectedDriver<T extends { protectedOriginalDriverId?: string | null }>(
+  rides: readonly T[],
+): T[][] {
+  if (rides.length === 0) return [];
+  const pieces: T[][] = [];
+  let cur: T[] = [];
+  let heldKey: string | null = null;
+  for (const ride of rides) {
+    if (ride.protectedOriginalDriverId !== undefined) {
+      const key = protectedDriverKey(ride.protectedOriginalDriverId);
+      if (heldKey !== null && key !== heldKey) {
+        pieces.push(cur);
+        cur = [];
+      }
+      heldKey = key;
+    }
+    cur.push(ride);
+  }
+  pieces.push(cur);
+  return pieces;
+}
+
+function protectedKeyOfRides(rides: ReadonlyArray<{ protectedOriginalDriverId?: string | null }>): string | null {
+  const held = rides.find(r => r.protectedOriginalDriverId !== undefined);
+  return held ? protectedDriverKey(held.protectedOriginalDriverId) : null;
+}
+
+/** True when both chains hold protected rides, of different original drivers. */
+function chainsHoldDifferentProtectedDrivers(a: RideChain, b: RideChain): boolean {
+  const ka = protectedKeyOfRides(a.rides);
+  const kb = protectedKeyOfRides(b.rides);
+  return ka !== null && kb !== null && ka !== kb;
+}
+
 // ── Phase E: merge short chains ────────────────────────────────────────────────
 
 function mergeShortChains(
@@ -407,7 +483,8 @@ function mergeShortChains(
         const nEnd   = Math.max(...arr[j].rides.map(r => r.originalEndMs).filter(Boolean));
         const nStart = Math.min(...arr[j].rides.map(r => r.originalStartMs).filter(Boolean));
         const gap = shortStart - nEnd;
-        if (gap >= 0 && gap <= maxMergeGapMs && shortEnd - nStart <= maxBlockMs && gap < bestGap) {
+        if (gap >= 0 && gap <= maxMergeGapMs && shortEnd - nStart <= maxBlockMs && gap < bestGap
+            && !chainsHoldDifferentProtectedDrivers(arr[j], shortChain)) {
           bestGap = gap;
           bestIdx = j;
         }
@@ -419,7 +496,8 @@ function mergeShortChains(
         const nEnd   = Math.max(...arr[j].rides.map(r => r.originalEndMs).filter(Boolean));
         const nStart = Math.min(...arr[j].rides.map(r => r.originalStartMs).filter(Boolean));
         const gap = nStart - shortEnd;
-        if (gap >= 0 && gap <= maxMergeGapMs && nEnd - shortStart <= maxBlockMs) {
+        if (gap >= 0 && gap <= maxMergeGapMs && nEnd - shortStart <= maxBlockMs
+            && !chainsHoldDifferentProtectedDrivers(arr[j], shortChain)) {
           if (gap < bestGap || (gap === bestGap && bestIdx < i)) { bestGap = gap; bestIdx = j; }
         }
         break;
@@ -520,6 +598,7 @@ function finalizeBlock(
       originalStartMs: r.originalStartMs,
       originalEndMs: r.originalEndMs,
       durationSec: r.durationSec,
+      ...(r.protectedOriginalDriverId !== undefined ? { protectedOriginalDriverId: r.protectedOriginalDriverId } : {}),
     })),
     status,
     validity: hasHardWarning ? 'invalid' : 'valid',
@@ -528,6 +607,20 @@ function finalizeBlock(
     lohnart: blockStartMs > 0
       ? computeLohnartSeconds(blockStartMs, blockEndMs, getGermanNationalHolidays(new Date(blockStartMs).getFullYear()))
       : { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0 },
+    ...protectedMarkerOfChain(chain),
+  };
+}
+
+/** `{ protected }` for a chain holding protected rides, `{}` otherwise. */
+function protectedMarkerOfChain(chain: RideChain): { protected?: HistoricalProtectedMarker } {
+  const own = chain.rides.filter(r => r.protectedOriginalDriverId !== undefined);
+  if (own.length === 0) return {};
+  return {
+    protected: {
+      originalDriverId: own[0].protectedOriginalDriverId ?? null,
+      originalDriverName: own[0].originalDriverName,
+      tripIds: own.map(r => r.tripId),
+    },
   };
 }
 
@@ -574,6 +667,7 @@ export function buildVehicleBlocksForHistoricalWorkingHours(
       originalEndMs: endMs,
       durationSec: startMs > 0 && endMs > 0 ? Math.round((endMs - startMs) / 1000) : 0,
       rawTrip: trip,
+      ...(trip.protectedOriginalDriverId !== undefined ? { protectedOriginalDriverId: trip.protectedOriginalDriverId } : {}),
     });
   }
 
@@ -650,9 +744,15 @@ export function buildVehicleBlocksForHistoricalWorkingHours(
     }
     vehicleChains.push({ vehicle, rides: cur });
 
+    // C2. One original driver's protected rides per chain (a no-op without them)
+    const ownedChains: RideChain[] = [];
+    for (const chain of vehicleChains) {
+      for (const piece of splitRidesByProtectedDriver(chain.rides)) ownedChains.push({ vehicle, rides: piece });
+    }
+
     // D. Split
     const splitChains: RideChain[] = [];
-    for (const chain of vehicleChains) splitChains.push(...splitChain(chain, maxBlockMs, minBlockMs));
+    for (const chain of ownedChains) splitChains.push(...splitChain(chain, maxBlockMs, minBlockMs));
 
     // E. Merge
     allChains.push(...mergeShortChains(splitChains, minBlockMs, maxBlockMs, maxMergeGapMs));
@@ -844,6 +944,50 @@ export interface RegularBlockAssignment {
   durationSec: number;
   sourceRowIndices: (number | null)[];
   assignmentType: 'regular_block_assignment_preview';
+  /** Set only for a protected block, which went to its original driver rather than through the choice. */
+  protectedTrip?: true;
+}
+
+/**
+ * A protected block whose original driver is not one of the selected regular
+ * drivers (the owner, a driver left out, or no known driver). It stays as
+ * imported, under the original name, and is never surplus.
+ */
+export interface ProtectedCarriedBlock {
+  blockId: string;
+  role: 'protected_original';
+  originalDriverId: string | null;
+  originalDriverName: string | null;
+  /** The original driver is the owner given in the options. */
+  isOwner: boolean;
+  vehicle: string;
+  startMs: number;
+  endMs: number;
+  durationSec: number;
+  sourceRowIndices: (number | null)[];
+  tripIds: string[];
+}
+
+export type ProtectedAssignmentWarningKind = 'overTarget' | 'notSelected' | 'noOriginalDriver';
+
+/**
+ * An Originaldaten-Warnung about a protected block: amber, never an export
+ * blocker. German text with its dictionary key beside it; the screen renders
+ * `engineText`.
+ */
+export interface ProtectedAssignmentWarning {
+  kind: ProtectedAssignmentWarningKind;
+  blockId: string | null;
+  driverId: string | null;
+  driverName: string | null;
+  text: string;
+  messageKey: EngineMessageKey;
+  messageVars: EngineMessageVars;
+}
+
+export interface RegularAssignmentOptions {
+  /** The owner's driver id, so a protected block of the owner is carried without a warning. */
+  ownerDriverId?: string | null;
 }
 
 export interface RegularDriverAssignmentSummary {
@@ -915,6 +1059,10 @@ export interface RegularDriverAssignmentResult {
   surplusInvalidBlocks: VehicleBlock[];
   validation: RegularDriverAssignmentValidation;
   rejectedAssignments: RegularAssignmentRejection[];
+  /** Protected blocks kept under an original driver who is not a selected regular driver. */
+  protectedCarried: ProtectedCarriedBlock[];
+  /** Amber warnings about protected blocks; none of them blocks the export. */
+  protectedWarnings: ProtectedAssignmentWarning[];
 }
 
 // ── Assignment strategy ────────────────────────────────────────────────────────
@@ -930,15 +1078,27 @@ export type RegularAssignmentStrategy = 'hours_first' | 'rides_first' | 'balance
 //   - No driver may receive overlapping block intervals.
 //   - Sort candidates largest-first for best coverage.
 //   - Pick the driver that minimises remaining-after-assignment (tightest fit).
+//
+// Protected blocks (rule preserved: PR 1's, owner 06.12.2026 — a protected trip
+// is carried, not planned): a block holding a protected ride is never a
+// candidate and never surplus. It goes to its original driver before the
+// greedy pass and is charged to that driver's buckets first; an original
+// driver who is not a selected regular driver keeps it as `protected_original`.
+// Every rule such a block breaks (a target, a note's window, an overlap among
+// protected rides) is an amber warning, never an error. A month without
+// protected rides runs exactly the code it ran before.
 
 export function assignRegularDriversToVehicleBlocks(
   phase1Result: BuildVehicleBlocksResult,
   regularDrivers: RegularDriverTarget[],
   strategy: RegularAssignmentStrategy = 'hours_first',
   driverExclusions?: Map<string, DriverPlanningExclusion[]>,
+  options: RegularAssignmentOptions = {},
 ): RegularDriverAssignmentResult {
-  const candidateBlocks    = phase1Result.blocks.filter(b => b.status === 'valid');
-  const nonCandidateBlocks = phase1Result.blocks.filter(b => b.status !== 'valid');
+  const protectedBlocks    = phase1Result.blocks.filter(b => b.protected);
+  const plannableBlocks    = protectedBlocks.length === 0 ? phase1Result.blocks : phase1Result.blocks.filter(b => !b.protected);
+  const candidateBlocks    = plannableBlocks.filter(b => b.status === 'valid');
+  const nonCandidateBlocks = plannableBlocks.filter(b => b.status !== 'valid');
 
   // Sort candidates based on strategy
   const sortedCandidates = [...candidateBlocks].sort((a, b) => {
@@ -968,8 +1128,10 @@ export function assignRegularDriversToVehicleBlocks(
     assignedSunday: number;
     assignedHoliday: number;
     // Row-level ride intervals (not block envelopes) for accurate overlap detection
-    intervals: Array<{ startMs: number; endMs: number }>;
+    intervals: Array<{ startMs: number; endMs: number; protectedRide?: true }>;
     rejectedDueToRowDriverOverlap: number;
+    /** Seconds charged by protected blocks; the greedy pass never goes past a target, so any overrun is theirs. */
+    protectedSec: number;
   }
 
   const stateMap = new Map<string, DriverState>();
@@ -984,12 +1146,70 @@ export function assignRegularDriversToVehicleBlocks(
       assignedHoliday: 0,
       intervals: [],
       rejectedDueToRowDriverOverlap: 0,
+      protectedSec: 0,
     });
   }
 
   const assignments: RegularBlockAssignment[] = [];
   const rejections:  RegularAssignmentRejection[] = [];
   const assignedIds  = new Set<string>();
+  const protectedCarried: ProtectedCarriedBlock[] = [];
+  const protectedWarnings: ProtectedAssignmentWarning[] = [];
+
+  // Protected blocks first: each to its original driver, whatever the targets say.
+  const protectedInOrder = [...protectedBlocks].sort((a, b) =>
+    a.blockStartMs !== b.blockStartMs ? a.blockStartMs - b.blockStartMs : a.blockId.localeCompare(b.blockId));
+  for (const block of protectedInOrder) {
+    const marker = block.protected!;
+    const s = marker.originalDriverId !== null ? stateMap.get(marker.originalDriverId) : undefined;
+    if (s) {
+      const bl = block.lohnart;
+      s.assignedSec      += block.blockDurationSec;
+      s.assignedBase1000 += bl.baseSec;
+      s.assignedNight25  += bl.night25Sec;
+      s.assignedNight40  += bl.night40Sec;
+      s.assignedSunday   += bl.sundaySec;
+      s.assignedHoliday  += bl.holidaySec;
+      s.protectedSec     += block.blockDurationSec;
+      for (const ride of block.rides) {
+        s.intervals.push({ startMs: ride.originalStartMs, endMs: ride.originalEndMs, protectedRide: true });
+      }
+      assignments.push({
+        blockId: block.blockId,
+        driverId: s.target.driverId,
+        driverName: s.target.driverName,
+        vehicle: block.vehicle,
+        startMs: block.blockStartMs,
+        endMs: block.blockEndMs,
+        durationSec: block.blockDurationSec,
+        sourceRowIndices: block.rides.map(r => r.sourceRowIndex),
+        assignmentType: 'regular_block_assignment_preview',
+        protectedTrip: true,
+      });
+      continue;
+    }
+    const isOwner = marker.originalDriverId !== null
+      && options.ownerDriverId != null
+      && marker.originalDriverId === options.ownerDriverId;
+    protectedCarried.push({
+      blockId: block.blockId,
+      role: 'protected_original',
+      originalDriverId: marker.originalDriverId,
+      originalDriverName: marker.originalDriverName,
+      isOwner,
+      vehicle: block.vehicle,
+      startMs: block.blockStartMs,
+      endMs: block.blockEndMs,
+      durationSec: block.blockDurationSec,
+      sourceRowIndices: block.rides.map(r => r.sourceRowIndex),
+      tripIds: block.rides.map(r => r.tripId),
+    });
+    if (marker.originalDriverId === null) {
+      protectedWarnings.push(protectedNoOriginalDriverWarning(block));
+    } else if (!isOwner) {
+      protectedWarnings.push(protectedNotSelectedWarning(block, marker));
+    }
+  }
   // Tracks per-block driver exclusions (only emitted if the block is ultimately unassigned)
   const pendingExclusionRejections: RegularAssignmentRejection[] = [];
 
@@ -1159,6 +1379,8 @@ export function assignRegularDriversToVehicleBlocks(
     let overlapCount = 0;
     for (let i = 0; i < ivs.length; i++) {
       for (let j = i + 1; j < ivs.length; j++) {
+        // Two protected rides that overlap are the imported record, not a planning error.
+        if (ivs[i].protectedRide && ivs[j].protectedRide) continue;
         if (ivs[i].startMs < ivs[j].endMs && ivs[j].startMs < ivs[i].endMs) overlapCount++;
       }
     }
@@ -1214,7 +1436,14 @@ export function assignRegularDriversToVehicleBlocks(
   let totalRejectedDueToRowDriverOverlap = 0;
   for (const s of driverSummaries) {
     driverOverlapCount += s.overlapCount;
-    if (s.assignedWorkSec > s.targetWorkSec + 1) targetOverrunCount++;
+    // An overrun the protected blocks cause is a warning (below), not this error count.
+    const protectedSec = stateMap.get(s.driverId)?.protectedSec ?? 0;
+    if (s.assignedWorkSec > s.targetWorkSec + 1 && s.assignedWorkSec - protectedSec > s.targetWorkSec + 1) targetOverrunCount++;
+  }
+  for (const [, s] of stateMap) {
+    if (s.protectedSec <= 0) continue;
+    const overrunSec = protectedOverrunSec(s);
+    if (overrunSec > 1) protectedWarnings.push(protectedOverTargetWarning(s.target, overrunSec));
   }
   for (const a of assignments) {
     if (nonCandidateIds.has(a.blockId)) invalidRegularAssignmentCount++;
@@ -1241,6 +1470,69 @@ export function assignRegularDriversToVehicleBlocks(
       rejectedDueToRowDriverOverlap: totalRejectedDueToRowDriverOverlap,
     },
     rejectedAssignments: rejections,
+    protectedCarried,
+    protectedWarnings,
+  };
+}
+
+/** The largest amount by which a driver's charges pass the total or any Lohnart target. */
+function protectedOverrunSec(s: {
+  target: RegularDriverTarget;
+  assignedSec: number;
+  assignedBase1000: number;
+  assignedNight25: number;
+  assignedNight40: number;
+  assignedSunday: number;
+  assignedHoliday: number;
+}): number {
+  const t = s.target;
+  const totalTarget = t.targetTotalSec > 0 ? t.targetTotalSec : t.targetWorkSec;
+  const over = (assigned: number, target: number) => (target >= 0 ? Math.max(0, assigned - target) : 0);
+  return Math.max(
+    over(s.assignedSec, totalTarget),
+    over(s.assignedBase1000, t.targetBaseSec1000),
+    over(s.assignedNight25, t.targetNight25Sec1500),
+    over(s.assignedNight40, t.targetNight40Sec1501),
+    over(s.assignedSunday, t.targetSundaySec1510),
+    over(s.assignedHoliday, t.targetHolidaySec),
+  );
+}
+
+function protectedOverTargetWarning(target: RegularDriverTarget, overrunSec: number): ProtectedAssignmentWarning {
+  const hours = formatBlockHours(overrunSec);
+  return {
+    kind: 'overTarget',
+    blockId: null,
+    driverId: target.driverId,
+    driverName: target.driverName,
+    text: `Geschützte Fahrten bringen ${target.driverName} über das Stundenziel (${hours} Std. darüber).`,
+    messageKey: 'engine.hwh.protected.overTarget',
+    messageVars: { driver: target.driverName, hours },
+  };
+}
+
+function protectedNotSelectedWarning(block: VehicleBlock, marker: HistoricalProtectedMarker): ProtectedAssignmentWarning {
+  const driver = marker.originalDriverName ?? '—';
+  return {
+    kind: 'notSelected',
+    blockId: block.blockId,
+    driverId: marker.originalDriverId,
+    driverName: marker.originalDriverName,
+    text: `Geschützter Block ${block.blockId} (${block.vehicle}) bleibt bei ${driver}, obwohl dieser Fahrer nicht zur Planung ausgewählt ist.`,
+    messageKey: 'engine.hwh.protected.notSelected',
+    messageVars: { block: block.blockId, vehicle: block.vehicle, driver },
+  };
+}
+
+function protectedNoOriginalDriverWarning(block: VehicleBlock): ProtectedAssignmentWarning {
+  return {
+    kind: 'noOriginalDriver',
+    blockId: block.blockId,
+    driverId: null,
+    driverName: null,
+    text: `Geschützter Block ${block.blockId} (${block.vehicle}) hat keinen bekannten Originalfahrer und bleibt unverändert.`,
+    messageKey: 'engine.hwh.protected.noOriginalDriver',
+    messageVars: { block: block.blockId, vehicle: block.vehicle },
   };
 }
 
@@ -1943,7 +2235,9 @@ export type FinalAssignmentType =
   | 'owner_surplus_assignment'
   | 'owner_overflow_time_shift'
   | 'invalid_original_block'
-  | 'unassigned';
+  | 'unassigned'
+  /** A protected trip (geschützte Fahrt) carried under its original driver at its original time. */
+  | 'protected_original';
 
 export interface FinalBlockAssignmentRow {
   sourceRowIndex: number | null;
@@ -1971,6 +2265,13 @@ export interface FinalBlockAssignmentRow {
   isExportable: boolean;
   validationReason: string | null;
   rawTrip: FahrtenbuchTrip;
+  /**
+   * Set only for a protected trip (geschützte Fahrt), with the trip's
+   * `original_driver_id` beside it: the row must keep that driver and its
+   * original time, or the validation refuses it (`PROTECTED_TRIP_CHANGED`).
+   */
+  protectedTrip?: true;
+  protectedOriginalDriverId?: string | null;
 }
 
 export interface FinalBlockAssignmentSnapshotValidation {
@@ -2118,6 +2419,9 @@ export function buildFinalBlockAssignmentSnapshot(
       isExportable,
       validationReason,
       rawTrip: ride.rawTrip,
+      ...(ride.protectedOriginalDriverId !== undefined
+        ? { protectedTrip: true as const, protectedOriginalDriverId: ride.protectedOriginalDriverId }
+        : {}),
     };
   };
 
@@ -2131,7 +2435,28 @@ export function buildFinalBlockAssignmentSnapshot(
       rows.push(buildRow(
         fullRide, a.blockId,
         a.driverId, a.driverName,
-        'regular', 'regular_block_assignment',
+        'regular', a.protectedTrip ? 'protected_original' : 'regular_block_assignment',
+        fullRide.originalStartMs, fullRide.originalEndMs,
+        true, null,
+      ));
+      assignedTripIds.add(ride.tripId);
+    }
+  }
+
+  // 1b. Protected blocks the regular assignment carried (owner, 06.12.2026, PR 2
+  // default 7): each ride under its original driver at its original time, the
+  // owner's as the Inhaber's. Never planned, so no later step reaches them.
+  for (const c of regularAssignmentResult.protectedCarried ?? []) {
+    const block = blockById.get(c.blockId);
+    if (!block) continue;
+    for (const ride of block.rides) {
+      if (assignedTripIds.has(ride.tripId)) continue;
+      const fullRide = rideByTripId.get(ride.tripId);
+      if (!fullRide) continue;
+      rows.push(buildRow(
+        fullRide, c.blockId,
+        c.originalDriverId, c.originalDriverName,
+        c.isOwner ? 'inhaber' : 'regular', 'protected_original',
         fullRide.originalStartMs, fullRide.originalEndMs,
         true, null,
       ));
@@ -2239,8 +2564,9 @@ export function buildFinalBlockAssignmentSnapshot(
   // Keep combined for backward compat
   const outsideMonthRows = [...appCreatedOutsideMonthRows, ...originalCrossMonthRows];
 
+  // A protected trip with no known driver keeps the file's name cell: no driver is missing.
   const missingFinalDriverCount = rows.filter(
-    r => r.isExportable && !r.finalDriverId
+    r => r.isExportable && !r.finalDriverId && !r.protectedTrip
   ).length;
 
   const invalidDatetimeCount = rows.filter(
@@ -2312,6 +2638,7 @@ export interface HistoricalWorkingHoursExportValidationResult {
     lohnartBucketsRespected: boolean;
     unshiftedTimesConsistent: boolean;
     noRegularDriverTimeChanged: boolean;
+    noProtectedTripChanged: boolean;
   };
   finalExportOverlaps: FinalExportOverlapResult;
 }
@@ -2567,7 +2894,7 @@ export function validateHistoricalWorkingHoursExportReadiness(
 
   const noMissingFinalDrivers = v.missingFinalDriverCount === 0;
   if (!noMissingFinalDrivers) {
-    const noDriver = rows.filter(r => r.isExportable && !r.finalDriverId);
+    const noDriver = rows.filter(r => r.isExportable && !r.finalDriverId && !r.protectedTrip);
     for (const r of noDriver.slice(0, 20)) {
       issues.push({ code: 'MISSING_FINAL_DRIVER', severity: 'error', message: 'Exportierbarer Eintrag ohne finalen Fahrer', row: r.sourceRowIndex, blockId: r.blockId, vehicle: r.vehicle, messageKey: 'engine.hwh.export.missingFinalDriver' });
     }
@@ -2590,7 +2917,9 @@ export function validateHistoricalWorkingHoursExportReadiness(
 
   let onlyAllowedDrivers = true;
   if (allowedSet.size > 0) {
-    const disallowed = rows.filter(r => r.isExportable && r.finalDriverId && !allowedSet.has(r.finalDriverId));
+    // A protected trip under its own original driver is carried, not chosen: it needs no place in the selection.
+    const disallowed = rows.filter(r => r.isExportable && r.finalDriverId && !allowedSet.has(r.finalDriverId)
+      && !(r.protectedTrip && r.finalDriverId === r.protectedOriginalDriverId));
     if (disallowed.length > 0) {
       onlyAllowedDrivers = false;
       const seen = new Set<string>();
@@ -2601,6 +2930,24 @@ export function validateHistoricalWorkingHoursExportReadiness(
           issues.push({ code: 'DRIVER_NOT_ALLOWED', severity: 'error', message: `Fahrer nicht in Auswahl: ${r.finalDriverName ?? r.finalDriverId}`, driverName: r.finalDriverName, vehicle: r.vehicle, messageKey: 'engine.hwh.export.driverNotAllowed', messageVars: { driver: r.finalDriverName ?? r.finalDriverId ?? '' } });
         }
       }
+    }
+  }
+
+  // ── 7b. Protected trips (geschützte Fahrten) ─────────────────────────────
+  // Rule preserved (owner, 06.12.2026, PR 2 default 7): a protected trip is
+  // carried, not planned. Its row keeps the original driver and the original
+  // time; anything else is a defect of ours and blocks the export.
+
+  let noProtectedTripChanged = true;
+  for (const r of rows) {
+    if (!r.protectedTrip) continue;
+    if (r.timeChanged) {
+      noProtectedTripChanged = false;
+      issues.push({ code: 'PROTECTED_TRIP_CHANGED', severity: 'error', message: 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben', row: r.sourceRowIndex, blockId: r.blockId, driverName: r.finalDriverName, vehicle: r.vehicle, messageKey: 'engine.hwh.export.protectedTripTimeChanged' });
+    }
+    if ((r.finalDriverId ?? null) !== (r.protectedOriginalDriverId ?? null)) {
+      noProtectedTripChanged = false;
+      issues.push({ code: 'PROTECTED_TRIP_CHANGED', severity: 'error', message: `Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: ${r.finalDriverName ?? '—'}`, row: r.sourceRowIndex, blockId: r.blockId, driverName: r.finalDriverName, vehicle: r.vehicle, messageKey: 'engine.hwh.export.protectedTripDriverChanged', messageVars: { driver: r.finalDriverName ?? '—' } });
     }
   }
 
@@ -2826,6 +3173,7 @@ export function validateHistoricalWorkingHoursExportReadiness(
     lohnartBucketsRespected,
     unshiftedTimesConsistent,
     noRegularDriverTimeChanged,
+    noProtectedTripChanged,
   };
 
   const isExportReady = errorCount === 0;

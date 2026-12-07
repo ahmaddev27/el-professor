@@ -28,6 +28,7 @@ import {
   type DataTableColumn,
 } from '../components/ui';
 import { supabase } from '../lib/supabase';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -237,6 +238,7 @@ const VIOLATION_KEYS: Record<PlanViolation['rule'], TranslationKey> = {
   assigned_inside_exclusion: 'mplan.violation.assignedInsideExclusion',
   vehicle_switch_gap: 'mplan.violation.vehicleSwitchGap',
   pin_ignored: 'mplan.violation.pinIgnored',
+  protected_trip_moved: 'mplan.violation.protectedTripMoved',
 };
 
 /** The rides the engine reads, and the original driver kept for the suggestion. */
@@ -599,6 +601,9 @@ export default function MonthlyPlanPage() {
   const [trips, setTrips] = useState<PlanTripRow[] | null>(null);
   const [tripsLoading, setTripsLoading] = useState(false);
   const [tripsFailed, setTripsFailed] = useState(false);
+  // The trips a driver note refers to. Read with the rides, so a plan never starts
+  // from rides whose protection is unknown.
+  const [protectedTripIds, setProtectedTripIds] = useState<ReadonlySet<string>>(new Set());
 
   const loadTrips = async () => {
     if (!companyId || !importId) return;
@@ -618,6 +623,8 @@ export default function MonthlyPlanPage() {
           .order('id', { ascending: true })
           .range(from, to),
       );
+      const protectedIndex = await loadProtectedTripIndex(supabase, companyId);
+      setProtectedTripIds(new Set(protectedIndex.keys()));
       setTrips(rows);
       setStep(2);
     } catch {
@@ -786,6 +793,7 @@ export default function MonthlyPlanPage() {
         isCanceled: r.is_canceled ?? false,
         originalDriverName: r.original_driver_name,
         originalDriverId: r.original_driver_id,
+        ...(protectedTripIds.has(r.id) ? { protectedTripOwner: r.original_driver_id ?? null } : {}),
       }));
 
       const engineDrivers: PlanDriverInput[] = poolDrivers

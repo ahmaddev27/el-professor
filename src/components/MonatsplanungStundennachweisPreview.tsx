@@ -27,6 +27,9 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { supabase } from '../lib/supabase';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
+import { protectedTripErrorText } from '../utils/protectedTrips';
+import { checkTripTransfer, isTripTransferable } from '../utils/tripTransferGuard';
 import { deleteChecked, type WriteOutcome } from '../lib/writeOutcome';
 import { resolveActualRideWindow } from '../utils/planningQualityChecks';
 import { isPublicHoliday } from '../utils/germanHolidays';
@@ -3489,6 +3492,30 @@ function GehaltsabweichungSection({
   // them apart so the screen can say it does not know.
   const [notesLoadFailed, setNotesLoadFailed] = useState(false);
   const tolerance = SALARY_TOLERANCE_DEFAULT;
+  // Trips a driver note refers to cannot be transferred. As with the notes above,
+  // a failed read is not "nothing is protected": the transfer is refused instead.
+  const [protectedTripIds, setProtectedTripIds] = useState<ReadonlySet<string>>(new Set());
+  const [protectedLoadFailed, setProtectedLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const index = await loadProtectedTripIndex(supabase, companyId);
+        if (cancelled) return;
+        setProtectedTripIds(new Set(index.keys()));
+        setProtectedLoadFailed(false);
+      } catch {
+        if (!cancelled) setProtectedLoadFailed(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [companyId, runId]);
+
+  const canceledTripIds = useMemo(
+    () => new Set(rawTrips.filter(trip => trip.is_canceled).map(trip => trip.id)),
+    [rawTrips],
+  );
 
   // Load exclude_from_plan notes for all drivers in this run
   useEffect(() => {
@@ -3557,9 +3584,20 @@ function GehaltsabweichungSection({
       setApplyError(t('stn.transfer.notesUnavailable'));
       return;
     }
+    if (protectedLoadFailed) {
+      setApplyError(t('stn.transfer.protectedUnavailable'));
+      return;
+    }
     const tripIds = suggestion.candidate.shifts.flatMap(s => blockToTripIds.get(s.block_id) ?? []);
     if (tripIds.length === 0) {
       setApplyError(t('stn.transfer.noTripsFound'));
+      return;
+    }
+    const guard = checkTripTransfer({ tripIds, protectedTripIds, canceledTripIds });
+    if (!guard.ok) {
+      setApplyError(guard.reason === 'protected'
+        ? t('stn.transfer.blockedByProtected', { count: guard.tripIds.length })
+        : t('stn.transfer.blockedByCanceled', { count: guard.tripIds.length }));
       return;
     }
     setApplyError('');
@@ -3579,6 +3617,14 @@ function GehaltsabweichungSection({
           ? t('stn.transfer.blockedByNote')
           : t('stn.transfer.validationStale'),
       );
+      return;
+    }
+
+    // The same check again: the links may have changed while the dialog was open.
+    const guard = checkTripTransfer({ tripIds, protectedTripIds, canceledTripIds });
+    if (protectedLoadFailed || !guard.ok) {
+      setPendingApply(null);
+      setApplyError(t('stn.transfer.validationStale'));
       return;
     }
 
@@ -3634,7 +3680,7 @@ function GehaltsabweichungSection({
       if (error || (data && data.success === false)) {
         setApplyError(t('stn.transfer.applyFailed', {
           tripId,
-          error: error?.message ?? data?.error ?? t('stn.transfer.unknownError'),
+          error: (error ? protectedTripErrorText(t, error) : data?.error) ?? t('stn.transfer.unknownError'),
           updated: updatedCount,
           total: tripIds.length,
         }));
@@ -4203,7 +4249,7 @@ function GehaltsabweichungSection({
                                 <button
                                   type="button"
                                   onClick={() => requestApply(s)}
-                                  disabled={applying}
+                                  disabled={applying || protectedLoadFailed || !s.candidate.shifts.flatMap(sh => blockToTripIds.get(sh.block_id) ?? []).every(id => isTripTransferable(id, protectedTripIds, canceledTripIds))}
                                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-[11px] font-semibold transition-all hover:brightness-110 disabled:opacity-50 bg-positive-soft text-positive border border-positive/30"
                                 >
                                   <ArrowRightLeft size={11} />

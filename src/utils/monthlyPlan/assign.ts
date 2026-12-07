@@ -96,7 +96,8 @@ export type AssignRefusal =
   | 'exceeds_hours_cap'       // rule 3
   | 'excluded_by_note'        // rule 4
   | 'vehicle_switch_gap'      // the derived cross-vehicle check
-  | 'no_usable_range';        // §5/§14: rate or salary unusable — a config error, surfaced
+  | 'no_usable_range'         // §5/§14: rate or salary unusable — a config error, surfaced
+  | 'protected_trip';         // the block holds a protected trip of another driver, or of no certain one
 
 export type AssignmentReason =
   | 'mandatory_note'   // rule 5 — pinned
@@ -121,6 +122,40 @@ export interface UnassignedBlock {
   refusals: { driverId: string; refusal: AssignRefusal }[];
   /** §8: true when even the owner could not take it (or none exists). */
   ownerConsidered: boolean;
+  /**
+   * Set when the block holds protected trips (geschützte Fahrten) and their own
+   * driver cannot take it here. Such a block is held back unassigned: never
+   * offered to another driver, because the corrected Fahrtenbuch writes a
+   * protected ride's original driver whatever the plan says.
+   */
+  protectedHold?: ProtectedHold;
+}
+
+/** What the protected trips of a block say about the driver it must have. */
+export type BlockProtection =
+  | { kind: 'owner'; driverId: string }
+  /** A protected trip whose original driver the plan cannot name. */
+  | { kind: 'owner_unknown' }
+  /** Protected trips of two different drivers in one block. */
+  | { kind: 'owners_differ' };
+
+export type ProtectedHoldReason =
+  | 'owner_refused'       // their driver breaks a hard rule with this block
+  | 'owner_not_selected'  // their driver is not among the plan's drivers
+  | 'owner_unknown'
+  | 'owners_differ';
+
+export interface ProtectedHold {
+  reason: ProtectedHoldReason;
+  /** The protected trips' own driver, when there is exactly one. */
+  driverId?: string;
+  /** Their imported name, so a driver outside the pool can still be named. */
+  driverName?: string | null;
+  /** The rule that refused that driver, for `owner_refused`. */
+  brokenRule?: AssignRefusal;
+  protectedTrips: number;
+  /** The block's ordinary trips, held back unassigned with them. */
+  ordinaryTrips: number;
 }
 
 /** A pin that could not be placed without breaking another hard rule (§7.5). */
@@ -185,6 +220,43 @@ export interface AssignOptions {
    * first, so the variant that places more blocks wins on its own merits.
    */
   ownerTakesSurplus?: boolean;
+}
+
+/**
+ * Null for a block with no protected trip. Otherwise the one driver all of them
+ * belong to, or why there is no such driver.
+ */
+export function protectionOf(block: PlanBlock): BlockProtection | null {
+  let owner: string | null = null;
+  for (const trip of block.trips) {
+    if (trip.protectedTripOwner === undefined) continue;
+    if (trip.protectedTripOwner === null) return { kind: 'owner_unknown' };
+    if (owner !== null && owner !== trip.protectedTripOwner) return { kind: 'owners_differ' };
+    owner = trip.protectedTripOwner;
+  }
+  return owner === null ? null : { kind: 'owner', driverId: owner };
+}
+
+/** True when `driverId` may take this block as far as its protected trips go. */
+export function protectionAdmits(protection: BlockProtection | null, driverId: string): boolean {
+  return protection === null || (protection.kind === 'owner' && protection.driverId === driverId);
+}
+
+function protectedHoldOf(
+  block: PlanBlock,
+  protection: BlockProtection,
+  refusal: AssignRefusal | null,
+): ProtectedHold {
+  const protectedTrips = block.trips.filter(trip => trip.protectedTripOwner !== undefined);
+  const counts = { protectedTrips: protectedTrips.length, ordinaryTrips: block.trips.length - protectedTrips.length };
+  if (protection.kind !== 'owner') return { reason: protection.kind, ...counts };
+  if (refusal) return { reason: 'owner_refused', driverId: protection.driverId, brokenRule: refusal, ...counts };
+  return {
+    reason: 'owner_not_selected',
+    driverId: protection.driverId,
+    driverName: protectedTrips[0]?.originalDriverName ?? null,
+    ...counts,
+  };
 }
 
 export interface AssignResult {
@@ -527,7 +599,14 @@ function refusalFor(
 ): AssignRefusal | null {
   const driver = work.state.driver;
 
-  // Rule 4 first: an excluded driver is out regardless of arithmetic, and the
+  // A block with protected trips is their own driver's or nobody's, whatever
+  // pass asks: a mandatory note's included. Checked first, so it is the reason
+  // every other driver reports.
+  if (!protectionAdmits(protectionOf(block), driver.id)) {
+    return 'protected_trip';
+  }
+
+  // Rule 4 next: an excluded driver is out regardless of arithmetic, and the
   // order fixes which reason a doubly-refused candidate reports.
   if (findExclusion(availability, driver.id, block.startMs, block.endMs)) {
     return 'excluded_by_note';
@@ -729,6 +808,38 @@ export function assignBlocks(
       driverName: work.state.driver.name,
       reason: 'mandatory_note',
       noteId: pin.noteId,
+    });
+  }
+
+  // ── A protected trip stays with its own driver. A block holding protected trips
+  // of exactly one driver in the pool goes to that driver. Anything else (that
+  // driver refused by a hard rule or not selected, no known driver, two drivers)
+  // holds the block back unassigned, with the reason, and the ordinary pass never
+  // sees it: the corrected Fahrtenbuch writes a protected ride's original driver
+  // whatever the plan says, so the plan cannot give the block to anyone else.
+  for (const block of blocks) {
+    if (taken.has(block.id)) continue;
+    const protection = protectionOf(block);
+    if (!protection) continue;
+    const work = protection.kind === 'owner' ? works.get(protection.driverId) : undefined;
+    const refusal = work ? refusalFor(work, block, availability, switchMinutes) : null;
+    if (!work || refusal) {
+      taken.add(block.id);
+      unassigned.push({
+        blockId: block.id,
+        refusals: work && refusal ? [{ driverId: work.state.driver.id, refusal }] : [],
+        ownerConsidered: false,
+        protectedHold: protectedHoldOf(block, protection, refusal),
+      });
+      continue;
+    }
+    place(work, block);
+    taken.add(block.id);
+    assignments.push({
+      blockId: block.id,
+      driverId: work.state.driver.id,
+      driverName: work.state.driver.name,
+      reason: 'mandatory_note',
     });
   }
 
