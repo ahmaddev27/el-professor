@@ -3370,6 +3370,14 @@ VALUES (_mx_id('rpc_salary', 'a'), _mx_id('drivers2', 'a'), '2026-04-01', '2026-
         'a0000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-00000000000a', 100)
 ON CONFLICT (id) DO NOTHING;
 
+-- A manual cash payment on that salary, for salary_payment_till_set
+-- (20261207130000). Every probe runs inside a rolled-back transaction, so the
+-- row the toggle books never persists between principals.
+INSERT INTO salary_payments (id, salary_id, company_id, payment_type, amount, payment_date, description, payment_category, source_type, created_by)
+VALUES (_mx_id('rpc_salary_payment', 'a'), _mx_id('rpc_salary', 'a'), 'c0000000-0000-4000-8000-00000000000a',
+        'cash', 10.00, '2026-04-20', 'MX', 'Bargehalt', 'manual', 'a0000000-0000-4000-8000-000000000001')
+ON CONFLICT (id) DO NOTHING;
+
 -- A CONFIRMED partner link of company A, for partner_submission_claim_driver.
 -- It cannot be the table section's row: that one is `pending` with no driver,
 -- which is the state the claim refuses, and the two unique keys name the
@@ -4470,6 +4478,15 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('issue_salary_cash_receipt(no payment)',
      $q$SELECT issue_salary_cash_receipt(gen_random_uuid(), gen_random_uuid(), 'mx')::text$q$,
      'PTTTTTT', NULL),
+    -- The toggle books a cash payment into the till (20261207130000). It asks
+    -- current_role_permits('salaries', true) like the Gehaltsquittung RPCs and
+    -- answers a refusal as a value ({ok: false}), so a refused principal reads N
+    -- and not T: the viewer lacks the right, company B's admin does not find the
+    -- payment, and the super admin has no company. A platform context is
+    -- refused with an exception, in the TT block below.
+    ('salary_payment_till_set(cash payment of A)',
+     $q$SELECT salary_payment_till_set({ref:rpc_salary_payment}, true) ->> 'ok'$q$,
+     'PNYYYNN', NULL),
     -- The Uber earnings import (20261013120000). Probed on the confirmed link
     -- above, so an authorised caller of company A succeeds and the cell measures
     -- the gate. The viewer is refused by the gate (42501, T) and company B's
@@ -4611,6 +4628,7 @@ UPDATE _mx_rpc r SET staff = o.staff
     -- write-audit triggers do not reopen it.
     ('record_cash_movement(company A)',                              'TT'),
     ('issue_salary_cash_receipt(no payment)',                        'TT'),
+    ('salary_payment_till_set(cash payment of A)',                   'TT'),
     -- The preview is the screen's and STABLE: a view context reads the opened
     -- company through get_active_company_id() like any other read, and a
     -- support session is that company's administrator.
@@ -4668,6 +4686,7 @@ BEGIN
       ('partner_driver_link_unlink(confirmed link of A)'),
       ('record_cash_movement(company A)'),
       ('issue_salary_cash_receipt(no payment)'),
+      ('salary_payment_till_set(cash payment of A)'),
       ('abrechnung_schedule_preview(a week)'),
       ('income_import_uber(confirmed link of A)'),
       ('partner_drivers_import(administrator)'),
