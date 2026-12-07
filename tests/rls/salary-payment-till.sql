@@ -435,6 +435,11 @@ DECLARE
   sal_c   uuid := 'cc2b0000-0000-4000-8000-0000000000e1';
   pay_c   uuid := 'cc2b0000-0000-4000-8000-0000000000f1';
 BEGIN
+  -- Fixtures are written as the owner: a JWT subject left set by an earlier
+  -- section would make the profile guard refuse the insert.
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
   INSERT INTO companies (id, name, slug, approval_status, status, plan, subscription_status)
   VALUES (co_c, 'Test C', 'test-c-till', 'approved', 'active', 'basic', 'active');
   INSERT INTO auth.users (id, email) VALUES (user_c, 'admin-c-till@test.invalid');
