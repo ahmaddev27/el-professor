@@ -5311,34 +5311,6 @@ export const en: PartialDictionary = {
   'engine.hwh.blockWarning.original_vehicle_overlap': 'Overlap in the original data',
   'engine.hwh.blockWarning.short_block': 'Short block (<1h)',
   'engine.hwh.blockWarning.long_block': 'Long block (>6h)',
-  'engine.hwh.export.snapshotRowCountMismatch': 'Snapshot rows ({snapshotRows}) do not match the trips considered ({consideredRides}).',
-  'engine.hwh.export.duplicateTrip': 'Duplicate trip in the snapshot: {tripId}',
-  'engine.hwh.export.missingTrip': 'Trip missing from the snapshot: {tripId}',
-  'engine.hwh.export.unassignedRow': 'Unassigned trip in the snapshot',
-  'engine.hwh.export.notExportable': 'Row cannot be exported: {reason}',
-  'engine.hwh.export.unknownReason': 'Unknown reason',
-  'engine.hwh.export.durationChanged': 'Trip duration changed: {fromSeconds}s → {toSeconds}s',
-  'engine.hwh.export.shiftedTripOutsideMonth': 'Shifted trip outside the month',
-  'engine.hwh.export.shiftedTripsOutsideMonth': '{count} shifted trip(s) outside the month',
-  'engine.hwh.export.originalCrossMonth': '{count} original row(s) cross the month boundary (not shifted, for information only).',
-  'engine.hwh.export.missingFinalDriver': 'Exportable entry without a final driver',
-  'engine.hwh.export.invalidDatetime': 'Invalid date format: "{start}" / "{end}"',
-  'engine.hwh.export.driverNotAllowed': 'Driver not in the selection: {driver}',
-  'engine.hwh.export.unexpectedTimeChange': 'A regular / original-time row has an unexpected time change',
-  'engine.hwh.export.missingTimeChange': 'A shifted row has no time change (offsetSec=0?)',
-  'engine.hwh.export.missingVehicle': 'Missing vehicle',
-  'engine.hwh.export.originalDriverOverlap': 'Original-data warning, driver: {driver}',
-  'engine.hwh.export.appDriverOverlap': 'Driver overlap created by the app: {driver}',
-  'engine.hwh.export.originalVehicleOverlap': 'Original-data warning, vehicle: {vehicle}',
-  'engine.hwh.export.appVehicleOverlap': 'Vehicle overlap created by the app: {vehicle}',
-  'engine.hwh.export.unshiftedTimeMismatch': 'An unchanged row has a differing finalDatetime: original="{original}" final="{final}"',
-  'engine.hwh.export.lohnartBucketExceeded': 'Driver {driver}: {label} exceeded (target: {targetHours} h, assigned: {assignedHours} h)',
-  'engine.hwh.export.regularDriverTimeChanged': 'Regular driver {driver} has a time-changed row (row {row})',
-  'engine.hwh.export.finalDriverOverlaps': 'Export blocked: driver overlaps found in the exported Fahrtenbuch. ({count} overlap(s))',
-  'engine.hwh.export.finalVehicleOverlaps': 'Export blocked: vehicle overlaps found in the exported Fahrtenbuch. ({count} overlap(s))',
-  'engine.rowLevel.exportBlocked.overlaps': 'Export blocked: {driverOverlaps} driver overlap(s) and {vehicleOverlaps} vehicle overlap(s) found in the generated Fahrtenbuch.',
-  'engine.rowLevel.exportBlocked.noFreeSlot': 'Export blocked: {blocks} Inhaber block(s) could not be moved cleanly (no free slot).',
-  'engine.rowLevel.exportBlocked.unassignedRows': 'Export blocked: {rows} completed trip(s) are unassigned.',
   'engine.analysis.driverOverlap': '{driver} is on two trips at once: {intervalA} and {intervalB} overlap by {minutes} min.',
   'engine.analysis.driverOverlap.identical': '{driver} is on two trips at once: {intervalA} and {intervalB} overlap by {minutes} min. Identical times — possibly a duplicate.',
   'engine.analysis.vehicleOverlap': 'Vehicle {vehicle} is assigned to two drivers at once ({driverA}, {driverB}): {intervalA} and {intervalB} overlap by {minutes} min.',
@@ -7935,12 +7907,6 @@ export const en: PartialDictionary = {
   'hwh.protected.occupancy':               'Protected',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'engine.hwh.export.protectedRowChanged': 'Export blocked: {count} cell(s) of protected trips (trips linked to a note) differ from the original file. No file was created.',
-  'engine.hwh.export.protectedRowPatched': 'Export blocked: a change would have touched {count} row(s) of protected trips (trips linked to a note). No file was created.',
-  'engine.hwh.export.protectedTripDriverChanged': 'Protected trip (trip linked to a note) assigned to another driver: {driver}',
-  'engine.hwh.export.protectedTripTimeChanged': 'Protected trip (trip linked to a note) moved in time',
-
-  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'engine.brutto.protected.dayStays':   '{driver}, {date}: stays with the driver (protected trip)',
   'engine.brutto.protected.overTarget': '{driver} stays above the target gross: {count} day(s) holding protected trips stay with the driver. The Stundennachweis stays blocked while the target gross is exceeded.',
   'engine.brutto.protected.staysBody':  'A day holding a protected trip (a trip of a note) is not moved to the owner, and in the Fahrtenbuch the trip keeps its original driver. This does not block the export.',
@@ -7956,9 +7922,6 @@ export const en: PartialDictionary = {
   'hwh.protected.statBlocks':       'Protected blocks',
   'hwh.protected.warningsBody':     'Original-data warning: protected trips (trips of a note) stay as imported. This does not prevent the export.',
   'hwh.protected.warningsTitle':    'Protected trips: {count} note(s)',
-
-  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'engine.hwh.export.protectedRowUnlocated': 'Export blocked: {count} protected trip(s) (trips linked to a note) have no row in the original file and cannot be checked. No file was created.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'noteTrips.proposal.hint':            'Trips of {driver} within {minutes} minutes of the ride start the driver gave. Nothing is assigned until you save.',

@@ -5379,34 +5379,6 @@ export const de = {
   'engine.hwh.blockWarning.original_vehicle_overlap': 'Originaldaten-Überschneidung',
   'engine.hwh.blockWarning.short_block': 'Kurzer Block (<1h)',
   'engine.hwh.blockWarning.long_block': 'Langer Block (>6h)',
-  'engine.hwh.export.snapshotRowCountMismatch': 'Snapshot-Zeilen ({snapshotRows}) stimmen nicht mit berücksichtigten Fahrten ({consideredRides}) überein.',
-  'engine.hwh.export.duplicateTrip': 'Doppelte Fahrt im Snapshot: {tripId}',
-  'engine.hwh.export.missingTrip': 'Fehlende Fahrt im Snapshot: {tripId}',
-  'engine.hwh.export.unassignedRow': 'Nicht zugeordnete Fahrt im Snapshot',
-  'engine.hwh.export.notExportable': 'Zeile nicht exportierbar: {reason}',
-  'engine.hwh.export.unknownReason': 'Unbekannter Grund',
-  'engine.hwh.export.durationChanged': 'Fahrtdauer verändert: {fromSeconds}s → {toSeconds}s',
-  'engine.hwh.export.shiftedTripOutsideMonth': 'Verschobene Fahrt außerhalb des Monats',
-  'engine.hwh.export.shiftedTripsOutsideMonth': '{count} verschobene Fahrt(en) außerhalb des Monats',
-  'engine.hwh.export.originalCrossMonth': '{count} Originalzeile(n) überschreiten die Monatsgrenze (nicht verschoben, nur Hinweis).',
-  'engine.hwh.export.missingFinalDriver': 'Exportierbarer Eintrag ohne finalen Fahrer',
-  'engine.hwh.export.invalidDatetime': 'Ungültiges Datumsformat: "{start}" / "{end}"',
-  'engine.hwh.export.driverNotAllowed': 'Fahrer nicht in Auswahl: {driver}',
-  'engine.hwh.export.unexpectedTimeChange': 'Reguläre/Originalzeit-Zeile hat unerwartete Zeitänderung',
-  'engine.hwh.export.missingTimeChange': 'Verschobene Zeile hat keine Zeitänderung (offsetSec=0?)',
-  'engine.hwh.export.missingVehicle': 'Fehlendes Fahrzeug',
-  'engine.hwh.export.originalDriverOverlap': 'Originaldaten-Warnung Fahrer: {driver}',
-  'engine.hwh.export.appDriverOverlap': 'App-erzeugte Fahrerüberschneidung: {driver}',
-  'engine.hwh.export.originalVehicleOverlap': 'Originaldaten-Warnung Fahrzeug: {vehicle}',
-  'engine.hwh.export.appVehicleOverlap': 'App-erzeugte Fahrzeugüberschneidung: {vehicle}',
-  'engine.hwh.export.unshiftedTimeMismatch': 'Unveränderte Zeile hat abweichende finalDatetime: original="{original}" final="{final}"',
-  'engine.hwh.export.lohnartBucketExceeded': 'Fahrer {driver}: {label} überschritten (Ziel: {targetHours} h, Zugewiesen: {assignedHours} h)',
-  'engine.hwh.export.regularDriverTimeChanged': 'Regulärer Fahrer {driver} hat zeitgeänderte Zeile (Zeile {row})',
-  'engine.hwh.export.finalDriverOverlaps': 'Export blockiert: Fahrerüberschneidungen im exportierten Fahrtenbuch gefunden. ({count} Überschneidung(en))',
-  'engine.hwh.export.finalVehicleOverlaps': 'Export blockiert: Fahrzeugüberschneidungen im exportierten Fahrtenbuch gefunden. ({count} Überschneidung(en))',
-  'engine.rowLevel.exportBlocked.overlaps': 'Export blockiert: {driverOverlaps} Fahrerüberschneidung(en), {vehicleOverlaps} Fahrzeugüberschneidung(en) im erzeugten Fahrtenbuch gefunden.',
-  'engine.rowLevel.exportBlocked.noFreeSlot': 'Export blockiert: {blocks} Inhaber-Block(s) konnten nicht sauber verschoben werden (kein freier Slot).',
-  'engine.rowLevel.exportBlocked.unassignedRows': 'Export blockiert: {rows} abgeschlossene Fahrt(en) sind nicht zugewiesen.',
   'engine.analysis.driverOverlap': '{driver} ist gleichzeitig in zwei Fahrten: {intervalA} und {intervalB} überschneiden sich um {minutes} Min.',
   'engine.analysis.driverOverlap.identical': '{driver} ist gleichzeitig in zwei Fahrten: {intervalA} und {intervalB} überschneiden sich um {minutes} Min. Identische Zeiten – mögliches Duplikat.',
   'engine.analysis.vehicleOverlap': 'Fahrzeug {vehicle} ist gleichzeitig zwei Fahrern zugeordnet ({driverA}, {driverB}): {intervalA} und {intervalB} überschneiden sich um {minutes} Min.',
@@ -8009,12 +7981,6 @@ export const de = {
   'hwh.protected.occupancy':               'Geschützt',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'engine.hwh.export.protectedRowChanged': 'Export blockiert: {count} Zelle(n) geschützter Fahrten (Fahrten zur Notiz) weichen von der Originaldatei ab. Es wurde keine Datei erstellt.',
-  'engine.hwh.export.protectedRowPatched': 'Export blockiert: Eine Änderung hätte {count} Zeile(n) geschützter Fahrten (Fahrten zur Notiz) betroffen. Es wurde keine Datei erstellt.',
-  'engine.hwh.export.protectedTripDriverChanged': 'Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: {driver}',
-  'engine.hwh.export.protectedTripTimeChanged': 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben',
-
-  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'engine.brutto.protected.dayStays':   '{driver}, {date}: bleibt beim Fahrer (geschützte Fahrt)',
   'engine.brutto.protected.overTarget': '{driver} liegt weiter über dem Ziel-Brutto: {count} Tag(e) mit geschützten Fahrten bleiben beim Fahrer. Der Stundennachweis bleibt gesperrt, solange das Ziel-Brutto überschritten ist.',
   'engine.brutto.protected.staysBody':  'Ein Tag mit einer geschützten Fahrt (Fahrt zur Notiz) wird nicht auf den Inhaber verschoben, und im Fahrtenbuch behält die Fahrt ihren ursprünglichen Fahrer. Das verhindert den Export nicht.',
@@ -8030,9 +7996,6 @@ export const de = {
   'hwh.protected.statBlocks':       'Geschützte Blöcke',
   'hwh.protected.warningsBody':     'Originaldaten-Warnung: Geschützte Fahrten (Fahrten zur Notiz) bleiben wie importiert. Das verhindert den Export nicht.',
   'hwh.protected.warningsTitle':    'Geschützte Fahrten: {count} Hinweis(e)',
-
-  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'engine.hwh.export.protectedRowUnlocated': 'Export blockiert: {count} geschützte Fahrt(en) (Fahrten zur Notiz) haben keine Zeile in der Originaldatei und können nicht geprüft werden. Es wurde keine Datei erstellt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'noteTrips.proposal.hint':            'Fahrten von {driver} innerhalb von {minutes} Minuten um den Fahrtbeginn laut Fahrer. Es wird erst etwas zugeordnet, wenn Sie speichern.',
