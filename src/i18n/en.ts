@@ -1407,7 +1407,6 @@ export const en: PartialDictionary = {
   'doc.workingDays':                       'Working days',
   'fleet.actions':                         'Actions',
   'fleet.activate':                        'Activate',
-  'fleet.activeCarsOfLimit':               '{active} of {limit} active vehicles',
   'fleet.activeDrivers':                   'Active drivers',
   'fleet.addCar':                          'Add vehicle',
   'fleet.addFixedCost':                    'Add new fixed costs',
@@ -1430,9 +1429,6 @@ export const en: PartialDictionary = {
   'fleet.carDeleteFailed':                 'Failed to delete the vehicle: {error}',
   'fleet.carDeleted':                      'Vehicle deleted successfully',
   'fleet.carFormDescription':              'Registration, TÜV dates and up to two drivers.',
-  'fleet.carLimitReachedBody':             'Your subscription allows a maximum of {limit} active vehicles. Contact us to raise your limit.',
-  'fleet.carLimitReachedHeading':          'Vehicle limit reached.',
-  'fleet.carLimitReachedToast':            'Vehicle limit reached. Your subscription allows a maximum of {limit} active vehicles.',
   'fleet.carUpdated':                      'Vehicle updated successfully',
   'fleet.carsCaption':                     'Vehicles, TÜV filter: {filter}',
   'fleet.carsLoadFailed':                  'Failed to load vehicles: {error}',
@@ -7975,4 +7971,7 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'abr.handover.replacesWeekly': 'Amounts already recorded for individual weeks are replaced when you save.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.activeCarsCount': '{count} active vehicles',
 };

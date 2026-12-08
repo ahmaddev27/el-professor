@@ -25,6 +25,8 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **The Fahrzeuge screen no longer refuses a car past `subscription_car_limit` (08.12.2026, branch `fix/vehicles-screen-cap-removed`, browser only, no migration).** The screen-side half of `20261026110000`: the add button, the toast and the alert are gone, and the count line reads "{count} aktive Fahrzeuge". The invoice follows the real fleet, server-side.
+
 > **The monthly Abrechnung gets the handover per row and the month mail in its Total row (07.12.2026, branch `feat/abrechnung-monthly-handover-and-mail`, no migration).**
 > - A handover recorded on a monthly row is split over the driver's weeks, oldest first, each up to its own difference, the excess on the last week, and written in one upsert.
 > - The Total row's envelope mails the month with the figures of the monthly detail modal. No `abrechnung_deliveries` row is written.

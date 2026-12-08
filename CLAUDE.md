@@ -410,6 +410,8 @@ What follows is easy to break:
 
 Add a new gated feature by extending `FeatureKey` in `PlanContext.tsx` and `SEED_PLAN_FEATURES` in `src/lib/appConfigSeed.ts` (typed `Record<FeatureKey, Plan>`, so a missing seed fails to compile), adding `FEATURE_LABEL_KEYS` in `App.tsx`, wrapping the route in `<PlanGate>` — and **seeding the key into `plan_features` in a migration**, or every plan sees it as premium. That migration also adds the key to `app_private.plan_feature_keys()`, and the two move together: `src/utils/planFeatures.test.ts` reads the newest migration that defines that list and fails when it and `SEED_PLAN_FEATURES` differ, and `20260917120000`'s self-check fails a release whose stored map does not name every key on the list.
 
+**The Fahrzeuge screen draws no vehicle cap since 08.12.2026**, the browser half of `20261026110000`: `companies.subscription_car_limit` is a stated count for the signup quote and the panel, it neither stops a hand-add nor appears as a limit on `CarsManagement`.
+
 ### Settings, the price book and the feature map
 
 Since `20260916150000` the prices and the plan feature map live in `app_private.platform_settings` (one JSON value per key, with a `version` every write bumps), not in code. That migration seeded two keys, with the values the constants held: `price_book` and `plan_features`; plans 3.10 and 3.11 added nine more (below).
