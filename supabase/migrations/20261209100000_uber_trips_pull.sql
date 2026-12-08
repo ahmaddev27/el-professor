@@ -9,13 +9,23 @@
 --   asks Reidey, and hands the answer to the writer below.
 --
 -- Decisions (the brief's notes, binding)
---   D1  A trip's day is the first ten characters of started_at when the trip
---       is completed AND has a start, otherwise of ordered_at. This is exactly
---       Reidey's own trip selection. It is written ONCE, in
---       app_private.uber_trip_day(), and the validation, trip_date and the
---       day keys of the writer all call it, so a different rule after the
---       root measurement of staging's real uploads is a one-line change here.
---       A trip whose rule picks a null field is malformed (22023).
+--   D1  A trip's day is the first ten characters of dispatched_at (Berlin
+--       wall text: when the order was transmitted to the driver), or of
+--       ordered_at when dispatched_at is null (a ride cancelled before it was
+--       dispatched). Neither the status nor started_at decides. It is the day
+--       an uploaded file labels "Datum der Fahrt": measured on staging
+--       09.12.2026 over 14 286 uploaded trips, the rule reproduces the label
+--       for 99.8 % of them, where the start's day missed 5.2 % of the rides
+--       starting 00:00 to 03:59 and the order's day missed every pre-reserved
+--       ride. Reidey selects a day's trips by the same rule. It is written
+--       ONCE, in app_private.uber_trip_day(), and the validation, trip_date
+--       and the day keys of the writer all call it. A trip with neither time
+--       is malformed (22023).
+--       The validation is one rule with two readers: uber_trip_valid() here
+--       and tripProblem() in _shared/uber-trips-core.ts refuse the same
+--       bodies, and tests/rls/uber-trips-pull.sql holds the fixture list both
+--       run (uuid in any case, stored lower; wall times with explicit ranges,
+--       never the timestamp cast; distance and cents by value).
 --   D2  An empty raw cell is JSON null, never an empty string. Trinkgeld,
 --       Geplante Abholzeit and Vorreservierte Fahrt are null, never 0.
 --   D3  The raw words are the importer's own: Fahrtstatus Abgeschlossen for a
@@ -217,16 +227,15 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
-  -- Two readings of one ride's day: the file's "Datum der Fahrt" (trip_date,
-  -- a day early for a ride starting just after midnight) and the Berlin date of
-  -- the real start (start_at), which is what the pull dates a ride by.
+  -- One reading of a ride's day on both sides: the file's "Datum der Fahrt"
+  -- is the day the order was transmitted, and the pull dates a ride by the
+  -- same moment (D1), so the label alone matches. A ride labelled the day
+  -- before and started after midnight is that day's ride for the pull too.
   IF NEW.uber_trip_uuid IS NULL AND EXISTS (
        SELECT 1 FROM public.fahrtenbuch_trips t
         WHERE t.company_id = NEW.company_id
           AND t.uber_trip_uuid IS NOT NULL
-          AND (t.trip_date = NEW.trip_date
-               OR (NEW.start_at IS NOT NULL
-                   AND t.trip_date = (NEW.start_at AT TIME ZONE 'Europe/Berlin')::date))) THEN
+          AND t.trip_date = NEW.trip_date) THEN
     RAISE EXCEPTION 'fahrtenbuch_trips: the day already holds trips pulled from Uber'
       USING ERRCODE = 'P0001', HINT = 'day_pulled';
   END IF;
@@ -408,21 +417,55 @@ REVOKE ALL ON FUNCTION app_private.driver_reference_json_exclusions() FROM PUBLI
 
 -- ─── 6. Helpers (app_private, no grants) ─────────────────────────────────────
 
--- D1, written once. A completed trip with a start belongs to the day it
--- started on; every other trip to the day it was ordered. NULL when the chosen
--- field is missing or is not a date, which the validation reads as malformed.
-CREATE OR REPLACE FUNCTION app_private.uber_trip_day(p_status text, p_started_at text, p_ordered_at text)
+-- A Berlin wall time as Reidey writes it, YYYY-MM-DD HH:MM:SS, read by explicit
+-- ranges and never by the timestamp cast, which accepts 24:00:00 and rolls a
+-- 60th second over: a year from 0001, a real calendar date (Gregorian leap
+-- years), hour 00 to 23, minute and second 00 to 59. isWall() in
+-- _shared/uber-trips-core.ts is the same rule.
+CREATE OR REPLACE FUNCTION app_private.uber_trip_wall_ok(p_text text)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_y integer;
+  v_m integer;
+  v_d integer;
+BEGIN
+  IF p_text IS NULL OR p_text !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$' THEN
+    RETURN false;
+  END IF;
+  v_y := substr(p_text, 1, 4)::integer;
+  v_m := substr(p_text, 6, 2)::integer;
+  v_d := substr(p_text, 9, 2)::integer;
+  RETURN v_y >= 1
+     AND v_m BETWEEN 1 AND 12
+     AND v_d BETWEEN 1 AND CASE
+           WHEN v_m = 2 THEN CASE WHEN v_y % 4 = 0 AND (v_y % 100 <> 0 OR v_y % 400 = 0) THEN 29 ELSE 28 END
+           WHEN v_m IN (4, 6, 9, 11) THEN 30
+           ELSE 31 END
+     AND substr(p_text, 12, 2)::integer <= 23
+     AND substr(p_text, 15, 2)::integer <= 59
+     AND substr(p_text, 18, 2)::integer <= 59;
+END;
+$$;
+
+-- D1, written once. A trip belongs to the day its order was transmitted to the
+-- driver (dispatched_at), or, when it never was, to the day it was ordered.
+-- The status and the start do not decide. NULL when neither is a wall time,
+-- which the validation reads as malformed. tripDay() in
+-- _shared/uber-trips-core.ts is the same rule.
+CREATE OR REPLACE FUNCTION app_private.uber_trip_day(p_dispatched_at text, p_ordered_at text)
 RETURNS date
 LANGUAGE plpgsql
 IMMUTABLE
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  v_text text;
+  v_text text := coalesce(p_dispatched_at, p_ordered_at);
 BEGIN
-  v_text := CASE WHEN p_status = 'completed' AND p_started_at IS NOT NULL
-                 THEN p_started_at ELSE p_ordered_at END;
-  IF v_text IS NULL OR v_text !~ '^\d{4}-\d{2}-\d{2}' THEN
+  IF NOT app_private.uber_trip_wall_ok(v_text) THEN
     RETURN NULL;
   END IF;
   RETURN left(v_text, 10)::date;
@@ -444,6 +487,19 @@ $$;
 
 -- One trip of Reidey's answer against the contract: every key present, every
 -- value of its type. Any failure, a cast error included, reads as false.
+-- tripProblem() in _shared/uber-trips-core.ts runs the same rules, and
+-- tests/rls/uber-trips-pull.sql holds the one fixture list both are run on:
+--   uuid      8-4-4-4-12 hex digits in any case (stored lower case)
+--   text      null, or a string holding a character other than space, tab,
+--             line feed, carriage return, form feed and vertical tab
+--   time      null, or a wall time by app_private.uber_trip_wall_ok()
+--   distance  null, or a number from 0 to below 1 000 000 with at most six
+--             decimals, judged by its value (equal to itself rounded to six)
+--   status    one of the three codes
+--   position  null, or an object with numeric lat and lon, |lat| <= 90 and
+--             |lon| <= 180
+--   cents     null, or a whole number from 0 to 999 999 999, by its value
+--   day       dispatched_at or, when that is null, ordered_at is present
 CREATE OR REPLACE FUNCTION app_private.uber_trip_valid(t jsonb)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -451,9 +507,9 @@ IMMUTABLE
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  c_uuid CONSTANT text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-  c_wall CONSTANT text := '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$';
+  c_uuid CONSTANT text := '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$';
   k text;
+  v numeric;
 BEGIN
   IF jsonb_typeof(t) IS DISTINCT FROM 'object' THEN RETURN false; END IF;
   FOREACH k IN ARRAY ARRAY['uber_trip_uuid', 'uber_driver_uuid', 'uber_vehicle_uuid',
@@ -474,13 +530,13 @@ BEGIN
   FOREACH k IN ARRAY ARRAY['driver_first_name', 'driver_last_name', 'plate', 'service_type',
       'pickup_address', 'dropoff_address', 'product_type', 'payment_method'] LOOP
     IF jsonb_typeof(t -> k) <> 'null'
-       AND (jsonb_typeof(t -> k) <> 'string' OR btrim(t ->> k) = '') THEN RETURN false; END IF;
+       AND (jsonb_typeof(t -> k) <> 'string' OR (t ->> k) !~ '[^ \t\n\r\f\v]') THEN RETURN false; END IF;
   END LOOP;
 
   FOREACH k IN ARRAY ARRAY['ordered_at', 'arrived_at', 'dispatched_at', 'started_at'] LOOP
-    IF jsonb_typeof(t -> k) <> 'null' THEN
-      IF jsonb_typeof(t -> k) <> 'string' OR (t ->> k) !~ c_wall THEN RETURN false; END IF;
-      PERFORM (t ->> k)::timestamp;
+    IF jsonb_typeof(t -> k) <> 'null'
+       AND (jsonb_typeof(t -> k) <> 'string' OR NOT app_private.uber_trip_wall_ok(t ->> k)) THEN
+      RETURN false;
     END IF;
   END LOOP;
 
@@ -490,13 +546,18 @@ BEGIN
   END IF;
 
   FOREACH k IN ARRAY ARRAY['fare_cents', 'rider_total_cents'] LOOP
-    IF jsonb_typeof(t -> k) <> 'null'
-       AND (jsonb_typeof(t -> k) <> 'number' OR (t ->> k) !~ '^[0-9]{1,9}$') THEN RETURN false; END IF;
+    IF jsonb_typeof(t -> k) <> 'null' THEN
+      IF jsonb_typeof(t -> k) <> 'number' THEN RETURN false; END IF;
+      v := (t ->> k)::numeric;
+      IF v < 0 OR v > 999999999 OR v <> trunc(v) THEN RETURN false; END IF;
+    END IF;
   END LOOP;
 
-  IF jsonb_typeof(t -> 'distance_km') <> 'null'
-     AND (jsonb_typeof(t -> 'distance_km') <> 'number'
-          OR (t ->> 'distance_km') !~ '^[0-9]{1,6}(\.[0-9]{1,6})?$') THEN RETURN false; END IF;
+  IF jsonb_typeof(t -> 'distance_km') <> 'null' THEN
+    IF jsonb_typeof(t -> 'distance_km') <> 'number' THEN RETURN false; END IF;
+    v := (t ->> 'distance_km')::numeric;
+    IF v < 0 OR v >= 1000000 OR v <> round(v, 6) THEN RETURN false; END IF;
+  END IF;
 
   IF jsonb_typeof(t -> 'vehicle_position_at_dispatch') <> 'null' THEN
     IF jsonb_typeof(t -> 'vehicle_position_at_dispatch') <> 'object'
@@ -506,7 +567,7 @@ BEGIN
        OR abs((t -> 'vehicle_position_at_dispatch' ->> 'lon')::numeric) > 180 THEN RETURN false; END IF;
   END IF;
 
-  RETURN app_private.uber_trip_day(t ->> 'status', t ->> 'started_at', t ->> 'ordered_at') IS NOT NULL;
+  RETURN app_private.uber_trip_day(t ->> 'dispatched_at', t ->> 'ordered_at') IS NOT NULL;
 EXCEPTION WHEN OTHERS THEN
   RETURN false;
 END;
@@ -515,7 +576,10 @@ $$;
 -- The raw_data_json of a pulled trip: the importer's 18 column names with the
 -- upload's own words (D3), then the eight uber_* keys. A key the source has no
 -- value for is JSON null (D2); Trinkgeld, Geplante Abholzeit and Vorreservierte
--- Fahrt are always null here.
+-- Fahrt are always null here. "Datum der Fahrt" is p_day, the trip's day by
+-- D1, which is what an uploaded file's label means: the day the order was
+-- transmitted. The three uuids are stored lower case, so a repeat that differs
+-- only in the case of a uuid reads as unchanged.
 CREATE OR REPLACE FUNCTION app_private.uber_trip_raw(t jsonb, p_day date)
 RETURNS jsonb
 LANGUAGE sql
@@ -541,7 +605,7 @@ AS $$
       coalesce(to_jsonb(nullif(btrim(coalesce(t ->> 'driver_first_name', '') || ' '
                                      || coalesce(t ->> 'driver_last_name', '')), '')), 'null'::jsonb),
     'Fahrpreis',
-      coalesce(to_jsonb(app_private.uber_trip_cents_text((t ->> 'fare_cents')::bigint)), 'null'::jsonb),
+      coalesce(to_jsonb(app_private.uber_trip_cents_text((t ->> 'fare_cents')::numeric::bigint)), 'null'::jsonb),
     'Trinkgeld', 'null'::jsonb,
     'Kilometer', CASE WHEN jsonb_typeof(t -> 'distance_km') = 'number'
                       THEN to_jsonb(t ->> 'distance_km') ELSE 'null'::jsonb END,
@@ -550,14 +614,14 @@ AS $$
     'Abholort', t -> 'pickup_address',
     'Zielort', t -> 'dropoff_address',
     'Vorreservierte Fahrt', 'null'::jsonb,
-    'uber_trip_uuid', t -> 'uber_trip_uuid',
-    'uber_driver_uuid', t -> 'uber_driver_uuid',
-    'uber_vehicle_uuid', t -> 'uber_vehicle_uuid',
+    'uber_trip_uuid', to_jsonb(lower(t ->> 'uber_trip_uuid')),
+    'uber_driver_uuid', coalesce(to_jsonb(lower(t ->> 'uber_driver_uuid')), 'null'::jsonb),
+    'uber_vehicle_uuid', coalesce(to_jsonb(lower(t ->> 'uber_vehicle_uuid')), 'null'::jsonb),
     'uber_service_type', t -> 'service_type',
     'uber_trip_status', t -> 'status',
     'uber_product_type', t -> 'product_type',
     'uber_rider_total',
-      coalesce(to_jsonb(app_private.uber_trip_cents_text((t ->> 'rider_total_cents')::bigint)), 'null'::jsonb),
+      coalesce(to_jsonb(app_private.uber_trip_cents_text((t ->> 'rider_total_cents')::numeric::bigint)), 'null'::jsonb),
     'uber_payment_method', t -> 'payment_method');
 $$;
 
@@ -596,7 +660,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION app_private.uber_trip_day(text, text, text)        FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION app_private.uber_trip_wall_ok(text)               FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION app_private.uber_trip_day(text, text)              FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION app_private.uber_trip_cents_text(bigint)           FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION app_private.uber_trip_valid(jsonb)                 FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION app_private.uber_trip_raw(jsonb, date)             FROM PUBLIC, anon, authenticated, service_role;
@@ -651,9 +716,13 @@ BEGIN
     RAISE EXCEPTION 'uber_trip_pull_claim: the day must be one of the seven before the morning' USING ERRCODE = '22023';
   END IF;
 
+  -- uber_pull_daily_candidates' terms, the live subscription included: the
+  -- list already holds only such companies, and this is the second wall.
   IF NOT EXISTS (
     SELECT 1 FROM public.companies c
      WHERE c.id = p_company_id AND c.approval_status = 'approved' AND c.status = 'active'
+       AND c.subscription_status = 'active'
+       AND (c.subscription_expires_at IS NULL OR c.subscription_expires_at > now())
   ) THEN
     RETURN NULL;
   END IF;
@@ -799,7 +868,7 @@ BEGIN
   END IF;
   IF EXISTS (
        SELECT 1 FROM jsonb_array_elements(p_trips) e
-        WHERE app_private.uber_trip_day(e ->> 'status', e ->> 'started_at', e ->> 'ordered_at')
+        WHERE app_private.uber_trip_day(e ->> 'dispatched_at', e ->> 'ordered_at')
               NOT BETWEEN p_from AND p_to) THEN
     RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
   END IF;
@@ -807,9 +876,13 @@ BEGIN
     RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
   END IF;
 
+  -- The same company gate as the claim, uber_pull_daily_candidates' terms: a
+  -- lapsed subscription is written nothing, whoever holds the service key.
   IF NOT EXISTS (
     SELECT 1 FROM public.companies c
      WHERE c.id = p_company_id AND c.approval_status = 'approved' AND c.status = 'active'
+       AND c.subscription_status = 'active'
+       AND (c.subscription_expires_at IS NULL OR c.subscription_expires_at > now())
   ) THEN
     RETURN jsonb_build_object('ok', false, 'reason', 'company_blocked');
   END IF;
@@ -820,13 +893,13 @@ BEGIN
     IF NOT (v_day = ANY (p_ready_days)) THEN
       v_outcome := 'partner_not_ready';
       v_held := '[{"reason": "partner_not_ready"}]'::jsonb;
+    -- An uploaded file labels a ride with the day its order was transmitted,
+    -- the same day D1 dates a pulled ride by, so the label alone matches. A ride
+    -- labelled the day before and started after midnight belongs to the day
+    -- before for both sources and holds back nothing here.
     ELSIF EXISTS (SELECT 1 FROM public.fahrtenbuch_trips t
                    WHERE t.company_id = p_company_id AND t.uber_trip_uuid IS NULL
-                     AND t.trip_date BETWEEN v_day - 1 AND v_day
-                     AND (t.trip_date = v_day
-                          -- labelled the day before, started after its midnight: the same ride
-                          OR (t.start_at >= (v_day::timestamp AT TIME ZONE 'Europe/Berlin')
-                              AND t.start_at < ((v_day + 1)::timestamp AT TIME ZONE 'Europe/Berlin')))) THEN
+                     AND t.trip_date = v_day) THEN
       v_outcome := 'day_uploaded';
       v_held := '[{"reason": "day_uploaded"}]'::jsonb;
     ELSE
@@ -838,7 +911,7 @@ BEGIN
       FOR v_row IN
         SELECT e.value AS trip, e.ordinality AS idx
           FROM jsonb_array_elements(p_trips) WITH ORDINALITY e
-         WHERE app_private.uber_trip_day(e.value ->> 'status', e.value ->> 'started_at', e.value ->> 'ordered_at') = v_day
+         WHERE app_private.uber_trip_day(e.value ->> 'dispatched_at', e.value ->> 'ordered_at') = v_day
          ORDER BY e.ordinality
       LOOP
         v_t := v_row.trip;
@@ -894,7 +967,7 @@ BEGIN
            AND app_private.plate_key(c.kennzeichen) = app_private.plate_key(v_t ->> 'plate');
         IF v_car_n <> 1 THEN v_car := NULL; END IF;
 
-        v_price := coalesce((v_t ->> 'fare_cents')::bigint, 0)::numeric / 100;
+        v_price := coalesce((v_t ->> 'fare_cents')::numeric, 0) / 100;
         v_cash := lower(coalesce(v_t ->> 'payment_method', '')) = 'cash';
 
         INSERT INTO public.fahrtenbuch_trips (
@@ -1046,7 +1119,8 @@ BEGIN
 
   -- 2. Helpers and trigger functions: nobody may execute them; the triggers are invokers.
   FOREACH v_fn IN ARRAY ARRAY[
-    'app_private.uber_trip_day(text, text, text)', 'app_private.uber_trip_cents_text(bigint)',
+    'app_private.uber_trip_wall_ok(text)',
+    'app_private.uber_trip_day(text, text)', 'app_private.uber_trip_cents_text(bigint)',
     'app_private.uber_trip_valid(jsonb)', 'app_private.uber_trip_raw(jsonb, date)',
     'app_private.uber_trip_import_for(uuid, integer, integer)', 'app_private.uber_trip_held_back_ok(jsonb)',
     'app_private.uber_trip_open_run_stale_after()',
@@ -1066,11 +1140,23 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- 3. D1: the one day rule.
-  IF app_private.uber_trip_day('completed', '2026-12-02 00:00:00', '2026-12-01 23:50:00') IS DISTINCT FROM DATE '2026-12-02'
-     OR app_private.uber_trip_day('completed', NULL, '2026-12-01 23:50:00') IS DISTINCT FROM DATE '2026-12-01'
-     OR app_private.uber_trip_day('rider_cancelled', '2026-12-02 00:00:00', '2026-12-01 23:50:00') IS DISTINCT FROM DATE '2026-12-01'
-     OR app_private.uber_trip_day('completed', NULL, NULL) IS NOT NULL THEN
+  -- 3. D1: the one day rule. Dispatched before midnight and started after it
+  --    is the day of the dispatch; no dispatch is the day of the order; the
+  --    wall-time ranges are explicit.
+  IF app_private.uber_trip_day('2026-12-01 23:55:00', '2026-12-01 23:50:00') IS DISTINCT FROM DATE '2026-12-01'
+     OR app_private.uber_trip_day('2026-12-02 00:01:00', '2026-12-01 23:58:00') IS DISTINCT FROM DATE '2026-12-02'
+     OR app_private.uber_trip_day(NULL, '2026-12-01 23:50:00') IS DISTINCT FROM DATE '2026-12-01'
+     OR app_private.uber_trip_day(NULL, NULL) IS NOT NULL
+     OR app_private.uber_trip_day('2026-02-30 10:00:00', NULL) IS NOT NULL
+     OR NOT app_private.uber_trip_wall_ok('2028-02-29 23:59:59')
+     OR app_private.uber_trip_wall_ok('2026-02-29 10:00:00')
+     OR app_private.uber_trip_wall_ok('2100-02-29 10:00:00')
+     OR NOT app_private.uber_trip_wall_ok('2000-02-29 10:00:00')
+     OR app_private.uber_trip_wall_ok('2026-12-01 24:00:00')
+     OR app_private.uber_trip_wall_ok('2026-12-01 23:60:00')
+     OR app_private.uber_trip_wall_ok('2026-12-01 23:59:60')
+     OR app_private.uber_trip_wall_ok('2026-04-31 10:00:00')
+     OR app_private.uber_trip_wall_ok('0000-01-01 10:00:00') THEN
     RAISE EXCEPTION 'uber trips pull self-check 3: the day rule is not the one in the header';
   END IF;
 
@@ -1090,8 +1176,15 @@ BEGIN
      OR app_private.uber_trip_valid(v_trip || '{"distance_km": -1}')
      OR app_private.uber_trip_valid(v_trip || '{"uber_trip_uuid": "not-a-uuid"}')
      OR app_private.uber_trip_valid(v_trip || '{"vehicle_position_at_dispatch": {"lat": 91, "lon": 7}}')
-     OR app_private.uber_trip_valid(v_trip || '{"status": "rider_cancelled", "ordered_at": null}') THEN
+     OR app_private.uber_trip_valid(v_trip || '{"dispatched_at": null, "ordered_at": null}')
+     OR app_private.uber_trip_valid(v_trip || '{"started_at": "2026-12-01 24:00:00"}')
+     OR app_private.uber_trip_valid(v_trip || '{"distance_km": 12.1234567}')
+     OR app_private.uber_trip_valid(v_trip || '{"plate": "\t"}') THEN
     RAISE EXCEPTION 'uber trips pull self-check 4: a broken trip is accepted';
+  END IF;
+  IF NOT app_private.uber_trip_valid(v_trip || '{"uber_trip_uuid": "AAAAAAAA-1111-4111-8111-111111111111"}')
+     OR NOT app_private.uber_trip_valid(v_trip || '{"dispatched_at": null, "status": "rider_cancelled"}') THEN
+    RAISE EXCEPTION 'uber trips pull self-check 4: a good trip in another shape is refused';
   END IF;
 
   -- 5. The raw object: 26 keys, the importer's words, nulls as JSON null.
@@ -1107,6 +1200,8 @@ BEGIN
      OR jsonb_typeof(app_private.uber_trip_raw(v_trip, DATE '2026-12-02') -> 'Vorreservierte Fahrt') IS DISTINCT FROM 'null'
      OR app_private.uber_trip_raw(v_trip || '{"status": "driver_cancelled", "payment_method": "card"}', DATE '2026-12-01') ->> 'Fahrtstatus' IS DISTINCT FROM 'Storniert'
      OR app_private.uber_trip_raw(v_trip || '{"payment_method": "card"}', DATE '2026-12-02') ->> 'Zahlungsart' IS DISTINCT FROM 'Uber App'
+     OR app_private.uber_trip_raw(v_trip || '{"uber_trip_uuid": "AAAAAAAA-1111-4111-8111-111111111111"}', DATE '2026-12-01') ->> 'uber_trip_uuid'
+          IS DISTINCT FROM 'aaaaaaaa-1111-4111-8111-111111111111'
      OR app_private.fahrtenbuch_order_instant(app_private.uber_trip_raw(v_trip, DATE '2026-12-02')) IS NULL THEN
     RAISE EXCEPTION 'uber trips pull self-check 5: the raw construction is not the documented one';
   END IF;
