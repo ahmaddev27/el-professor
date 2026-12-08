@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from './fahrtenbuchExport';
+import { tripDay } from '../../supabase/functions/_shared/uber-trips-core';
 
 // The pull writes the importer's own 18 columns plus eight uber_* keys into
 // raw_data_json, in SQL. This reads the migration and holds that construction
@@ -59,6 +60,14 @@ describe('the Uber trips pull raw record', () => {
     expect(day).toContain('THEN p_started_at ELSE p_ordered_at');
     const uses = MIGRATION.match(/app_private\.uber_trip_day\(/g) ?? [];
     expect(uses.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('the edge job partitions by the same rule as the writer', () => {
+    const ordered = '2026-03-28 23:50:00';
+    const started = '2026-03-29 00:10:00';
+    expect(tripDay({ status: 'completed', ordered_at: ordered, started_at: started })).toBe('2026-03-29');
+    expect(tripDay({ status: 'driver_cancelled', ordered_at: ordered, started_at: started })).toBe('2026-03-28');
+    expect(tripDay({ status: 'completed', ordered_at: ordered, started_at: null })).toBe('2026-03-28');
   });
 
   it('control: a copy without one key is caught', () => {
