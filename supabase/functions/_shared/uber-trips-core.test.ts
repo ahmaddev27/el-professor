@@ -135,6 +135,7 @@ describe('parseTripsBody', () => {
     ['wall time on 30 February', body([trip({ started_at: '2026-02-30 10:05:00' })])],
     ['wall time at 24:00', body([trip({ started_at: '2026-12-01 24:00:00' })])],
     ['distance with seven decimals', body([trip({ distance_km: 4.1234567 })])],
+    ['distance at ten million km', body([trip({ distance_km: 10_000_000 })])],
     ['cents above the limit', body([trip({ fare_cents: 1_000_000_000 })])],
     ['duplicate uuid', body([trip(), trip()])],
     ['day before range', body([trip({ ordered_at: '2026-11-30 10:00:00', started_at: '2026-11-30 10:05:00' })])],

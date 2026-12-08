@@ -211,8 +211,13 @@ function storableInJsonb(value: unknown): boolean {
 
 /** The largest amount in cents a trip may carry, as the database checks it. */
 const MAX_CENTS = 999_999_999;
-/** A distance is below this many kilometres and has at most six decimals. */
-const DISTANCE_LIMIT_KM = 1_000_000;
+/**
+ * A distance is below this many kilometres and has at most six decimals.
+ * Reidey reads up to seven digits before the point (its column is
+ * decimal(10,3)), so the bound sits above anything it can serve: an
+ * impossible distance is stored as Reidey has it, never a refused morning.
+ */
+const DISTANCE_LIMIT_KM = 10_000_000;
 const DISTANCE_SCALE = 1_000_000;
 
 /** A key the trip does not carry reads as null, as the database's `t -> key` does. */

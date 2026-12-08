@@ -493,7 +493,7 @@ $$;
 --   text      null, or a string holding a character other than space, tab,
 --             line feed, carriage return, form feed and vertical tab
 --   time      null, or a wall time by app_private.uber_trip_wall_ok()
---   distance  null, or a number from 0 to below 1 000 000 with at most six
+--   distance  null, or a number from 0 to below 10 000 000 with at most six
 --             decimals, judged by its value (equal to itself rounded to six)
 --   status    one of the three codes
 --   position  null, or an object with numeric lat and lon, |lat| <= 90 and
@@ -558,7 +558,7 @@ BEGIN
   IF jsonb_typeof(t -> 'distance_km') <> 'null' THEN
     IF jsonb_typeof(t -> 'distance_km') <> 'number' THEN RETURN false; END IF;
     v := (t ->> 'distance_km')::numeric;
-    IF v < 0 OR v >= 1000000 OR v <> round(v, 6) THEN RETURN false; END IF;
+    IF v < 0 OR v >= 10000000 OR v <> round(v, 6) THEN RETURN false; END IF;
   END IF;
 
   IF jsonb_typeof(t -> 'vehicle_position_at_dispatch') <> 'null' THEN
