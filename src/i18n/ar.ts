@@ -1346,7 +1346,6 @@ export const ar: PartialDictionary = {
   'doc.workingDays': 'أيام العمل',
   'fleet.actions': 'الإجراءات',
   'fleet.activate': 'تفعيل',
-  'fleet.activeCarsOfLimit': '{active} من {limit} مركبة نشطة',
   'fleet.activeDrivers': 'السائقون النشطون',
   'fleet.addCar': 'إضافة مركبة',
   'fleet.addFixedCost': 'إضافة تكاليف ثابتة جديدة',
@@ -1369,9 +1368,6 @@ export const ar: PartialDictionary = {
   'fleet.carDeleteFailed': 'تعذّر حذف المركبة: {error}',
   'fleet.carDeleted': 'تم حذف المركبة بنجاح',
   'fleet.carFormDescription': 'رقم اللوحة ومواعيد TÜV وحتى سائقين اثنين.',
-  'fleet.carLimitReachedBody': 'يسمح اشتراكك بحد أقصى {limit} مركبة نشطة. تواصل معنا لرفع الحد.',
-  'fleet.carLimitReachedHeading': 'تم بلوغ حد المركبات.',
-  'fleet.carLimitReachedToast': 'تم بلوغ حد المركبات. يسمح اشتراكك بحد أقصى {limit} مركبة نشطة.',
   'fleet.carUpdated': 'تم تحديث المركبة بنجاح',
   'fleet.carsCaption': 'المركبات، تصفية TÜV: {filter}',
   'fleet.carsLoadFailed': 'تعذّر تحميل المركبات: {error}',
@@ -7608,4 +7604,5 @@ export const ar: PartialDictionary = {
   'abr.mail.nobodyMonth': 'لا يملك أي سائق عنوان بريد إلكتروني لهذا الشهر.',
   'abr.mail.sendMonth': 'إرسال الشهر إلى كل سائق',
   'abr.handover.replacesWeekly': 'تُستبدل المبالغ المسجَّلة سابقًا لأسابيع بعينها عند الحفظ.',
+  'fleet.activeCarsCount': 'المركبات النشطة: {count}',
 };
