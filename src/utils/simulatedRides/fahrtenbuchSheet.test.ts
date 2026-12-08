@@ -83,7 +83,8 @@ describe('the rides in Uber\'s formats', () => {
     expect(String(first[5])).toMatch(/^-?\d+\.\d{6} -?\d+\.\d{6}$/);
     expect(first[2]).toBe(FAHRTENBUCH_NO_VALUE);
     expect(first[3]).toBe(String(first[0]).slice(0, 10));
-    expect(['Online', 'Bar']).toContain(first[14]);
+    expect(['App', 'Bar']).toContain(first[14]);
+    expect(rows.slice(1, -2).some(r => r[14] === 'Online')).toBe(false);
     expect(['Ja', 'Nein']).toContain(first[17]);
     for (const n of [11, 12, 13]) expect(typeof first[n]).toBe('number');
   });

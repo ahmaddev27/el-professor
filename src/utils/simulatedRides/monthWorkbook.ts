@@ -669,7 +669,8 @@ export function checkTables(
 export const FAHRTENBUCH_NO_VALUE = '\\N';
 
 /** The words the importer already reads: `abgeschlossen`, a cancel word, `Bar`, and anything else as online. */
-const BOOK_PAYMENT_WORD: Record<SimRide['payment'], string> = { App: 'Online', Bar: 'Bar' };
+// Uber's own word for the in-app payment, measured on staging 08.12.2026.
+const BOOK_PAYMENT_WORD: Record<SimRide['payment'], string> = { App: 'App', Bar: 'Bar' };
 
 /** `lat lon`, a dot as the decimal point and six decimals, as the return check reads the column. */
 const positionText = (p: { lat: number; lon: number }): string => `${p.lat.toFixed(6)} ${p.lon.toFixed(6)}`;
