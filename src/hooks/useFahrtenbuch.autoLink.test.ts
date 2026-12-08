@@ -56,7 +56,14 @@ describe('createImport links the waiting notes', () => {
     world.rpc = () => ({ data: { ok: true, notes: 3, linked: 2, skipped: { ambiguous: 1 } }, error: null });
     const r = await runImport();
     expect(r.importId).toBe('imp-1');
-    expect(r.autoLink).toEqual({ linked: 2, skipped: { ambiguous: 1 } });
+    expect(r.autoLink).toEqual({ linked: 2, skipped: { ambiguous: 1 }, failed: 0 });
+  });
+
+  it('passes the count of failed notes through', async () => {
+    world.rpc = () => ({ data: { ok: true, notes: 3, linked: 1, skipped: {},
+      failed: [{ note_id: 'a', hint: 'h' }, { note_id: 'b', hint: 'h' }] }, error: null });
+    const r = await runImport();
+    expect(r.autoLink).toEqual({ linked: 1, skipped: {}, failed: 2 });
   });
 
   it('reports no result when no note waited', async () => {

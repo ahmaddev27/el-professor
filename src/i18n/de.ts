@@ -8058,4 +8058,9 @@ export const de = {
   'noteTrips.state.automatic':    'automatisch',
   'notes.trips.rideReidey':       'Fahrt laut Reidey: {time}',
   'notes.trips.rideReidey.route': 'Fahrt laut Reidey: {time} · {route}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failedNotes.one':   '1 Notiz konnte nicht verknüpft werden.',
+  'imp.autoLink.failedNotes.other': '{count} Notizen konnten nicht verknüpft werden.',
+  'imp.autoLink.protected':         'Die verknüpften Fahrten sind jetzt geschützte Fahrten; ein erneuter Import dieses Monats wird abgelehnt.',
 } as const;

@@ -7,7 +7,12 @@ describe('readAutoLinkAnswer', () => {
   });
   it('carries the counts when notes waited', () => {
     expect(readAutoLinkAnswer({ data: { ok: true, notes: 3, linked: 2, skipped: { ambiguous: 1 } }, error: null }))
-      .toEqual({ linked: 2, skipped: { ambiguous: 1 } });
+      .toEqual({ linked: 2, skipped: { ambiguous: 1 }, failed: 0 });
+  });
+  it('counts the notes that failed, never their ids or hints', () => {
+    expect(readAutoLinkAnswer({ data: { ok: true, notes: 3, linked: 1, skipped: {},
+      failed: [{ note_id: 'n1', hint: 'x' }, { note_id: 'n2', hint: 'y' }] }, error: null }))
+      .toEqual({ linked: 1, skipped: {}, failed: 2 });
   });
   it('carries a refusal as an error, never as a count', () => {
     expect(readAutoLinkAnswer({ data: { ok: false, reason: 'not_authorized' }, error: null }))

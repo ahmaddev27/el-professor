@@ -7615,4 +7615,7 @@ export const ar: PartialDictionary = {
   'noteTrips.state.automatic': 'تلقائي',
   'notes.trips.rideReidey': 'الرحلة بحسب Reidey: {time}',
   'notes.trips.rideReidey.route': 'الرحلة بحسب Reidey: {time} · {route}',
+  'imp.autoLink.failedNotes.one': 'تعذّر ربط ملاحظة واحدة.',
+  'imp.autoLink.failedNotes.other': 'تعذّر ربط {count} من الملاحظات.',
+  'imp.autoLink.protected': 'أصبحت الرحلات المرتبطة رحلات محمية (geschützte Fahrten)، وسيُرفض استيراد هذا الشهر مرة أخرى.',
 };

@@ -178,6 +178,10 @@ INSERT INTO fahrtenbuch_imports (id, company_id, month, year, file_name, importe
 INSERT INTO fahrtenbuch_imports (id, company_id, month, year, file_name, imported_by, file_sha256, is_simulated)
 VALUES (_na_id('import:sim'), 'c0000000-0000-4000-8000-00000000000a', 9, 2026, 'na-sim.xlsx',
         'a0000000-0000-4000-8000-000000000001', md5('na-s')||md5('na-s'), true);
+INSERT INTO fahrtenbuch_imports (id, company_id, month, year, file_name, imported_by, file_sha256) VALUES
+  (_na_id('import:im4'), 'c0000000-0000-4000-8000-00000000000a', 10, 2026, 'na-im4.xlsx', 'a0000000-0000-4000-8000-000000000001', md5('na-l')||md5('na-l')),
+  (_na_id('import:im5'), 'c0000000-0000-4000-8000-00000000000a', 11, 2026, 'na-im5.xlsx', 'a0000000-0000-4000-8000-000000000001', md5('na-m')||md5('na-m')),
+  (_na_id('import:im6'), 'c0000000-0000-4000-8000-00000000000a', 12, 2026, 'na-im6.xlsx', 'a0000000-0000-4000-8000-000000000001', md5('na-n')||md5('na-n'));
 
 -- Scenario i lives in its own hour, so no two scenarios can see each other.
 CREATE OR REPLACE FUNCTION _na_base(p_i integer) RETURNS timestamptz LANGUAGE sql IMMUTABLE AS
@@ -275,6 +279,16 @@ SELECT _na_trip('imp2', _na_base(24) + interval '5 seconds', p_import => 'im2');
 SELECT _na_note('imp2', _na_base(24));
 SELECT _na_trip('imp3', _na_base(26) + interval '5 seconds', p_import => 'im3');
 SELECT _na_note('imp3', _na_base(26));
+-- the import path at the edge of the tolerance: 119 seconds is in, 121 is out
+SELECT _na_trip('im4', _na_base(30) + interval '119 seconds', p_import => 'im4');
+SELECT _na_note('im4', _na_base(30));
+SELECT _na_trip('im5', _na_base(32) + interval '121 seconds', p_import => 'im5');
+SELECT _na_note('im5', _na_base(32));
+-- two notes in one import, for the failure isolation
+SELECT _na_trip('fa', _na_base(34) + interval '5 seconds', p_import => 'im6');
+SELECT _na_note('fa', _na_base(34));
+SELECT _na_trip('fb', _na_base(36) + interval '5 seconds', p_import => 'im6');
+SELECT _na_note('fb', _na_base(36));
 
 /* One scenario's result as the owner runs it, always rolled back:
    `linked=<n> <skipped> live=<trip tag:method:basis,...>`. */
@@ -486,6 +500,11 @@ BEGIN
           OR has_function_privilege('authenticated', 'app_private.note_trip_autolink(uuid, uuid[], uuid)', 'EXECUTE')
           OR has_function_privilege('service_role', 'app_private.note_trip_autolink(uuid, uuid[], uuid)', 'EXECUTE'))::text),
     'false');
+  PERFORM _na_rec('§6 the tolerance function has no API grant',
+    (SELECT (has_function_privilege('anon', 'app_private.note_trip_autolink_tolerance()', 'EXECUTE')
+          OR has_function_privilege('authenticated', 'app_private.note_trip_autolink_tolerance()', 'EXECUTE')
+          OR has_function_privilege('service_role', 'app_private.note_trip_autolink_tolerance()', 'EXECUTE'))::text),
+    'false');
   PERFORM _na_rec('§6 the import function is authenticated''s alone',
     (SELECT (has_function_privilege('anon', 'public.note_trip_autolink_import(uuid)', 'EXECUTE')
           OR has_function_privilege('service_role', 'public.note_trip_autolink_import(uuid)', 'EXECUTE'))::text
@@ -504,18 +523,56 @@ DECLARE
   v_fn  constant regprocedure := 'app_private.note_trip_autolink(uuid, uuid[], uuid)'::regprocedure;
   v_imp constant regprocedure := 'public.note_trip_autolink_import(uuid)'::regprocedure;
   v_grd constant regprocedure := 'public.driver_note_trips_guard_link_method()'::regprocedure;
+  v_tol constant regprocedure := 'app_private.note_trip_autolink_tolerance()'::regprocedure;
+  v_admin  constant text := 'a0000000-0000-4000-8000-000000000001';
   v_viewer constant text := 'a0000000-0000-4000-8000-000000000003';
   v_adminb constant text := 'b0000000-0000-4000-8000-000000000001';
+  v_call4  constant text := format('SELECT public.note_trip_autolink_import(%L)::text', _na_id('import:im4'));
+  v_call5  constant text := format('SELECT public.note_trip_autolink_import(%L)::text', _na_id('import:im5'));
+  v_call6  constant text := format('SELECT public.note_trip_autolink_import(%L)::text', _na_id('import:im6'));
   v_call   constant text := format('SELECT public.note_trip_autolink_import(%L)::text', _na_id('import:imp'));
 BEGIN
   PERFORM _na_rec('control: a wider tolerance links 121 seconds',
-    _na_mutant(v_fn, 'c_tolerance_seconds constant integer := 120', 'c_tolerance_seconds constant integer := 130',
+    _na_mutant(v_tol, 'secs => 120', 'secs => 130',
                $q$SELECT _na_probe(ARRAY['s2'])$q$),
     'linked=1 {} live=s2:automatic_reidey:ordered_at');
   PERFORM _na_rec('control: a narrower tolerance drops 119 seconds',
-    _na_mutant(v_fn, 'c_tolerance_seconds constant integer := 120', 'c_tolerance_seconds constant integer := 100',
+    _na_mutant(v_tol, 'secs => 120', 'secs => 100',
                $q$SELECT _na_probe(ARRAY['s1'])$q$),
     'linked=0 {"no_candidate": 1} live=');
+  -- The import's pre-filter reads the same tolerance: 119 seconds link through
+  -- it, 121 do not, and a copy of the literal in the filter alone is caught.
+  PERFORM _na_rec('§7 119 seconds link through the import path',
+    _na_call(v_admin, v_call4, false), '{"ok": true, "notes": 1, "failed": [], "linked": 1, "skipped": {}}');
+  PERFORM _na_rec('§7 121 seconds are not even selected by the import path',
+    _na_call(v_admin, v_call5, false), '{"ok": true, "notes": 0, "failed": [], "linked": 0, "skipped": {}}');
+  PERFORM _na_rec('control: a narrower literal in the import''s pre-filter only, 119 seconds no longer link',
+    _na_mutant(v_imp, 'c_tolerance constant interval := app_private.note_trip_autolink_tolerance()',
+               'c_tolerance constant interval := interval ''60 seconds''', v_call4, v_admin),
+    '{"ok": true, "notes": 0, "failed": [], "linked": 0, "skipped": {}}');
+  PERFORM _na_rec('control: the shared tolerance widened, the import path links 121 seconds',
+    _na_mutant(v_tol, 'secs => 120', 'secs => 130', v_call5, v_admin),
+    '{"ok": true, "notes": 1, "failed": [], "linked": 1, "skipped": {}}');
+  -- One note failing must not strand the next. No product wall raises for a
+  -- single note here, so the kit adds a trigger that raises for note fa only.
+  CREATE FUNCTION _na_force_fail() RETURNS trigger LANGUAGE plpgsql AS $f$
+  BEGIN
+    IF NEW.note_id = (SELECT id FROM driver_notes WHERE note_text = 'NA fa') THEN
+      RAISE EXCEPTION 'kit' USING ERRCODE = 'P0001', HINT = 'kit_forced';
+    END IF;
+    RETURN NEW;
+  END $f$;
+  CREATE TRIGGER _na_force_fail BEFORE INSERT ON driver_note_trips
+    FOR EACH ROW EXECUTE FUNCTION _na_force_fail();
+  PERFORM _na_rec('§7 note fa fails, note fb in the same import still links',
+    _na_call(v_admin, v_call6, false),
+    format('{"ok": true, "notes": 2, "failed": [{"hint": "kit_forced", "note_id": "%s"}], "linked": 1, "skipped": {}}',
+           _na_id('note:fa')));
+  PERFORM _na_rec('control: no per-note subtransaction, the first failure aborts the import',
+    _na_mutant(v_imp, 'EXCEPTION WHEN OTHERS THEN', 'EXCEPTION WHEN SQLSTATE ''ZZ999'' THEN', v_call6, v_admin),
+    'ERR P0001 kit_forced');
+  DROP TRIGGER _na_force_fail ON driver_note_trips;
+  DROP FUNCTION _na_force_fail();
   PERFORM _na_rec('control: cancelled let through, the table refuses it instead',
     _na_mutant(v_fn, 'NOT t.is_canceled', 'true', $q$SELECT _na_probe(ARRAY['s5a'])$q$, 'owner',
                'AND t.trip_status = ''completed''', 'AND true'),
@@ -554,10 +611,10 @@ BEGIN
     'rows 1');
   PERFORM _na_rec('control: the company term removed, another company''s administrator gets past the gate and still links nothing of A''s',
     _na_mutant(v_imp, 'v_import_co IS DISTINCT FROM v_company', 'false', v_call, v_adminb),
-    '{"ok": true, "notes": 0, "linked": 0, "skipped": {}}');
+    '{"ok": true, "notes": 0, "failed": [], "linked": 0, "skipped": {}}');
   PERFORM _na_rec('control: the page gate removed, a viewer links',
     _na_mutant(v_imp, 'NOT public.current_role_permits(''documents'', true)', 'false', v_call, v_viewer),
-    '{"ok": true, "notes": 1, "linked": 1, "skipped": {}}');
+    '{"ok": true, "notes": 1, "failed": [], "linked": 1, "skipped": {}}');
 END $$;
 
 -- ─── §5 the import RPC ───────────────────────────────────────────────────────
@@ -599,13 +656,13 @@ BEGIN
   PERFORM _na_rec('§5 an editor, who may not edit documents, is not_authorized',
     _na_call(v_editor, v_call1), '{"ok": false, "reason": "not_authorized"}');
   PERFORM _na_rec('§5 an administrator links the waiting note',
-    _na_call(v_admin, v_call1), '{"ok": true, "notes": 1, "linked": 1, "skipped": {}}');
+    _na_call(v_admin, v_call1), '{"ok": true, "notes": 1, "failed": [], "linked": 1, "skipped": {}}');
   PERFORM _na_rec('§5 …as the system: no creator, the method and the basis',
     (SELECT l.link_method || ':' || coalesce(l.match_basis, '-') || ':' || (l.created_by IS NULL)::text
        FROM driver_note_trips l WHERE l.note_id = _na_id('note:imp1') AND l.removed_at IS NULL),
     'automatic_reidey:ordered_at:true');
   PERFORM _na_rec('§5 a second call finds nothing waiting',
-    _na_call(v_admin, v_call1), '{"ok": true, "notes": 0, "linked": 0, "skipped": {}}');
+    _na_call(v_admin, v_call1), '{"ok": true, "notes": 0, "failed": [], "linked": 0, "skipped": {}}');
 
   -- a support session
   v_open := (SELECT _na_call(_na_id('user:owner')::text,
@@ -616,7 +673,7 @@ BEGIN
   PERFORM _na_rec('§5 a support session links, and the import''s company is its company',
     _na_call(_na_id('user:owner')::text,
       format('SELECT public.note_trip_autolink_import(%L)::text', _na_id('import:im2')), true, _na_id('session:owner')),
-    '{"ok": true, "notes": 1, "linked": 1, "skipped": {}}');
+    '{"ok": true, "notes": 1, "failed": [], "linked": 1, "skipped": {}}');
   PERFORM _na_rec('§5 …and the link leaves exactly one support-write audit row',
     (SELECT count(*)::text FROM app_private.platform_audit_log l
       WHERE l.id > v_mark AND l.action = 'support_write.driver_note_trips.insert'), '1');

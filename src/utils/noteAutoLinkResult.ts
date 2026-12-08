@@ -4,7 +4,7 @@
  * and the notes can be linked by hand, so the failure is only said.
  */
 export type AutoLinkOutcome =
-  | { linked: number; skipped: Record<string, number> }
+  | { linked: number; skipped: Record<string, number>; failed: number }
   | { error: string };
 
 interface RpcAnswer {
@@ -16,8 +16,8 @@ interface RpcAnswer {
 export function readAutoLinkAnswer(answer: RpcAnswer): AutoLinkOutcome | null {
   if (answer.error) return { error: answer.error.message ?? 'unknown' };
   const d = answer.data as { ok?: boolean; reason?: string; notes?: number; linked?: number;
-    skipped?: Record<string, number> } | null;
+    skipped?: Record<string, number>; failed?: unknown[] } | null;
   if (!d || d.ok !== true) return { error: d?.reason ?? 'unknown' };
   if (!d.notes) return null;
-  return { linked: d.linked ?? 0, skipped: d.skipped ?? {} };
+  return { linked: d.linked ?? 0, skipped: d.skipped ?? {}, failed: Array.isArray(d.failed) ? d.failed.length : 0 };
 }

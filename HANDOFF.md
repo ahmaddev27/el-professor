@@ -6,6 +6,7 @@ Last updated: **08.12.2026**
   1. **Trip order time.** `fahrtenbuch_trips.order_transmitted_at` read at import, backfilled, protected; SQL and TypeScript readers held equal by a parity self-check and test.
   2. **Reference on the note.** Five nullable columns on submissions and notes, kept whole or dropped whole by the door (`ride_reference_dropped`).
   3. **Auto match.** `app_private.note_trip_autolink`, 120 s, one fitting trip, never a removed pair; run by `partner_note_apply` and by `note_trip_autolink_import` after an import. The link records `link_method` and `match_basis`; a client cannot write `automatic_reidey`.
+  3b. **Review round 2 (08.12.2026).** One tolerance function for both readers; per-note failure isolation in the import (`failed`); the import summary says the linked trips are now geschützte Fahrten; migration `20261208120000_note_ride_redaction.sql` redacts `ride_from`/`ride_to` in the support-write audit (owner default D10, skip if he answers no).
   4. **Screens.** Import summary line, "Fahrt laut Reidey" on the Notes page, "automatisch" badge.
   5. **Defaults D1-D9 taken as written in the brief**; the owner can change them. Open: U1 which Reidey time is the Uber order time (both are compared), U2 which companies run the dispatch session, U3 Reidey's address retention.
   6. **Not built:** nothing of the brief's 3.x; follow-ups in the brief's section 7.

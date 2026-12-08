@@ -304,7 +304,7 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
     findColumnMapping, rememberColumnMapping,
   } = useFahrtenbuch();
   const { success, error: showError } = useToast();
-  const { t, language } = useTranslation();
+  const { t, tPlural, language } = useTranslation();
 
   const [step, setStep] = useState(0);
   const [importing, setImporting] = useState(false);
@@ -712,8 +712,14 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
       }));
       if (result.autoLink) {
         if ('error' in result.autoLink) showError(t('imp.autoLink.failed'), t('imp.autoLink.failedDetail'));
-        else if (result.autoLink.linked > 0) {
-          success(t('imp.autoLink.title'), t('imp.autoLink.linked', { count: result.autoLink.linked }));
+        else {
+          if (result.autoLink.linked > 0) {
+            success(t('imp.autoLink.title'), `${t('imp.autoLink.linked', { count: result.autoLink.linked })} ${t('imp.autoLink.protected')}`);
+          }
+          if (result.autoLink.failed > 0) {
+            showError(t('imp.autoLink.failed'), tPlural(
+              { one: 'imp.autoLink.failedNotes.one', other: 'imp.autoLink.failedNotes.other' }, result.autoLink.failed));
+          }
         }
       }
       reset();

@@ -10,8 +10,10 @@
 --
 --  Decisions (brief of 08.12.2026, section 2; the owner may change any of them
 --  and each is one constant or one line here):
---    D1  the tolerance is 120 seconds, one constant in
---        app_private.note_trip_autolink; the kit asserts 119 s links and 121 s not.
+--    D1  the tolerance is 120 seconds, written once in
+--        app_private.note_trip_autolink_tolerance(), which the match and the
+--        import's pre-filter both call; the kit asserts 119 s links and 121 s
+--        not, through the import path as well.
 --    D2  the reference carries both instants. A trip matches within D1 of
 --        either, on its order_transmitted_at (20261208100000), never start_at.
 --        driver_note_trips.match_basis says which one matched.
@@ -244,6 +246,23 @@ ALTER TABLE public.driver_note_trips ENABLE ALWAYS TRIGGER driver_note_trips_gua
 
 -- ─── 4. the automatic link ──────────────────────────────────────────────────
 
+-- D1. The one place the tolerance is written. The match and the import's
+-- pre-filter both read it, so the filter can never be narrower than the match.
+-- LANGUAGE plpgsql with a fixed search_path, so the planner never folds it away.
+CREATE OR REPLACE FUNCTION app_private.note_trip_autolink_tolerance()
+RETURNS interval
+LANGUAGE plpgsql
+STABLE
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  RETURN make_interval(secs => 120);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION app_private.note_trip_autolink_tolerance()
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION app_private.note_trip_autolink(
   p_company_id uuid, p_note_ids uuid[], p_import_id uuid)
 RETURNS jsonb
@@ -252,10 +271,10 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  -- D1. The one place the tolerance is written; tests/rls/note-trip-autolink.sql
-  -- asserts that 119 seconds link and 121 do not.
-  c_tolerance_seconds constant integer := 120;
-  v_iv      interval := make_interval(secs => c_tolerance_seconds);
+  -- D1. Read from app_private.note_trip_autolink_tolerance(), which the import
+  -- reads too; tests/rls/note-trip-autolink.sql asserts that 119 seconds link
+  -- and 121 do not, through the match and through the import.
+  v_iv      interval := app_private.note_trip_autolink_tolerance();
   v_linked  integer;
   v_skipped jsonb;
 BEGIN
@@ -352,13 +371,20 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  c_tolerance constant interval := interval '120 seconds';
+  -- D1. The same function the match reads: this is a pre-filter and must never
+  -- be narrower than the match.
+  c_tolerance constant interval := app_private.note_trip_autolink_tolerance();
   v_company   uuid := public.get_active_company_id();
   v_import_co uuid;
   v_lo        timestamptz;
   v_hi        timestamptz;
   v_notes     uuid[];
-  v_result    jsonb;
+  v_note      uuid;
+  v_one       jsonb;
+  v_linked    integer := 0;
+  v_skipped   jsonb := '{}'::jsonb;
+  v_failed    jsonb := '[]'::jsonb;
+  v_reason    record;
 BEGIN
   IF p_import_id IS NULL THEN
     RAISE EXCEPTION 'invalid argument' USING ERRCODE = '22023', HINT = 'invalid_request';
@@ -386,16 +412,35 @@ BEGIN
                         WHERE l.note_id = n.id AND l.removed_at IS NULL);
   END IF;
   IF v_notes IS NULL THEN
-    RETURN jsonb_build_object('ok', true, 'notes', 0, 'linked', 0, 'skipped', '{}'::jsonb);
+    RETURN jsonb_build_object('ok', true, 'notes', 0, 'linked', 0, 'skipped', '{}'::jsonb, 'failed', '[]'::jsonb);
   END IF;
 
-  v_result := app_private.note_trip_autolink(v_company, v_notes, p_import_id);
-  RETURN jsonb_build_object('ok', true, 'notes', cardinality(v_notes)) || v_result;
+  -- One note per subtransaction: a raise on one note is reported for that note
+  -- and never strands the notes after it. The failure carries the HINT, or the
+  -- SQLSTATE when there is none, and never the message.
+  FOREACH v_note IN ARRAY v_notes LOOP
+    BEGIN
+      v_one := app_private.note_trip_autolink(v_company, ARRAY[v_note], p_import_id);
+      v_linked := v_linked + (v_one ->> 'linked')::integer;
+      FOR v_reason IN SELECT key, value FROM jsonb_each_text(v_one -> 'skipped') LOOP
+        v_skipped := v_skipped || jsonb_build_object(
+          v_reason.key, coalesce((v_skipped ->> v_reason.key)::integer, 0) + v_reason.value::integer);
+      END LOOP;
+    EXCEPTION WHEN OTHERS THEN
+      DECLARE v_hint text; v_state text;
+      BEGIN
+        GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT, v_state = RETURNED_SQLSTATE;
+        v_failed := v_failed || jsonb_build_object('note_id', v_note, 'hint', coalesce(nullif(v_hint, ''), v_state));
+      END;
+    END;
+  END LOOP;
+  RETURN jsonb_build_object('ok', true, 'notes', cardinality(v_notes), 'linked', v_linked,
+                            'skipped', v_skipped, 'failed', v_failed);
 END;
 $$;
 
 COMMENT ON FUNCTION public.note_trip_autolink_import(uuid) IS
-  'After a Fahrtenbuch import: links the company''s waiting notes that name a ride in that import. Asks the active company and the documents page itself; a refusal is a return value. 20261208110000.';
+  'After a Fahrtenbuch import: links the company''s waiting notes that name a ride in that import. Asks the active company and the documents page itself; a refusal is a return value. One note failing does not stop the next: it is answered in `failed` with its hint. 20261208110000.';
 
 REVOKE ALL ON FUNCTION public.note_trip_autolink_import(uuid)
   FROM PUBLIC, anon, authenticated, service_role;
@@ -633,13 +678,32 @@ BEGIN
   SELECT p.prosrc INTO v_def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'app_private' AND p.proname = 'note_trip_autolink';
   FOREACH v_frag IN ARRAY ARRAY[
-    'c_tolerance_seconds constant integer := 120', 'NOT t.is_canceled', 'NOT t.is_simulated',
+    'app_private.note_trip_autolink_tolerance()', 'NOT t.is_canceled', 'NOT t.is_simulated',
     't.trip_status = ''completed''', 't.original_driver_id = a.driver_id',
     't.assigned_driver_id IS NOT DISTINCT FROM t.original_driver_id',
     'r.removed_at IS NOT NULL', 'l.removed_at IS NULL', '''automatic_reidey''', 'p.n = 1'
   ] LOOP
     IF position(v_frag IN v_def) = 0 THEN v_miss := v_miss || ('autolink:' || v_frag); END IF;
   END LOOP;
+
+  -- 5b. the tolerance is written once, in one function no API role can execute,
+  -- and both the match and the import read it.
+  SELECT p.prosrc INTO v_def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'app_private' AND p.proname = 'note_trip_autolink_tolerance';
+  IF v_def IS NULL OR position('secs => 120' IN v_def) = 0 THEN
+    v_miss := v_miss || 'tolerance: function missing or not 120 seconds'::text;
+  END IF;
+  IF has_function_privilege('anon', 'app_private.note_trip_autolink_tolerance()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'app_private.note_trip_autolink_tolerance()', 'EXECUTE')
+     OR has_function_privilege('service_role', 'app_private.note_trip_autolink_tolerance()', 'EXECUTE') THEN
+    v_miss := v_miss || 'tolerance: callable by an API role'::text;
+  END IF;
+  SELECT p.prosrc INTO v_def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public' AND p.proname = 'note_trip_autolink_import';
+  IF position('app_private.note_trip_autolink_tolerance()' IN v_def) = 0
+     OR v_def ~ '\d+ seconds' OR position('EXCEPTION WHEN OTHERS' IN v_def) = 0 THEN
+    v_miss := v_miss || 'import: no shared tolerance, a literal one, or no per-note subtransaction'::text;
+  END IF;
 
   -- 6. the import function: definer, fixed search_path, authenticated only.
   IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

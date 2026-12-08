@@ -7984,4 +7984,9 @@ export const en: PartialDictionary = {
   'noteTrips.state.automatic':    'automatic',
   'notes.trips.rideReidey':       'Ride according to Reidey: {time}',
   'notes.trips.rideReidey.route': 'Ride according to Reidey: {time} · {route}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failedNotes.one':   '1 note could not be linked.',
+  'imp.autoLink.failedNotes.other': '{count} notes could not be linked.',
+  'imp.autoLink.protected':         'The linked trips are now protected trips (geschützte Fahrten); importing this month again will be refused.',
 };
