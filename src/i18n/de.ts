@@ -1431,7 +1431,6 @@ export const de = {
   'doc.workingDays':                       'Arbeitstage',
   'fleet.actions':                         'Aktionen',
   'fleet.activate':                        'Aktivieren',
-  'fleet.activeCarsOfLimit':               '{active} von {limit} aktiven Fahrzeugen',
   'fleet.activeDrivers':                   'Aktive Fahrer',
   'fleet.addCar':                          'Fahrzeug hinzufügen',
   'fleet.addFixedCost':                    'Neue Fixkosten hinzufügen',
@@ -1454,9 +1453,6 @@ export const de = {
   'fleet.carDeleteFailed':                 'Fehler beim Löschen des Fahrzeugs: {error}',
   'fleet.carDeleted':                      'Fahrzeug erfolgreich gelöscht',
   'fleet.carFormDescription':              'Kennzeichen, TÜV-Termine und bis zu zwei Fahrer.',
-  'fleet.carLimitReachedBody':             'Ihr Abonnement erlaubt maximal {limit} aktive Fahrzeuge. Kontaktieren Sie uns um Ihr Limit zu erhöhen.',
-  'fleet.carLimitReachedHeading':          'Fahrzeuglimit erreicht.',
-  'fleet.carLimitReachedToast':            'Fahrzeuglimit erreicht. Ihr Abonnement erlaubt maximal {limit} aktive Fahrzeuge.',
   'fleet.carUpdated':                      'Fahrzeug erfolgreich aktualisiert',
   'fleet.carsCaption':                     'Fahrzeuge, TÜV-Filter: {filter}',
   'fleet.carsLoadFailed':                  'Fehler beim Laden der Fahrzeuge: {error}',
@@ -8063,4 +8059,5 @@ export const de = {
   'imp.autoLink.failedNotes.one':   '1 Notiz konnte nicht verknüpft werden.',
   'imp.autoLink.failedNotes.other': '{count} Notizen konnten nicht verknüpft werden.',
   'imp.autoLink.protected':         'Die verknüpften Fahrten sind jetzt geschützte Fahrten; ein erneuter Import dieses Monats wird abgelehnt.',
+  'fleet.activeCarsCount': '{count} aktive Fahrzeuge',
 } as const;

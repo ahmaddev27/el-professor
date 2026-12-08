@@ -1346,7 +1346,6 @@ export const ar: PartialDictionary = {
   'doc.workingDays': 'أيام العمل',
   'fleet.actions': 'الإجراءات',
   'fleet.activate': 'تفعيل',
-  'fleet.activeCarsOfLimit': '{active} من {limit} مركبة نشطة',
   'fleet.activeDrivers': 'السائقون النشطون',
   'fleet.addCar': 'إضافة مركبة',
   'fleet.addFixedCost': 'إضافة تكاليف ثابتة جديدة',
@@ -1369,9 +1368,6 @@ export const ar: PartialDictionary = {
   'fleet.carDeleteFailed': 'تعذّر حذف المركبة: {error}',
   'fleet.carDeleted': 'تم حذف المركبة بنجاح',
   'fleet.carFormDescription': 'رقم اللوحة ومواعيد TÜV وحتى سائقين اثنين.',
-  'fleet.carLimitReachedBody': 'يسمح اشتراكك بحد أقصى {limit} مركبة نشطة. تواصل معنا لرفع الحد.',
-  'fleet.carLimitReachedHeading': 'تم بلوغ حد المركبات.',
-  'fleet.carLimitReachedToast': 'تم بلوغ حد المركبات. يسمح اشتراكك بحد أقصى {limit} مركبة نشطة.',
   'fleet.carUpdated': 'تم تحديث المركبة بنجاح',
   'fleet.carsCaption': 'المركبات، تصفية TÜV: {filter}',
   'fleet.carsLoadFailed': 'تعذّر تحميل المركبات: {error}',
@@ -7618,4 +7614,5 @@ export const ar: PartialDictionary = {
   'imp.autoLink.failedNotes.one': 'تعذّر ربط ملاحظة واحدة.',
   'imp.autoLink.failedNotes.other': 'تعذّر ربط {count} من الملاحظات.',
   'imp.autoLink.protected': 'أصبحت الرحلات المرتبطة رحلات محمية (geschützte Fahrten)، وسيُرفض استيراد هذا الشهر مرة أخرى.',
+  'fleet.activeCarsCount': 'المركبات النشطة: {count}',
 };
