@@ -81,6 +81,12 @@ export interface TripImportFacts {
   source_row_key: string | null;
   source_row_key_basis: SourceRowKeyBasis | null;
   /**
+   * The instant of the file's "Uhrzeit der Auftragsübermittlung" (`20261208100000`),
+   * NULL when it held no readable full date and time. What an automatic note link
+   * matches on; never start_at.
+   */
+  order_transmitted_at: string | null;
+  /**
    * The fee a declined order earned, in integer cents, or null when none is
    * recorded (`20261027170000`). Never a fare: the table's
    * `fahrtenbuch_trips_declined_fee_check` refuses it on a completed trip,
