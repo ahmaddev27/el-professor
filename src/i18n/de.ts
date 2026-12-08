@@ -8047,5 +8047,17 @@ export const de = {
   'abr.handover.replacesWeekly': 'Bereits erfasste Beträge einzelner Wochen werden beim Speichern ersetzt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failed':          'Notizen nicht verknüpft',
+  'imp.autoLink.failedDetail':    'Der Import ist gespeichert. Die Notizen konnten nicht automatisch mit Fahrten verknüpft werden; sie lassen sich in den Notizen von Hand zuordnen.',
+  'imp.autoLink.linked':          '{count} Notizen automatisch mit Fahrten verknüpft.',
+  'imp.autoLink.title':           'Notizen verknüpft',
+  'noteTrips.state.automatic':    'automatisch',
+  'notes.trips.rideReidey':       'Fahrt laut Reidey: {time}',
+  'notes.trips.rideReidey.route': 'Fahrt laut Reidey: {time} · {route}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failedNotes.one':   '1 Notiz konnte nicht verknüpft werden.',
+  'imp.autoLink.failedNotes.other': '{count} Notizen konnten nicht verknüpft werden.',
+  'imp.autoLink.protected':         'Die verknüpften Fahrten sind jetzt geschützte Fahrten; ein erneuter Import dieses Monats wird abgelehnt.',
   'fleet.activeCarsCount': '{count} aktive Fahrzeuge',
 } as const;

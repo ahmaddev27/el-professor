@@ -142,3 +142,21 @@ describe('note type labels', () => {
       .toEqual([NOTE_TYPE_LABEL_KEYS.accident]);
   });
 });
+
+describe('tripRowState: how the link was made', () => {
+  const trip = { id: 't1', original_driver_id: 'd1', assigned_driver_id: 'd1', is_canceled: false } as never;
+  it('marks a live link of this note made from the order time as automatic', () => {
+    const s = tripRowState(trip, { noteDriverId: 'd1', noteId: 'n1', links: [{ noteId: 'n1', linkMethod: 'automatic_reidey' }] });
+    expect(s.linked).toBe(true);
+    expect(s.automatic).toBe(true);
+  });
+  it('does not mark a manual link, an unknown method or another note\'s automatic link', () => {
+    for (const links of [
+      [{ noteId: 'n1', linkMethod: 'manual' }],
+      [{ noteId: 'n1' }],
+      [{ noteId: 'n2', linkMethod: 'automatic_reidey' }],
+    ]) {
+      expect(tripRowState(trip, { noteDriverId: 'd1', noteId: 'n1', links }).automatic).toBe(false);
+    }
+  });
+});

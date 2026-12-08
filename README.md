@@ -25,6 +25,7 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **A driver note carries its ride from Reidey, and the import links it on a certain match (08.12.2026, branch `feat/note-ride-from-reidey`, PR #470; two migrations, `partner-intake` changes, no host step).** Trips store their order-transmission time; a note keeps the ride Reidey reports (offer id, two instants, from and to) all or nothing; a note and a trip meet when the same driver's trip is within 120 seconds and the only fit. The link records that it was automatic and how, a client cannot write that, and a removed pair is never linked again. The import screen says how many notes were linked and the Notes page shows the ride. See `HANDOFF.md`.
 > **The Fahrzeuge screen no longer refuses a car past `subscription_car_limit` (08.12.2026, branch `fix/vehicles-screen-cap-removed`, browser only, no migration).** The screen-side half of `20261026110000`: the add button, the toast and the alert are gone, and the count line reads "{count} aktive Fahrzeuge". The invoice follows the real fleet, server-side.
 
 > **The monthly Abrechnung gets the handover per row and the month mail in its Total row (07.12.2026, branch `feat/abrechnung-monthly-handover-and-mail`, no migration).**

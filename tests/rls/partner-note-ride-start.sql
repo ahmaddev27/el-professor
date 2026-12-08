@@ -379,7 +379,7 @@ END $$;
 
 DO $$
 DECLARE
-  v_door constant text := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text)';
+  v_door constant text := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text, text, text, text, text, text)';
   v_prop constant text := 'public.note_trip_proposals(uuid[], integer, integer)';
 BEGIN
   PERFORM _nr_rec('§3 the 13-argument door is gone',
@@ -466,7 +466,7 @@ END $$;
 
 DO $$
 DECLARE
-  v_door  constant regprocedure := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text)'::regprocedure;
+  v_door  constant regprocedure := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text, text, text, text, text, text)'::regprocedure;
   v_apply constant regprocedure := 'app_private.partner_note_apply(uuid)'::regprocedure;
   v_prop  constant regprocedure := 'public.note_trip_proposals(uuid[], integer, integer)'::regprocedure;
   v_old36 constant text := to_char((now() - interval '36 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
@@ -519,7 +519,7 @@ BEGIN
     'dup dropped=- sub=null note=2026-11-03T07:15:00Z');
   -- the apply
   PERFORM _nr_rec('control: the apply skips the copy, the driver note has no ride start',
-    _nr_mutant(v_apply, 'v_car, v_row.ride_start_at)', 'v_car, NULL)',
+    _nr_mutant(v_apply, 'v_car, v_row.ride_start_at,', 'v_car, NULL,',
       $q$SELECT _nr_ride('nr-m6', '2026-11-03T08:15:00+01:00')$q$),
     'new dropped=- sub=2026-11-03T07:15:00Z note=null');
   -- the proposals

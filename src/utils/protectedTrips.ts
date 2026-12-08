@@ -64,6 +64,8 @@ export interface ProtectedTripLink {
   noteType: string | null;
   noteDriverId: string | null;
   noteVerificationStatus: string | null;
+  /** How the link was made: `manual` or `automatic_reidey` (absent in an older answer, read as manual). */
+  linkMethod?: string | null;
 }
 
 /** Trip id → its live links. A trip is protected exactly when it has an entry. */

@@ -327,14 +327,14 @@ BEGIN
   -- `rejected_reason` in three, so a substring search on a payload proves
   -- nothing about the arm it was meant to prove; the arm is read as the
   -- function's own answer with the generic prefix stripped.
-  PERFORM _swr_rec(5, 'the eight arms that existed before 20261023180000 are unchanged, payload by payload',
+  PERFORM _swr_rec(5, 'the eight arms that existed before 20261023180000 are unchanged, payload by payload (driver_notes widened by 20261208120000)',
     (SELECT string_agg(t || ' ' || _swr_arm(t), E'\n' ORDER BY t) FROM unnest(ARRAY[
        'salaries', 'salary_payments', 'salary_cash_receipts', 'cash_movements',
        'planning_run_adjustments', 'historical_reconciliation_wh_drivers',
        'driver_notes', 'document_variables']) AS t),
     'cash_movements |^(amount)$' || E'\n' ||
     'document_variables |^(value|default_value)$' || E'\n' ||
-    'driver_notes |^(note_text|rejected_reason|latitude|longitude)$' || E'\n' ||
+    'driver_notes |^(note_text|rejected_reason|latitude|longitude|ride_from|ride_to)$' || E'\n' ||
     'historical_reconciliation_wh_drivers |^(total_amount_cents)$' || E'\n' ||
     'planning_run_adjustments |^(amount)$' || E'\n' ||
     'salaries |^(calc_revenue|calc_tips|amount_due|total_paid|remaining_balance|additional_net_payment_amount|notes|additional_payment_note)$' || E'\n' ||
@@ -343,18 +343,18 @@ BEGIN
 
   PERFORM _swr_rec(6, 'and the two arms 20261023180000 adds say exactly what its header says',
     _swr_arm('partner_note_submissions') || ' / ' || _swr_arm('partner_receipt_submissions'),
-    '|^(note_text|rejected_reason)$ / |^(rejected_reason)$');
+    '|^(note_text|rejected_reason|ride_from|ride_to)$ / |^(rejected_reason)$');
 
   -- Read against the real columns, so neither a missing nor an extra column
   -- passes, and so a column added to either table later lands here.
-  PERFORM _swr_rec(7, 'the columns of partner_note_submissions the audit replaces by a marker are exactly these two',
-    _swr_redacted('partner_note_submissions'), 'note_text,rejected_reason');
+  PERFORM _swr_rec(7, 'the columns of partner_note_submissions the audit replaces by a marker are exactly these four (20261208120000 added the ride addresses)',
+    _swr_redacted('partner_note_submissions'), 'note_text,rejected_reason,ride_from,ride_to');
 
   PERFORM _swr_rec(8, 'the columns of partner_receipt_submissions are exactly this one',
     _swr_redacted('partner_receipt_submissions'), 'rejected_reason');
 
-  PERFORM _swr_rec(9, 'driver_notes is untouched by 20261023180000: still 20261022150000''s four',
-    _swr_redacted('driver_notes'), 'latitude,longitude,note_text,rejected_reason');
+  PERFORM _swr_rec(9, 'driver_notes is 20261022150000''s four plus the two ride addresses of 20261208120000',
+    _swr_redacted('driver_notes'), 'latitude,longitude,note_text,rejected_reason,ride_from,ride_to');
 
   -- The row a receipt submission becomes. `receipts` has no arm, so the
   -- description, the merchant and the amount are copied in clear there -- which
@@ -546,7 +546,7 @@ DECLARE
   r_sub  app_private.platform_audit_log;
 BEGIN
   -- a. the two arms this file is about
-  IF _swr_redacted('partner_note_submissions') IS DISTINCT FROM 'note_text,rejected_reason' THEN
+  IF _swr_redacted('partner_note_submissions') IS DISTINCT FROM 'note_text,rejected_reason,ride_from,ride_to' THEN
     v_bad := v_bad + 1;
     RAISE NOTICE '   battery: a (partner_note_submissions set) moved to %', _swr_redacted('partner_note_submissions');
   END IF;
@@ -556,7 +556,7 @@ BEGIN
   END IF;
 
   -- c. the arm this file did not touch
-  IF _swr_redacted('driver_notes') IS DISTINCT FROM 'latitude,longitude,note_text,rejected_reason' THEN
+  IF _swr_redacted('driver_notes') IS DISTINCT FROM 'latitude,longitude,note_text,rejected_reason,ride_from,ride_to' THEN
     v_bad := v_bad + 1;
     RAISE NOTICE '   battery: c (driver_notes set) moved to %', _swr_redacted('driver_notes');
   END IF;
@@ -570,9 +570,9 @@ BEGIN
         'partner_note_submissions', 'partner_receipt_submissions']) AS t)
      IS DISTINCT FROM
      'cash_movements |^(amount)$ | document_variables |^(value|default_value)$ | '
-     || 'driver_notes |^(note_text|rejected_reason|latitude|longitude)$ | '
+     || 'driver_notes |^(note_text|rejected_reason|latitude|longitude|ride_from|ride_to)$ | '
      || 'historical_reconciliation_wh_drivers |^(total_amount_cents)$ | '
-     || 'partner_note_submissions |^(note_text|rejected_reason)$ | '
+     || 'partner_note_submissions |^(note_text|rejected_reason|ride_from|ride_to)$ | '
      || 'partner_receipt_submissions |^(rejected_reason)$ | '
      || 'planning_run_adjustments |^(amount)$ | '
      || 'salaries |^(calc_revenue|calc_tips|amount_due|total_paid|remaining_balance|additional_net_payment_amount|notes|additional_payment_note)$ | '
@@ -628,7 +628,7 @@ DECLARE
   -- removing them leaves the body exactly as 20260920110000 had it.
   c_arms CONSTANT text :=
     'WHEN ''partner_note_submissions'' THEN
-             ''note_text|rejected_reason''
+             ''note_text|rejected_reason|ride_from|ride_to''
            WHEN ''partner_receipt_submissions'' THEN
              ''rejected_reason''
            ';

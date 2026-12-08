@@ -600,6 +600,49 @@ BEGIN
     AND position('krank' IN r.after_value::text) = 0);
 END $$;
 
+-- A note's ride addresses are location data (20261208120000): a marker in the
+-- audit row, with the offer id and the instant in clear. The control restores
+-- the pattern without the two columns and requires the same probe to fail.
+CREATE OR REPLACE FUNCTION _sw_ride_probe(p_tag text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  u_o constant uuid := _sw_id('user:owner');
+  s_o constant uuid := _sw_id('session:owner');
+  v_mark bigint := _sw_mark();
+  r app_private.platform_audit_log;
+BEGIN
+  PERFORM _sw_as(u_o, s_o);
+  INSERT INTO driver_notes (id, created_by, driver_id, note_text, company_id,
+                            ride_offer_uuid, ride_ordered_at, ride_from, ride_to)
+  VALUES (_sw_id('note:' || p_tag), u_o, _sw_id('driver:x1'), 'x', _sw_id('company:x'),
+          'offer-sw-0001', now(), 'SW-ADDRESS-FROM', 'SW-ADDRESS-TO');
+  PERFORM _sw_reset();
+  SELECT * INTO r FROM app_private.platform_audit_log l WHERE l.id > v_mark;
+  PERFORM _sw_ok('note ride: both addresses are markers, the offer id is in clear (' || p_tag || ')',
+    (r.after_value -> 'values' -> 'ride_from') = '{"redacted": true}'
+    AND (r.after_value -> 'values' -> 'ride_to') = '{"redacted": true}'
+    AND (r.after_value -> 'values' ->> 'ride_offer_uuid') = 'offer-sw-0001'
+    AND position('SW-ADDRESS' IN r.after_value::text) = 0);
+END $$;
+
+DO $$
+DECLARE v_def text; v_failed boolean := false;
+BEGIN
+  PERFORM _sw_ride_probe('r1');
+  v_def := pg_catalog.pg_get_functiondef('app_private.support_write_redaction_pattern(text)'::regprocedure);
+  BEGIN
+    EXECUTE replace(v_def, '|ride_from|ride_to''', '''');
+    BEGIN
+      PERFORM _sw_ride_probe('r2');
+    EXCEPTION WHEN OTHERS THEN
+      v_failed := true;
+    END;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ017', MESSAGE = 'rollback control';
+  EXCEPTION WHEN SQLSTATE 'ZZ017' THEN NULL;
+  END;
+  PERFORM _sw_ok('control: the pattern without the two ride columns, the same probe fails', v_failed);
+END $$;
+
 -- ─── 5. a view context still writes nothing ─────────────────────────────────
 
 DO $$
