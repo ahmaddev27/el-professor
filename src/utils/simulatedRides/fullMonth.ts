@@ -870,7 +870,7 @@ export function generateFullMonth(
   // sheet H and are counted on a line of their own.
   const eventRows = simulatorView(constraintLog, input.driverNotesMap);
   const conflicts = conflictRows(driverPlans);
-  const bindingRows = vehicleBindingRows(binds.conflicts, bindingReviews, driverById, clock);
+  const bindingRows = vehicleBindingRows(binds.conflicts, bindingReviews, driverById);
   const constraints = [...eventRows, ...conflicts, ...bindingRows];
 
   const days = summariseDays(period, month, refusals, settings);
@@ -1069,7 +1069,6 @@ function vehicleBindingRows(
   conflicts: readonly { driverId: string; day: string; noteIds: string[]; plates: string[] }[],
   reviews: readonly BindingReview[],
   drivers: ReadonlyMap<string, FullMonthDriver>,
-  clock: (ms: number) => string,
 ): ConstraintDecision[] {
   const row = (event: string, eventLabel: string, driverId: string, day: string, noteId: string | null, reason: string): ConstraintDecision => ({
     subject: 'driver',
@@ -1106,7 +1105,6 @@ function vehicleBindingRows(
         `Notiz nennt ${at} Uhr auf ${plate}, die simulierte Schicht läuft ${window} - Schicht nicht verschoben, bitte prüfen`));
     }
   }
-  void clock;
   return out;
 }
 
@@ -1126,7 +1124,11 @@ function reviewOf(
   return null;
 }
 
-/** The run's id: the period, the seed and a hash of everything else that built it. */
+/**
+ * The run's id: the period, the seed and a hash of everything else that built it.
+ * The cars' master data (plate, Fahrzeugtyp) is not part of it, only their count (`inputs.vehicles`):
+ * two runs with the same seed and different car types share a runId.
+ */
 function runIdOf(p: Provenance): string {
   const mm = String(p.month).padStart(2, '0');
   const basis = JSON.stringify([p.generatorVersion, p.tenantId, p.seed, p.year, p.month, p.settings, p.options,

@@ -6,7 +6,11 @@ import { resolveSettings } from './tenantSettings';
 import { sourceSheetRows, checksSheetRows } from './monthWorkbook';
 import type { GeoPoint, PoolAddress } from './types';
 
-/** 07.12.2026: a note's vehicle binds the driver's operating day. Invented data throughout. */
+/**
+ * 07.12.2026: a note's vehicle binds the driver's operating day. Invented data throughout.
+ * The comparisons here are between two months under 4.6.0; the cross-version byte-identity proof is the untouched
+ * 1bd45e8 count-and-hash pin (same PIN constants) in fahrtenbuchSheet.test.ts, passing under 4.6.0 for a month without bindings.
+ */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
 const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
