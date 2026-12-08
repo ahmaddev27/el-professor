@@ -1,8 +1,10 @@
 # تقدّم العمل — El-Professor
 
-آخر تحديث: **07.12.2026**
+آخر تحديث: **08.12.2026**
 
-## 07.12.2026 (أحدث) — شاشة الـAbrechnung الشهرية صار فيها زر التسليم بكل سطر وزر إرسال الشهر بصف المجموع (فرع `feat/abrechnung-monthly-handover-and-mail`، بدون migration)
+## 08.12.2026 (أحدث) — «Fahrten simulieren»: زر رابع بينزّل ZIP فيه Fahrtenbuch من خدمة التصدير بدون أي تعديل + Stundennachweis PDF لكل سائق من الورديات المخططة، كل صفحة مختومة SIMULIERT (فرع `feat/simulated-stundennachweis-per-driver`، بدون migration، لا شي بينخزّن)
+
+## 07.12.2026 — شاشة الـAbrechnung الشهرية صار فيها زر التسليم بكل سطر وزر إرسال الشهر بصف المجموع (فرع `feat/abrechnung-monthly-handover-and-mail`، بدون migration)
 
 - المبلغ المسجّل بالعرض الشهري بينقسم على أسابيع الشهر من الأقدم، كل أسبوع بحدود الفرق تبعو، والزيادة عالأسبوع الأخير؛ والإرسال بيستخدم نفس أرقام نافذة التفاصيل، وما بيكتب أي سجل بـ`abrechnung_deliveries`.
 ## 07.12.2026 — الدفعة النقدية للراتب بتنكتب بدفتر الصندوق (Kassenbuch) بزرّ تشغيل وإطفاء (فرع `feat/salary-payment-kassenbuch-toggle`، migration `20261207130000`)

@@ -25,6 +25,10 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **"Fahrten simulieren" downloads one Stundennachweis per driver in a ZIP with the Fahrtenbuch (08.12.2026, branch `feat/simulated-stundennachweis-per-driver`, no migration).**
+> - A fourth button: the export service's xlsx byte for byte plus one PDF per driver, drawn from the planned duties, hours only, every page stamped SIMULIERT. Nothing is stored.
+> - The builder reads the browser's time zone, the simulator Europe/Berlin; the screen warns when they differ.
+
 > **The monthly Abrechnung gets the handover per row and the month mail in its Total row (07.12.2026, branch `feat/abrechnung-monthly-handover-and-mail`, no migration).**
 > - A handover recorded on a monthly row is split over the driver's weeks, oldest first, each up to its own difference, the excess on the last week, and written in one upsert.
 > - The Total row's envelope mails the month with the figures of the monthly detail modal. No `abrechnung_deliveries` row is written.

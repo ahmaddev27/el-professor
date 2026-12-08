@@ -39,6 +39,10 @@ const world = vi.hoisted(() => ({
   addressAnswer: 'located' as 'located' | 'too_coarse' | 'down',
   addressQueries: [] as string[],
   delivered: [] as unknown[],
+  /** 08.12.2026: the ZIP button's seams. */
+  zipServiceFails: false,
+  zipDownloads: [] as string[],
+  zipFailures: [] as string[],
   built: [] as unknown[],
   /** Round 8 S8: the company's stored simulation settings row, none, or a failed read. */
   simulationRow: null as Record<string, unknown> | null,
@@ -188,6 +192,15 @@ vi.mock('../utils/simulatedRides/monthClosing', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/monthClosing')>()),
   buildMonthClosing: (result: unknown) => { world.built.push(result); return { fileName: 'SIMULIERT_abschluss.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
+vi.mock('../lib/exportService', async importActual => ({
+  ...(await importActual<typeof import('../lib/exportService')>()),
+  fetchWorkbook: async () => {
+    if (world.zipServiceFails) throw new Error('service down');
+    return new Blob([new Uint8Array([1, 2, 3])]);
+  },
+}));
+vi.mock('../utils/browserDownload', () => ({ triggerDownload: (_blob: Blob, name: string) => { world.zipDownloads.push(name); } }));
+vi.mock('../lib/exportFeedback', () => ({ reportExportFailure: (r: { filename: string }) => { world.zipFailures.push(r.filename); } }));
 vi.mock('../utils/serviceWorkbookDownload', () => ({
   deliverWorkbookPayload: (payload: unknown, name: string) => { world.delivered.push([payload, name]); },
 }));
@@ -256,6 +269,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.addressAnswer = 'located';
     world.addressQueries.length = 0;
     world.delivered.length = 0;
+    world.zipServiceFails = false;
+    world.zipDownloads.length = 0;
+    world.zipFailures.length = 0;
     world.built.length = 0;
     world.simulationRow = null;
     world.simulationError = false;
@@ -317,6 +333,25 @@ describe('SimulatedRidesPage, calendar mode', () => {
     // The saved point is the base, and the geocoder was never asked for the address.
     expect(world.bases).toEqual([{ base: SAVED_BASE, source: 'saved_point', label: 'Betriebssitz (gespeicherter Punkt)' }]);
     expect(world.addressQueries).toEqual([]);
+  });
+
+  it('the ZIP button downloads the zip, and a failed export service gives the failure report and no file', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const label = 'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)';
+    world.zipServiceFails = true;
+    await act(async () => { button(renderer.root, label).props.onClick(); });
+    await settle(() => world.zipFailures.length > 0);
+    expect(world.zipFailures).toEqual(['SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_' + world.runSeeds[0] + '.zip']);
+    expect(world.zipDownloads).toEqual([]);
+    world.zipServiceFails = false;
+    await act(async () => { button(renderer.root, label).props.onClick(); });
+    await settle(() => world.zipDownloads.length > 0);
+    expect(world.zipDownloads[0]).toMatch(/^SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_.*\.zip$/);
+    // The three existing downloads are untouched by the fourth.
+    expect(world.delivered).toEqual([]);
   });
 
   it('with no saved point, the company address found at house level is the base, labelled as derived', async () => {

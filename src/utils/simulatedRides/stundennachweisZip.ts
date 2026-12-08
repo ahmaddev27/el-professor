@@ -53,6 +53,6 @@ export async function buildFahrtenbuchZip(
   for (const sheet of set.sheets) {
     zip.file(sheet.fileName, await bytesOf(await deps.renderPdf(sheet.exportData)), { binary: true });
   }
-  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  const bytes = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
   return { blob: new Blob([bytes], { type: 'application/zip' }), fileName: fahrtenbuchZipFileName(result), set };
 }
