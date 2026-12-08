@@ -329,6 +329,7 @@ function TripState({ state, t }: TripStateProps) {
   return (
     <span className="grid gap-1 text-xs">
       {state.linked && <Badge tone="positive">{t('protectedTrips.badge')}</Badge>}
+      {state.automatic && <Badge>{t('noteTrips.state.automatic')}</Badge>}
       {state.linkedByOtherNote && !state.linked && <Badge>{t('noteTrips.state.otherNote')}</Badge>}
       {state.problem && <span className="text-fg-muted">{t(TRIP_PROBLEM_KEYS[state.problem])}</span>}
       {state.warnings.map(warning => (

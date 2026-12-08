@@ -230,6 +230,11 @@ async function recordSubmission(
     p_end_time: note.end_time,
     p_vehicle_plate: note.vehicle_plate,
     p_ride_start_at: note.ride_start_at,
+    p_ride_offer_uuid: note.ride_offer_uuid,
+    p_ride_ordered_at: note.ride_ordered_at,
+    p_ride_requested_at: note.ride_requested_at,
+    p_ride_from: note.ride_from,
+    p_ride_to: note.ride_to,
     // What arrived, kept verbatim for the reviewer and for a later dispute. It
     // is the payload, not our reading of it.
     p_raw_payload: payload,
@@ -240,6 +245,7 @@ async function recordSubmission(
   }
   const data = recorded.data as {
     submission_id: string; status: string; duplicate: boolean; ride_start_at_dropped?: string
+    ride_reference_dropped?: string
   }
   // The note landed without the ride's start: the value could not be read, or
   // lay outside the note's days. Nothing is refused for it, so this line is
@@ -248,6 +254,12 @@ async function recordSubmission(
     console.warn(JSON.stringify({
       fn: 'partner-intake', step: 'ride_start_at_dropped',
       company: companyId, submission: data.submission_id, reason: data.ride_start_at_dropped,
+    }))
+  }
+  if (data.ride_reference_dropped) {
+    console.warn(JSON.stringify({
+      fn: 'partner-intake', step: 'ride_reference_dropped',
+      company: companyId, submission: data.submission_id, reason: data.ride_reference_dropped,
     }))
   }
   return {

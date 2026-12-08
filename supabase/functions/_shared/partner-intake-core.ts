@@ -67,6 +67,15 @@ export interface NoteSubmissionInput {
    *  the note without it. It never refuses a note here: a value that is not
    *  text is read as absent. */
   ride_start_at: string | null
+  /** The ride Reidey reports for the note (20261208110000): the offer's id, the
+   *  two instants the order time can be compared with, and the addresses. All
+   *  five are read as text and judged by the database, which keeps the whole
+   *  reference or none of it. An absent or non-text value is read as absent. */
+  ride_offer_uuid: string | null
+  ride_ordered_at: string | null
+  ride_requested_at: string | null
+  ride_from: string | null
+  ride_to: string | null
 }
 
 export type ParseResult =
@@ -177,6 +186,11 @@ export function parseNoteSubmission(body: unknown): ParseResult {
       end_time: text(b.end_time),
       vehicle_plate: text(b.vehicle_plate),
       ride_start_at: text(b.ride_start_at),
+      ride_offer_uuid: text(b.ride_offer_uuid),
+      ride_ordered_at: text(b.ride_ordered_at),
+      ride_requested_at: text(b.ride_requested_at),
+      ride_from: text(b.ride_from),
+      ride_to: text(b.ride_to),
     },
   }
 }

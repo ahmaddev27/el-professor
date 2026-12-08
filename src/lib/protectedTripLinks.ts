@@ -20,6 +20,7 @@ interface LinkRow {
   id: string;
   trip_id: string;
   note_id: string;
+  link_method?: string | null;
   note: { note_type: string | null; driver_id: string | null; verification_status: string | null } | null;
 }
 
@@ -32,7 +33,7 @@ export async function loadProtectedTripLinks(
     (from, to) => {
       let q = client
         .from('driver_note_trips')
-        .select('id, trip_id, note_id, note:driver_notes(note_type, driver_id, verification_status)')
+        .select('id, trip_id, note_id, link_method, note:driver_notes(note_type, driver_id, verification_status)')
         .eq('company_id', companyId)
         .is('removed_at', null);
       if (options.tripIds) q = q.in('trip_id', [...options.tripIds]);
@@ -50,6 +51,7 @@ export async function loadProtectedTripLinks(
     noteType: r.note?.note_type ?? null,
     noteDriverId: r.note?.driver_id ?? null,
     noteVerificationStatus: r.note?.verification_status ?? null,
+    linkMethod: r.link_method ?? null,
   }));
 }
 
