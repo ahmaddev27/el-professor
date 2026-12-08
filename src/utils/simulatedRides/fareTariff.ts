@@ -5,7 +5,7 @@ import { operatingDayStartIn } from './period';
  * The fare tariff of a calendar month (owner, 01.12.2026): measured from the
  * company's own real, completed, non-simulated trips, never from a figure.
  *
- * A simulated fare is `max(minFare, (base + perKm × km + perMin × minutes) × noise)`.
+ * A simulated fare is `max(minFare, base + perKm × km + perMin × minutes) × noise` (the floor comes before the noise since 4.7.0, so a floored fare spreads over minFare × [0,90; 1,12]).
  * Until this module the four numbers were constants (4 + 1,15/km + 0,25/min,
  * at least 7). They are now fitted to the trips the company actually drove:
  *

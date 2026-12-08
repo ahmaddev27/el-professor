@@ -477,7 +477,7 @@ export const TARIFF_MEASURED_TEXT = 'gemessen aus echten Fahrten der Firma';
 
 const TARIFF_METHOD_TEXT = {
   measured: 'kleinste absolute Abweichungen (LAD, IRLS): Grundpreis + EUR/km x km + EUR/Minute x Minuten; '
-    + 'Mindestfahrpreis = 5. Perzentil der echten Fahrpreise; Streuung je Fahrt 0,90 bis 1,12 wie bisher (nicht gemessen)',
+    + 'Untergrenze = 5. Perzentil der echten Fahrpreise, vor der Streuung; Streuung je Fahrt 0,90 bis 1,12 (nicht gemessen)',
   standard: 'feste Standardwerte (Rueckfall), nicht gemessen',
 } as const;
 
@@ -501,7 +501,7 @@ export function fareTariffLines(record: FareTariffRecord): Row[] {
     ['Tarif Grundpreis (EUR)', t.base],
     ['Tarif je km (EUR)', t.perKm],
     ['Tarif je Minute (EUR)', t.perMin],
-    ['Tarif Mindestfahrpreis (EUR)', t.minFare],
+    ['Tarif Untergrenze vor Streuung (EUR)', t.minFare],
     ['Tarif Zeitraum', read ? `${record.window.firstDay} bis ${record.window.lastDay} (Fahrtbeginn, ${record.window.timeZone})` : 'nicht gelesen'],
     ['Tarif Fahrten gemessen', read ? record.trips : 'nicht gelesen'],
     ['Tarif Methode', TARIFF_METHOD_TEXT[record.source]],

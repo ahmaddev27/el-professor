@@ -404,7 +404,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.4.0 (01.12.2026): the fare tariff is measured from the company's real trips; the old constants are the declared fallback.
 // 4.5.0 (03.12.2026): notes in the simulator: a rejected note only reviews, a long note is cut to the period, sheet H says what the simulator did and names two conflicts, the provenance counts the notes that matter.
 // 4.6.0 (07.12.2026): a note's vehicle binds the driver's operating day (bound drivers are placed first, on that car, or not at all and sheet H says why); the Fahrzeugtyp column is the car's own.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.6.0';
+// 4.7.0 (08.12.2026): fare noise after the floor; a duty's first order comes after an idle lead-in.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.7.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,

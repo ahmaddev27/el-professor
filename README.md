@@ -25,6 +25,10 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **Simulated fares vary at the floor and a duty's first order comes after an idle lead-in (08.12.2026, `full-month/4.7.0`, no migration).**
+> - The tariff's floor is applied before the noise, so floored rides no longer share one fare.
+> - The first order of every duty, part 2 included, comes after a lead-in drawn like the inter-ride wait; worked hours are unchanged.
+
 > **The monthly Abrechnung gets the handover per row and the month mail in its Total row (07.12.2026, branch `feat/abrechnung-monthly-handover-and-mail`, no migration).**
 > - A handover recorded on a monthly row is split over the driver's weeks, oldest first, each up to its own difference, the excess on the last week, and written in one upsert.
 > - The Total row's envelope mails the month with the figures of the monthly detail modal. No `abrechnung_deliveries` row is written.
