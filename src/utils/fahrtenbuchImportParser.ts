@@ -743,6 +743,27 @@ export function findOrderTransmissionColumn(headers: readonly string[]): string 
   return headers.find(h => ORDER_TRANSMISSION_HEADERS.has(normalise(h))) ?? '';
 }
 
+/** Why an order-transmission cell gave no instant. `missing`: nothing in it. `unparsed`: something that is not a zone-less date and time, or a wall time the clocks skip or repeat. */
+export type OrderInstantProblem = 'missing' | 'unparsed';
+
+/**
+ * The instant the "Uhrzeit der Auftragsübermittlung" cell names, in Europe/Berlin.
+ *
+ * The ONE derivation: the import writes `fahrtenbuch_trips.order_transmitted_at`
+ * from it and the Rückkehrpflicht tab reads the same instant, so the two cannot
+ * part. Only a full date and time counts. A time of day alone names no day (a
+ * ride after midnight would be put on the wrong one), and a wall time the clocks
+ * skip or repeat is not guessed at: both are unreadable, never an approximation.
+ * The migration's `app_private.fahrtenbuch_order_instant` is its SQL twin.
+ */
+export function orderTransmissionInstant(value: CellValue): { ms: number | null; problem: OrderInstantProblem | null } {
+  if (isMissingCell(value)) return { ms: null, problem: 'missing' };
+  const cell = classifyTimestampCell(value);
+  if (cell.kind !== 'datetime') return { ms: null, problem: 'unparsed' };
+  const instant = wallTimeToInstant(cell.wall, SOURCE_TIME_ZONE);
+  return instant.kind === 'ok' ? { ms: instant.ms, problem: null } : { ms: null, problem: 'unparsed' };
+}
+
 export function normaliseDriverName(name: string): string {
   return name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -1048,6 +1069,7 @@ export function buildTripRows(ctx: BuildContext): { built: BuiltRow[]; stats: Bu
       }
     }
     const reviewReasons = reviewReasonsInOrder(reasons);
+    const orderInstant = orderTransmissionInstant(orderTransmission);
     const key = sourceRowKeyMaterial({
       orderTransmission,
       driverName, startWallText: times.startWallText, plate,
@@ -1099,6 +1121,8 @@ export function buildTripRows(ctx: BuildContext): { built: BuiltRow[]; stats: Bu
         currency_source: 'assumed',
         source_row_key: null,
         source_row_key_basis: key?.basis ?? null,
+        // NULL when the file had no readable order time; never start_at.
+        order_transmitted_at: orderInstant.ms === null ? null : new Date(orderInstant.ms).toISOString(),
         // The tenant's configured fee, applied only to a declined order. Null
         // when the caller passed none, which says "no fee is recorded" where a
         // zero would claim the order earned nothing.

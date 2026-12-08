@@ -7,6 +7,7 @@ import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
 import { protectedTripHintKey, type ProtectedTripIndex } from '../utils/protectedTrips';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
+import { readAutoLinkAnswer, type AutoLinkOutcome } from '../utils/noteAutoLinkResult';
 import type {
   ReviewReason, SourceRowKeyBasis, TimeSource, TripStatus,
 } from '../utils/fahrtenbuchImportParser';
@@ -80,6 +81,12 @@ export interface TripImportFacts {
   currency_source: 'assumed' | 'source';
   source_row_key: string | null;
   source_row_key_basis: SourceRowKeyBasis | null;
+  /**
+   * The instant of the file's "Uhrzeit der Auftragsübermittlung" (`20261208100000`),
+   * NULL when it held no readable full date and time. What an automatic note link
+   * matches on; never start_at.
+   */
+  order_transmitted_at: string | null;
   /**
    * The fee a declined order earned, in integer cents, or null when none is
    * recorded (`20261027170000`). Never a fare: the table's
@@ -203,6 +210,16 @@ export class DuplicateImportFileError extends Error {
   }
 }
 
+/** Links the notes that wait for these rides. The rides are already written,
+ *  so nothing here may fail the import: a throw is carried as an error. */
+async function linkWaitingNotes(importId: string): Promise<AutoLinkOutcome | null> {
+  try {
+    return readAutoLinkAnswer(await supabase.rpc('note_trip_autolink_import', { p_import_id: importId }));
+  } catch (err) {
+    return { error: (err as Error)?.message ?? 'unknown' };
+  }
+}
+
 function isUniqueViolation(err: unknown, name: string): boolean {
   const e = err as { code?: string; message?: string; details?: string } | null;
   return e?.code === '23505' && `${e.message ?? ''} ${e.details ?? ''}`.includes(name);
@@ -214,6 +231,9 @@ export interface CreateImportResult {
   inserted: number;
   /** Trips left out because the company already stores them. */
   duplicatesRefused: number;
+  /** Waiting notes linked to the new rides by their order time. Absent when no
+   *  note waited; `{error}` when the call failed, which never fails the import. */
+  autoLink?: AutoLinkOutcome;
 }
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
@@ -547,7 +567,8 @@ export function useFahrtenbuch() {
     }
 
     await fetchImports();
-    return { importId, inserted: trips.length, duplicatesRefused };
+    const autoLink = await linkWaitingNotes(importId);
+    return { importId, inserted: trips.length, duplicatesRefused, ...(autoLink ? { autoLink } : {}) };
   }, [companyId, user, fetchImports, findImportByFileHash, findStoredSourceRowKeys, isReadOnlyPlatformSession, t]);
 
   const deleteImport = useCallback(async (importId: string) => {

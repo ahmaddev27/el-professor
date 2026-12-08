@@ -125,6 +125,7 @@
     <a href="#m5">M5 · تطبيق السائق</a>
     <a href="#m6">M6 · لايف</a>
     <a href="#m7">M7 · وقت الرحلة بالملاحظة</a>
+    <a href="#m8">M8 · الرحلة من Reidey</a>
     <a href="#open">٥ · قرارات مستنياك</a>
     <a href="#out">٦ · خارج النطاق</a>
     <a href="#audit">٧ · سجل التدقيق</a>
@@ -225,6 +226,7 @@
         <tr><td class="n">M5</td><td><strong>تطبيق السائق</strong></td><td><span class="pill ok">APK جاهز من main · 13.10</span></td><td>بناء EAS <code>a16c6f71</code> (preview، الإصدار 1.0.5، الكوميت <code>64b130a</code> = main عند Reidey) — <strong>ما في حاجة لبناء جديد</strong>. التغييرات بالـJS بتوصل OTA لأنّ بصمة Expo (١٦١ مصدر) ما فيها ولا ملف تحت <code>app/</code> أو <code>src/</code>. التوزيع على المتاجر لسا قرارك.</td></tr>
         <tr><td class="n">M6</td><td><strong>لايف</strong></td><td><span class="pill">لسا</span></td><td>رهيرسل كامل، وسطور الـcron بإذنك، وإنتاج الطرفين</td></tr>
         <tr><td class="n">M7</td><td><strong>وقت الرحلة بالملاحظة</strong></td><td><span class="pill info">نصّنا PR · 06.12</span></td><td>الحقل <code>ride_start_at</code> واقتراح الرحلات عنّا (<a href="https://github.com/ahmaddev27/el-professor/pull/460">#460</a>)؛ نموذج الملاحظة عند Reidey لسا</td></tr>
+        <tr><td class="n">M8</td><td><strong>الرحلة من Reidey بالملاحظة</strong></td><td><span class="pill info">نصّنا PR · 08.12</span></td><td>الاستيراد بيربط الملاحظة بالرحلة لما يتطابق وقت الأوردر ضمن 120 ثانية (<a href="https://github.com/ahmaddev27/el-professor/pull/470">#470</a>)؛ نصّ Reidey بفرع لحاله</td></tr>
       </tbody>
     </table>
   </div>
@@ -439,6 +441,20 @@
         <li>تطبيق قديم مع استقبال جديد: بلا اقتراحات.</li>
         <li>تطبيق جديد مع استقبال قديم: المفتاح بيتجاهل، والملاحظة بتوصل، والـ<code>raw_payload</code> بيحفظو.</li>
       </ul></li>
+  </ul>
+</section>
+
+<section class="phase" id="m8">
+  <header class="phase-head"><span class="phase-num">M8</span><h2>الرحلة من Reidey بالملاحظة <span class="pill info">08.12.2026</span></h2></header>
+  <p>الملاحظة بتحمل مرجع الرحلة من Reidey، والاستيراد بيربطها بالرحلة لما يكون التطابق مؤكد.</p>
+  <ul class="list">
+    <li><strong>عنّا (<a href="https://github.com/ahmaddev27/el-professor/pull/470">#470</a>):</strong>
+      <ul>
+        <li>كل رحلة بتخزّن وقت «Uhrzeit der Auftragsübermittlung».</li>
+        <li>الملاحظة بتحتفظ برقم العرض، الوقتين، والعنوانين، كلها أو ولا شي.</li>
+        <li>الربط التلقائي: نفس السائق، ضمن 120 ثانية، رحلة وحدة بس، وما انشالت قبل. مكتوب عليه «تلقائي».</li>
+      </ul></li>
+    <li><strong>أسئلة مفتوحة:</strong> أي وقت من Reidey هو وقت الأوردر، أي شركات عندها جلسة الـdispatch، ومدة احتفاظ Reidey بالعناوين.</li>
   </ul>
 </section>
 

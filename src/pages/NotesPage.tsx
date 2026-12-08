@@ -87,6 +87,12 @@ interface Note extends NoteProvenance {
   car_id?: string | null;
   /** When the driver says the ride the event happened on began (an instant); the proposals read it. */
   ride_start_at?: string | null;
+  /** The ride Reidey reports for the note (20261208110000): all five or none. */
+  ride_offer_uuid?: string | null;
+  ride_ordered_at?: string | null;
+  ride_requested_at?: string | null;
+  ride_from?: string | null;
+  ride_to?: string | null;
   drivers?: { name: string };
   cars?: { kennzeichen: string } | null;
 }
@@ -290,6 +296,7 @@ export function NotesPage() {
   // Live links per note (protected trips). null = not known: a failed read must
   // not be drawn as "no links", which would invite deleting a note that protects.
   const [linkCounts, setLinkCounts] = useState<Map<string, number> | null>(null);
+  const [autoLinkedNotes, setAutoLinkedNotes] = useState<ReadonlySet<string>>(new Set());
   // Trip proposals per note. null = not known: a failed read shows no count, never "0 suggestions".
   const [proposals, setProposals] = useState<Map<string, Proposal[]> | null>(null);
   // One loader for the page's life: it remembers which request is newest, so a
@@ -438,6 +445,7 @@ export function NotesPage() {
       const links = await loadProtectedTripLinks(supabase, companyId as string, { label: t('noteTrips.loadLabel') });
       const counts = linkCountsByNote(links);
       setLinkCounts(counts);
+      setAutoLinkedNotes(new Set(links.filter(l => l.linkMethod === 'automatic_reidey').map(l => l.noteId)));
       return counts;
     } catch {
       setLinkCounts(null);
@@ -1108,7 +1116,10 @@ export function NotesPage() {
                       {t('notes.trips.rideStart', { date: ltrFigureText(berlinMomentLabel(note.ride_start_at)) })}
                     </p>
                   )}
-                  <ProtectedTripsLine note={note} count={linkCounts?.get(note.id) ?? 0} known={linkCounts !== null}
+                  {note.ride_offer_uuid && (note.ride_ordered_at ?? note.ride_requested_at) && (
+                    <p className="text-xs tabular-nums text-fg-subtle">{rideReferenceLine(note, t)}</p>
+                  )}
+                  <ProtectedTripsLine automatic={autoLinkedNotes.has(note.id)} note={note} count={linkCounts?.get(note.id) ?? 0} known={linkCounts !== null}
                     proposalCount={proposals ? proposalCount(proposals, note.id) : 0}
                     mayEdit={mayEdit} t={t} tPlural={tPlural} onAssign={() => setTripsNote(note)} />
                   {note.note_planning_behavior && note.note_planning_behavior !== 'neutral' && (
@@ -1355,8 +1366,20 @@ export function NotesPage() {
   );
 }
 
+/** "Fahrt laut Reidey: {time} · {from → to}". The time is Berlin wall time, a figure; the route is two addresses, each isolated by the arrow's own sentence. */
+function rideReferenceLine(note: Note, t: ReturnType<typeof useTranslation>['t']): string {
+  const instant = (note.ride_ordered_at ?? note.ride_requested_at) as string;
+  const time = ltrFigureText(berlinMomentLabel(instant));
+  const { ride_from: from, ride_to: to } = note;
+  if (from && to) return t('notes.trips.rideReidey.route', { time, route: t('common.transition', { from, to }) });
+  const one = from ?? to;
+  return one ? t('notes.trips.rideReidey.route', { time, route: one }) : t('notes.trips.rideReidey', { time });
+}
+
 interface ProtectedTripsLineProps {
   note: Note;
+  /** The note's link was made by the system from the order time. */
+  automatic: boolean;
   count: number;
   /** False when the links could not be read: nothing is claimed either way. */
   known: boolean;
@@ -1369,7 +1392,7 @@ interface ProtectedTripsLineProps {
 }
 
 /** The note's protected trips: how many, the rejected-note warning, and the button that assigns them. */
-function ProtectedTripsLine({ note, count, known, proposalCount, mayEdit, t, tPlural, onAssign }: ProtectedTripsLineProps) {
+function ProtectedTripsLine({ note, automatic, count, known, proposalCount, mayEdit, t, tPlural, onAssign }: ProtectedTripsLineProps) {
   const incident = (INCIDENT_NOTE_TYPES as readonly string[]).includes(note.note_type ?? '');
   const rejectedStillProtects = known && rejectedNoteStillProtects(note.verification_status, count);
   return (
@@ -1379,6 +1402,7 @@ function ProtectedTripsLine({ note, count, known, proposalCount, mayEdit, t, tPl
           {tPlural({ one: 'notes.trips.count.one', other: 'notes.trips.count.other' }, count)}
         </Badge>
       )}
+      {known && count > 0 && automatic && <Badge>{t('noteTrips.state.automatic')}</Badge>}
       {mayEdit && proposalCount > 0 && (
         <Button type="button" size="sm" variant="secondary" onClick={onAssign}>
           {tPlural({ one: 'notes.trips.proposals.one', other: 'notes.trips.proposals.other' }, proposalCount)}

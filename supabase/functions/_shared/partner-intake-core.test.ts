@@ -76,8 +76,43 @@ describe('parseNoteSubmission', () => {
         end_time: null,
         vehicle_plate: null,
         ride_start_at: null,
+        ride_offer_uuid: null,
+        ride_ordered_at: null,
+        ride_requested_at: null,
+        ride_from: null,
+        ride_to: null,
       },
     })
+  })
+
+  it('reads the ride reference as trimmed text, five fields, each optional', () => {
+    const result = parseNoteSubmission({
+      ...good,
+      ride_offer_uuid: ' 3f2b9c1e-0000-4000-8000-000000000001 ',
+      ride_ordered_at: '2026-11-03T08:15:00+01:00',
+      ride_requested_at: '2026-11-03T08:12:00+01:00',
+      ride_from: '  Hauptstrasse 1 ',
+      ride_to: 'Bahnhof',
+    })
+    expect(result.ok && result.value).toMatchObject({
+      ride_offer_uuid: '3f2b9c1e-0000-4000-8000-000000000001',
+      ride_ordered_at: '2026-11-03T08:15:00+01:00',
+      ride_requested_at: '2026-11-03T08:12:00+01:00',
+      ride_from: 'Hauptstrasse 1',
+      ride_to: 'Bahnhof',
+    })
+  })
+
+  it('never refuses a note over its ride reference: a value that is not text is read as absent', () => {
+    for (const value of [12, true, { a: 1 }, ['x'], '   ']) {
+      const result = parseNoteSubmission({
+        ...good, ride_offer_uuid: value, ride_ordered_at: value, ride_requested_at: value,
+        ride_from: value, ride_to: value,
+      })
+      expect(result.ok).toBe(true)
+      expect(result.ok && result.value.ride_offer_uuid).toBeNull()
+      expect(result.ok && result.value.ride_to).toBeNull()
+    }
   })
 
   it('reads the ride start as text, trimmed, and leaves judging it to the database', () => {

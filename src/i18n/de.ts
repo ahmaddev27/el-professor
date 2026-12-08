@@ -1431,7 +1431,6 @@ export const de = {
   'doc.workingDays':                       'Arbeitstage',
   'fleet.actions':                         'Aktionen',
   'fleet.activate':                        'Aktivieren',
-  'fleet.activeCarsOfLimit':               '{active} von {limit} aktiven Fahrzeugen',
   'fleet.activeDrivers':                   'Aktive Fahrer',
   'fleet.addCar':                          'Fahrzeug hinzufügen',
   'fleet.addFixedCost':                    'Neue Fixkosten hinzufügen',
@@ -1454,9 +1453,6 @@ export const de = {
   'fleet.carDeleteFailed':                 'Fehler beim Löschen des Fahrzeugs: {error}',
   'fleet.carDeleted':                      'Fahrzeug erfolgreich gelöscht',
   'fleet.carFormDescription':              'Kennzeichen, TÜV-Termine und bis zu zwei Fahrer.',
-  'fleet.carLimitReachedBody':             'Ihr Abonnement erlaubt maximal {limit} aktive Fahrzeuge. Kontaktieren Sie uns um Ihr Limit zu erhöhen.',
-  'fleet.carLimitReachedHeading':          'Fahrzeuglimit erreicht.',
-  'fleet.carLimitReachedToast':            'Fahrzeuglimit erreicht. Ihr Abonnement erlaubt maximal {limit} aktive Fahrzeuge.',
   'fleet.carUpdated':                      'Fahrzeug erfolgreich aktualisiert',
   'fleet.carsCaption':                     'Fahrzeuge, TÜV-Filter: {filter}',
   'fleet.carsLoadFailed':                  'Fehler beim Laden der Fahrzeuge: {error}',
@@ -8049,4 +8045,24 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'abr.handover.replacesWeekly': 'Bereits erfasste Beträge einzelner Wochen werden beim Speichern ersetzt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadZip':     'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipHint': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, und je Fahrer einem Stundennachweis als PDF. Die Stunden stammen aus den geplanten Diensten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
+  'simrides.cal.zip.noSheets':           'Kein Fahrer hat einen geplanten Dienst in diesem Monat: Das ZIP enthält nur das Fahrtenbuch.',
+  'simrides.cal.zip.withheld':           'Für diese Fahrer wurde kein Stundennachweis erstellt, weil ihre Zeiten nicht verwendbar sind: {names}',
+  'simrides.cal.zip.zone':               'Dieser Browser läuft nicht in der Zeitzone Europe/Berlin. Uhrzeiten und Zuschlagsstunden (Nacht, Sonntag, Feiertag) der Stundennachweise können verschoben sein. Bitte mit einem Browser in deutscher Zeit herunterladen.',
+  'imp.autoLink.failed':          'Notizen nicht verknüpft',
+  'imp.autoLink.failedDetail':    'Der Import ist gespeichert. Die Notizen konnten nicht automatisch mit Fahrten verknüpft werden; sie lassen sich in den Notizen von Hand zuordnen.',
+  'imp.autoLink.linked':          '{count} Notizen automatisch mit Fahrten verknüpft.',
+  'imp.autoLink.title':           'Notizen verknüpft',
+  'noteTrips.state.automatic':    'automatisch',
+  'notes.trips.rideReidey':       'Fahrt laut Reidey: {time}',
+  'notes.trips.rideReidey.route': 'Fahrt laut Reidey: {time} · {route}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failedNotes.one':   '1 Notiz konnte nicht verknüpft werden.',
+  'imp.autoLink.failedNotes.other': '{count} Notizen konnten nicht verknüpft werden.',
+  'imp.autoLink.protected':         'Die verknüpften Fahrten sind jetzt geschützte Fahrten; ein erneuter Import dieses Monats wird abgelehnt.',
+  'fleet.activeCarsCount': '{count} aktive Fahrzeuge',
 } as const;
