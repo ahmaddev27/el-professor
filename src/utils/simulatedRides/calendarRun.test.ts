@@ -26,6 +26,20 @@ describe('calendarMonthInput: the one place the screen and the script build the 
     expect(calendarMonthInput(args()).vehicles).toEqual([{ id: 'car-2', plate: 'W-AB 2', type: 'Mietwagen', tuev_gueltig_bis: null }]);
   });
 
+  it('a car carries its own Fahrzeugtyp, trimmed, and a car without one writes Mietwagen and is named', () => {
+    const input = calendarMonthInput(args({
+      cars: [{ id: 'car-1', plate: 'W-AB 1', tuev: null, fahrzeugtyp: '  Toyota Corolla Touring Sports ' }, { id: 'car-2', plate: 'W-AB 2', tuev: null, fahrzeugtyp: null },
+        { id: 'car-3', plate: 'W-AB 3', tuev: null, fahrzeugtyp: '   ' }],
+      carIds: ['car-1', 'car-2', 'car-3'],
+    }));
+    expect(input.vehicles?.map(v => v.type)).toEqual(['Toyota Corolla Touring Sports', 'Mietwagen', 'Mietwagen']);
+    expect(input.vehiclesWithoutType).toEqual(['W-AB 2', 'W-AB 3']);
+  });
+
+  it('a car that is not chosen is not named as untyped', () => {
+    expect(calendarMonthInput(args()).vehiclesWithoutType).toEqual(['W-AB 2']);
+  });
+
   it('a driver whose planning row was not read has no range, so the month reports him rather than guessing one', () => {
     const [driver] = calendarMonthInput(args()).drivers;
     expect(driver).toMatchObject({ id: 'd-1', name: 'Anna', planning_min_salary: null, planning_max_salary: null, planning_hourly_rate: null, allowed_weekdays: null });

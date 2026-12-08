@@ -2,6 +2,9 @@ import { effectOfNote, type ConstraintCertainty } from '../constraintDecisionLog
 import { noteExclusionIntervals } from '../driverNoteValidation';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { verificationOf, type NoteProvenance } from '../noteProvenance';
+import { wallTimeToInstant } from '../fahrtenbuchImportParser';
+import { operatingDayIn } from './period';
+import type { SimulationTenantSettings } from './tenantSettings';
 
 /**
  * What a driver's notes and a vehicle's facts do to a SIMULATED shift
@@ -141,6 +144,122 @@ export function noteVerdict(
     }
   }
   return out;
+}
+
+// ── Vehicle bindings (07.12.2026) ───────────────────────────────────────────
+
+/** A note as the simulator's loader returns it, with the two columns a vehicle binding reads. */
+export type BindingNote = SimulationNote & { car_id?: string | null; ride_start_at?: string | null };
+
+export interface VehicleBinding {
+  carId: string;
+  plate: string;
+  noteId: string;
+  /** The instant the note names (its ride, else its start time on a one-day note), when it names one that day. */
+  at?: Date;
+}
+
+/** Two notes of one driver named different cars for one operating day: neither binds. */
+export interface VehicleBindingConflict {
+  driverId: string;
+  day: string;
+  noteIds: string[];
+  plates: string[];
+}
+
+export interface VehicleBindings {
+  /** `drivers.id` -> operating day -> the binding. A conflicted day is not in it. */
+  bindings: Map<string, Map<string, VehicleBinding>>;
+  conflicts: VehicleBindingConflict[];
+}
+
+type BindingSettings = Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
+
+const HHMM = /^(\d{2}):(\d{2})/;
+
+/** The note's time as an instant on `date`, or null when it has none or the clocks make it unreadable. */
+function noteInstant(note: BindingNote, date: string, settings: BindingSettings): number | null {
+  if (note.ride_start_at) {
+    const ms = Date.parse(note.ride_start_at);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const t = note.start_time ? HHMM.exec(note.start_time) : null;
+  if (!t || note.is_full_day) return null;
+  const r = wallTimeToInstant({ year: +date.slice(0, 4), month: +date.slice(5, 7), day: +date.slice(8, 10), hour: +t[1], minute: +t[2], second: 0 }, settings.timeZone);
+  return r.kind === 'ok' ? r.ms : null;
+}
+
+/**
+ * The operating days a note's dates fall on, each with the note's instant when
+ * it names one. The 04:00 cut is the one `driverMonthPlan.noteExclusions` uses
+ * (the operating day of a calendar date is that date, and its night tail runs
+ * to 04:00 of the next): a note dated D whose own time is before the cut, a
+ * ride at 01:30 or a start time of 02:00, belongs to operating day D-1, because
+ * that is the day the driver's duty that night is on. A note with no time, and
+ * every day of a range, is the operating day of its calendar date.
+ */
+function bindingDays(note: BindingNote, settings: BindingSettings): { day: string; at: number | null }[] {
+  const s = span(note);
+  if (!s) return [];
+  if (s.from === s.to) {
+    const at = noteInstant(note, s.from, settings);
+    const day = at !== null ? operatingDayIn(at, settings.timeZone, settings.operatingDayStartHour) : s.from;
+    return [{ day, at }];
+  }
+  const out: { day: string; at: number | null }[] = [];
+  for (let d = s.from; d <= s.to && out.length < 400; d = addDays(d, 1)) {
+    out.push({ day: d, at: null });
+  }
+  return out;
+}
+
+/**
+ * The vehicle a driver's note ties his operating day to (owner, 07.12.2026).
+ *
+ * A binding is a `must_include_in_plan` note with a `car_id` that is one of the
+ * run's cars, not rejected by a reviewer (a rejected note is review only, like
+ * `blocksInSimulation`), on its own date or dates. A note with no car binds
+ * nothing; an `exclude_from_plan` note never binds (it blocks, whatever car it
+ * names). Notes arrive already clipped to the period; the days returned are cut
+ * to `[firstDay, lastDay]` here too. Two notes naming different cars for one
+ * driver and day cancel each other: neither binds and the pair is returned as
+ * a conflict. This reads `driver_notes` through the simulator's own rules and
+ * never edits Monatsplanung's reading; a note never invents a duty.
+ */
+export function vehicleBindings(
+  notes: ReadonlyMap<string, readonly StructuredNote[]>,
+  cars: readonly { id: string; plate: string }[],
+  period: { firstDay: string; lastDay: string },
+  settings: BindingSettings,
+): VehicleBindings {
+  const plateOf = new Map(cars.map(c => [c.id, c.plate] as const));
+  const bindings = new Map<string, Map<string, VehicleBinding>>();
+  const conflicts: VehicleBindingConflict[] = [];
+  for (const [driverId, list] of notes) {
+    const perDay = new Map<string, VehicleBinding[]>();
+    for (const raw of list) {
+      const note = raw as BindingNote;
+      if (note.note_planning_behavior !== 'must_include_in_plan' || isRejectedNote(note)) continue;
+      const plate = note.car_id ? plateOf.get(note.car_id) : undefined;
+      if (!note.car_id || plate === undefined) continue;
+      for (const { day, at } of bindingDays(note, settings)) {
+        if (day < period.firstDay || day > period.lastDay) continue;
+        const binding: VehicleBinding = { carId: note.car_id, plate, noteId: note.id, ...(at !== null ? { at: new Date(at) } : {}) };
+        perDay.set(day, [...(perDay.get(day) ?? []), binding]);
+      }
+    }
+    for (const [day, found] of perDay) {
+      const cars = new Set(found.map(b => b.carId));
+      if (cars.size > 1) {
+        conflicts.push({ driverId, day, noteIds: found.map(b => b.noteId), plates: [...new Set(found.map(b => b.plate))] });
+        continue;
+      }
+      const days = bindings.get(driverId) ?? new Map<string, VehicleBinding>();
+      days.set(day, found[0]);
+      bindings.set(driverId, days);
+    }
+  }
+  return { bindings, conflicts };
 }
 
 export interface VehicleFacts {

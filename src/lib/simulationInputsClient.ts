@@ -39,10 +39,10 @@ async function fetchAll<Row>(
  * reads still name no provenance column (`noteProvenanceSafety.test.ts`).
  */
 export async function loadDriverNotes(companyId: string, fromDate: string): Promise<Map<string, StructuredNote[]>> {
-  const rows = await fetchAll<StructuredNote & { car_id?: string | null; verification_status?: string | null }>((from, to) =>
+  const rows = await fetchAll<StructuredNote & { car_id?: string | null; ride_start_at?: string | null; verification_status?: string | null }>((from, to) =>
     supabase
       .from('driver_notes')
-      .select('id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, verification_status')
+      .select('id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, ride_start_at, verification_status')
       .eq('company_id', companyId)
       .neq('note_planning_behavior', 'neutral')
       .or(`end_date.is.null,end_date.gte.${fromDate}`)

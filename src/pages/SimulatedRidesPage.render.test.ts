@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeSupabase } from '../test-utils/fakeSupabase';
+import { MemoryRouter } from 'react-router-dom';
 import { Card } from '../components/ui';
 
 /**
@@ -228,7 +229,7 @@ async function settle(until: () => boolean, rounds = 400) {
 
 async function mount(): Promise<ReactTestRenderer> {
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+  await act(async () => { renderer = create(createElement(MemoryRouter, null, createElement(SimulatedRidesPage))); });
   await settle(() => !button(renderer.root, 'Fahrten erzeugen').props.disabled, 100);
   return renderer;
 }
@@ -373,7 +374,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
   ] as const)('is the calendar month alone in %s: no mode switch, no weeks text, no import control', async (language, generate, weeks, importLabel) => {
     world.language = language;
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+    await act(async () => { renderer = create(createElement(MemoryRouter, null, createElement(SimulatedRidesPage))); });
     await settle(() => !button(renderer.root, generate).props.disabled, 100);
     const root = renderer.root;
     expect(root.findAll(node => node.props?.role === 'tablist' || node.props?.role === 'tab').length).toBe(0);
@@ -393,7 +394,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
   ] as const)('has no declined-orders section in %s (owner, 01.12.2026), while the cancellation fee stays', async (language, title, enable, fee, kept) => {
     world.language = language;
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+    await act(async () => { renderer = create(createElement(MemoryRouter, null, createElement(SimulatedRidesPage))); });
     await settle(() => renderer.root.findAll(node => node.type === 'input' && node.props.type === 'month').length > 0, 100);
     const text = collect(renderer.root);
     // The control: the same finder sees the cancellation field, so an empty answer below is not an empty page.

@@ -7593,4 +7593,10 @@ export const ar: PartialDictionary = {
   'salaries.payment.tillFailed': 'حُفظت الدفعة لكنها لم تُسجَّل في دفتر الصندوق.',
   'salaries.payment.tillRemoved': 'أُزيلت الدفعة من دفتر الصندوق.',
   'salaries.payment.tillInvalidAmount': 'لا يمكن تسجيل دفعة بلا مبلغ موجب في دفتر الصندوق (Kassenbuch).',
+  'cars.fahrzeugtyp': 'نوع المركبة (Fahrzeugtyp)',
+  'cars.fahrzeugtypHint': 'يُكتب في عمود نوع المركبة (Fahrzeugtyp) في ملفات سجل الرحلات (Fahrtenbuch) والتقارير المحاكاة. اتركه فارغاً إن لم يكن معروفاً.',
+  'cars.fahrzeugtypPlaceholder': 'مثال: Toyota Corolla Touring Sports',
+  'simrides.cars.noType.one': '{count} مركبة بدون نوع مركبة (Fahrzeugtyp): سيكتب العمود فيها «Mietwagen».',
+  'simrides.cars.noType.other': '{count} مركبات بدون نوع مركبة (Fahrzeugtyp): سيكتب العمود فيها «Mietwagen».',
+  'simrides.cars.noTypeLink': 'إلى المركبات',
 };

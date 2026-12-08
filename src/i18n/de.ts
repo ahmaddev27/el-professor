@@ -8030,4 +8030,12 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'salaries.payment.tillInvalidAmount': 'Eine Zahlung ohne positiven Betrag kann nicht ins Kassenbuch eingetragen werden.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cars.fahrzeugtyp':            'Fahrzeugtyp',
+  'cars.fahrzeugtypHint':        'Steht in der Spalte Fahrzeugtyp der Fahrtenbuch-Exporte und simulierten Berichte. Leer lassen, wenn unbekannt.',
+  'cars.fahrzeugtypPlaceholder': 'z. B. Toyota Corolla Touring Sports',
+  'simrides.cars.noType.one':    '{count} Fahrzeug ohne Fahrzeugtyp: Die Spalte Fahrzeugtyp schreibt dort „Mietwagen“.',
+  'simrides.cars.noType.other':  '{count} Fahrzeuge ohne Fahrzeugtyp: Die Spalte Fahrzeugtyp schreibt dort „Mietwagen“.',
+  'simrides.cars.noTypeLink':    'Zu den Fahrzeugen',
 } as const;
