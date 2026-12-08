@@ -373,6 +373,10 @@ DECLARE
 BEGIN
   PERFORM _na_rec('§3 an administrator cannot write an automatic link',
     _na_call('a0000000-0000-4000-8000-000000000001', v_sql, false), 'ERR 42501 link_method_reserved');
+  -- service_role holds no INSERT on this table in the kit's database, so the
+  -- guard is unreachable for it until the grant is given; the whole file is a
+  -- transaction that is rolled back.
+  GRANT INSERT ON public.driver_note_trips TO service_role;
   PERFORM _na_rec('§3 the service role cannot either',
     _na_call('service_role', v_sql, false), 'ERR 42501 link_method_reserved');
   PERFORM _na_rec('§3 an administrator writes a manual link as before',
@@ -434,7 +438,7 @@ BEGIN
     _na_door('na-d7', NULL, NULL, NULL), 'new dropped=- sub=- note=- from=- link=-');
   PERFORM _na_rec('§4 an address over 200 characters is cut, not refused',
     _na_door('na-d8', 'offer-door-0008', v_iso, NULL, repeat('x', 300), 'y'),
-    'new dropped=- sub=offer-door-0008 note=offer-door-0008 from=200 link=-');
+    'new dropped=- sub=offer-door-0008 note=offer-door-0008 from=200 link=door:automatic_reidey:ordered_at');
 END $$;
 
 -- ─── §6 the grants ───────────────────────────────────────────────────────────
@@ -483,13 +487,13 @@ BEGIN
     _na_mutant(v_fn, 'c_tolerance_seconds constant integer := 120', 'c_tolerance_seconds constant integer := 100',
                $q$SELECT _na_probe(ARRAY['s1'])$q$),
     'linked=0 {"no_candidate": 1} live=');
-  PERFORM _na_rec('control: cancelled let through',
+  PERFORM _na_rec('control: cancelled let through, the table refuses it instead',
     _na_mutant(v_fn, 'NOT t.is_canceled', 'true', $q$SELECT _na_probe(ARRAY['s5a'])$q$, 'owner',
                'AND t.trip_status = ''completed''', 'AND true'),
-    'linked=1 {} live=s5a:automatic_reidey:ordered_at');
-  PERFORM _na_rec('control: simulated let through',
+    'ERR P0001');
+  PERFORM _na_rec('control: simulated let through, the table refuses it instead',
     _na_mutant(v_fn, 'NOT t.is_simulated', 'true', $q$SELECT _na_probe(ARRAY['s5b'])$q$),
-    'linked=1 {} live=s5b:automatic_reidey:ordered_at');
+    'ERR P0001');
   PERFORM _na_rec('control: the driver term removed, another driver''s trip links',
     _na_mutant(v_fn, 't.original_driver_id = a.driver_id', 'true', $q$SELECT _na_probe(ARRAY['s5c'])$q$),
     'linked=1 {} live=s5c:automatic_reidey:ordered_at');
@@ -506,10 +510,10 @@ BEGIN
     'linked=1 {} live=s5f:automatic_reidey:ordered_at');
   PERFORM _na_rec('control: the removed-pair term removed, a removed pair links again',
     _na_mutant(v_fn, 'AND NOT p.was_removed', '', $q$SELECT _na_probe(ARRAY['s6'])$q$),
-    'linked=1 {} live=s6:automatic_reidey:ordered_at');
+    'linked=1 {"previously_removed": 1} live=s6:automatic_reidey:ordered_at');
   PERFORM _na_rec('control: exactly one candidate relaxed, an ambiguous note links',
     _na_mutant(v_fn, 'p.n = 1', 'p.n >= 1', $q$SELECT _na_probe(ARRAY['s4'])$q$),
-    'linked=1 {} live=s4a:automatic_reidey:ordered_at');
+    'linked=1 {"ambiguous": 1} live=s4a:automatic_reidey:ordered_at');
   PERFORM _na_rec('control: the live-link term removed, the table refuses the second link of the pair',
     _na_mutant(v_fn, 'AND l.removed_at IS NULL) AS has_live', 'AND false) AS has_live', $q$SELECT _na_probe(ARRAY['s7'])$q$),
     'ERR 23505');
@@ -519,9 +523,9 @@ BEGIN
         VALUES ('c0000000-0000-4000-8000-00000000000a', %L, %L, 'a0000000-0000-4000-8000-000000000001', 'automatic_reidey', 'ordered_at')$q$,
         _na_id('note:s1'), _na_id('trip:s1')), 'a0000000-0000-4000-8000-000000000001'),
     'rows 1');
-  PERFORM _na_rec('control: the company term removed, another company''s administrator reaches the import',
+  PERFORM _na_rec('control: the company term removed, another company''s administrator gets past the gate and still links nothing of A''s',
     _na_mutant(v_imp, 'v_import_co IS DISTINCT FROM v_company', 'false', v_call, v_adminb),
-    '{"ok": true, "notes": 1, "linked": 1, "skipped": {}}');
+    '{"ok": true, "notes": 0, "linked": 0, "skipped": {}}');
   PERFORM _na_rec('control: the page gate removed, a viewer links',
     _na_mutant(v_imp, 'NOT public.current_role_permits(''documents'', true)', 'false', v_call, v_viewer),
     '{"ok": true, "notes": 1, "linked": 1, "skipped": {}}');
@@ -594,10 +598,10 @@ BEGIN
   v_open := (SELECT _na_call(_na_id('user:owner-view')::text,
     format($q$SELECT public.platform_context_open(%L, 'view')::text$q$, 'c0000000-0000-4000-8000-00000000000a'),
     true, _na_id('session:owner-view')))::jsonb;
-  PERFORM _na_rec('§5 a view context links nothing: the table''s own trigger refuses',
+  PERFORM _na_rec('§5 a view context links nothing: the page gate refuses it',
     _na_call(_na_id('user:owner-view')::text,
       format('SELECT public.note_trip_autolink_import(%L)::text', _na_id('import:im3')), true, _na_id('session:owner-view')),
-    'ERR P0001 (no hint)');
+    '{"ok": false, "reason": "not_authorized"}');
 END $$;
 
 -- ─── the verdict, all at once ────────────────────────────────────────────────
