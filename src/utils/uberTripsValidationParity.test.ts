@@ -70,6 +70,16 @@ function tripOf(base: Record<string, unknown>, f: Fixture): unknown {
   return trip;
 }
 
+/**
+ * How a row's answer differs from what the row expects, or null when it
+ * agrees: an accepted row must draw no problem, a refused row exactly its rule.
+ */
+function mismatch(base: Record<string, unknown>, f: Fixture): string | null {
+  const problem = tripProblem(tripOf(base, f));
+  if (f.accept) return problem === null ? null : `expected accepted, refused as ${problem}`;
+  return problem === f.rule ? null : `expected ${f.rule}, got ${problem ?? 'accepted'}`;
+}
+
 const { base, fixtures } = readBlock(KIT);
 const CODES = TRIP_CHECKS.map(([code]) => code);
 const refusedBy = (rule: string) => fixtures.filter((f) => f.rule === rule && !f.accept);
@@ -84,9 +94,7 @@ describe('the trip contract: the kit fixtures through tripProblem', () => {
   });
 
   it.each(fixtures.map((f) => [f.line, f] as const))('%s', (_line, f) => {
-    const problem = tripProblem(tripOf(base, f));
-    if (f.accept) expect(problem).toBeNull();
-    else expect(problem).toBe(f.rule);
+    expect(mismatch(base, f)).toBeNull();
   });
 
   it('the distance rule meets the six cases the brief names', () => {
@@ -114,10 +122,18 @@ describe('mutation controls', () => {
     expect(() => readBlock(broken)).toThrow(/unreadable fixture line/);
   });
 
+  // The comparison the per-row test runs, on rows whose expectation is wrong:
+  // a refused row read as accepted, an accepted row read as refused, and a
+  // refused row naming another rule. Each must be reported.
   it('a row whose expectation is turned round fails', () => {
-    const row = fixtures.find((f) => f.rule === 'trip_distance' && f.line.includes('12.1234567'));
-    expect(row).toBeDefined();
-    const flipped = { ...row!, accept: true };
-    expect(tripProblem(tripOf(base, flipped))).not.toBeNull();
+    const refused = fixtures.find((f) => f.rule === 'trip_distance' && f.line.includes('12.1234567'));
+    const accepted = fixtures.find((f) => f.rule === 'trip_distance' && f.accept);
+    expect(refused?.accept).toBe(false);
+    expect(accepted).toBeDefined();
+    expect(mismatch(base, refused!)).toBeNull();
+    expect(mismatch(base, accepted!)).toBeNull();
+    expect(mismatch(base, { ...refused!, accept: true })).not.toBeNull();
+    expect(mismatch(base, { ...accepted!, accept: false })).not.toBeNull();
+    expect(mismatch(base, { ...refused!, rule: 'trip_text' })).not.toBeNull();
   });
 });
