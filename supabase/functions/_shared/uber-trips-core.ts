@@ -10,11 +10,19 @@
  * 1. **"Today" is the Berlin date of (now - 4 h)**, Uber's operating-day start,
  *    and the window is the seven Berlin calendar days `today-7 ... today-1`.
  *    The database's `uber_trip_pull_claim` computes the same date.
- * 2. **A trip's day** (D1) is `started_at`'s date for a completed ride with a
- *    start, else `ordered_at`'s: the selection Reidey's route itself applies.
+ * 2. **A trip's day** (D1) is the date of `dispatched_at` (the order's
+ *    transmission to the vehicle, Berlin wall time), else of `ordered_at` when
+ *    the ride was cancelled before dispatch. It is the day Uber's own
+ *    "Datum der Fahrt" names (measured 09.12.2026: 99.8 % of 14 286 uploaded
+ *    rides), and the selection Reidey's route applies. Neither the status nor
+ *    the start decides.
  * 3. **Fail closed.** One field that does not match the contract refuses the
  *    whole body: a day with a trip quietly missing reads as a day with no ride.
  *    The problem is a short code, never row content.
+ * 4. **One rule, two readers.** `TRIP_CHECKS` and the database's
+ *    `app_private.uber_trip_valid` accept and refuse the same trips. The list of
+ *    cases both are held to lives once, in `tests/rls/uber-trips-pull.sql`, and
+ *    `src/utils/uberTripsValidationParity.test.ts` runs it through this file.
  */
 import { addDays, berlinParts } from './abrechnung-schedule-core.ts';
 
@@ -82,7 +90,9 @@ export interface TripsBody {
 export type TripsParse = { ok: true; value: TripsBody } | { ok: false; problem: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const WALL = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const WALL = /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/;
+/** A text field holds something: a character outside these six, as the database's regex. */
+const CONTENT = /[^ \t\n\r\f\v]/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const OFFSET_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -99,13 +109,35 @@ const ALL_KEYS = [
 ] as const;
 
 /**
- * The day a trip belongs to (D1), exactly Reidey's route: a COMPLETED ride with
- * a start is dated by `started_at`; every other row (cancelled, or no start) by
- * `ordered_at`, even when a cancelled row carries a start. Null when undatable.
+ * The day a trip belongs to (D1): the date of `dispatched_at`, else of
+ * `ordered_at`. A ride dispatched 23:55 and started 00:05 belongs to the day it
+ * was dispatched. Null when the trip carries neither, or the one it carries is
+ * not a wall time, as `app_private.uber_trip_day` answers.
  */
-export function tripDay(trip: Pick<UberTrip, 'started_at' | 'ordered_at' | 'status'>): string | null {
-  const text = trip.status === 'completed' && trip.started_at !== null ? trip.started_at : trip.ordered_at;
-  return text === null ? null : text.slice(0, 10);
+export function tripDay(trip: Pick<UberTrip, 'dispatched_at' | 'ordered_at'>): string | null {
+  const text = trip.dispatched_at ?? trip.ordered_at;
+  return typeof text === 'string' && isWallTime(text) ? text.slice(0, 10) : null;
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/**
+ * A wall time `YYYY-MM-DD HH:MM:SS` that names a real moment of the calendar:
+ * year 1 or later, a real date (no 30 February), hour 00-23, minute and second
+ * 00-59. The database's `app_private.uber_trip_wall_ok` is the same rule; a
+ * `::timestamp` cast is not, since it takes `24:00:00`.
+ */
+export function isWallTime(text: string): boolean {
+  if (!WALL.test(text)) return false;
+  const part = (from: number, to: number) => Number(text.slice(from, to));
+  const year = part(0, 4);
+  const month = part(5, 7);
+  const day = part(8, 10);
+  return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)
+    && part(11, 13) <= 23 && part(14, 16) <= 59 && part(17, 19) <= 59;
 }
 
 function validDay(text: string): boolean {
@@ -147,28 +179,62 @@ function readDays(raw: unknown, range: string[]): TripDay[] | null {
   return out;
 }
 
+/** The largest amount in cents a trip may carry, as the database checks it. */
+const MAX_CENTS = 999_999_999;
+/** A distance is below this many kilometres and has at most six decimals. */
+const DISTANCE_LIMIT_KM = 1_000_000;
+const DISTANCE_SCALE = 1_000_000;
+
+/** A key the trip does not carry reads as null, as the database's `t -> key` does. */
+const field = (t: Record<string, unknown>, key: string): unknown => (t[key] === undefined ? null : t[key]);
+
 const isNullOrUuid = (v: unknown) => v === null || (typeof v === 'string' && UUID.test(v));
-const isNullOrText = (v: unknown) => v === null || (typeof v === 'string' && v.trim() !== '');
-const isNullOrWall = (v: unknown) => v === null || (typeof v === 'string' && WALL.test(v));
-const isNullOrCents = (v: unknown) => v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
-const isNullOrDistance = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+const isNullOrText = (v: unknown) => v === null || (typeof v === 'string' && CONTENT.test(v));
+const isNullOrWall = (v: unknown) => v === null || (typeof v === 'string' && isWallTime(v));
+const isNullOrCents = (v: unknown) =>
+  v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_CENTS);
+// The job sends the database `JSON.stringify` of the number it read, so the
+// database reads the shortest decimal of the same double: six decimals there
+// are six decimals here, and the scaled value rounds back to itself.
+const isNullOrDistance = (v: unknown) => v === null || (
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < DISTANCE_LIMIT_KM
+  && Math.round(v * DISTANCE_SCALE) / DISTANCE_SCALE === v
+);
 const isNullOrPosition = (v: unknown) => v === null || (
-  isObject(v) && typeof v.lat === 'number' && Number.isFinite(v.lat)
-  && typeof v.lon === 'number' && Number.isFinite(v.lon)
+  isObject(v) && typeof v.lat === 'number' && Number.isFinite(v.lat) && Math.abs(v.lat) <= 90
+  && typeof v.lon === 'number' && Number.isFinite(v.lon) && Math.abs(v.lon) <= 180
 );
 
+/** One rule of the contract: its problem code and whether a trip keeps it. */
+export type TripCheck = readonly [code: string, holds: (t: Record<string, unknown>) => boolean];
+
+/**
+ * The contract's rules, in the order a refusal is named. A trip that is not an
+ * object is `trip_shape` before any of these runs. Every rule here has its
+ * twin in `app_private.uber_trip_valid`.
+ */
+export const TRIP_CHECKS: readonly TripCheck[] = [
+  ['trip_key_missing', (t) => ALL_KEYS.every((k) => k in t)],
+  ['trip_uuid', (t) => typeof t.uber_trip_uuid === 'string' && UUID.test(t.uber_trip_uuid)],
+  ['trip_ref_uuid', (t) => UUID_KEYS.every((k) => isNullOrUuid(field(t, k)))],
+  ['trip_text', (t) => TEXT_KEYS.every((k) => isNullOrText(field(t, k)))],
+  ['trip_time', (t) => WALL_KEYS.every((k) => isNullOrWall(field(t, k)))],
+  ['trip_distance', (t) => isNullOrDistance(field(t, 'distance_km'))],
+  ['trip_status', (t) => typeof t.status === 'string' && (TRIP_STATUSES as readonly string[]).includes(t.status)],
+  ['trip_position', (t) => isNullOrPosition(field(t, 'vehicle_position_at_dispatch'))],
+  ['trip_cents', (t) => CENT_KEYS.every((k) => isNullOrCents(field(t, k)))],
+  ['trip_day', (t) => tripDay({
+    dispatched_at: field(t, 'dispatched_at') as string | null,
+    ordered_at: field(t, 'ordered_at') as string | null,
+  }) !== null],
+];
+
 /** A problem code for one trip that does not match the contract, or null. */
-function tripProblem(t: unknown): string | null {
+export function tripProblem(t: unknown, checks: readonly TripCheck[] = TRIP_CHECKS): string | null {
   if (!isObject(t)) return 'trip_shape';
-  if (!ALL_KEYS.every((k) => k in t)) return 'trip_key_missing';
-  if (typeof t.uber_trip_uuid !== 'string' || !UUID.test(t.uber_trip_uuid)) return 'trip_uuid';
-  if (!UUID_KEYS.every((k) => isNullOrUuid(t[k]))) return 'trip_ref_uuid';
-  if (!TEXT_KEYS.every((k) => isNullOrText(t[k]))) return 'trip_text';
-  if (!WALL_KEYS.every((k) => isNullOrWall(t[k]))) return 'trip_time';
-  if (!isNullOrDistance(t.distance_km)) return 'trip_distance';
-  if (typeof t.status !== 'string' || !(TRIP_STATUSES as readonly string[]).includes(t.status)) return 'trip_status';
-  if (!isNullOrPosition(t.vehicle_position_at_dispatch)) return 'trip_position';
-  if (!CENT_KEYS.every((k) => isNullOrCents(t[k]))) return 'trip_cents';
+  for (const [code, holds] of checks) {
+    if (!holds(t)) return code;
+  }
   return null;
 }
 

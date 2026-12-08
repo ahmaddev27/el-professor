@@ -30,6 +30,9 @@ const rawBody = (text: string) =>
 const importBody = (text: string) =>
   between(text, 'FUNCTION app_private.uber_trip_import_for', 'REVOKE ALL ON FUNCTION app_private.uber_trip_day');
 
+const dayRule = (text: string) =>
+  between(text, 'FUNCTION app_private.uber_trip_day', 'FUNCTION app_private.uber_trip_valid');
+
 function missingKeys(text: string): string[] {
   const body = rawBody(text);
   return [...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !body.includes(`'${k}'`));
@@ -54,20 +57,28 @@ describe('the Uber trips pull raw record', () => {
     expect(MIGRATION).toContain("((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date");
   });
 
-  it('dates a trip by one rule: the start for a completed trip with one, else the order', () => {
-    const day = between(MIGRATION, 'FUNCTION app_private.uber_trip_day', 'REVOKE ALL ON FUNCTION app_private.uber_trip_day');
-    expect(day).toContain("p_status = 'completed' AND p_started_at IS NOT NULL");
-    expect(day).toContain('THEN p_started_at ELSE p_ordered_at');
+  it('dates a trip by one rule: the dispatch, else the order, and nothing else', () => {
+    expect(dayRule(MIGRATION)).toContain('coalesce(p_dispatched_at, p_ordered_at)');
+    expect(dayRule(MIGRATION)).toContain('app_private.uber_trip_wall_ok(v_text)');
+    expect(dayRule(MIGRATION)).not.toMatch(/p_status|p_started_at/);
     const uses = MIGRATION.match(/app_private\.uber_trip_day\(/g) ?? [];
     expect(uses.length).toBeGreaterThanOrEqual(5);
   });
 
   it('the edge job partitions by the same rule as the writer', () => {
-    const ordered = '2026-03-28 23:50:00';
-    const started = '2026-03-29 00:10:00';
-    expect(tripDay({ status: 'completed', ordered_at: ordered, started_at: started })).toBe('2026-03-29');
-    expect(tripDay({ status: 'driver_cancelled', ordered_at: ordered, started_at: started })).toBe('2026-03-28');
-    expect(tripDay({ status: 'completed', ordered_at: ordered, started_at: null })).toBe('2026-03-28');
+    // dispatched 23:55, started 00:05: the dispatch day, as Uber's own label
+    expect(tripDay({ dispatched_at: '2026-03-28 23:55:00', ordered_at: '2026-03-28 23:54:00' })).toBe('2026-03-28');
+    // ordered before midnight, dispatched after: the dispatch day
+    expect(tripDay({ dispatched_at: '2026-03-29 00:01:00', ordered_at: '2026-03-28 23:58:00' })).toBe('2026-03-29');
+    // cancelled before dispatch: the order day
+    expect(tripDay({ dispatched_at: null, ordered_at: '2026-03-28 23:58:00' })).toBe('2026-03-28');
+  });
+
+  it('control: a copy dating by the start is caught', () => {
+    const broken = MIGRATION.replace('coalesce(p_dispatched_at, p_ordered_at)', 'coalesce(p_started_at, p_ordered_at)');
+    expect(broken).not.toBe(MIGRATION);
+    expect(dayRule(broken)).not.toContain('coalesce(p_dispatched_at, p_ordered_at)');
+    expect(dayRule(broken)).toMatch(/p_started_at/);
   });
 
   it('control: a copy without one key is caught', () => {

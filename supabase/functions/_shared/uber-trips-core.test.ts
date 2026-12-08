@@ -66,17 +66,17 @@ describe('window', () => {
 });
 
 describe('tripDay', () => {
-  it('completed with a start: the start day', () => {
-    expect(tripDay({ status: 'completed', started_at: '2026-12-02 00:10:00', ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-02');
+  it('the dispatch day: dispatched D-1 23:55 and started D 00:05 belongs to D-1', () => {
+    expect(tripDay({ dispatched_at: '2026-12-01 23:55:00', ordered_at: '2026-12-01 23:54:00' })).toBe('2026-12-01');
   });
-  it('completed without a start: the order day', () => {
-    expect(tripDay({ status: 'completed', started_at: null, ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-01');
+  it('the dispatch day, not the order day: ordered before midnight, dispatched after', () => {
+    expect(tripDay({ dispatched_at: '2026-12-02 00:01:00', ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-02');
   });
-  it('cancelled with a start: still the order day', () => {
-    expect(tripDay({ status: 'rider_cancelled', started_at: '2026-12-02 00:10:00', ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-01');
+  it('cancelled before dispatch: the order day', () => {
+    expect(tripDay({ dispatched_at: null, ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-01');
   });
-  it('no times: undatable', () => {
-    expect(tripDay({ status: 'completed', started_at: null, ordered_at: null })).toBeNull();
+  it('no dispatch and no order: undatable', () => {
+    expect(tripDay({ dispatched_at: null, ordered_at: null })).toBeNull();
   });
 });
 
@@ -131,9 +131,14 @@ describe('parseTripsBody', () => {
     ['cents string', body([trip({ fare_cents: '100' })])],
     ['position partial', body([trip({ vehicle_position_at_dispatch: { lat: 1 } })])],
     ['position not finite', body([trip({ vehicle_position_at_dispatch: { lat: 1, lon: null } })])],
+    ['position beyond the pole', body([trip({ vehicle_position_at_dispatch: { lat: 90.5, lon: 7.4 } })])],
+    ['wall time on 30 February', body([trip({ started_at: '2026-02-30 10:05:00' })])],
+    ['wall time at 24:00', body([trip({ started_at: '2026-12-01 24:00:00' })])],
+    ['distance with seven decimals', body([trip({ distance_km: 4.1234567 })])],
+    ['cents above the limit', body([trip({ fare_cents: 1_000_000_000 })])],
     ['duplicate uuid', body([trip(), trip()])],
     ['day before range', body([trip({ ordered_at: '2026-11-30 10:00:00', started_at: '2026-11-30 10:05:00' })])],
-    ['day after range', body([trip({ started_at: '2026-12-03 00:05:00' })])],
+    ['day after range', body([trip({ dispatched_at: '2026-12-03 00:01:00', started_at: '2026-12-03 00:05:00' })])],
     ['undatable', body([trip({ started_at: null, ordered_at: null })])],
   ];
   for (const [name, input] of bad) {
@@ -162,11 +167,24 @@ describe('parseTripsBody', () => {
     expect(JSON.stringify(r)).not.toContain('Geheimweg');
   });
 
-  it('a cancelled trip started the day after its order, at the last day: dated by the order (mutation control)', () => {
-    const t = trip({ status: 'rider_cancelled', ordered_at: '2026-12-02 23:58:00', started_at: '2026-12-03 00:04:00' });
+  it('a ride dispatched on the last day and started after midnight is in range (mutation control)', () => {
+    const t = trip({ ordered_at: '2026-12-02 23:54:00', dispatched_at: '2026-12-02 23:55:00', started_at: '2026-12-03 00:05:00' });
     expect(parse(body([t])).ok).toBe(true);
-    // The same row as a completed ride is dated by its start, outside the range.
-    expect(parse(body([{ ...t, status: 'completed' }])).ok).toBe(false);
+    // The same ride dispatched one minute after midnight belongs to the 3rd, outside the range.
+    expect(parse(body([{ ...t, dispatched_at: '2026-12-03 00:01:00' }])).ok).toBe(false);
+  });
+
+  it('a ride cancelled before dispatch is dated by its order', () => {
+    const t = trip({ status: 'rider_cancelled', dispatched_at: null, ordered_at: '2026-12-02 23:58:00', started_at: null });
+    expect(parse(body([t])).ok).toBe(true);
+    expect(parse(body([{ ...t, ordered_at: '2026-12-03 00:02:00' }])).ok).toBe(false);
+  });
+
+  it('an upper-case trip id is read, and two spellings of one id are one trip', () => {
+    expect(parse(body([trip({ uber_trip_uuid: U1.toUpperCase() })])).ok).toBe(true);
+    const r = parse(body([trip(), trip({ uber_trip_uuid: U1.toUpperCase() })]));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problem).toBe('trip_duplicated');
   });
 });
 
