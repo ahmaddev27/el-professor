@@ -2305,7 +2305,18 @@ Host steps, in this order, all waiting for the owner:
 
 **Measured 09.12.2026 on staging (counts only; this was the old step "measure first").** 14 286 non-simulated uploaded trips, February to August 2026. Uber's "Datum der Fahrt" is the Berlin date of the order's transmission to the vehicle (`dispatched_at`): that rule reproduces the label for 99.8 % of them (29 misses). Dating by the start, the slice's first rule, missed 107, which is 5.2 % of the 2 037 rides starting 00:00 to 03:59. `ordered_at` missed 154, including all 120 pre-reserved rides. 21 rides (0.15 %) are reproduced by no column.
 
-**Known and left (A.6).** Those 21 rides carry a label of D-1 while every timestamp is on D. At a boundary between an uploaded month and a pulled one, such a ride can exist twice, once per source, because an uploaded trip has no `uber_trip_uuid` to match on. Nothing guesses: no fuzzy matcher, by the Fahrtenbuch boundary rule.
+**Known and left (A.6).** Read strictly, the dispatch rule misses 29 of the uploaded rides (counts from the same measurement):
+
+- **23 are labelled the day before their dispatch day**: the 21 no column reproduces (request, dispatch and start all after midnight, labelled the day before) and 2 labelled on their request day before a dispatch after midnight. At the switch from an uploaded month to a pulled one such a ride can exist twice, once per source: the uploaded month's file holds it under its label, the pull writes it on its dispatch day, and an uploaded trip has no `uber_trip_uuid` to match on.
+- **4 are labelled the day after their dispatch day** (dispatched before midnight, started after, labelled the start day). At the same switch such a ride is lost instead of doubled: it is not in the uploaded month's file, and the pull does not write its dispatch day, because that day holds uploaded trips (`day_uploaded`) or has left the seven-day window. It is in neither source.
+- **1 carries no dispatch time**: D1 falls back to its request day, which is its label, so the rule as built dates it right.
+- **1 is not characterised**: it starts after 04:00 and its label matches none of its three times.
+
+Of the 270 cancelled rides the dispatch day matches the label for 263, and the request day, the fallback, for the 2 with no dispatch time; the other 5 match neither and are not characterised.
+
+**Rows without a label.** 30 of the uploaded rows carry no "Datum der Fahrt". The importer stores such a row with `trip_date` taken from its start (`missing_trip_date`, `src/utils/fahrtenbuchImportParser.ts`), so a ride started after midnight on the first day after the last uploaded month makes that day an uploaded one: `day_uploaded` then holds back the whole pulled day, and if the pull wrote that day first, `day_pulled` refuses the month's upload. That stays: a held-back day is visible, and ignoring such rows could count twice a ride dispatched on that day. No row is re-dated.
+
+Nothing guesses: no fuzzy matcher, by the Fahrtenbuch boundary rule. Whether an upload may repair any of these cases, the doubled ride, the lost one or the held-back day, is decided by the owner's answer to C.
 
 **Late trips in a planned month (E).** Pulled trips that arrive after a month is planned or finalized do not break finalization: `FinalizePlanningModal` reads the run's trips by `assignment_planning_run_id`, so its count check never sees them. They sit unassigned in the month's `uber_pull` import, visible on Dokumente with the Uber-Abruf badge.
 
