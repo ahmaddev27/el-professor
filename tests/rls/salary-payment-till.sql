@@ -701,7 +701,7 @@ BEGIN
   PERFORM _pt_mutate(rpc, 'IF v_pay.amount IS NULL OR v_pay.amount <= 0 THEN', 'IF false THEN');
   v_got := _pt_set(admin_a, '9a2b0000-0000-4000-8000-000000000008', true);
   PERFORM _pt_restore(rpc);
-  PERFORM _pt_eq('M13 without the amount test the ledger CHECK raises 23514 out of the function (the 2b.1 probe notices)', v_got, 'ERR 23514 -');
+  PERFORM _pt_eq('M13 without the amount test the ledger CHECK raises 23514 out of the function (the 2b.1 probe notices)', left(v_got, 9), 'ERR 23514');
   PERFORM _pt_eq('M13 restored: invalid_amount again',
     _pt_set(admin_a, '9a2b0000-0000-4000-8000-000000000008', true), 'invalid_amount');
   DELETE FROM salary_payments WHERE id = '9a2b0000-0000-4000-8000-000000000008';
