@@ -616,7 +616,10 @@ BEGIN
   PERFORM _pt_eq('M6 without ON CONFLICT the second true raises (the idempotency probe notices)', v_got ~ '^ERR 23505', true);
 
   -- M7: the one DELETE is bounded to its kind (the decoy shares P1's source_id).
-  PERFORM _pt_mutate(rpc, 'AND m.source_type = ''salary_payment''', '');
+  PERFORM _pt_mutate(rpc, 'AND m.source_type = ''salary_payment''
+       AND m.source_id = p_payment_id;
+    RETURN', 'AND m.source_id = p_payment_id;
+    RETURN');
   PERFORM _pt_set(admin_a, p1, true);
   PERFORM _pt_set(admin_a, p1, false);
   v_got := (SELECT count(*)::text FROM cash_movements WHERE id = 'c2b00000-0000-4000-8000-0000000000d1');
