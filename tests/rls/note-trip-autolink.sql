@@ -370,12 +370,14 @@ DECLARE
   v_sql text := format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by, link_method, match_basis)
     VALUES ('c0000000-0000-4000-8000-00000000000a', %L, %L, 'a0000000-0000-4000-8000-000000000001', 'automatic_reidey', 'ordered_at')$q$,
     _na_id('note:s1'), _na_id('trip:s1'));
+  v_upd text;
+  v_grd2 constant regprocedure := 'public.driver_note_trips_guard_link_method()'::regprocedure;
 BEGIN
   PERFORM _na_rec('§3 an administrator cannot write an automatic link',
     _na_call('a0000000-0000-4000-8000-000000000001', v_sql, false), 'ERR 42501 link_method_reserved');
-  -- service_role holds no INSERT on this table in the kit's database, so the
-  -- guard is unreachable for it until the grant is given; the whole file is a
-  -- transaction that is rolled back.
+  -- The grant below is the kit's own: production revokes service_role's write
+  -- on this table, so the guard is a second wall for that role. The probe gives
+  -- the grant to reach the trigger; the file is a transaction that is rolled back.
   GRANT INSERT ON public.driver_note_trips TO service_role;
   PERFORM _na_rec('§3 the service role cannot either',
     _na_call('service_role', v_sql, false), 'ERR 42501 link_method_reserved');
@@ -385,6 +387,33 @@ BEGIN
         VALUES ('c0000000-0000-4000-8000-00000000000a', %L, %L, 'a0000000-0000-4000-8000-000000000001')$q$,
         _na_id('note:s1'), _na_id('trip:s1')), false),
     'rows 1');
+
+  -- A client may not change a link's method or basis afterwards either. The
+  -- administrator holds notes edit, so the table's own update policy lets the
+  -- statement through and only the guard stands in the way.
+  PERFORM _na_call('owner', format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by)
+    VALUES ('c0000000-0000-4000-8000-00000000000a', %L, %L, 'a0000000-0000-4000-8000-000000000001')$q$,
+    _na_id('note:s1'), _na_id('trip:s1')), true);
+  v_upd := format($q$UPDATE driver_note_trips SET link_method = 'automatic_reidey', match_basis = 'ordered_at'
+    WHERE note_id = %L AND trip_id = %L$q$, _na_id('note:s1'), _na_id('trip:s1'));
+  PERFORM _na_rec('§3 an administrator cannot turn a manual link into an automatic one',
+    _na_call('a0000000-0000-4000-8000-000000000001', v_upd, false), 'ERR 42501 link_method_reserved');
+  PERFORM _na_rec('control: the UPDATE branch removed, the forged automatic link is written',
+    _na_mutant(v_grd2, 'TG_OP = ''UPDATE''', 'false', v_upd, 'a0000000-0000-4000-8000-000000000001'),
+    'rows 1');
+  PERFORM _na_call('owner', v_upd, true);
+  PERFORM _na_rec('§3 an administrator cannot turn an automatic link into a manual one',
+    _na_call('a0000000-0000-4000-8000-000000000001',
+      format($q$UPDATE driver_note_trips SET link_method = 'manual', match_basis = NULL
+        WHERE note_id = %L AND trip_id = %L$q$, _na_id('note:s1'), _na_id('trip:s1')), false),
+    'ERR 42501 link_method_reserved');
+  PERFORM _na_rec('§3 removing a link (removed_at only) is still allowed',
+    _na_call('a0000000-0000-4000-8000-000000000001',
+      format($q$UPDATE driver_note_trips SET removed_at = now(), removed_by = 'a0000000-0000-4000-8000-000000000001', removed_reason = 'kit'
+        WHERE note_id = %L AND trip_id = %L$q$, _na_id('note:s1'), _na_id('trip:s1')), false),
+    'rows 1');
+  PERFORM _na_call('owner', format($q$DELETE FROM driver_note_trips WHERE note_id = %L AND trip_id = %L$q$,
+    _na_id('note:s1'), _na_id('trip:s1')), true);
 END $$;
 
 -- ─── §4 the door ─────────────────────────────────────────────────────────────

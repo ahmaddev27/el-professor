@@ -11,7 +11,7 @@
 --  Decisions (brief of 08.12.2026, section 2; the owner may change any of them
 --  and each is one constant or one line here):
 --    D1  the tolerance is 120 seconds, one constant in
---        app_private.note_trip_autolink; the kit pins 119 s linking and 121 s not.
+--        app_private.note_trip_autolink; the kit asserts 119 s links and 121 s not.
 --    D2  the reference carries both instants. A trip matches within D1 of
 --        either, on its order_transmitted_at (20261208100000), never start_at.
 --        driver_note_trips.match_basis says which one matched.
@@ -222,8 +222,10 @@ SECURITY INVOKER
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
-  IF NEW.link_method IS DISTINCT FROM 'manual'
-     AND current_user IN ('anon', 'authenticated', 'service_role') THEN
+  IF current_user IN ('anon', 'authenticated', 'service_role')
+     AND (TG_OP = 'INSERT' AND NEW.link_method IS DISTINCT FROM 'manual'
+          OR TG_OP = 'UPDATE' AND (NEW.link_method IS DISTINCT FROM OLD.link_method
+                                   OR NEW.match_basis IS DISTINCT FROM OLD.match_basis)) THEN
     RAISE EXCEPTION 'Nur das System legt einen automatischen Verweis an.'
       USING ERRCODE = '42501', HINT = 'link_method_reserved';
   END IF;
@@ -236,7 +238,7 @@ GRANT EXECUTE ON FUNCTION public.driver_note_trips_guard_link_method() TO authen
 
 DROP TRIGGER IF EXISTS driver_note_trips_guard_link_method ON public.driver_note_trips;
 CREATE TRIGGER driver_note_trips_guard_link_method
-  BEFORE INSERT ON public.driver_note_trips
+  BEFORE INSERT OR UPDATE ON public.driver_note_trips
   FOR EACH ROW EXECUTE FUNCTION public.driver_note_trips_guard_link_method();
 ALTER TABLE public.driver_note_trips ENABLE ALWAYS TRIGGER driver_note_trips_guard_link_method;
 
@@ -251,7 +253,7 @@ SET search_path = pg_catalog, public
 AS $$
 DECLARE
   -- D1. The one place the tolerance is written; tests/rls/note-trip-autolink.sql
-  -- pins 119 seconds linking and 121 not.
+  -- asserts that 119 seconds link and 121 do not.
   c_tolerance_seconds constant integer := 120;
   v_iv      interval := make_interval(secs => c_tolerance_seconds);
   v_linked  integer;
@@ -566,7 +568,7 @@ BEGIN
     RAISE EXCEPTION 'ride-reference self-check 1: % of the ten columns have the expected shape', v_n;
   END IF;
 
-  -- 2. one door, nineteen arguments, definer, pinned, service_role alone.
+  -- 2. one door, nineteen arguments, definer, fixed search_path, service_role alone.
   SELECT count(*) INTO v_n FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'public' AND p.proname = 'partner_note_submission_record';
   IF v_n <> 1 THEN
@@ -577,7 +579,7 @@ BEGIN
                     AND p.pronargs = 19 AND p.prosecdef
                     AND EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) c
                                  WHERE c LIKE 'search_path=%')) THEN
-    RAISE EXCEPTION 'ride-reference self-check 2: the door is not a 19-argument SECURITY DEFINER with a pinned search_path';
+    RAISE EXCEPTION 'ride-reference self-check 2: the door is not a 19-argument SECURITY DEFINER with a fixed search_path';
   END IF;
   IF has_function_privilege('anon', v_door, 'EXECUTE')
      OR has_function_privilege('authenticated', v_door, 'EXECUTE')
@@ -639,13 +641,13 @@ BEGIN
     IF position(v_frag IN v_def) = 0 THEN v_miss := v_miss || ('autolink:' || v_frag); END IF;
   END LOOP;
 
-  -- 6. the import function: definer, pinned, authenticated only.
+  -- 6. the import function: definer, fixed search_path, authenticated only.
   IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                   WHERE n.nspname = 'public' AND p.proname = 'note_trip_autolink_import'
                     AND p.prosecdef
                     AND EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) c
                                  WHERE c LIKE 'search_path=%')) THEN
-    v_miss := v_miss || 'import: not a SECURITY DEFINER with a pinned search_path'::text;
+    v_miss := v_miss || 'import: not a SECURITY DEFINER with a fixed search_path'::text;
   END IF;
   IF has_function_privilege('anon', 'public.note_trip_autolink_import(uuid)', 'EXECUTE')
      OR has_function_privilege('service_role', 'public.note_trip_autolink_import(uuid)', 'EXECUTE')
@@ -670,6 +672,14 @@ BEGIN
   SELECT p.prosrc INTO v_def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'public' AND p.proname = 'driver_note_trips_guard_link_method';
   IF v_def ~* 'app_private' THEN v_miss := v_miss || 'guard: names app_private'::text; END IF;
+  -- the guard fires on both events (a client may not flip a link's method later)
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger t
+                  WHERE t.tgrelid = 'public.driver_note_trips'::regclass
+                    AND t.tgname = 'driver_note_trips_guard_link_method'
+                    AND (t.tgtype & 4) <> 0 AND (t.tgtype & 16) <> 0 AND (t.tgtype & 2) <> 0
+                    AND t.tgenabled = 'A') THEN
+    v_miss := v_miss || 'guard: not BEFORE INSERT OR UPDATE, always enabled'::text;
+  END IF;
 
   IF array_length(v_miss, 1) IS NOT NULL THEN
     RAISE EXCEPTION 'ride-reference self-check: %', array_to_string(v_miss, ', ');

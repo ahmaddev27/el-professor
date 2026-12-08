@@ -227,7 +227,7 @@ BEGIN
     RAISE EXCEPTION 'order time self-check 1: order_transmitted_at is missing, not a timestamptz, or NOT NULL';
   END IF;
 
-  -- 2. The helper is an invoker, pinned, and no API role can execute it.
+  -- 2. The helper is an invoker with a fixed search_path, and no API role can execute it.
   IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'app_private.fahrtenbuch_order_instant(jsonb)'::regprocedure AND prosecdef)
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'app_private.fahrtenbuch_order_instant(jsonb)'::regprocedure
                       AND proconfig @> ARRAY['search_path=pg_catalog, public'])
