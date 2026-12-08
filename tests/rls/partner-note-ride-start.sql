@@ -519,7 +519,7 @@ BEGIN
     'dup dropped=- sub=null note=2026-11-03T07:15:00Z');
   -- the apply
   PERFORM _nr_rec('control: the apply skips the copy, the driver note has no ride start',
-    _nr_mutant(v_apply, 'v_car, v_row.ride_start_at)', 'v_car, NULL)',
+    _nr_mutant(v_apply, 'v_car, v_row.ride_start_at,', 'v_car, NULL,',
       $q$SELECT _nr_ride('nr-m6', '2026-11-03T08:15:00+01:00')$q$),
     'new dropped=- sub=2026-11-03T07:15:00Z note=null');
   -- the proposals
