@@ -171,18 +171,30 @@ describe('the real Fahrtenbuch import refuses the file', () => {
 });
 
 const PIN: Record<string, [number, string]> = {
-  'A Fahrten': [391, 'e14f7ebbbea356a90920e5f358ecb5efdab3a4a9832d8091a9e639f2617d8385'],
-  'B Monatsuebersicht': [33, '0f1148bb708789956fa70c21c6bfb4add334b01a68fdaffe86b6c28158b83fcf'],
-  'C Summe je Fahrer': [5, '55af0f9fbbcf49922598434008f007ec07392352c792780eda1421809f0719f2'],
-  'D Summe je Fahrzeug': [4, '0ae24545a5cf4630f8d231d4374adca5a42f18b62abad88bde01b8cb4b14f0db'],
-  'E Stornierungen': [27, 'c74e30629e0560baf397bdd20731100f2ae001696ea92a991e67e2a1b83219f9'],
-  'F Pruefung und Grenzen': [53, '953e6391abef2f61ada6bb0d0339dbda672d84c3c50bc9fbd14ec0b38a29d21d'],
-  'G Routenpruefung': [724, 'a5ac54584bc84c1ed0b86d823d4df7c16393af53cf23a9e50735019e449736db'],
+  'A Fahrten': [387, '3b300ff0933ceccf1d9e52ae2186472211980b11f6fc4b2c9947e4daf1c34f86'],
+  'B Monatsuebersicht': [33, 'ad340e6e1d66a0d4a90712ab88320a725740cd025792ceb2077d388139a453cc'],
+  'C Summe je Fahrer': [5, 'de96c5edca68eb6e12dbec3720332445f2148df25a20e58f149e93772c3082f0'],
+  'D Summe je Fahrzeug': [4, '072e8f2aff294b059d6b7c8fc36046f3891863cfffa5d57ad7994dff3c950cbc'],
+  'E Stornierungen': [45, '03cb27046c06097a59fea71492aed5f31bb3fcea1c47bcf5088cf5d79b3f8b41'],
+  'F Pruefung und Grenzen': [53, '079db010d7207a9d1d9121488fced4f3d70229bbe7fd0c8f7b62f201c8cd1fed'],
+  'G Routenpruefung': [680, 'cf5154c0d65e05c7f2246c2eb6650e3ff3f769c04d663d91de988cd5c52ccd57'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
-  'H2 Schichtentscheidungen': [105, 'e464001945c39f0a71a2727467760f39890698353d4960b29137848fe282d8ed'],
-  'I Quelle und Einstellungen': [83, 'c7cb774b393bff6e9314c56ba1956489f193eacdca684171066f46efeb68cf3c'],
+  'H2 Schichtentscheidungen': [105, '992d4e1eb4eb5e307318898fab81bff94f2487e71d28dd8a263021cccccef2af'],
+  'I Quelle und Einstellungen': [83, '409b54f53c583fba2f99d74caefd05fac9fc5fac598c6285871225b926e086f2'],
 };
 
+/**
+ * 08.12.2026 (full-month/4.7.0): fare noise after the floor, and a duty's first
+ * order after an idle lead-in. Every ride draw after the first duty moved, so
+ * every sheet with a ride, a fare or a time moved: A 391 -> 387 rows (the lead-in
+ * leaves less of a duty for rides), E 27 -> 45 and G 724 -> 680 (the same draw
+ * lands more cancellations and fewer routed gaps), and C, D, B, F, H2 and I
+ * changed hash at the same row counts. Only H (the notes' events, no ride in
+ * it) kept its pin. The planned duty of every driver and day is what it was
+ * (fareFirstOrder.test.ts pins that), so no worked minute moved. The hashes
+ * are the new actual values, taken after reading that diff. PIN_GENERATOR_VERSION
+ * below stays 4.3.0: it is the normaliser for the 1bd45e8 comparison of sheet I.
+ */
 /**
  * 03.12.2026 (full-month/4.5.0): the pins of sheets F and H moved, two cells
  * in F and two in H. The fixture holds one blocking note with no window of its

@@ -265,7 +265,10 @@ function positionDuring(ride: PrevRide, ms: number): GeoPoint {
 
 function fareFor(rng: Rng, km: number, seconds: number, t: FareTariff = STANDARD_FARE_TARIFF): number {
   const noise = 0.9 + rng.next() * 0.22;
-  return round2(Math.max(t.minFare, (t.base + t.perKm * km + t.perMin * (seconds / 60)) * noise));
+  // The floor comes before the noise: a ride under the floor spreads over
+  // minFare x [0.90; 1.12] instead of piling up on one printed fare.
+  const linear = t.base + t.perKm * km + t.perMin * (seconds / 60);
+  return round2(Math.max(t.minFare, linear) * noise);
 }
 
 /** The order time is the key of a ride in the file, so two rides never share one. */
@@ -351,12 +354,22 @@ interface Approach { orderPos: GeoPoint; transmitMs: number; pickup: PoolAddress
 
 const clampSeconds = (value: number, max: number): number => Math.min(max, Math.max(0, Math.round(value)));
 
-/** The first order of a shift is placed the moment it starts, with the car at the base. */
+/**
+ * The first order of a shift comes after an idle lead-in, with the car at the
+ * base: the duty starts, the driver waits, the order arrives. The lead-in has
+ * the inter-ride wait's shape and cap, and is further capped so the duty keeps
+ * room for the drive and one ride. Worked time still counts the planned duty.
+ */
 function firstApproach(ctx: Context, plan: PlannedShift): Approach | null {
   const chosen = choosePickup(ctx, ctx.base, localHour(plan.startMs));
   if (!chosen) return null;
   const drive = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
-  return { orderPos: ctx.base, transmitMs: plan.startMs + ctx.rng.int(0, 999), pickup: chosen.pickup, startMs: plan.startMs + drive * 1000 };
+  const room = Math.max(0, Math.floor((plan.plannedEndMs - plan.startMs - JITTER_MARGIN_MS) / 1000 - drive - MIN_RIDE_BUDGET_SECONDS));
+  const wait = clampSeconds(logNormal(ctx.rng, WAIT_MEDIAN_SECONDS, WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
+  const transmitMs = plan.startMs + Math.min(wait, room) * 1000 + ctx.rng.int(0, 999);
+  // Measured from the order, rounded up to the second, like approachAfterRide.
+  const fromOrder = Math.ceil((transmitMs + drive * 1000) / 1000) * 1000;
+  return { orderPos: ctx.base, transmitMs, pickup: chosen.pickup, startMs: fromOrder + ctx.rng.int(0, 40) * 1000 };
 }
 
 /** The order arrives on the previous ride's route; what is left is the drive from its Zielort to the Abholort. */

@@ -141,7 +141,9 @@ describe('what a note and a vehicle fact do to a simulated shift', () => {
 
   it('lets a shift run past a note whose window is only the notice date, and says so on its decision', () => {
     const solo = [DRIVERS[0]];
-    const built = month({ drivers: solo, vehicles: [VEHICLES[0]], driverNotesMap: new Map([[DRIVERS[0].id, [assumedSick]]]) });
+    // Seed 1, not the file's: whether the duty on the notice day overlaps the note's window is the draw of its start,
+    // and since 4.7.0 (08.12.2026) the file's seed draws it late that day. Twelve other seeds all overlap.
+    const built = month({ seed: 1, drivers: solo, vehicles: [VEHICLES[0]], driverNotesMap: new Map([[DRIVERS[0].id, [assumedSick]]]) });
     const onThatDay = built.month.shifts.filter(s => s.operatingDay === '2026-10-20');
     expect(onThatDay.length).toBeGreaterThan(0);
     const decision = built.decisions.find(d => d.day === '2026-10-20' && d.outcome !== 'excluded');

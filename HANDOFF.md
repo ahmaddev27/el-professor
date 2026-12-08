@@ -2,6 +2,11 @@
 
 Last updated: **08.12.2026**
 
+- **08.12.2026 (latest) — simulated fares vary at the floor, and a duty's first order comes after an idle lead-in** (branch `fix/simulator-fare-first-order`, one PR into `staging`, `full-month/4.7.0`; **no migration, no edge function, no host step**).
+  1. **D1.** `fareFor` applies the floor before the noise: `round2(max(minFare, linear) × noise)`. Same single `rng.next()`; a floored ride now spreads over `minFare × [0,90; 1,12]`. Sheet I's row is `Tarif Untergrenze vor Streuung (EUR)`.
+  2. **D2.** `firstApproach` draws an idle lead-in from `ctx.rng` with the inter-ride wait's shape and cap, further capped to leave room for the drive and one ride. Part 2 of a split duty gets it too. The planned duty, the break and `driverMonthPlan.ts` are untouched; the plan hash is identical before and after (`fareFirstOrder.test.ts`).
+  3. **Pins.** Every ride draw moves, so the golden hashes in `calendarNoDeclined.test.ts` and the sheet pins in `fahrtenbuchSheet.test.ts` moved (headers say why). Three scenario tests depended on lucky draws and took another seed: `routedMonth` (seed 1), `vehicleBinding` (seed 1), `notesIntegration.analysis` (4713).
+  4. **Open for the owner, numbered:** (1) noise after the floor, so a floored fare may be 10 % under the 5th percentile; (2) the lead-in has the wait's shape (median 9 minutes, cap 30); (3) part 2 gets it too; (4) the weeks code is not gated (no test forced it).
 - **08.12.2026 (latest) — a driver note carries its ride from Reidey, and the import links it on a certain match** (branch `feat/note-ride-from-reidey`, PR #470 into `staging`; migrations `20261208100000_fahrtenbuch_order_time.sql` and `20261208110000_note_ride_reference.sql`; the edge function `partner-intake` changes; no new function, no `SCHEMA_EPOCH` bump, no host step; backward compatible). PR 4 of the protected-trips series; the ridy half is its own PR and the El-Professor half works without it (a note with no reference behaves as before).
   1. **Trip order time.** `fahrtenbuch_trips.order_transmitted_at` read at import, backfilled, protected; SQL and TypeScript readers held equal by a parity self-check and test.
   2. **Reference on the note.** Five nullable columns on submissions and notes, kept whole or dropped whole by the door (`ride_reference_dropped`).
