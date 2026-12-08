@@ -9,7 +9,10 @@ import { toCents } from './money';
  * out is what leaves the till: a Beleg (`receipts.expense`) and, since
  * 20260914140000, a Gehaltsquittung — the cash salary payment
  * `confirm_salary_cash_payment` books as `cash_movements(direction = 'out')`.
- * Manual entries (`manual_in`, `manual_out`, written by `record_cash_movement`)
+ * A cash salary payment an administrator put into the Kassenbuch by hand is
+ * `salary_payment` (`salary_payment_till_set`, 20261207130000): the same
+ * outgoing cash, booked on the payment's own date, and taken out again by
+ * deleting its row, never by a Storno. Manual entries (`manual_in`, `manual_out`, written by `record_cash_movement`)
  * move the till by their direction like any other movement.
  * Voiding one books the cash back on the day of the void
  * (`gehaltsquittung_storno`, `direction = 'in'`), the way a cash book corrects
@@ -19,7 +22,7 @@ import { toCents } from './money';
  *
  * The balance is therefore
  *
- *     Bargeld − Belege − (Gehaltsquittungen − Stornos)
+ *     Bargeld − Belege − (Gehaltsquittungen + Gehaltszahlungen − Stornos)
  *
  * and until a company issues its first Gehaltsquittung the last term is 0,
  * which is exactly the figure the screen showed before this module existed.
@@ -57,6 +60,8 @@ export type CashLedgerSource =
   | 'beleg'
   | 'gehaltsquittung'
   | 'gehaltsquittung_storno'
+  /** A cash salary payment booked into the till by hand (salary_payment_till_set). */
+  | 'salary_payment'
   /** Cash an owner put into the till by hand (record_cash_movement). */
   | 'manual_in'
   /** Cash taken out of the till by hand that is neither a Beleg nor a salary. */
@@ -142,6 +147,7 @@ export interface CashLedgerLabels {
   beleg: string;
   gehaltsquittung: string;
   gehaltsquittungStorno: string;
+  salaryPayment: string;
   manualIn: string;
   manualOut: string;
   /** A movement whose `source_type` this module does not know yet. */
@@ -259,6 +265,7 @@ export function cashMovementEntries(
 
 function cashMovementSource(sourceType: string): CashLedgerSource {
   return sourceType === 'gehaltsquittung' || sourceType === 'gehaltsquittung_storno'
+    || sourceType === 'salary_payment'
     || sourceType === 'manual_in' || sourceType === 'manual_out'
     ? sourceType
     : 'other';
@@ -270,6 +277,8 @@ function sourceLabel(source: CashLedgerSource, labels: CashLedgerLabels): string
       return labels.gehaltsquittung;
     case 'gehaltsquittung_storno':
       return labels.gehaltsquittungStorno;
+    case 'salary_payment':
+      return labels.salaryPayment;
     case 'manual_in':
       return labels.manualIn;
     case 'manual_out':
@@ -302,6 +311,7 @@ export function summarizeCashLedger(entries: readonly CashLedgerEntry[]): CashLe
         belegExpenseCents += entry.amountCents;
         break;
       case 'gehaltsquittung':
+      case 'salary_payment':
         salaryPayoutCents += entry.amountCents;
         break;
       case 'gehaltsquittung_storno':

@@ -142,11 +142,8 @@ describe('the engine only reads and reports', () => {
   it('reaches none of the planning functions that move trips or hours', () => {
     const forbidden = [
       'assignRegularDriversToVehicleBlocks',
-      'assignSurplusBlocksToInhaberWithoutTimeChange',
-      'shiftOverlappingInhaberBlocks',
       'assignBlocksPhase3',
       'repairFinalOverlaps',
-      'extendShiftsForSalary',
     ];
     const folder = dirname(fileURLToPath(import.meta.url));
     const sources = readdirSync(folder).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts'));

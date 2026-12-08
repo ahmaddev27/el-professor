@@ -44,9 +44,12 @@ import {
   isRejectedNote,
   noteTouchesPeriod,
   noteVerdict,
+  vehicleBindings,
   vehicleVerdict,
   type ShiftDecision,
+  type VehicleBinding,
 } from './simulationConstraints';
+import { wallAt } from '../fahrtenbuchImportParser';
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
 import { startsDuty, type GeneratedMonth, type GeneratorOptions, type GeoPoint, type PoolAddress, type SimRide, type SimShift, type SimVehicle } from './types';
 import type { BaseSource } from './baseSelection';
@@ -199,6 +202,8 @@ export interface FullMonthInput {
   returnToBase?: boolean;
   /** The company's `vehicle_unavailability` rows, read as instants (`readUnavailability`). */
   vehicleUnavailability?: readonly UnavailabilityWindow[];
+  /** Plates of the run's cars that record no Fahrzeugtyp, so the column wrote the word Mietwagen (07.12.2026). Named in the run's record only; never on a ride or a shift. */
+  vehiclesWithoutType?: readonly string[];
   /**
    * What Uber reported for the month (`readUberMonth`). Absent: no Uber figure
    * was read, and no ride carries a tip, because a tip is never drawn.
@@ -366,6 +371,14 @@ export interface Provenance {
   /** Study mode info: whether it was enabled, the target Umsatz, and the scale factor applied. */
   studyMode: { enabled: boolean; targetUmsatzCents: number | null; scaleFactor: number | null } | null;
   /**
+   * What the notes' vehicle bindings came to (07.12.2026): driver-days a note bound to a
+   * car (`seen`, a conflict included), the ones not carried out (`notHonoured`: a conflict,
+   * a car that was not free, a day with no duty, a time the duty did not cover) and the rest.
+   */
+  vehicleBindings: { seen: number; honoured: number; notHonoured: number };
+  /** Plates whose Fahrzeugtyp column is the word `Mietwagen` because the car records no type. */
+  vehiclesWithoutType: string[];
+  /**
    * The run's identity: a hash of everything that built the month, so the same
    * inputs give the same id and a record can be traced to its month.
    */
@@ -390,7 +403,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.3.0 (29.11.2026): the seeded monthly share on the simulated fares is gone; the only share is D1's.
 // 4.4.0 (01.12.2026): the fare tariff is measured from the company's real trips; the old constants are the declared fallback.
 // 4.5.0 (03.12.2026): notes in the simulator: a rejected note only reviews, a long note is cut to the period, sheet H says what the simulator did and names two conflicts, the provenance counts the notes that matter.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.5.0';
+// 4.6.0 (07.12.2026): a note's vehicle binds the driver's operating day (bound drivers are placed first, on that car, or not at all and sheet H says why); the Fahrzeugtyp column is the car's own.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.6.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -620,6 +634,20 @@ export function generateFullMonth(
   const dayPlanOf = new Map(driverPlans.flatMap(p => p.days.map(d => [`${p.driverId}|${d.date}`, d] as const)));
   const unavailability = input.vehicleUnavailability ?? [];
   const missed = new Map<string, { date: string; reason: CapacityReason }[]>();
+  // The cars the notes tie drivers to, read through the simulator's own rules (the
+  // notes are already cut to the period), and what became of each binding.
+  const binds = period.length > 0
+    ? vehicleBindings(notesInPeriod, input.vehicles, { firstDay: period[0].day, lastDay: period[period.length - 1].day }, settings)
+    : { bindings: new Map<string, Map<string, VehicleBinding>>(), conflicts: [] };
+  const bindingReviews: BindingReview[] = [];
+  const driverById = new Map(input.drivers.map(d => [d.id, d] as const));
+  const clock = (ms: number): string => {
+    const w = wallAt(ms, settings.timeZone);
+    return `${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}`;
+  };
+  const poolIds = new Set(pool.map(d => d.id));
+  const noDutyCause = (driverId: string, day: string): string =>
+    !poolIds.has(driverId) ? 'driver_not_in_pool' : dayPlanOf.get(`${driverId}|${day}`)?.status ?? 'driver_not_in_pool';
 
   for (const day of period) {
     if (input.vehicles.length === 0) {
@@ -671,10 +699,27 @@ export function generateFullMonth(
       if (refusal) refusals.push(refusal);
     }
     shuffleInPlace(planned, ctx.rng);
+    // A driver a note ties to a car is placed before the others, so nobody else can
+    // take that car first. The shuffle above has already consumed the month's random
+    // stream, and a stable partition consumes none: a month with no binding is the
+    // month it was.
+    const boundOf = (driverId: string): VehicleBinding | undefined => binds.bindings.get(driverId)?.get(day.day);
+    if (planned.some(p => boundOf(p.driver.id))) {
+      const bound = planned.filter(p => boundOf(p.driver.id));
+      planned.splice(0, planned.length, ...bound, ...planned.filter(p => !boundOf(p.driver.id)));
+    }
+    for (const [driverId, days] of binds.bindings) {
+      const binding = days.get(day.day);
+      if (!binding || planned.some(p => p.driver.id === driverId) || !driverById.has(driverId)) continue;
+      // His own plan gives him no duty today: a note never invents one.
+      bindingReviews.push({ kind: 'vehicle_bound_no_duty', driverId, day: day.day, binding, cause: noDutyCause(driverId, day.day) });
+    }
 
     const shiftsOn = new Map<string, number>();
     for (const { driver, plan } of planned) {
+      const binding = boundOf(driver.id);
       const placed = placeDriverShift({
+        binding,
         ctx,
         day,
         driver,
@@ -691,11 +736,26 @@ export function generateFullMonth(
         shiftId: `S${nextShift}`,
       });
       if (!placed.ok) {
+        if (binding) {
+          bindingReviews.push(placed.boundCause
+            ? { kind: 'vehicle_bound_unavailable', driverId: driver.id, day: day.day, binding, cause: placed.boundCause }
+            : { kind: 'vehicle_bound_no_duty', driverId: driver.id, day: day.day, binding, cause: placed.reason });
+        }
         month.droppedShifts += 1;
         missed.set(driver.id, [...(missed.get(driver.id) ?? []), { date: day.day, reason: placed.reason }]);
         continue;
       }
       const vehicle = placed.vehicle;
+      if (binding?.at) {
+        const at = binding.at.getTime();
+        const covered = placed.parts.some(p => p.shift.startMs <= at && at <= p.plannedEndMs);
+        // The duty is not moved to cover a note's time (open decision of 07.12.2026): it is reported.
+        if (!covered) {
+          const from = Math.min(...placed.parts.map(p => p.shift.startMs));
+          const to = Math.max(...placed.parts.map(p => p.plannedEndMs));
+          bindingReviews.push({ kind: 'vehicle_bound_time_outside_duty', driverId: driver.id, day: day.day, binding, cause: `${clock(at)}|${clock(from)}-${clock(to)}` });
+        }
+      }
       nextShift += 1;
       for (const part of placed.parts) {
         month.shifts.push(part.shift);
@@ -810,7 +870,8 @@ export function generateFullMonth(
   // sheet H and are counted on a line of their own.
   const eventRows = simulatorView(constraintLog, input.driverNotesMap);
   const conflicts = conflictRows(driverPlans);
-  const constraints = [...eventRows, ...conflicts];
+  const bindingRows = vehicleBindingRows(binds.conflicts, bindingReviews, driverById);
+  const constraints = [...eventRows, ...conflicts, ...bindingRows];
 
   const days = summariseDays(period, month, refusals, settings);
   const driverIds = new Set(input.drivers.map(d => d.id));
@@ -857,6 +918,8 @@ export function generateFullMonth(
     fareTariff,
     financial: { uberDigest: uberDigestOf(input.uber), shareSetting: input.shareSetting ?? null, settingsSource: input.settingsSource ?? 'company_settings' },
     studyMode: studyModeProvenance,
+    vehicleBindings: bindingTally(binds, bindingReviews),
+    vehiclesWithoutType: [...(input.vehiclesWithoutType ?? [])],
     runId: '',
   };
   provenance.runId = runIdOf(provenance);
@@ -979,6 +1042,72 @@ function conflictRows(plans: readonly DriverMonthPlan[]): ConstraintDecision[] {
   return out;
 }
 
+type BindingReviewKind = 'vehicle_bound_unavailable' | 'vehicle_bound_no_duty' | 'vehicle_bound_time_outside_duty';
+
+/** A binding that was not carried out, with the cause code. */
+interface BindingReview {
+  kind: BindingReviewKind;
+  driverId: string;
+  day: string;
+  binding: VehicleBinding;
+  cause: string;
+}
+
+/** Driver-days bound by a note, and how many of them were not carried out (a day counts once). */
+function bindingTally(
+  binds: { bindings: Map<string, Map<string, VehicleBinding>>; conflicts: readonly { driverId: string; day: string }[] },
+  reviews: readonly BindingReview[],
+): Provenance['vehicleBindings'] {
+  const bound = [...binds.bindings.values()].reduce((n, days) => n + days.size, 0);
+  const seen = bound + binds.conflicts.length;
+  const failed = new Set([...reviews.map(r => `${r.driverId}|${r.day}`), ...binds.conflicts.map(c => `${c.driverId}|${c.day}`)]);
+  return { seen, honoured: seen - failed.size, notHonoured: failed.size };
+}
+
+/** The binding review rows of sheet H, in the order the day loop met them. Never in the log's summary counts. */
+function vehicleBindingRows(
+  conflicts: readonly { driverId: string; day: string; noteIds: string[]; plates: string[] }[],
+  reviews: readonly BindingReview[],
+  drivers: ReadonlyMap<string, FullMonthDriver>,
+): ConstraintDecision[] {
+  const row = (event: string, eventLabel: string, driverId: string, day: string, noteId: string | null, reason: string): ConstraintDecision => ({
+    subject: 'driver',
+    subjectId: driverId,
+    subjectLabel: drivers.get(driverId)?.name ?? '',
+    identityMatch: 'uuid',
+    event,
+    eventLabel,
+    source: 'driver_note',
+    certainty: 'reported',
+    effect: 'human_review',
+    windowStart: day,
+    windowEnd: day,
+    windowStartTime: null,
+    windowEndTime: null,
+    windowFromNoticeDate: false,
+    needsHumanReview: true,
+    reason,
+    noteId,
+  });
+  const out = conflicts.map(c => row('vehicle_bound_conflict', 'Fahrzeugbindung aus Notiz: Konflikt', c.driverId, c.day, c.noteIds[0] ?? null,
+    `Notizen binden den Fahrer an diesem Betriebstag an verschiedene Fahrzeuge (${c.plates.join(' und ')}) - keine Bindung, bitte prüfen`));
+  for (const r of reviews) {
+    const plate = r.binding.plate;
+    if (r.kind === 'vehicle_bound_unavailable') {
+      out.push(row(r.kind, 'Fahrzeugbindung aus Notiz: Fahrzeug nicht verfügbar', r.driverId, r.day, r.binding.noteId,
+        `Notiz bindet den Fahrer an ${plate}, das Fahrzeug war nicht frei (${r.cause}) - keine Schicht simuliert, kein anderes Fahrzeug genommen, bitte prüfen`));
+    } else if (r.kind === 'vehicle_bound_no_duty') {
+      out.push(row(r.kind, 'Fahrzeugbindung aus Notiz: keine Schicht', r.driverId, r.day, r.binding.noteId,
+        `Notiz bindet den Fahrer an ${plate}, aber er hat an diesem Betriebstag keine simulierte Schicht (${r.cause}) - nichts erfunden, bitte prüfen`));
+    } else {
+      const [at, window] = r.cause.split('|');
+      out.push(row(r.kind, 'Fahrzeugbindung aus Notiz: Zeit außerhalb der Schicht', r.driverId, r.day, r.binding.noteId,
+        `Notiz nennt ${at} Uhr auf ${plate}, die simulierte Schicht läuft ${window} - Schicht nicht verschoben, bitte prüfen`));
+    }
+  }
+  return out;
+}
+
 /** The review a shift is accepted with, most specific first: a note, the TÜV, a workshop check. */
 function reviewOf(
   notes: readonly StructuredNote[],
@@ -995,11 +1124,17 @@ function reviewOf(
   return null;
 }
 
-/** The run's id: the period, the seed and a hash of everything else that built it. */
+/**
+ * The run's id: the period, the seed and a hash of everything else that built it.
+ * The cars' master data (plate, Fahrzeugtyp) is not part of it, only their count (`inputs.vehicles`):
+ * two runs with the same seed and different car types share a runId.
+ */
 function runIdOf(p: Provenance): string {
   const mm = String(p.month).padStart(2, '0');
   const basis = JSON.stringify([p.generatorVersion, p.tenantId, p.seed, p.year, p.month, p.settings, p.options,
-    p.shiftsPerVehicleDay, p.inputs, p.travel, p.routing?.computedAt ?? null, p.base, p.returnToBase, p.realTrips, p.fareTariff, p.financial]);
+    p.shiftsPerVehicleDay, p.inputs, p.travel, p.routing?.computedAt ?? null, p.base, p.returnToBase, p.realTrips, p.fareTariff, p.financial,
+    // Only a month that has a binding names it, so a month without one keeps the id it had.
+    ...(p.vehicleBindings.seen > 0 ? [p.vehicleBindings] : [])]);
   return `SIM-${p.year}-${mm}-${p.seed}-${fnv1a(basis)}`;
 }
 
@@ -1095,6 +1230,8 @@ function shuffleInPlace<T>(items: T[], rng: Context['rng']): void {
 const QUARTER_MS = 15 * 60_000;
 
 interface DriverShiftArgs {
+  /** The car a note ties this driver to today: only that car is offered, and no other is taken in its place. */
+  binding?: VehicleBinding;
   ctx: Context;
   day: PeriodDay;
   driver: FullMonthDriver;
@@ -1131,7 +1268,7 @@ type DriverShift =
       vehicle: FullMonthVehicle;
       review: StructuredNote[];
     }
-  | { ok: false; reason: CapacityReason };
+  | { ok: false; reason: CapacityReason; /** Why the bound car was not free, when a binding was the cause. */ boundCause?: string };
 
 /**
  * The planned driver-day's duty, or the reason there is none.
@@ -1172,6 +1309,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
   const vehicleGap = opts.minVehicleGapMinutes * 60_000;
 
   let lastProblem: CapacityReason = 'no_vehicle_free';
+  let boundCause: string | undefined;
   for (let attempt = 0; attempt < 12; attempt++) {
     const startMs = earliest + rng.int(0, slots) * QUARTER_MS;
     const endMs = startMs + lengthMs;
@@ -1185,9 +1323,18 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
       lastProblem = 'driver_blocked_by_note';
       continue;
     }
-    const free = args.vehicles.filter(v => (args.shiftsOn.get(v.plate) ?? 0) < args.shiftsPerVehicleDay
+    let free = args.vehicles.filter(v => (args.shiftsOn.get(v.plate) ?? 0) < args.shiftsPerVehicleDay
       && !clash(args.vehicleBusy.get(v.plate), startMs, endMs, vehicleGap)
       && !unavailableDuring(args.unavailability, v.id, startMs, endMs));
+    if (args.binding) {
+      // No silent fallback: the bound car or no shift at all.
+      free = free.filter(v => v.id === args.binding!.carId);
+      if (free.length === 0) {
+        boundCause = boundCarCause(args, args.binding.carId, startMs, endMs, vehicleGap);
+        lastProblem = 'no_vehicle_free';
+        continue;
+      }
+    }
     if (free.length === 0) {
       lastProblem = 'no_vehicle_free';
       continue;
@@ -1204,7 +1351,18 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
     args.driverLastEnd.set(driver.id, endMs);
     return { ok: true, parts, vehicle, review: verdict.review };
   }
-  return lastProblem === 'no_vehicle_free' ? refuse('no_vehicle_free') : { ok: false, reason: lastProblem };
+  if (lastProblem !== 'no_vehicle_free') return { ok: false, reason: lastProblem };
+  refuse('no_vehicle_free');
+  return boundCause ? { ok: false, reason: 'no_vehicle_free', boundCause } : { ok: false, reason: 'no_vehicle_free' };
+}
+
+/** Why the car a note names was not free for this window: a stable code for sheet H. */
+function boundCarCause(args: DriverShiftArgs, carId: string, startMs: number, endMs: number, gapMs: number): string {
+  const car = args.vehicles.find(v => v.id === carId);
+  if (!car) return 'not_usable_today';
+  if (unavailableDuring(args.unavailability, car.id, startMs, endMs)) return 'unavailable';
+  if (clash(args.vehicleBusy.get(car.plate), startMs, endMs, gapMs)) return 'busy';
+  return 'shift_cap_reached';
 }
 
 /** Runs the one shift, or both parts of a duty; null when any of them produced no ride. */

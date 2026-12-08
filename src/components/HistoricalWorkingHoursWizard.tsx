@@ -28,10 +28,6 @@ import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 import {
   buildVehicleBlocksForHistoricalWorkingHours,
   assignRegularDriversToVehicleBlocks,
-  assignSurplusBlocksToInhaberWithoutTimeChange,
-  shiftOverlappingInhaberBlocks,
-  buildFinalBlockAssignmentSnapshot,
-  validateHistoricalWorkingHoursExportReadiness,
   formatBlockDuration,
   formatBlockDatetime,
   formatBlockHours,
@@ -48,12 +44,6 @@ import {
   type ProtectedCarriedBlock,
   type ProtectedAssignmentWarning,
   type RegularDriverAssignmentSummary,
-  type InhaberTarget,
-  type InhaberAssignmentResult,
-  type OwnerShiftResult,
-  type FinalBlockAssignmentSnapshotResult,
-  type FinalBlockAssignmentRow,
-  type HistoricalWorkingHoursExportValidationResult,
   type RegularAssignmentStrategy,
   type DriverPlanningExclusion,
   computeLohnartSeconds,
@@ -61,21 +51,6 @@ import {
   resolveFullDatetime,
   parseFullDatetimeMs,
 } from '../utils/historicalWorkingHoursCleanEngine';
-import {
-  exportHistoricalWorkingHoursFahrtenbuch,
-  buildFahrtenbuchExportSummary,
-  type FahrtenbuchExportSummary,
-  type GeneratedWorksheetAuditResult,
-  type ExportRowDiagnostic,
-} from '../utils/historicalWorkingHoursFahrtenbuchExport';
-import {
-  runHistoricalArbeitsstundenRowLevelEngine,
-  type ArbeitsstundenEngineResult,
-} from '../utils/historicalRowLevelEngine';
-import {
-  buildStundennachweisPreview,
-  type HistoricalWorkingHoursStundennachweisPreviewResult,
-} from '../utils/historicalWorkingHoursStundennachweisPreview';
 import * as XLSX from 'xlsx';
 import { hasSimulatedRides, writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import { type StructuredNote } from '../utils/monatsplanungPhase3';
@@ -6932,41 +6907,6 @@ export function buildVehicleMonthBoundarySummary(
   return result;
 }
 
-/** Build vehicle/month boundary summary from final snapshot rows. */
-export function buildVehicleMonthBoundarySummaryFromSnapshot(
-  rows: FinalBlockAssignmentRow[],
-): VehicleBoundaryRow[] {
-  const byVehicle = new Map<string, Array<{ startMs: number; endMs: number; driver: string | null }>>();
-  for (const row of rows) {
-    if (!row.isExportable) continue;
-    const vehicle = row.vehicle;
-    if (!vehicle) continue;
-    const startMs = row.finalStartMs || row.originalStartMs;
-    const endMs = row.finalEndMs || row.originalEndMs || startMs;
-    if (!startMs) continue;
-    const driver = resolveDriverDisplay(row.finalDriverName) ?? resolveDriverDisplay(row.originalDriverName);
-    if (!byVehicle.has(vehicle)) byVehicle.set(vehicle, []);
-    byVehicle.get(vehicle)!.push({ startMs, endMs, driver });
-  }
-
-  const result: VehicleBoundaryRow[] = [];
-  for (const [vehicle, vehicleRows] of byVehicle) {
-    vehicleRows.sort((a, b) => a.startMs - b.startMs);
-    const first = vehicleRows[0];
-    const last = vehicleRows.reduce((best, r) => (r.endMs || r.startMs) > (best.endMs || best.startMs) ? r : best, vehicleRows[0]);
-    result.push({
-      vehicle,
-      firstDriver: first.driver,
-      firstTripMs: first.startMs,
-      lastDriver: last.driver,
-      lastTripMs: last.endMs || last.startMs,
-      source: 'final',
-    });
-  }
-  result.sort((a, b) => a.vehicle.localeCompare(b.vehicle));
-  return result;
-}
-
 interface VehicleMonthBoundarySummaryProps {
   rows: VehicleBoundaryRow[];
 }
@@ -7072,8 +7012,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
   const [phase1Result, setPhase1Result] = useState<BuildVehicleBlocksResult | null>(null);
   // Phase 2 result
   const [assignmentResult, setAssignmentResult] = useState<RegularDriverAssignmentResult | null>(null);
-  // Phase 3 result
-  const [inhaberResult, setInhaberResult] = useState<InhaberAssignmentResult | null>(null);
   // Inhaber non-conflict step (Step 3 in this wizard → wizard step 5)
   const [inhaberNcResult, setInhaberNcResult] = useState<InhaberNonConflictStepResult | null>(null);
   const [applyingNcs, setApplyingNcs] = useState(false);
@@ -7082,22 +7020,8 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
   const [applyingLcs, setApplyingLcs] = useState(false);
   // Inhaber free window search (Step 5 → wizard step 7)
   const [inhaberFwsResult, setInhaberFwsResult] = useState<InhaberFreeWindowSearchStepResult | null>(null);
-  // Phase 4 result
-  const [shiftResult, setShiftResult] = useState<OwnerShiftResult | null>(null);
-  // Phase 5 result
-  const [snapshotResult, setSnapshotResult] = useState<FinalBlockAssignmentSnapshotResult | null>(null);
-  // Export validation result
-  const [exportValidation, setExportValidation] = useState<HistoricalWorkingHoursExportValidationResult | null>(null);
   // Original trips (all, including canceled) stored for XLSX export
   const [originalTrips, setOriginalTrips] = useState<FahrtenbuchTrip[] | null>(null);
-  // Export summary derived from snapshot + originalTrips
-  const [exportSummary, setExportSummary] = useState<FahrtenbuchExportSummary | null>(null);
-  // Stundennachweis preview derived from snapshot + regularTargets
-  const [stundennachweisPreview, setStundennachweisPreview] = useState<HistoricalWorkingHoursStundennachweisPreviewResult | null>(null);
-  // Row-level engine result (new engine — single source of truth for overlap validation)
-  const [rowLevelEngineResult, setRowLevelEngineResult] = useState<ArbeitsstundenEngineResult | null>(null);
-  // Generated worksheet self-audit result (post-download, final authority)
-  const [worksheetAuditResult, setWorksheetAuditResult] = useState<GeneratedWorksheetAuditResult | null>(null);
   // Vehicle month-boundary summary (preliminary from originalTrips, updated to final after calculation)
   const [boundaryRows, setBoundaryRows] = useState<VehicleBoundaryRow[]>([]);
 
@@ -7588,21 +7512,13 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
     // Reset all previous results
     setPhase1Result(null);
     setAssignmentResult(null);
-    setInhaberResult(null);
     setInhaberNcResult(null);
     setInhaberLcResult(null);
     setInhaberFwsResult(null);
-    setShiftResult(null);
-    setSnapshotResult(null);
-    setExportValidation(null);
     setOriginalTrips(null);
     setBoundaryRows([]);
-    setExportSummary(null);
-    setStundennachweisPreview(null);
     setAltAssignmentResult(null);
     setLastComputedStrategy(null);
-    setRowLevelEngineResult(null);
-    setWorksheetAuditResult(null);
     setAutoRunExportReady(null);
     setAutoRunExportReason(null);
     setAutoRunError(null);
@@ -7719,18 +7635,10 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
     setComputePhase(t('hwh.phaseLoadingTrips'));
     setPhase1Result(null);
     setAssignmentResult(null);
-    setInhaberResult(null);
-    setShiftResult(null);
-    setSnapshotResult(null);
-    setExportValidation(null);
     setOriginalTrips(null);
     setBoundaryRows([]);
-    setExportSummary(null);
-    setStundennachweisPreview(null);
     setAltAssignmentResult(null);
     setLastComputedStrategy(null);
-    setRowLevelEngineResult(null);
-    setWorksheetAuditResult(null);
     try {
       const trips = await fetchAllTrips(companyId, selectedImportId);
       setOriginalTrips(trips);
@@ -8446,18 +8354,10 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
             onRecompute={() => {
               setPhase1Result(null);
               setAssignmentResult(null);
-              setInhaberResult(null);
-              setShiftResult(null);
-              setSnapshotResult(null);
-              setExportValidation(null);
               setOriginalTrips(null);
               setBoundaryRows([]);
-              setExportSummary(null);
-              setStundennachweisPreview(null);
               setAltAssignmentResult(null);
               setLastComputedStrategy(null);
-              setRowLevelEngineResult(null);
-              setWorksheetAuditResult(null);
               setComputeError(null);
               setStep(2);
             }}
@@ -8490,21 +8390,13 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
           onRecompute={() => {
             setPhase1Result(null);
             setAssignmentResult(null);
-            setInhaberResult(null);
             setInhaberNcResult(null);
             setInhaberLcResult(null);
             setInhaberFwsResult(null);
-            setShiftResult(null);
-            setSnapshotResult(null);
-            setExportValidation(null);
             setOriginalTrips(null);
             setBoundaryRows([]);
-            setExportSummary(null);
-            setStundennachweisPreview(null);
             setAltAssignmentResult(null);
             setLastComputedStrategy(null);
-            setRowLevelEngineResult(null);
-            setWorksheetAuditResult(null);
             setComputeError(null);
             setAssignError(null);
             setStep(2);

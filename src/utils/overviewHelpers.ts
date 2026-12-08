@@ -32,6 +32,7 @@ const LEDGER_LABELS: CashLedgerLabels = {
   beleg: 'Beleg',
   gehaltsquittung: 'Gehaltsquittung',
   gehaltsquittungStorno: 'Storno Gehaltsquittung',
+  salaryPayment: 'Gehaltszahlung',
   manualIn: 'Bargeld eingelegt',
   manualOut: 'Barzahlung',
   other: 'Bargeldbewegung',

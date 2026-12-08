@@ -22,7 +22,13 @@ import { readUnavailability, type VehicleUnavailabilityRow } from './vehicleAvai
  * would prove nothing about the screen.
  */
 
-export interface CalendarCar { id: string; plate: string; tuev: string | null }
+/** `fahrzeugtyp` is the car's own type (`cars.fahrzeugtyp`); null reads as the word Mietwagen, and the run says so. */
+export interface CalendarCar { id: string; plate: string; tuev: string | null; fahrzeugtyp?: string | null }
+
+/** The type a car's rides carry in the Fahrzeugtyp column: its own, else the word Mietwagen. */
+export function carFahrzeugtyp(c: CalendarCar): string {
+  return c.fahrzeugtyp?.trim() || 'Mietwagen';
+}
 
 /** The Betriebssitz an administrator saved in `trip_analysis_settings`, or null when either half is missing. */
 export function savedBasePoint(row: { base_latitude?: number | string | null; base_longitude?: number | string | null } | null): GeoPoint | null {
@@ -99,7 +105,8 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     : undefined;
   return {
     year: a.year, month: a.month, base: a.base.point, baseSource: a.base.source, baseLabel: a.base.label, pool: a.sourcing.points, seed: a.seed,
-    vehicles: a.cars.filter(c => a.carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: 'Mietwagen', tuev_gueltig_bis: c.tuev })),
+    vehicles: a.cars.filter(c => a.carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: carFahrzeugtyp(c), tuev_gueltig_bis: c.tuev })),
+    vehiclesWithoutType: a.cars.filter(c => a.carIds.includes(c.id) && !c.fahrzeugtyp?.trim()).map(c => c.plate),
     // A driver whose row could not be read has no hours range, so he is
     // reported as CONFIGURATION_REQUIRED rather than planned on a guess.
     drivers: a.drivers.map(d => {

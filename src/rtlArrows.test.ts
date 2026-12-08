@@ -78,16 +78,6 @@ const ALLOWED: Allowed[] = [
     reason: 'engine German text (golden-mastered, audit and export data); a screen renders its messageKey, whose Arabic is ←, or does not show it',
   },
   {
-    file: 'utils/historicalWorkingHoursCleanEngine.ts',
-    count: 1,
-    reason: 'engine German text of an export-readiness error (DURATION_CHANGED); the screen renders engine.hwh.export.durationChanged, whose Arabic is ←',
-  },
-  {
-    file: 'utils/historicalWorkingHoursFahrtenbuchExport.ts',
-    count: 2,
-    reason: 'an export module: validation text of the Fahrtenbuch XLSX, German by rule',
-  },
-  {
     file: 'utils/planningQualityChecks.ts',
     count: 1,
     reason: 'fmtRideRange, a range of digits that reaches a screen only as an engine message value; translate() isolates a value holding an arrow in Arabic, so it is drawn as a left-to-right island',

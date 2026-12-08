@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCompanySettings } from '../contexts/CompanySettingsContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
+import { Link } from 'react-router-dom';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
@@ -115,7 +116,7 @@ function toggled(list: readonly string[], id: string): string[] {
 }
 
 export default function SimulatedRidesPage() {
-  const { t } = useTranslation();
+  const { t, tPlural } = useTranslation();
   const { showToast } = useToast();
   const { effectiveCompanyId: companyId } = useSuperAdmin();
   const { settings } = useCompanySettings();
@@ -159,14 +160,14 @@ export default function SimulatedRidesPage() {
     void (async () => {
       try {
         const [carRows, driverRows, settingsRow] = await Promise.all([
-          supabase.from('cars').select('id, kennzeichen, tuev_gueltig_bis').eq('company_id', companyId).order('kennzeichen'),
+          supabase.from('cars').select('id, kennzeichen, tuev_gueltig_bis, fahrzeugtyp').eq('company_id', companyId).order('kennzeichen'),
           loadCompanyDrivers(companyId),
           loadSettings(companyId),
         ]);
         if (carRows.error) throw new Error(carRows.error.message);
         if (!live) return;
-        const carList = ((carRows.data ?? []) as { id: string; kennzeichen: string; tuev_gueltig_bis: string | null }[])
-          .map(c => ({ id: c.id, plate: c.kennzeichen, tuev: c.tuev_gueltig_bis ?? null }));
+        const carList = ((carRows.data ?? []) as { id: string; kennzeichen: string; tuev_gueltig_bis: string | null; fahrzeugtyp: string | null }[])
+          .map(c => ({ id: c.id, plate: c.kennzeichen, tuev: c.tuev_gueltig_bis ?? null, fahrzeugtyp: c.fahrzeugtyp ?? null }));
         setCars(carList);
         setCarIds(carList.map(c => c.id));
         // `loadCompanyDrivers` is the Fahrtenanalyse's reader and returns every
@@ -343,6 +344,7 @@ export default function SimulatedRidesPage() {
   };
 
   const busy = phase !== 'idle' && phase !== 'ready';
+  const untypedCars = cars.filter(c => carIds.includes(c.id) && !c.fahrzeugtyp?.trim()).length;
   const ready = canWrite && !loadFailed && Boolean(period) && city.trim() !== '' && carIds.length > 0 && drivers.length > 0 && !busy;
 
   return (
@@ -380,6 +382,12 @@ export default function SimulatedRidesPage() {
               </label>
             ))}
           </fieldset>
+          {untypedCars > 0 ? (
+            <Alert tone="caution" role="note">
+              {tPlural({ one: 'simrides.cars.noType.one', other: 'simrides.cars.noType.other' }, untypedCars)}{' '}
+              <Link to="/cars" className="font-medium underline">{t('simrides.cars.noTypeLink')}</Link>
+            </Alert>
+          ) : null}
           <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
             disabled={busy} errorField={formError} />
           {routingFailed ? (

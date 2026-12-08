@@ -422,3 +422,28 @@ export function stornoStep(state: ReceiptLoadState): StornoStep {
 export function voidReasonProblem(reason: string): ReceiptActionRefusal | null {
   return reason.trim() ? null : 'invalid_reason';
 }
+
+/** What the Kassenbuch switch depends on besides the payment itself. */
+export interface PaymentRowTillContext {
+  scope: ReceiptScope;
+  mayEditSalaries: boolean;
+}
+
+/**
+ * Whether a payment's row draws the Kassenbuch switch
+ * (`salary_payment_till_set`, 20261207130000).
+ *
+ * A cash payment of the caller's own company, from a source the till can take:
+ * a manual one, or one with an issued receipt (the issue booked nothing, so
+ * the receipt does not stand in the way). Never a payment written by a
+ * Gehaltsquittung, which `confirm_salary_cash_payment` already booked, and
+ * never "Bar zurück", which never passed through the till. An allow-list for
+ * the reason {@link ISSUABLE_SOURCES} is one: `source_type` has no CHECK.
+ * The database answers each refusal itself; this keeps the switch off rows it
+ * would refuse.
+ */
+export function paymentRowOffersTill(payment: PaymentRowInput, context: PaymentRowTillContext): boolean {
+  if (context.scope !== 'own_company' || !context.mayEditSalaries) return false;
+  if (payment.payment_type !== 'cash') return false;
+  return (payment.source_type ?? 'manual') === 'manual';
+}

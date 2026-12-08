@@ -262,6 +262,7 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
         : [],
       columns: [
         { key: 'kennzeichen',      label: t('werkstatt.plate'),         width: 18 },
+        { key: 'fahrzeugtyp',      label: t('cars.fahrzeugtyp'),        width: 28 },
         { key: 'drivers',          label: t('fleet.assignedDrivers'),   width: 36, format: v => (v as { name: string; status?: string | null }[] ?? []).map(d => driverNameWithStatus(d, t)).join(', ') || '—' },
         { key: 'tuev_gueltig_bis', label: t('fleet.tuevValidUntil'),    width: 16, format: v => v ? new Date(v as string).toLocaleDateString('de-DE') : '—' },
         { key: 'tuev_status',      label: t('fleet.tuevStatusColumn'),  width: 18 },
@@ -318,6 +319,7 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
       // approved prototype has the same clipping). Tighter only on a phone.
       className: 'ps-3 pe-1 sm:px-4',
     },
+    { id: 'fahrzeugtyp', header: t('cars.fahrzeugtyp'), value: car => car.fahrzeugtyp ?? '', sortable: true, hideBelow: 'sm' },
     {
       id: 'status',
       header: t('common.status'),

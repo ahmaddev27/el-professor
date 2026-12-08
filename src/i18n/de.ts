@@ -759,7 +759,7 @@ export const de = {
   // A cash_movements row whose source_type the ledger does not know yet.
   'bargeld.cashMovement':    'Bargeldbewegung',
   'bargeld.salaryPayouts':   'Gehaltsauszahlungen (bar)',
-  'bargeld.salaryPayoutsHint': 'Gehaltsquittungen abzüglich Stornos',
+  'bargeld.salaryPayoutsHint': 'Gehaltsquittungen und in das Kassenbuch eingetragene Gehaltszahlungen, abzüglich Stornos',
   'bargeld.currentBalance':  'Aktueller Bestand',
   'bargeld.balanceFormula':  'Bargeld − Belege − Gehalt',
   // The ledger's two tables answer for the caller's own company only, so out of
@@ -5379,34 +5379,6 @@ export const de = {
   'engine.hwh.blockWarning.original_vehicle_overlap': 'Originaldaten-Überschneidung',
   'engine.hwh.blockWarning.short_block': 'Kurzer Block (<1h)',
   'engine.hwh.blockWarning.long_block': 'Langer Block (>6h)',
-  'engine.hwh.export.snapshotRowCountMismatch': 'Snapshot-Zeilen ({snapshotRows}) stimmen nicht mit berücksichtigten Fahrten ({consideredRides}) überein.',
-  'engine.hwh.export.duplicateTrip': 'Doppelte Fahrt im Snapshot: {tripId}',
-  'engine.hwh.export.missingTrip': 'Fehlende Fahrt im Snapshot: {tripId}',
-  'engine.hwh.export.unassignedRow': 'Nicht zugeordnete Fahrt im Snapshot',
-  'engine.hwh.export.notExportable': 'Zeile nicht exportierbar: {reason}',
-  'engine.hwh.export.unknownReason': 'Unbekannter Grund',
-  'engine.hwh.export.durationChanged': 'Fahrtdauer verändert: {fromSeconds}s → {toSeconds}s',
-  'engine.hwh.export.shiftedTripOutsideMonth': 'Verschobene Fahrt außerhalb des Monats',
-  'engine.hwh.export.shiftedTripsOutsideMonth': '{count} verschobene Fahrt(en) außerhalb des Monats',
-  'engine.hwh.export.originalCrossMonth': '{count} Originalzeile(n) überschreiten die Monatsgrenze (nicht verschoben, nur Hinweis).',
-  'engine.hwh.export.missingFinalDriver': 'Exportierbarer Eintrag ohne finalen Fahrer',
-  'engine.hwh.export.invalidDatetime': 'Ungültiges Datumsformat: "{start}" / "{end}"',
-  'engine.hwh.export.driverNotAllowed': 'Fahrer nicht in Auswahl: {driver}',
-  'engine.hwh.export.unexpectedTimeChange': 'Reguläre/Originalzeit-Zeile hat unerwartete Zeitänderung',
-  'engine.hwh.export.missingTimeChange': 'Verschobene Zeile hat keine Zeitänderung (offsetSec=0?)',
-  'engine.hwh.export.missingVehicle': 'Fehlendes Fahrzeug',
-  'engine.hwh.export.originalDriverOverlap': 'Originaldaten-Warnung Fahrer: {driver}',
-  'engine.hwh.export.appDriverOverlap': 'App-erzeugte Fahrerüberschneidung: {driver}',
-  'engine.hwh.export.originalVehicleOverlap': 'Originaldaten-Warnung Fahrzeug: {vehicle}',
-  'engine.hwh.export.appVehicleOverlap': 'App-erzeugte Fahrzeugüberschneidung: {vehicle}',
-  'engine.hwh.export.unshiftedTimeMismatch': 'Unveränderte Zeile hat abweichende finalDatetime: original="{original}" final="{final}"',
-  'engine.hwh.export.lohnartBucketExceeded': 'Fahrer {driver}: {label} überschritten (Ziel: {targetHours} h, Zugewiesen: {assignedHours} h)',
-  'engine.hwh.export.regularDriverTimeChanged': 'Regulärer Fahrer {driver} hat zeitgeänderte Zeile (Zeile {row})',
-  'engine.hwh.export.finalDriverOverlaps': 'Export blockiert: Fahrerüberschneidungen im exportierten Fahrtenbuch gefunden. ({count} Überschneidung(en))',
-  'engine.hwh.export.finalVehicleOverlaps': 'Export blockiert: Fahrzeugüberschneidungen im exportierten Fahrtenbuch gefunden. ({count} Überschneidung(en))',
-  'engine.rowLevel.exportBlocked.overlaps': 'Export blockiert: {driverOverlaps} Fahrerüberschneidung(en), {vehicleOverlaps} Fahrzeugüberschneidung(en) im erzeugten Fahrtenbuch gefunden.',
-  'engine.rowLevel.exportBlocked.noFreeSlot': 'Export blockiert: {blocks} Inhaber-Block(s) konnten nicht sauber verschoben werden (kein freier Slot).',
-  'engine.rowLevel.exportBlocked.unassignedRows': 'Export blockiert: {rows} abgeschlossene Fahrt(en) sind nicht zugewiesen.',
   'engine.analysis.driverOverlap': '{driver} ist gleichzeitig in zwei Fahrten: {intervalA} und {intervalB} überschneiden sich um {minutes} Min.',
   'engine.analysis.driverOverlap.identical': '{driver} ist gleichzeitig in zwei Fahrten: {intervalA} und {intervalB} überschneiden sich um {minutes} Min. Identische Zeiten – mögliches Duplikat.',
   'engine.analysis.vehicleOverlap': 'Fahrzeug {vehicle} ist gleichzeitig zwei Fahrern zugeordnet ({driverA}, {driverB}): {intervalA} und {intervalB} überschneiden sich um {minutes} Min.',
@@ -6916,7 +6888,7 @@ export const de = {
   'abr.handover.excess':         '+{amount} mehr',
   'abr.handover.invalidAmount':  'Bitte einen gültigen Betrag eingeben, zum Beispiel 30,00.',
   'abr.handover.lede':           '{name} hat das Bargeld für {period} an das Unternehmen zurückgegeben.',
-  'abr.handover.monthlyNote':    'Die Monatsansicht summiert die Rückgaben der Wochen. Bestätigt wird in der Wochenansicht.',
+  'abr.handover.monthlyNote':    'Die Monatsansicht summiert die Rückgaben der Wochen. Eine hier erfasste Übergabe wird auf die Wochen des Monats verteilt, älteste zuerst. Wochen mit negativem Saldo erhalten nichts; die Wochenansicht kann deshalb eine frühere Woche als teilweise übergeben zeigen.',
   'abr.handover.recordOnly':     'Das ist nur ein Vermerk. Der Bargeldbestand ändert sich dadurch nicht.',
   'abr.handover.remaining':      'Rest {amount}',
   'abr.handover.saveFailed':     'Die Rückgabe konnte nicht gespeichert werden.',
@@ -8009,12 +7981,6 @@ export const de = {
   'hwh.protected.occupancy':               'Geschützt',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'engine.hwh.export.protectedRowChanged': 'Export blockiert: {count} Zelle(n) geschützter Fahrten (Fahrten zur Notiz) weichen von der Originaldatei ab. Es wurde keine Datei erstellt.',
-  'engine.hwh.export.protectedRowPatched': 'Export blockiert: Eine Änderung hätte {count} Zeile(n) geschützter Fahrten (Fahrten zur Notiz) betroffen. Es wurde keine Datei erstellt.',
-  'engine.hwh.export.protectedTripDriverChanged': 'Geschützte Fahrt (Fahrt zur Notiz) einem anderen Fahrer zugeordnet: {driver}',
-  'engine.hwh.export.protectedTripTimeChanged': 'Geschützte Fahrt (Fahrt zur Notiz) zeitlich verschoben',
-
-  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'engine.brutto.protected.dayStays':   '{driver}, {date}: bleibt beim Fahrer (geschützte Fahrt)',
   'engine.brutto.protected.overTarget': '{driver} liegt weiter über dem Ziel-Brutto: {count} Tag(e) mit geschützten Fahrten bleiben beim Fahrer. Der Stundennachweis bleibt gesperrt, solange das Ziel-Brutto überschritten ist.',
   'engine.brutto.protected.staysBody':  'Ein Tag mit einer geschützten Fahrt (Fahrt zur Notiz) wird nicht auf den Inhaber verschoben, und im Fahrtenbuch behält die Fahrt ihren ursprünglichen Fahrer. Das verhindert den Export nicht.',
@@ -8032,9 +7998,6 @@ export const de = {
   'hwh.protected.warningsTitle':    'Geschützte Fahrten: {count} Hinweis(e)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'engine.hwh.export.protectedRowUnlocated': 'Export blockiert: {count} geschützte Fahrt(en) (Fahrten zur Notiz) haben keine Zeile in der Originaldatei und können nicht geprüft werden. Es wurde keine Datei erstellt.',
-
-  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'noteTrips.proposal.hint':            'Fahrten von {driver} innerhalb von {minutes} Minuten um den Fahrtbeginn laut Fahrer. Es wird erst etwas zugeordnet, wenn Sie speichern.',
   'noteTrips.proposal.match.sameCar':   'Dasselbe Fahrzeug',
   'noteTrips.proposal.match.samePlate': 'Dasselbe Kennzeichen',
@@ -8046,4 +8009,44 @@ export const de = {
   'notes.trips.proposals.one':          '{count} Vorschlag',
   'notes.trips.proposals.other':        '{count} Vorschläge',
   'notes.trips.rideStart':              'Fahrtbeginn laut Fahrer: {date}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cash.source.salaryPayment':             'Gehaltszahlung',
+  'salaries.payment.addToTill':            'In Kassenbuch eintragen',
+  'salaries.payment.addToTillHint':        'Bucht die Barzahlung am Zahlungsdatum als Ausgabe ins Kassenbuch. Das lässt sich in der Zahlungshistorie jederzeit wieder rückgängig machen.',
+  'salaries.payment.inTill':               'Im Kassenbuch',
+  'salaries.payment.removeFromTillFirst':  'Diese Zahlung steht im Kassenbuch. Nehmen Sie sie zuerst aus dem Kassenbuch, dann lässt sie sich ändern oder löschen.',
+  'salaries.payment.till.noResponse':      'Keine Antwort vom Server. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.',
+  'salaries.payment.till.notAuthorized':   'Dafür fehlt Ihnen das Recht, Gehälter zu bearbeiten.',
+  'salaries.payment.till.notCash':         'Nur Barzahlungen können ins Kassenbuch.',
+  'salaries.payment.till.notFound':        'Die Zahlung wurde nicht gefunden.',
+  'salaries.payment.till.platformSession': 'In einer Plattform-Sitzung lässt sich das Kassenbuch nicht ändern.',
+  'salaries.payment.till.receiptPayment':  'Diese Zahlung stammt aus einer Gehaltsquittung und steht schon im Kassenbuch.',
+  'salaries.payment.till.retainedCash':    '"Bar zurück" wurde nie aus der Kasse gezahlt und kommt nicht ins Kassenbuch.',
+  'salaries.payment.till.unexpected':      'Das Kassenbuch konnte nicht geändert werden.',
+  'salaries.payment.tillAdded':            'Die Zahlung steht im Kassenbuch.',
+  'salaries.payment.tillFailed':           'Die Zahlung ist gespeichert, aber nicht im Kassenbuch eingetragen.',
+  'salaries.payment.tillRemoved':          'Die Zahlung wurde aus dem Kassenbuch entfernt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'salaries.payment.tillInvalidAmount': 'Eine Zahlung ohne positiven Betrag kann nicht ins Kassenbuch eingetragen werden.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cars.fahrzeugtyp':            'Fahrzeugtyp',
+  'cars.fahrzeugtypHint':        'Steht in der Spalte Fahrzeugtyp der Fahrtenbuch-Exporte und simulierten Berichte. Leer lassen, wenn unbekannt.',
+  'cars.fahrzeugtypPlaceholder': 'z. B. Toyota Corolla Touring Sports',
+  'simrides.cars.noType.one':    '{count} Fahrzeug ohne Fahrzeugtyp: Die Spalte Fahrzeugtyp schreibt dort „Mietwagen“.',
+  'simrides.cars.noType.other':  '{count} Fahrzeuge ohne Fahrzeugtyp: Die Spalte Fahrzeugtyp schreibt dort „Mietwagen“.',
+  'simrides.cars.noTypeLink':    'Zu den Fahrzeugen',
+  'abr.handover.ledeMonth':    '{name} – {month} {year}',
+  'abr.handover.monthlySplit': 'Der Betrag wird auf die Wochen des Monats verteilt, älteste zuerst, je Woche höchstens die Differenz dieser Woche; ein Überschuss geht auf die letzte Woche mit Betrag.',
+  'abr.handover.weekCol':      'Woche',
+  'abr.handover.weekDue':      'Differenz',
+  'abr.handover.weekGiven':    'Bisher übergeben',
+  'abr.mail.confirmLedeMonth': '{count} Fahrer erhalten ihre eigene Abrechnung für {period}. Die E-Mails gehen sofort raus und lassen sich nicht zurückholen.',
+  'abr.mail.nobodyMonth':      'Für diesen Monat hat kein Fahrer eine E-Mail-Adresse.',
+  'abr.mail.sendMonth':        'Monat an alle Fahrer senden',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'abr.handover.replacesWeekly': 'Bereits erfasste Beträge einzelner Wochen werden beim Speichern ersetzt.',
 } as const;
