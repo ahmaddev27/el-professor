@@ -286,3 +286,27 @@ describe('renderReminderMail', () => {
     }
   });
 });
+
+describe('a month label (the monthly Abrechnung sends one, no week)', () => {
+  const month = (over: Partial<AbrechnungMailInput> = {}) =>
+    input({ periodLabel: 'November 2026', periodRange: '27.10.2026 – 30.11.2026', imageAttached: false, ...over });
+
+  it('carries the label through subject, heading and body without the word Woche', () => {
+    const mail = renderAbrechnungMail(month());
+    expect(mail.subject).toBe('Abrechnung November 2026 – Y&A Mobility');
+    expect(mail.html).toContain('Abrechnung November 2026');
+    expect(mail.text).toContain('November 2026 (27.10.2026 – 30.11.2026)');
+    for (const part of [mail.subject, mail.html, mail.text]) expect(part).not.toContain('Woche');
+  });
+
+  it('localizes the month name for an English driver and says no week', () => {
+    const mail = renderAbrechnungMail(month({ language: 'en' }));
+    expect(mail.subject).toContain('November 2026');
+    expect(`${mail.subject}${mail.text}`).not.toMatch(/Week|Woche/);
+  });
+
+  it('makes a sane attachment name for a month label, and the mail sends none without an image', () => {
+    expect(attachmentName('November 2026')).toBe('Abrechnung_November_2026.png');
+    expect(renderAbrechnungMail(month()).text).not.toContain('Bild');
+  });
+});

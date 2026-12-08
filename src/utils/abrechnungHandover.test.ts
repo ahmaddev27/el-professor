@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allocateMonthlyHandover,
+  hasWeeklyHandoverAmount,
   defaultHandoverCents,
   deriveHandover,
   indexWeeklyHandovers,
@@ -101,5 +103,90 @@ describe('the weekly index and the monthly sum', () => {
         2026, 1, 'X',
       ),
     ).toBe(30);
+  });
+});
+
+describe('allocateMonthlyHandover', () => {
+  const weeks = [
+    { week_number: 3, dueCents: 3000 },
+    { week_number: 1, dueCents: 5000 },
+    { week_number: 2, dueCents: 2000 },
+  ];
+  const sum = (rows: { amountCents: number }[]) => rows.reduce((s, r) => s + r.amountCents, 0);
+
+  it('fills the oldest week first, each up to what it owes', () => {
+    expect(allocateMonthlyHandover(weeks, 6000)).toEqual([
+      { week_number: 1, amountCents: 5000 },
+      { week_number: 2, amountCents: 1000 },
+      { week_number: 3, amountCents: 0 },
+    ]);
+  });
+
+  it('puts the excess on the last week', () => {
+    expect(allocateMonthlyHandover(weeks, 11000)).toEqual([
+      { week_number: 1, amountCents: 5000 },
+      { week_number: 2, amountCents: 2000 },
+      { week_number: 3, amountCents: 4000 },
+    ]);
+  });
+
+  it('puts the excess on the last week that owes, not on a later week owing nothing', () => {
+    const rows = allocateMonthlyHandover(
+      [{ week_number: 1, dueCents: 5000 }, { week_number: 2, dueCents: 3000 }, { week_number: 3, dueCents: -2000 }],
+      10000,
+    );
+    expect(rows).toEqual([
+      { week_number: 1, amountCents: 5000 },
+      { week_number: 2, amountCents: 5000 },
+      { week_number: 3, amountCents: 0 },
+    ]);
+  });
+
+  it('puts the excess on the last week when no week owes anything', () => {
+    const rows = allocateMonthlyHandover(
+      [{ week_number: 1, dueCents: -500 }, { week_number: 2, dueCents: 0 }, { week_number: 3, dueCents: -100 }],
+      700,
+    );
+    expect(rows.map(r => r.amountCents)).toEqual([0, 0, 700]);
+  });
+
+  it('writes a row for every week, all 0 for a total of 0', () => {
+    expect(allocateMonthlyHandover(weeks, 0).map(r => r.amountCents)).toEqual([0, 0, 0]);
+  });
+
+  it('gives a week the company owes the driver nothing, and passes it over', () => {
+    const rows = allocateMonthlyHandover(
+      [{ week_number: 1, dueCents: -4000 }, { week_number: 2, dueCents: 3000 }, { week_number: 3, dueCents: -100 }],
+      2500,
+    );
+    expect(rows).toEqual([
+      { week_number: 1, amountCents: 0 },
+      { week_number: 2, amountCents: 2500 },
+      { week_number: 3, amountCents: 0 },
+    ]);
+  });
+
+  it('returns nothing for no weeks', () => {
+    expect(allocateMonthlyHandover([], 500)).toEqual([]);
+  });
+
+  it('always sums to exactly the total, for random inputs', () => {
+    let seed = 12345;
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    for (let i = 0; i < 300; i++) {
+      const w = Array.from({ length: 1 + rnd(5) }, (_, k) => ({ week_number: k + 1, dueCents: rnd(20000) - 6000 }));
+      const total = rnd(40000);
+      const rows = allocateMonthlyHandover(w, total);
+      expect(sum(rows)).toBe(total);
+      expect(rows.every(r => r.amountCents >= 0)).toBe(true);
+    }
+  });
+});
+
+describe('hasWeeklyHandoverAmount', () => {
+  it('is true only when a week already carries an amount above 0', () => {
+    expect(hasWeeklyHandoverAmount([{ givenCents: null }, { givenCents: 1 }])).toBe(true);
+    expect(hasWeeklyHandoverAmount([{ givenCents: null }, { givenCents: 0 }])).toBe(false);
+    expect(hasWeeklyHandoverAmount([])).toBe(false);
   });
 });

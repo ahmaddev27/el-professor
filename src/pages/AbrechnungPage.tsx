@@ -45,6 +45,8 @@ import {
   defaultHandoverCents,
   deriveHandover,
   indexWeeklyHandovers,
+  allocateMonthlyHandover,
+  hasWeeklyHandoverAmount,
   monthlyGivenCents,
   sumGivenCents,
   weeklyGivenCents,
@@ -168,6 +170,12 @@ export function AbrechnungPage() {
   const [handoverText, setHandoverText] = useState('');
   const [handoverSaving, setHandoverSaving] = useState(false);
   const [handoverError, setHandoverError] = useState<string | null>(null);
+  /** The monthly view's handover: one amount for the month, split over the driver's weeks on save. */
+  const [handoverMonth, setHandoverMonth] = useState<{
+    driverName: string;
+    state: HandoverState;
+    weeks: Array<{ week_number: number; dueCents: number; givenCents: number | null }>;
+  } | null>(null);
 
   /**
    * The company's drivers with their ids and addresses.
@@ -181,7 +189,10 @@ export function AbrechnungPage() {
   const [driverRecords, setDriverRecords] = useState<RecipientDriver[]>([]);
 
   /** The confirmation the owner asked for: who receives, and who is skipped. */
-  const [sendPlan, setSendPlan] = useState<{ plan: RecipientPlan; weekNumber: number } | null>(null);
+  const [sendPlan, setSendPlan] = useState<{
+    plan: RecipientPlan;
+    period: { kind: 'week'; weekNumber: number } | { kind: 'month' };
+  } | null>(null);
   const [sending, setSending] = useState(false);
   const [sendProgress, setSendProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -237,14 +248,26 @@ export function AbrechnungPage() {
     try {
       setLoading(true);
       setLoadFailed(false);
+      // The weekly rows of the month are cleared first and read again below: the
+      // monthly handover is split over them, so it must never be computed over
+      // the rows of a month that was on screen before.
+      setWeeklyData([]);
       const { data, error } = await supabase.rpc('get_monthly_abrechnung', {
         p_year: selectedYear,
         p_month: selectedMonth
       });
 
       if (error) throw error;
+      // The same call the weekly view makes, so the per-week amounts the split
+      // uses are the numbers the weekly view shows. A failure fails the load.
+      const { data: weeks, error: weeksError } = await supabase.rpc('get_weekly_abrechnung', {
+        p_year: selectedYear,
+        p_month: selectedMonth
+      });
+      if (weeksError) throw weeksError;
       setHandovers(await fetchHandovers());
       setMonthlyData(data || []);
+      setWeeklyData(weeks || []);
 
       const uniqueDrivers = Array.from(new Set(data?.map((d: MonthlyAbrechnung) => d.driver_name) || []));
       setDrivers(uniqueDrivers as string[]);
@@ -443,26 +466,36 @@ export function AbrechnungPage() {
     }
   };
 
+  /**
+   * The month's detail for one monthly row. Extracted from `handleMonthlyRowClick`
+   * unchanged, so the month mail builds exactly what the modal shows.
+   */
+  const buildMonthDetail = async (item: MonthlyAbrechnung): Promise<DetailedAbrechnungData> => {
+    const { start, end } = getBusinessMonthRange(selectedMonth - 1, selectedYear);
+
+    const startIso = format(start, 'yyyy-MM-dd');
+    const endIso = format(end, 'yyyy-MM-dd');
+    const { tankenBrutto, umsatzNetto } = await fetchTankenAndUmsatz(item.driver_name, startIso, endIso);
+
+    const detailData: DetailedAbrechnungData = {
+      driverName: item.driver_name,
+      weekNumber: 0,
+      weekStartDate: format(start, 'dd.MM.yyyy'),
+      weekEndDate: format(end, 'dd.MM.yyyy'),
+      totalCash: Number(item.bargeld),
+      anzahlBelege: item.anzahl_belege,
+      sumBelege: Number(item.ausgegebene_bargeld),
+      difference: Number(item.bar_zuruck),
+      tankenBrutto,
+      umsatzNetto,
+    };
+
+    return detailData;
+  };
+
   const handleMonthlyRowClick = async (item: MonthlyAbrechnung) => {
     try {
-      const { start, end } = getBusinessMonthRange(selectedMonth - 1, selectedYear);
-
-      const startIso = format(start, 'yyyy-MM-dd');
-      const endIso = format(end, 'yyyy-MM-dd');
-      const { tankenBrutto, umsatzNetto } = await fetchTankenAndUmsatz(item.driver_name, startIso, endIso);
-
-      const detailData: DetailedAbrechnungData = {
-        driverName: item.driver_name,
-        weekNumber: 0,
-        weekStartDate: format(start, 'dd.MM.yyyy'),
-        weekEndDate: format(end, 'dd.MM.yyyy'),
-        totalCash: Number(item.bargeld),
-        anzahlBelege: item.anzahl_belege,
-        sumBelege: Number(item.ausgegebene_bargeld),
-        difference: Number(item.bar_zuruck),
-        tankenBrutto,
-        umsatzNetto,
-      };
+      const detailData = await buildMonthDetail(item);
 
       setDetailModalData(detailData);
     } catch (error: any) {
@@ -691,7 +724,13 @@ export function AbrechnungPage() {
   /** Opens the confirmation for a week. Nothing is sent until it is accepted. */
   const openWeekSend = (weekData: WeeklyAbrechnung[], weekNumber: number) => {
     const plan = planRecipients(weekData.map(row => row.driver_name), driverRecords);
-    setSendPlan({ plan, weekNumber });
+    setSendPlan({ plan, period: { kind: 'week', weekNumber } });
+  };
+
+  /** Opens the confirmation for the month, over the monthly rows on screen. */
+  const openMonthSend = (monthRows: MonthlyAbrechnung[]) => {
+    const plan = planRecipients(monthRows.map(row => row.driver_name), driverRecords);
+    setSendPlan({ plan, period: { kind: 'month' } });
   };
 
   /**
@@ -704,9 +743,9 @@ export function AbrechnungPage() {
    * asked for: the numbers and the picture.
    */
   const confirmWeekSend = async () => {
-    if (!sendPlan || sending) return;
-    const { plan, weekNumber } = sendPlan;
-    const rows = groupByWeek()[weekNumber] ?? [];
+    if (!sendPlan || sending || sendPlan.period.kind !== 'week') return;
+    const { plan } = sendPlan;
+    const rows = groupByWeek()[sendPlan.period.weekNumber] ?? [];
 
     setSending(true);
     setSendProgress({ done: 0, total: plan.sendable.length });
@@ -754,6 +793,63 @@ export function AbrechnungPage() {
   };
 
 
+  /**
+   * Sends the month to every driver the plan found an address for. The figures are
+   * `buildMonthDetail`'s, the ones the monthly detail modal shows. One request per
+   * driver, sequential, no image, and no `abrechnung_deliveries` row: that table
+   * belongs to the schedule job.
+   */
+  const confirmMonthSend = async () => {
+    if (!sendPlan || sending || sendPlan.period.kind !== 'month') return;
+    const { plan } = sendPlan;
+    const rows = getFilteredMonthlyData();
+
+    setSending(true);
+    setSendProgress({ done: 0, total: plan.sendable.length });
+    let sent = 0;
+    const failed: string[] = [];
+
+    try {
+      for (const [index, recipient] of plan.sendable.entries()) {
+        const row = rows.find(r => r.driver_name === recipient.rowName);
+        if (!row) { failed.push(recipient.driverName); continue; }
+
+        let detail: DetailedAbrechnungData;
+        try {
+          detail = await buildMonthDetail(row);
+        } catch {
+          failed.push(recipient.driverName);
+          continue;
+        }
+
+        const period = periodOf(detail);
+        const result = await sendAbrechnungMail({
+          driverId: recipient.driverId,
+          periodLabel: period.label,
+          periodRange: period.range,
+          figures: figuresOf(detail),
+          imageBase64: '',
+        });
+
+        if (result.ok) sent++;
+        else failed.push(recipient.driverName);
+        setSendProgress({ done: index + 1, total: plan.sendable.length });
+      }
+    } finally {
+      setDetailModalData(null);
+      setSending(false);
+      setSendProgress(null);
+      setSendPlan(null);
+    }
+
+    if (failed.length === 0) {
+      showToast('success', t('abr.mail.sentTitle'), t('abr.mail.sentMany', { count: sent }));
+    } else {
+      showToast('warning', t('abr.mail.partialTitle'),
+        t('abr.mail.partial', { sent, failed: failed.length, names: failed.join(', ') }));
+    }
+  };
+
   // Download image locally
   const handleDownloadImage = async () => {
     if (!detailModalData || isSharing) return;
@@ -795,7 +891,70 @@ export function AbrechnungPage() {
     });
   };
 
+  /** Opens the monthly handover: one amount, split over the driver's weeks on save. */
+  const openMonthHandover = (item: MonthlyAbrechnung, state: HandoverState) => {
+    const weekIndex = indexWeeklyHandovers(handovers);
+    const weeks = weeklyData
+      .filter(row => row.driver_name === item.driver_name)
+      .map(row => ({
+        week_number: row.week_number,
+        dueCents: toCents(Number(row.bar_zuruck)),
+        givenCents: weeklyGivenCents(weekIndex, row),
+      }))
+      .sort((a, b) => a.week_number - b.week_number);
+    setHandoverError(null);
+    setHandoverText(formatCentsForInput(state.recorded ? state.givenCents : defaultHandoverCents(state.dueCents)));
+    setHandoverMonth({ driverName: item.driver_name, state, weeks });
+  };
+
+  /**
+   * The monthly handover as ONE bulk upsert: a row for every week of the driver,
+   * so the month's recorded sum is exactly what was typed and the write is atomic.
+   */
+  const saveMonthHandover = async () => {
+    if (!handoverMonth || !effectiveCompanyId || handoverSaving) return;
+    const cents = parseGermanAmountToCents(handoverText);
+    if (cents === null) {
+      setHandoverError(t('abr.handover.invalidAmount'));
+      return;
+    }
+    const split = allocateMonthlyHandover(handoverMonth.weeks, cents);
+    if (split.length === 0) {
+      setHandoverError(t('abr.handover.saveFailed'));
+      return;
+    }
+    setHandoverSaving(true);
+    setHandoverError(null);
+    try {
+      const { error } = await supabase.from('abrechnung_handovers').upsert(
+        split.map(week => ({
+          company_id: effectiveCompanyId,
+          year: selectedYear,
+          month: selectedMonth,
+          week_number: week.week_number,
+          driver_name: handoverMonth.driverName,
+          amount: formatCentsForNumeric(week.amountCents),
+        })),
+        { onConflict: 'company_id,year,month,week_number,driver_name' },
+      );
+      if (error) throw error;
+      showToast('success', t('abr.handover.saved'));
+      setHandoverMonth(null);
+      try {
+        setHandovers(await fetchHandovers());
+      } catch (reloadError) {
+        setLoadFailed(true);
+        showToast('error', t('abr.loadFailed'), (reloadError as { message?: string }).message);
+      }
+    } catch (error) {
+      setHandoverError((error as { message?: string }).message || t('abr.handover.saveFailed'));
+    } finally {
+      setHandoverSaving(false);
+    }
+  };
+
   const saveHandover = async () => {
+    if (handoverMonth) { await saveMonthHandover(); return; }
     if (!handoverTarget || !effectiveCompanyId || handoverSaving) return;
     const cents = parseGermanAmountToCents(handoverText);
     if (cents === null) {
@@ -1082,6 +1241,24 @@ export function AbrechnungPage() {
     );
   };
 
+  const monthHandoverButton = (item: MonthlyAbrechnung) => {
+    const state = handoverStateOf(item);
+    // A figure whose load failed is not shown, and nothing to hand over means no action.
+    if (loadFailed || !canRecordHandover || (state.status === 'none_due' && !state.recorded)) return null;
+    return (
+      <Tooltip content={t('abr.handover.action')}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('abr.handover.actionFor', { name: item.driver_name })}
+          onClick={() => openMonthHandover(item, state)}
+        >
+          <HandCoins aria-hidden />
+        </Button>
+      </Tooltip>
+    );
+  };
+
   const detailsButton = (driverName: string, open: () => void) => (
     <Tooltip content={t('abr.details')}>
       <Button variant="ghost" size="icon-sm" aria-label={t('abr.detailsFor', { name: driverName })} onClick={open}>
@@ -1162,9 +1339,27 @@ export function AbrechnungPage() {
           columns={abrechnungColumns<MonthlyAbrechnung>()}
           rows={filteredData}
           getRowId={item => item.driver_name}
-          rowActions={item => detailsButton(item.driver_name, () => handleMonthlyRowClick(item))}
+          rowActions={item => (
+            <>
+              {monthHandoverButton(item)}
+              {detailsButton(item.driver_name, () => handleMonthlyRowClick(item))}
+            </>
+          )}
           rowActionsLabel={t('abr.details')}
           totals={totalsRow(totals, filteredData)}
+          totalsActions={
+            <Tooltip content={t('abr.mail.sendMonth')}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('abr.mail.sendMonth')}
+                onClick={() => openMonthSend(filteredData)}
+                disabled={sending || driverRecords.length === 0}
+              >
+                <Mail aria-hidden />
+              </Button>
+            </Tooltip>
+          }
           emptyState={noMatches}
         />
         <p className="text-xs text-fg-muted">{t('abr.handover.monthlyNote')}</p>
@@ -1375,11 +1570,16 @@ export function AbrechnungPage() {
             <DialogTitle>{t('abr.mail.confirmTitle')}</DialogTitle>
             <DialogDescription>
               {sendPlan && !nothingToSend(sendPlan.plan)
-                ? t('abr.mail.confirmLede', {
-                    count: sendPlan.plan.sendable.length,
-                    period: `${getWeekLabel(sendPlan.weekNumber)} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`,
-                  })
-                : t('abr.mail.nobody')}
+                ? (sendPlan.period.kind === 'month'
+                  ? t('abr.mail.confirmLedeMonth', {
+                      count: sendPlan.plan.sendable.length,
+                      period: `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`,
+                    })
+                  : t('abr.mail.confirmLede', {
+                      count: sendPlan.plan.sendable.length,
+                      period: `${getWeekLabel(sendPlan.period.weekNumber)} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`,
+                    }))
+                : (sendPlan?.period.kind === 'month' ? t('abr.mail.nobodyMonth') : t('abr.mail.nobody'))}
             </DialogDescription>
           </DialogHeader>
 
@@ -1432,7 +1632,7 @@ export function AbrechnungPage() {
               <Button variant="secondary" disabled={sending}>{t('common.cancel')}</Button>
             </DialogClose>
             <Button
-              onClick={() => void confirmWeekSend()}
+              onClick={() => void (sendPlan?.period.kind === 'month' ? confirmMonthSend() : confirmWeekSend())}
               disabled={sending || !sendPlan || nothingToSend(sendPlan.plan)}
             >
               <Mail aria-hidden />
@@ -1450,14 +1650,20 @@ export function AbrechnungPage() {
           changed, because a partial hand-over is the normal case. A record only:
           nothing here moves the Bargeldbestand. */}
       <Dialog
-        open={handoverTarget !== null}
-        onOpenChange={open => { if (!open && !handoverSaving) setHandoverTarget(null); }}
+        open={handoverTarget !== null || handoverMonth !== null}
+        onOpenChange={open => { if (!open && !handoverSaving) { setHandoverTarget(null); setHandoverMonth(null); } }}
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t('abr.handover.title')}</DialogTitle>
             <DialogDescription>
-              {handoverTarget
+              {handoverMonth
+                ? t('abr.handover.ledeMonth', {
+                    name: handoverMonth.driverName,
+                    month: MONTH_NAMES[selectedMonth - 1],
+                    year: selectedYear,
+                  })
+                : handoverTarget
                 ? t('abr.handover.lede', {
                     name: handoverTarget.key.driver_name,
                     period: `${getWeekLabel(handoverTarget.key.week_number)} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`,
@@ -1465,7 +1671,50 @@ export function AbrechnungPage() {
                 : null}
             </DialogDescription>
           </DialogHeader>
-          {handoverTarget ? (
+          {handoverMonth ? (
+            <div className="grid grid-cols-1 gap-4">
+              <p className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-fg-muted">{t('abr.difference')}</span>
+                <span className="font-semibold tabular-nums">{euro(handoverMonth.state.dueCents / 100)}</span>
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-fg-muted">
+                      <th scope="col" className="py-1 pe-2 text-start font-medium">{t('abr.handover.weekCol')}</th>
+                      <th scope="col" className="py-1 px-2 text-end font-medium">{t('abr.handover.weekDue')}</th>
+                      <th scope="col" className="py-1 ps-2 text-end font-medium">{t('abr.handover.weekGiven')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {handoverMonth.weeks.map(week => (
+                      <tr key={week.week_number}>
+                        <td className="py-1 pe-2 text-start">{getWeekLabel(week.week_number)}</td>
+                        <td className="py-1 px-2 text-end tabular-nums">{euro(week.dueCents / 100)}</td>
+                        <td className="py-1 ps-2 text-end tabular-nums">
+                          {week.givenCents === null ? '–' : euro(week.givenCents / 100)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Field label={t('abr.handover.amount')} hint={t('abr.handover.amountHint')} error={handoverError ?? undefined} required>
+                <Input
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={handoverText}
+                  onChange={event => setHandoverText(event.target.value)}
+                  disabled={handoverSaving}
+                />
+              </Field>
+              <p className="text-xs text-fg-muted">{t('abr.handover.monthlySplit')}</p>
+              {hasWeeklyHandoverAmount(handoverMonth.weeks) && (
+                <p className="text-xs text-fg-muted">{t('abr.handover.replacesWeekly')}</p>
+              )}
+              <p className="text-xs text-fg-muted">{t('abr.handover.recordOnly')}</p>
+            </div>
+          ) : handoverTarget ? (
             <div className="grid grid-cols-1 gap-4">
               <p className="flex items-center justify-between gap-3 text-sm">
                 <span className="text-fg-muted">{t('abr.difference')}</span>
@@ -1487,7 +1736,7 @@ export function AbrechnungPage() {
             <DialogClose asChild>
               <Button variant="secondary" disabled={handoverSaving}>{t('common.cancel')}</Button>
             </DialogClose>
-            <Button onClick={() => void saveHandover()} disabled={handoverSaving || !handoverTarget}>
+            <Button onClick={() => void saveHandover()} disabled={handoverSaving || (!handoverTarget && !handoverMonth)}>
               <HandCoins aria-hidden />
               {t('abr.handover.confirm')}
             </Button>

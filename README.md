@@ -25,6 +25,10 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **The monthly Abrechnung gets the handover per row and the month mail in its Total row (07.12.2026, branch `feat/abrechnung-monthly-handover-and-mail`, no migration).**
+> - A handover recorded on a monthly row is split over the driver's weeks, oldest first, each up to its own difference, the excess on the last week, and written in one upsert.
+> - The Total row's envelope mails the month with the figures of the monthly detail modal. No `abrechnung_deliveries` row is written.
+
 > **A cash salary payment can go into the Kassenbuch with a switch (07.12.2026, migration `20261207130000`).**
 > - A checkbox in the new-payment dialog and a switch per cash row in the payment history book or remove one `salary_payment` entry on the payment date.
 > - While it is in the Kassenbuch the payment cannot be changed or deleted; the Bargeldbestand counts it as a payout.
