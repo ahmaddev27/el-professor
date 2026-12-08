@@ -7604,5 +7604,5 @@ export const ar: PartialDictionary = {
   'abr.mail.nobodyMonth': 'لا يملك أي سائق عنوان بريد إلكتروني لهذا الشهر.',
   'abr.mail.sendMonth': 'إرسال الشهر إلى كل سائق',
   'abr.handover.replacesWeekly': 'تُستبدل المبالغ المسجَّلة سابقًا لأسابيع بعينها عند الحفظ.',
-  'fleet.activeCarsCount': '{count} مركبة نشطة',
+  'fleet.activeCarsCount': 'المركبات النشطة: {count}',
 };
