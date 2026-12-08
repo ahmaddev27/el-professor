@@ -97,8 +97,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WALL = /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/;
 /** A text field holds something: a character outside these six, as the database's regex. */
 const CONTENT = /[^ \t\n\r\f\v]/;
-/** A character jsonb refuses: U+0000, or a UTF-16 surrogate without its pair. */
-const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** A UTF-16 surrogate without its pair, which jsonb refuses like U+0000. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** Whether jsonb can store a string: no U+0000 and no lone surrogate. */
+const storable = (text: string) => !text.includes('\u0000') && !LONE_SURROGATE.test(text);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const OFFSET_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -196,12 +198,12 @@ function storableInJsonb(value: unknown): boolean {
   while (pending.length > 0) {
     const v = pending.pop();
     if (typeof v === 'string') {
-      if (UNSTORABLE.test(v)) return false;
+      if (!storable(v)) return false;
     } else if (Array.isArray(v)) {
       for (const item of v) pending.push(item);
     } else if (isObject(v)) {
       for (const [key, item] of Object.entries(v)) {
-        if (UNSTORABLE.test(key)) return false;
+        if (!storable(key)) return false;
         pending.push(item);
       }
     }
