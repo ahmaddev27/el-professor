@@ -28,6 +28,11 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 > **"Fahrten simulieren" downloads one Stundennachweis per driver in a ZIP with the Fahrtenbuch (08.12.2026, branch `feat/simulated-stundennachweis-per-driver`, no migration).**
 > - A fourth button: the export service's xlsx byte for byte plus one PDF per driver, drawn from the planned duties, hours only, every page stamped SIMULIERT. Nothing is stored.
 > - The builder reads the browser's time zone, the simulator Europe/Berlin; the screen warns when they differ.
+> **Simulated fares vary at the floor and a duty's first order comes after an idle lead-in (08.12.2026, `full-month/4.7.0`, no migration).**
+> - The tariff's floor is applied before the noise, so floored rides no longer share one fare.
+> - The first order of every duty, part 2 included, comes after a lead-in drawn like the inter-ride wait; worked hours are unchanged.
+> **A driver note carries its ride from Reidey, and the import links it on a certain match (08.12.2026, branch `feat/note-ride-from-reidey`, PR #470; two migrations, `partner-intake` changes, no host step).** Trips store their order-transmission time; a note keeps the ride Reidey reports (offer id, two instants, from and to) all or nothing; a note and a trip meet when the same driver's trip is within 120 seconds and the only fit. The link records that it was automatic and how, a client cannot write that, and a removed pair is never linked again. The import screen says how many notes were linked and the Notes page shows the ride. See `HANDOFF.md`.
+> **The Fahrzeuge screen no longer refuses a car past `subscription_car_limit` (08.12.2026, branch `fix/vehicles-screen-cap-removed`, browser only, no migration).** The screen-side half of `20261026110000`: the add button, the toast and the alert are gone, and the count line reads "{count} aktive Fahrzeuge". The invoice follows the real fleet, server-side.
 
 > **The monthly Abrechnung gets the handover per row and the month mail in its Total row (07.12.2026, branch `feat/abrechnung-monthly-handover-and-mail`, no migration).**
 > - A handover recorded on a monthly row is split over the driver's weeks, oldest first, each up to its own difference, the excess on the last week, and written in one upsert.

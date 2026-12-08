@@ -11,11 +11,9 @@
  * time the clocks skip or repeat is not guessed at: it is unreadable.
  */
 import {
-  SOURCE_TIME_ZONE,
-  classifyTimestampCell,
   findOrderTransmissionColumn,
   normalise,
-  wallTimeToInstant,
+  orderTransmissionInstant,
   type CellValue,
 } from '../fahrtenbuchImportParser';
 import { analysisTripFromRow } from '../tripAnalysis/adapter';
@@ -50,10 +48,7 @@ function orderTime(raw: Raw | null): { ms: number | null; problem: OrderTimeProb
   const column = raw ? findOrderTransmissionColumn(Object.keys(raw)) : '';
   const value = column ? cellBy(raw, header => header === column) : null;
   if (isBlank(value)) return { ms: null, problem: 'missing' };
-  const cell = classifyTimestampCell(value);
-  if (cell.kind !== 'datetime') return { ms: null, problem: 'unparsed' };
-  const instant = wallTimeToInstant(cell.wall, SOURCE_TIME_ZONE);
-  return instant.kind === 'ok' ? { ms: instant.ms, problem: null } : { ms: null, problem: 'unparsed' };
+  return orderTransmissionInstant(value);
 }
 
 /** "51.171290 7.083210" — latitude first, the export's own order. */

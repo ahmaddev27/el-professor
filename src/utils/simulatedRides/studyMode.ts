@@ -84,14 +84,14 @@ export function recomputeFareWithCalibratedTariff(
   ride: SimRide,
   calibratedTariff: CalibratedTariff
 ): number {
-  // The original fare was: round2(max(minFare, (base + perKm*km + perMin*min) * noise))
+  // The original fare was: round2(max(minFare, base + perKm*km + perMin*min) * noise)  (floor before noise since 4.7.0)
   // We need to extract the noise factor and re-apply with new tariff.
   // Since we don't store the noise, we reverse-engineer it from the original fare.
   const originalFareCents = toCents(ride.fare);
 
   // noise = originalFare / effectiveMinFare (approximately, since round2 was applied)
   // We use the exact formula from generator.ts fareFor:
-  // fareFor = round2(max(7, (4 + 1.15*km + 0.25*min) * noise))
+  // fareFor = round2(max(7, 4 + 1.15*km + 0.25*min) * noise)
   // So: noise = fare / max(7, 4 + 1.15*km + 0.25*min)  (before rounding)
   // Since we only have the rounded fare, we approximate noise.
   // Better approach: store noise in the ride during pass 1, or recompute deterministically.

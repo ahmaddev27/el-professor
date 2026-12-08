@@ -4533,7 +4533,18 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     -- tests/rls/partner-note-ride-start.sql.
     ('note_trip_proposals(empty list)',
      $q$SELECT count(*)::text FROM note_trip_proposals('{}'::uuid[])$q$,
-     'PYYYYYY', NULL);
+     'PYYYYYY', NULL),
+    -- 20261208110000, link the waiting notes of an import by the order time.
+    -- SECURITY DEFINER, authenticated only. It answers {ok, ...} and the probe
+    -- projects `ok`: true only for a member whose role may edit the documents
+    -- page (the supervisor and the administrator; the editor holds no
+    -- can_edit there) and whose company owns the import. The import is of
+    -- company A, so the other company's administrator and a platform account
+    -- with no context get not_found. tests/rls/note-trip-autolink.sql reads
+    -- the whole answer, the context cases included.
+    ('note_trip_autolink_import(import of A)',
+     $q$SELECT (note_trip_autolink_import({ref:fahrtenbuch_imports}) ->> 'ok')$q$,
+     'PNNYYNN', NULL);
 
 -- What an open context changes, RPC by RPC. Everything not named here answers
 -- the same with a context as without one, so it takes `super`'s character
@@ -4550,6 +4561,7 @@ UPDATE _mx_rpc r SET staff = o.staff
     ('platform_support_company_id() is company A',                  '0Y'),
     ('is_company_admin()',                                          'NY'),
     ('driver_delete_check(driver of A)',                           'NY'),
+    ('note_trip_autolink_import(import of A)',                      'NY'),
     ('current_role_permits(drivers, edit)',                          'NY'),
     -- both principals carry the text role `viewer`, not `admin`
     ('is_role(admin)',                                              'NN'),

@@ -199,7 +199,7 @@ describe('fewer than 200 usable trips: the standard tariff, said out loud', () =
     expect(lines).toContainEqual(['Tarif Zeitraum', 'nicht gelesen']);
     expect(lines).toContainEqual(['Tarif Fahrten gemessen', 'nicht gelesen']);
     expect(lines).toContainEqual(['Tarif Grundpreis (EUR)', 4]);
-    expect(lines).toContainEqual(['Tarif Mindestfahrpreis (EUR)', 7]);
+    expect(lines).toContainEqual(['Tarif Untergrenze vor Streuung (EUR)', 7]);
   });
 });
 
@@ -280,16 +280,15 @@ describe('a measured month', () => {
     expect(JSON.stringify(a.month.rides)).not.toBe(JSON.stringify(b.month.rides));
   });
 
-  it('prices every completed ride with the tariff and its noise band, never below the minimum fare', async () => {
+  it('prices every completed ride with the tariff and its noise band, inside the noise band around the floored fare', async () => {
     const month = await fixture(4711, { fareTariff: tariff });
     const t = tariff.tariff;
     for (const ride of completed(month)) {
       const raw = t.base + t.perKm * ride.km + t.perMin * ((ride.endMs! - ride.startMs!) / 60_000);
-      expect(ride.fare).toBeGreaterThanOrEqual(t.minFare);
-      if (raw * 0.9 > t.minFare) {
-        expect(ride.fare).toBeGreaterThanOrEqual(Math.floor(raw * 0.9 * 100) / 100);
-        expect(ride.fare).toBeLessThanOrEqual(Math.ceil(raw * 1.12 * 100) / 100);
-      }
+      // The floor comes before the noise (4.7.0): a floored fare may sit up to 10 % under minFare.
+      const base = Math.max(t.minFare, raw);
+      expect(ride.fare).toBeGreaterThanOrEqual(Math.floor(base * 0.9 * 100) / 100);
+      expect(ride.fare).toBeLessThanOrEqual(Math.ceil(base * 1.12 * 100) / 100);
     }
   });
 
