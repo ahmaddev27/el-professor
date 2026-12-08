@@ -420,7 +420,7 @@ REVOKE ALL ON FUNCTION app_private.driver_reference_json_exclusions() FROM PUBLI
 -- A Berlin wall time as Reidey writes it, YYYY-MM-DD HH:MM:SS, read by explicit
 -- ranges and never by the timestamp cast, which accepts 24:00:00 and rolls a
 -- 60th second over: a year from 0001, a real calendar date (Gregorian leap
--- years), hour 00 to 23, minute and second 00 to 59. isWall() in
+-- years), hour 00 to 23, minute and second 00 to 59. isWallTime() in
 -- _shared/uber-trips-core.ts is the same rule.
 CREATE OR REPLACE FUNCTION app_private.uber_trip_wall_ok(p_text text)
 RETURNS boolean
