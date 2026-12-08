@@ -291,6 +291,10 @@ END $$;
 -- A row is (rule, accept, patch, drop). An object patch is merged into the base
 -- trip and the key named in drop, if any, removed; any other patch replaces
 -- the whole trip. One row per line, no quote inside a value.
+--
+-- No row here carries U+0000 or a surrogate without its pair: jsonb cannot
+-- hold either, so neither can this list. tripProblem refuses them as
+-- trip_text, and those cases live in uber-trips-core.test.ts alone.
 
 DO $$
 DECLARE

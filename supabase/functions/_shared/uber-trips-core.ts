@@ -23,6 +23,10 @@
  *    `app_private.uber_trip_valid` accept and refuse the same trips. The list of
  *    cases both are held to lives once, in `tests/rls/uber-trips-pull.sql`, and
  *    `src/utils/uberTripsValidationParity.test.ts` runs it through this file.
+ *    One refusal is this file's alone: a string jsonb cannot hold (U+0000, or
+ *    a surrogate without its pair), anywhere in a trip, keys included. Such a
+ *    trip never reaches `uber_trip_valid`; the cast to jsonb fails the whole
+ *    call first. It is refused here as `trip_text`.
  */
 import { addDays, berlinParts } from './abrechnung-schedule-core.ts';
 
@@ -93,6 +97,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WALL = /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/;
 /** A text field holds something: a character outside these six, as the database's regex. */
 const CONTENT = /[^ \t\n\r\f\v]/;
+/** A character jsonb refuses: U+0000, or a UTF-16 surrogate without its pair. */
+const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const OFFSET_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -179,6 +185,30 @@ function readDays(raw: unknown, range: string[]): TripDay[] | null {
   return out;
 }
 
+/**
+ * Whether every string of a JSON value, object keys included, is one jsonb can
+ * store. The job hands the whole trip to the writer, a key the contract does
+ * not name and the position's own keys included, so every string is read.
+ * Walked with a list rather than by recursion, so no nesting depth throws.
+ */
+function storableInJsonb(value: unknown): boolean {
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const v = pending.pop();
+    if (typeof v === 'string') {
+      if (UNSTORABLE.test(v)) return false;
+    } else if (Array.isArray(v)) {
+      for (const item of v) pending.push(item);
+    } else if (isObject(v)) {
+      for (const [key, item] of Object.entries(v)) {
+        if (UNSTORABLE.test(key)) return false;
+        pending.push(item);
+      }
+    }
+  }
+  return true;
+}
+
 /** The largest amount in cents a trip may carry, as the database checks it. */
 const MAX_CENTS = 999_999_999;
 /** A distance is below this many kilometres and has at most six decimals. */
@@ -217,7 +247,7 @@ export const TRIP_CHECKS: readonly TripCheck[] = [
   ['trip_key_missing', (t) => ALL_KEYS.every((k) => k in t)],
   ['trip_uuid', (t) => typeof t.uber_trip_uuid === 'string' && UUID.test(t.uber_trip_uuid)],
   ['trip_ref_uuid', (t) => UUID_KEYS.every((k) => isNullOrUuid(field(t, k)))],
-  ['trip_text', (t) => TEXT_KEYS.every((k) => isNullOrText(field(t, k)))],
+  ['trip_text', (t) => TEXT_KEYS.every((k) => isNullOrText(field(t, k))) && storableInJsonb(t)],
   ['trip_time', (t) => WALL_KEYS.every((k) => isNullOrWall(field(t, k)))],
   ['trip_distance', (t) => isNullOrDistance(field(t, 'distance_km'))],
   ['trip_status', (t) => typeof t.status === 'string' && (TRIP_STATUSES as readonly string[]).includes(t.status)],

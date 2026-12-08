@@ -500,6 +500,8 @@ $$;
 --             |lon| <= 180
 --   cents     null, or a whole number from 0 to 999 999 999, by its value
 --   day       dispatched_at or, when that is null, ordered_at is present
+-- tripProblem() also refuses, as text, a string jsonb cannot hold (U+0000, a
+-- surrogate without its pair): such a trip fails the cast before it gets here.
 CREATE OR REPLACE FUNCTION app_private.uber_trip_valid(t jsonb)
 RETURNS boolean
 LANGUAGE plpgsql

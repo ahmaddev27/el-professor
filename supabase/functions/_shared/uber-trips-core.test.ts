@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   getWithinTimeout, mayReachNextCompany, refusalReasonOf, RUN_BUDGET_MS, MAX_UNAVAILABLE,
   berlinToday, windowDays, parseTripsBody, tripDay, daysOfRange, tripsOfDays, readyAmong, dayReason,
-  type UberTrip,
+  tripProblem, TRIP_CHECKS, type UberTrip,
 } from './uber-trips-core.ts';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -185,6 +185,40 @@ describe('parseTripsBody', () => {
     const r = parse(body([trip(), trip({ uber_trip_uuid: U1.toUpperCase() })]));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.problem).toBe('trip_duplicated');
+  });
+});
+
+// jsonb cannot hold these strings, so the kit's fixture block, which both
+// readers share, cannot carry them: these cases are the TypeScript reader's
+// alone. A trip carrying one would fail the writer's whole call at the cast.
+describe('a string jsonb cannot hold', () => {
+  const cases: [string, Record<string, unknown>][] = [
+    ['U+0000 in a free-text field', trip({ pickup_address: 'Musterstrasse\u00001' })],
+    ['a lone high surrogate', trip({ plate: 'XX-AB \uD800' })],
+    ['a lone low surrogate', trip({ driver_last_name: '\uDC00Muster' })],
+    ['a pair in the wrong order', trip({ dropoff_address: 'Beispielweg \uDC00\uD800' })],
+    ['U+0000 in a key the contract does not name', trip({ extra: 'a\u0000b' })],
+    ['U+0000 in a key name', trip({ 'ex\u0000tra': 1 })],
+    ['a lone surrogate inside the position', trip({ vehicle_position_at_dispatch: { lat: 51.5, lon: 7.4, note: ['\uD83D'] } })],
+  ];
+  it.each(cases)('refuses %s as trip_text', (_name, t) => {
+    expect(tripProblem(t)).toBe('trip_text');
+    expect(parse(body([t]))).toEqual({ ok: false, problem: 'trip_text' });
+  });
+
+  it('accepts a surrogate pair and ordinary text (control)', () => {
+    expect(tripProblem(trip({ pickup_address: 'Müllerstraße \uD83D\uDE95 1', extra: { k: ['ß'] } }))).toBeNull();
+  });
+
+  it('no other rule refuses them, so the text rule is what holds (mutation control)', () => {
+    const others = TRIP_CHECKS.filter(([code]) => code !== 'trip_text');
+    for (const [name, t] of cases) expect(tripProblem(t, others), name).toBeNull();
+  });
+
+  it('a deeply nested value does not throw', () => {
+    let deep: unknown = 'x';
+    for (let i = 0; i < 200_000; i++) deep = [deep];
+    expect(tripProblem(trip({ extra: deep }))).toBeNull();
   });
 });
 
