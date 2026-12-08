@@ -7608,4 +7608,9 @@ export const ar: PartialDictionary = {
   'abr.mail.nobodyMonth': 'لا يملك أي سائق عنوان بريد إلكتروني لهذا الشهر.',
   'abr.mail.sendMonth': 'إرسال الشهر إلى كل سائق',
   'abr.handover.replacesWeekly': 'تُستبدل المبالغ المسجَّلة سابقًا لأسابيع بعينها عند الحفظ.',
+  'simrides.cal.result.downloadZip': 'دفتر الرحلات (Fahrtenbuch) + سجلات ساعات العمل (Stundennachweis) (ZIP، SIMULIERT)',
+  'simrides.cal.result.downloadZipHint': 'ملف ZIP يضم دفتر الرحلات (Fahrtenbuch) كما تعيده خدمة التصدير تماماً، ولكل سائق ملف PDF لسجل ساعات العمل (Stundennachweis). الساعات مأخوذة من المناوبات المخططة، بلا أجور بالساعة وبلا مبالغ. تحمل كل صفحة تنبيه SIMULIERT.',
+  'simrides.cal.zip.noSheets': 'لا توجد مناوبة مخططة لأي سائق في هذا الشهر: يحتوي ملف ZIP على دفتر الرحلات (Fahrtenbuch) فقط.',
+  'simrides.cal.zip.withheld': 'لم يُنشأ سجل ساعات العمل (Stundennachweis) لهؤلاء السائقين لأن أوقاتهم غير صالحة للاستخدام: {names}',
+  'simrides.cal.zip.zone': 'هذا المتصفح ليس على المنطقة الزمنية Europe/Berlin. قد تكون الأوقات وساعات العلاوات (الليل والأحد والعطل) في سجلات ساعات العمل (Stundennachweis) مُزاحة. يرجى التنزيل من متصفح مضبوط على التوقيت الألماني.',
 };

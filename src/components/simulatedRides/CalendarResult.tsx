@@ -29,6 +29,8 @@ interface Props {
   onDownloadOperational: () => void;
   /** Round 8: the month's closing, real trips beside the simulated ones. */
   onDownloadClosing: () => void;
+  /** 08.12.2026: the Fahrtenbuch workbook and one Stundennachweis per driver, in one ZIP. */
+  onDownloadZip: () => void;
 }
 
 /** The fallback reason of the fare tariff, as the screen says it (the engine carries the code). */
@@ -185,7 +187,7 @@ function RepositioningBlock({ result }: { result: FullMonthResult }) {
   );
 }
 
-export function CalendarResult({ result, onDownload, onDownloadOperational, onDownloadClosing }: Props) {
+export function CalendarResult({ result, onDownload, onDownloadOperational, onDownloadClosing, onDownloadZip }: Props) {
   const { t } = useTranslation();
   const { counts } = result.revenue;
   const km = result.days.reduce((sum, d) => sum + d.km, 0);
@@ -229,6 +231,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.excluded')} value={String(decisions.excluded)} />
         </div>
         <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHint')}</p>
+        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipHint')}</p>
         <div className="flex flex-wrap gap-3">
           <Button onClick={onDownload} disabled={broken}>
             <Download aria-hidden /> {t('simrides.cal.result.downloadBook')}
@@ -238,6 +241,9 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           </Button>
           <Button variant="secondary" onClick={onDownloadClosing} disabled={broken}>
             <Download aria-hidden /> {t('simrides.cal.result.downloadClosing')}
+          </Button>
+          <Button variant="secondary" onClick={onDownloadZip} disabled={broken}>
+            <Download aria-hidden /> {t('simrides.cal.result.downloadZip')}
           </Button>
         </div>
       </CardContent>
