@@ -89,6 +89,21 @@ describe('UberTripsPullCard', () => {
     expect(text).toContain('Geladen');
   });
 
+  it('says the trips pull and the earnings pull share one pause, in every language', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [run('2026-12-07', 'imported')];
+    expect(textOf(await render('de'))).toContain('teilen sich eine Pause');
+    expect(textOf(await render('en'))).toContain('share one pause');
+    const ar = textOf(await render('ar'));
+    expect(ar).toContain('(Uber-Abruf)');
+    expect(ar).not.toContain('imp.pull.card.sharedPause');
+  });
+
+  it('control: the shared pause sentence is not drawn without a connection', async () => {
+    world.runs = [run('2026-12-07', 'imported')];
+    expect(textOf(await render('de'))).not.toContain('teilen sich eine Pause');
+  });
+
   it('names the held-back days with their reason, and only the newest morning', async () => {
     world.connections = [{ id: 'c1' }];
     world.runs = [

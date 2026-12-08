@@ -75,6 +75,7 @@ export function UberTripsPullCard() {
           {t('imp.pull.card.title')}
         </CardTitle>
         <CardDescription>{t('imp.pull.card.body')}</CardDescription>
+        <CardDescription>{t('imp.pull.card.sharedPause')}</CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-1 gap-3">
         {state.phase === 'failed' ? <Alert tone="critical">{t('imp.pull.card.loadFailed')}</Alert> : <RunSummary runs={state.runs} />}

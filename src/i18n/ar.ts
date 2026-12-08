@@ -7648,4 +7648,5 @@ export const ar: PartialDictionary = {
   'imp.pull.reason.partner_not_ready': 'لم تُنشئ أوبر تقرير هذا اليوم بعد.',
   'imp.pull.card.interrupted': 'توقف قبل الاكتمال',
   'imp.pull.reason.simulated_week': 'توجد رحلات محاكاة في أسبوع هذا السائق، لذلك لم تُحمَّل رحلات هذا اليوم.',
+  'imp.pull.card.sharedPause': 'سحب الرحلات وسحب الأرباح يتشاركان إيقافًا واحدًا: إذا أوقفت المنصة سحب أوبر (Uber-Abruf) لشركتكم مؤقتًا، يتوقف الاثنان معًا.',
 };

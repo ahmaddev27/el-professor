@@ -8097,4 +8097,7 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'imp.pull.card.interrupted':      'abgebrochen',
   'imp.pull.reason.simulated_week': 'In dieser Fahrerwoche liegen simulierte Fahrten. Die Fahrten dieses Tages wurden nicht geladen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.sharedPause': 'Der Abruf der Fahrten und der Abruf der Umsätze teilen sich eine Pause: Pausiert die Plattform den Uber-Abruf für Ihr Unternehmen, ruhen beide.',
 } as const;

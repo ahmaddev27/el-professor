@@ -8023,4 +8023,7 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'imp.pull.card.interrupted':      'interrupted',
   'imp.pull.reason.simulated_week': 'Simulated rides exist in this driver\'s week. The rides of this day were not loaded.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.sharedPause': 'The trips pull and the earnings pull share one pause: when the platform pauses the Uber pull for your company, both stop.',
 };
