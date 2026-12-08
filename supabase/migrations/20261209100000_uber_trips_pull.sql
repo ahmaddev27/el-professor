@@ -979,7 +979,7 @@ DECLARE
     'status', 'completed', 'vehicle_position_at_dispatch', jsonb_build_object('lat', 51.5, 'lon', 7.1),
     'fare_cents', 1850, 'rider_total_cents', 2000);
 BEGIN
-  -- 1. The three RPCs: service_role only, definer, pinned search_path.
+  -- 1. The three RPCs: service_role only, definer, fixed search_path.
   FOREACH v_fn IN ARRAY ARRAY[
     'public.uber_trip_pull_claim(uuid, date, date)',
     'public.uber_trip_pull_settle(uuid, text, text, integer, integer, integer, jsonb)',
@@ -998,7 +998,7 @@ BEGIN
     IF NOT (SELECT p.prosecdef FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn))
        OR NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn)
                         AND p.proconfig @> ARRAY['search_path=pg_catalog, public']) THEN
-      RAISE EXCEPTION 'uber trips pull self-check 1: % is not a definer with a pinned search_path', v_fn;
+      RAISE EXCEPTION 'uber trips pull self-check 1: % is not a definer with a fixed search_path', v_fn;
     END IF;
   END LOOP;
 
