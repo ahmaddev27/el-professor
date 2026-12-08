@@ -746,7 +746,7 @@ export const en: PartialDictionary = {
   'bargeld.gehaltsquittungStorno': 'Voided Gehaltsquittung',
   'bargeld.cashMovement':    'Cash movement',
   'bargeld.salaryPayouts':   'Cash salary payments',
-  'bargeld.salaryPayoutsHint': 'Gehaltsquittungen less voided ones',
+  'bargeld.salaryPayoutsHint': 'Gehaltsquittungen and salary payments entered in the Kassenbuch, less voided ones',
   'bargeld.currentBalance':  'Current balance',
   'bargeld.balanceFormula':  'Cash − Belege − salaries',
   'bargeld.balanceFormulaNoLedger': 'Cash − Belege',
@@ -7935,4 +7935,25 @@ export const en: PartialDictionary = {
   'notes.trips.proposals.one':          '{count} suggestion',
   'notes.trips.proposals.other':        '{count} suggestions',
   'notes.trips.rideStart':              'Ride start according to the driver: {date}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cash.source.salaryPayment':             'Salary payment',
+  'salaries.payment.addToTill':            'Enter in the Kassenbuch',
+  'salaries.payment.addToTillHint':        'Books the cash payment as an outgoing entry in the Kassenbuch on the payment date. You can undo it at any time in the payment history.',
+  'salaries.payment.inTill':               'In the Kassenbuch',
+  'salaries.payment.removeFromTillFirst':  'This payment is in the Kassenbuch. Take it out of the Kassenbuch first, then you can change or delete it.',
+  'salaries.payment.till.noResponse':      'No answer from the server. Check the connection and try again.',
+  'salaries.payment.till.notAuthorized':   'You do not have the right to edit salaries.',
+  'salaries.payment.till.notCash':         'Only cash payments can go into the Kassenbuch.',
+  'salaries.payment.till.notFound':        'The payment was not found.',
+  'salaries.payment.till.platformSession': 'The Kassenbuch cannot be changed in a platform session.',
+  'salaries.payment.till.receiptPayment':  'This payment comes from a Gehaltsquittung and is already in the Kassenbuch.',
+  'salaries.payment.till.retainedCash':    '"Bar zurück" was never paid out of the till and does not go into the Kassenbuch.',
+  'salaries.payment.till.unexpected':      'The Kassenbuch could not be changed.',
+  'salaries.payment.tillAdded':            'The payment is in the Kassenbuch.',
+  'salaries.payment.tillFailed':           'The payment is saved but was not entered in the Kassenbuch.',
+  'salaries.payment.tillRemoved':          'The payment was removed from the Kassenbuch.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'salaries.payment.tillInvalidAmount': 'A payment without a positive amount cannot be entered in the Kassenbuch.',
 };

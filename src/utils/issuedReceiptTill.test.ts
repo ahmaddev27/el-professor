@@ -35,6 +35,7 @@ const labels: CashLedgerLabels = {
   gehaltsquittungStorno: 'Storno Gehaltsquittung',
   manualIn: 'Bargeld eingelegt',
   manualOut: 'Barzahlung',
+  salaryPayment: 'Gehaltszahlung',
   other: 'Bargeldbewegung',
 };
 
@@ -172,5 +173,15 @@ describe('nothing on the reading side derives a payout from a receipt', () => {
     expect(read('src/utils/cashLedger.ts')).not.toMatch(/from\('salary_cash_receipts'\)/);
     expect(read('src/pages/OverviewPage.tsx')).not.toMatch(/from\('salary_cash_receipts'\)/);
     expect(read('src/utils/overviewHelpers.ts')).not.toMatch(/from\('salary_cash_receipts'\)/);
+  });
+});
+
+describe('issuing books nothing; the till toggle is a separate, explicit act', () => {
+  // Narrowed 07.12.2026 (20261207130000): a screen may now book a cash payment
+  // into the till, but only through salary_payment_till_set, never as a side
+  // effect of issuing a receipt.
+  it('the issue flow never calls the till RPC, and only the toggle client does', () => {
+    expect(read('src/lib/salaryCashReceipts.ts')).not.toMatch(/salary_payment_till_set/);
+    expect(read('src/lib/salaryPaymentTill.ts')).toMatch(/rpc\('salary_payment_till_set'/);
   });
 });

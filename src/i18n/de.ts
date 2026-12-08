@@ -759,7 +759,7 @@ export const de = {
   // A cash_movements row whose source_type the ledger does not know yet.
   'bargeld.cashMovement':    'Bargeldbewegung',
   'bargeld.salaryPayouts':   'Gehaltsauszahlungen (bar)',
-  'bargeld.salaryPayoutsHint': 'Gehaltsquittungen abzüglich Stornos',
+  'bargeld.salaryPayoutsHint': 'Gehaltsquittungen und in das Kassenbuch eingetragene Gehaltszahlungen, abzüglich Stornos',
   'bargeld.currentBalance':  'Aktueller Bestand',
   'bargeld.balanceFormula':  'Bargeld − Belege − Gehalt',
   // The ledger's two tables answer for the caller's own company only, so out of
@@ -8009,4 +8009,25 @@ export const de = {
   'notes.trips.proposals.one':          '{count} Vorschlag',
   'notes.trips.proposals.other':        '{count} Vorschläge',
   'notes.trips.rideStart':              'Fahrtbeginn laut Fahrer: {date}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cash.source.salaryPayment':             'Gehaltszahlung',
+  'salaries.payment.addToTill':            'In Kassenbuch eintragen',
+  'salaries.payment.addToTillHint':        'Bucht die Barzahlung am Zahlungsdatum als Ausgabe ins Kassenbuch. Das lässt sich in der Zahlungshistorie jederzeit wieder rückgängig machen.',
+  'salaries.payment.inTill':               'Im Kassenbuch',
+  'salaries.payment.removeFromTillFirst':  'Diese Zahlung steht im Kassenbuch. Nehmen Sie sie zuerst aus dem Kassenbuch, dann lässt sie sich ändern oder löschen.',
+  'salaries.payment.till.noResponse':      'Keine Antwort vom Server. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.',
+  'salaries.payment.till.notAuthorized':   'Dafür fehlt Ihnen das Recht, Gehälter zu bearbeiten.',
+  'salaries.payment.till.notCash':         'Nur Barzahlungen können ins Kassenbuch.',
+  'salaries.payment.till.notFound':        'Die Zahlung wurde nicht gefunden.',
+  'salaries.payment.till.platformSession': 'In einer Plattform-Sitzung lässt sich das Kassenbuch nicht ändern.',
+  'salaries.payment.till.receiptPayment':  'Diese Zahlung stammt aus einer Gehaltsquittung und steht schon im Kassenbuch.',
+  'salaries.payment.till.retainedCash':    '"Bar zurück" wurde nie aus der Kasse gezahlt und kommt nicht ins Kassenbuch.',
+  'salaries.payment.till.unexpected':      'Das Kassenbuch konnte nicht geändert werden.',
+  'salaries.payment.tillAdded':            'Die Zahlung steht im Kassenbuch.',
+  'salaries.payment.tillFailed':           'Die Zahlung ist gespeichert, aber nicht im Kassenbuch eingetragen.',
+  'salaries.payment.tillRemoved':          'Die Zahlung wurde aus dem Kassenbuch entfernt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'salaries.payment.tillInvalidAmount': 'Eine Zahlung ohne positiven Betrag kann nicht ins Kassenbuch eingetragen werden.',
 } as const;

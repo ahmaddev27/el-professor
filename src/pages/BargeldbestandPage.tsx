@@ -157,6 +157,7 @@ export default function BargeldbestandPage() {
     beleg: t('bargeld.beleg'),
     gehaltsquittung: t('bargeld.gehaltsquittung'),
     gehaltsquittungStorno: t('bargeld.gehaltsquittungStorno'),
+    salaryPayment: t('cash.source.salaryPayment'),
     manualIn: t('bargeld.manualIn'),
     manualOut: t('bargeld.manualOut'),
     other: t('bargeld.cashMovement'),
@@ -204,6 +205,10 @@ export default function BargeldbestandPage() {
         if (name) nameBySourceId[receipt.id as string] = name;
       }
     }
+
+    // A salary_payment movement needs no lookup: its description names the driver
+    // (salary_payment_till_set), and reading salary tables here would make the
+    // Bargeldbestand cross into the salaries module (moduleReadScope.test.ts).
 
     return nameBySourceId;
   }
