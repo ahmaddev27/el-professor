@@ -330,8 +330,8 @@ BEGIN
       _na_id('note:s1'), _na_id('trip:s1')), false),
     'ERR 23514 (no hint)');
   PERFORM _na_rec('§1 the order time of a stored trip cannot be rewritten',
-    _na_call('owner', format($q$UPDATE fahrtenbuch_trips SET order_transmitted_at = now() WHERE id = %L$q$, _na_id('trip:s1')), false)
-      LIKE 'ERR %', 'true', false);
+    _na_call('owner', format($q$UPDATE fahrtenbuch_trips SET order_transmitted_at = now() WHERE id = %L$q$, _na_id('trip:s1')), false),
+    'ERR %', true);
 END $$;
 
 -- ─── §2 the match ────────────────────────────────────────────────────────────
