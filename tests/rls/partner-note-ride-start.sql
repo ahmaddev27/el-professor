@@ -379,7 +379,7 @@ END $$;
 
 DO $$
 DECLARE
-  v_door constant text := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text)';
+  v_door constant text := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text, text, text, text, text, text)';
   v_prop constant text := 'public.note_trip_proposals(uuid[], integer, integer)';
 BEGIN
   PERFORM _nr_rec('§3 the 13-argument door is gone',
@@ -466,7 +466,7 @@ END $$;
 
 DO $$
 DECLARE
-  v_door  constant regprocedure := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text)'::regprocedure;
+  v_door  constant regprocedure := 'public.partner_note_submission_record(uuid, text, text, text, text, text, date, date, boolean, text, text, jsonb, text, text, text, text, text, text, text)'::regprocedure;
   v_apply constant regprocedure := 'app_private.partner_note_apply(uuid)'::regprocedure;
   v_prop  constant regprocedure := 'public.note_trip_proposals(uuid[], integer, integer)'::regprocedure;
   v_old36 constant text := to_char((now() - interval '36 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');

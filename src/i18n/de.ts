@@ -8049,4 +8049,13 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'abr.handover.replacesWeekly': 'Bereits erfasste Beträge einzelner Wochen werden beim Speichern ersetzt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failed':          'Notizen nicht verknüpft',
+  'imp.autoLink.failedDetail':    'Der Import ist gespeichert. Die Notizen konnten nicht automatisch mit Fahrten verknüpft werden; sie lassen sich in den Notizen von Hand zuordnen.',
+  'imp.autoLink.linked':          '{count} Notizen automatisch mit Fahrten verknüpft.',
+  'imp.autoLink.title':           'Notizen verknüpft',
+  'noteTrips.state.automatic':    'automatisch',
+  'notes.trips.rideReidey':       'Fahrt laut Reidey: {time}',
+  'notes.trips.rideReidey.route': 'Fahrt laut Reidey: {time} · {route}',
 } as const;

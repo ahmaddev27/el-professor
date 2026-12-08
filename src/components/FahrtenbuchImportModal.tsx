@@ -710,6 +710,12 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
       success(t('imp.toast.successTitle'), t('imp.toast.successDetail', {
         count: result.inserted, duplicates: result.duplicatesRefused,
       }));
+      if (result.autoLink) {
+        if ('error' in result.autoLink) showError(t('imp.autoLink.failed'), t('imp.autoLink.failedDetail'));
+        else if (result.autoLink.linked > 0) {
+          success(t('imp.autoLink.title'), t('imp.autoLink.linked', { count: result.autoLink.linked }));
+        }
+      }
       reset();
       onImported(result.importId);
     } catch (err: any) {

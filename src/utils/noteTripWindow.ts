@@ -158,6 +158,8 @@ export interface TripRowState {
   linked: boolean;
   /** Carries a live link of another note (allowed; shown so it is not a surprise). */
   linkedByOtherNote: boolean;
+  /** The link of THIS note was made by the system from the order time. */
+  automatic: boolean;
   /** Why the database would refuse it; null when it would not. */
   problem: ProtectableTripProblem | null;
   warnings: TripRowWarning[];
@@ -169,19 +171,20 @@ export interface TripRowContext {
   noteDriverId: string;
   noteId: string;
   /** Live links of the trip, from the protected-trip index. */
-  links: readonly { noteId: string }[];
+  links: readonly { noteId: string; linkMethod?: string | null }[];
 }
 
 export function tripRowState(trip: NoteTripListFields, context: TripRowContext): TripRowState {
   const linked = context.links.some(link => link.noteId === context.noteId);
   const linkedByOtherNote = context.links.some(link => link.noteId !== context.noteId);
+  const automatic = context.links.some(link => link.noteId === context.noteId && link.linkMethod === 'automatic_reidey');
   const problem = linked ? null : protectableTripProblem(trip);
   const warnings: TripRowWarning[] = [];
   if (trip.original_driver_id === null) warnings.push('no_original_driver');
   else if (trip.original_driver_id !== context.noteDriverId && trip.assigned_driver_id !== context.noteDriverId) {
     warnings.push('other_driver');
   }
-  return { linked, linkedByOtherNote, problem, warnings, selectable: !linked && problem === null };
+  return { linked, linkedByOtherNote, automatic, problem, warnings, selectable: !linked && problem === null };
 }
 
 /** The dictionary key naming why a trip cannot be protected. */

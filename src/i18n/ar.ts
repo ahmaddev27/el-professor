@@ -7608,4 +7608,11 @@ export const ar: PartialDictionary = {
   'abr.mail.nobodyMonth': 'لا يملك أي سائق عنوان بريد إلكتروني لهذا الشهر.',
   'abr.mail.sendMonth': 'إرسال الشهر إلى كل سائق',
   'abr.handover.replacesWeekly': 'تُستبدل المبالغ المسجَّلة سابقًا لأسابيع بعينها عند الحفظ.',
+  'imp.autoLink.failed': 'لم يتم ربط الملاحظات',
+  'imp.autoLink.failedDetail': 'تم حفظ الاستيراد. تعذّر ربط الملاحظات بالرحلات تلقائياً، يمكنك ربطها يدوياً من صفحة الملاحظات.',
+  'imp.autoLink.linked': 'تم ربط {count} ملاحظات بالرحلات تلقائياً.',
+  'imp.autoLink.title': 'تم ربط الملاحظات',
+  'noteTrips.state.automatic': 'تلقائي',
+  'notes.trips.rideReidey': 'الرحلة بحسب Reidey: {time}',
+  'notes.trips.rideReidey.route': 'الرحلة بحسب Reidey: {time} · {route}',
 };

@@ -7975,4 +7975,13 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'abr.handover.replacesWeekly': 'Amounts already recorded for individual weeks are replaced when you save.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.autoLink.failed':          'Notes not linked',
+  'imp.autoLink.failedDetail':    'The import is saved. The notes could not be linked to rides automatically; assign them by hand in Notes.',
+  'imp.autoLink.linked':          '{count} notes linked to rides automatically.',
+  'imp.autoLink.title':           'Notes linked',
+  'noteTrips.state.automatic':    'automatic',
+  'notes.trips.rideReidey':       'Ride according to Reidey: {time}',
+  'notes.trips.rideReidey.route': 'Ride according to Reidey: {time} · {route}',
 };
