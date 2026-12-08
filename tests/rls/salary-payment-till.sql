@@ -7,7 +7,8 @@
        date, kind, source_id, description), true twice is still one row, false
        removes that one row and nothing else, false on nothing is a success;
     2. the refusals, in the function's own vocabulary: not_cash,
-       receipt_payment, retained_cash, not_found, invalid_request;
+       receipt_payment, retained_cash, not_found, invalid_request, and
+       (2b) invalid_amount;
     3. a payment with an ISSUED receipt is bookable and the description names
        the GQ number (decision 1 of the brief: the receipt booked nothing);
     4. who may: read out of role_permissions, never written down;
@@ -59,6 +60,19 @@ EXCEPTION WHEN OTHERS THEN
   RESET ROLE;
   RETURN 'ERR ' || v_state || ' ' || coalesce(v_hint, '-');
 END $$;
+
+/* The guard's declared shape: definer, search_path pinned, no EXECUTE for a
+   client role or PUBLIC. */
+CREATE OR REPLACE FUNCTION _pt_guard_shape() RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT p.prosecdef
+         AND coalesce(p.proconfig::text LIKE '%search_path%', false)
+         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+         AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
+         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE')
+         AND NOT has_function_privilege('public', p.oid, 'EXECUTE')
+    FROM pg_proc p WHERE p.oid = 'public.guard_salary_payment_in_till()'::regprocedure
+$$;
 
 /* A statement as p_user: 'ok' when it affected rows, 'no_rows' when it matched
    none, otherwise the HINT reason or the SQLSTATE. */
@@ -251,6 +265,32 @@ BEGIN
     has_function_privilege('anon', 'public.salary_payment_till_set(uuid,boolean)', 'EXECUTE'), false);
   PERFORM _pt_eq('2.11 service_role cannot execute it',
     has_function_privilege('service_role', 'public.salary_payment_till_set(uuid,boolean)', 'EXECUTE'), false);
+END $$;
+
+-- ─── 2b. a payment with no positive amount: invalid_amount ──────────────────
+-- production's salary_payments carries salary_payments_amount_check (amount > 0)
+-- and NOT NULL, so such a row cannot exist there; the fixture mirrors that. The
+-- RPC's own answer is what is probed, so the constraint is dropped inside this
+-- transaction for the probe, the row is removed and the constraint put back.
+
+DO $$
+DECLARE
+  admin_a uuid := 'a0000000-0000-4000-8000-000000000001';
+  p8 uuid := '9a2b0000-0000-4000-8000-000000000008';
+  base integer := (SELECT v::integer FROM _pt_state WHERE k = 'movements');
+BEGIN
+  ALTER TABLE salary_payments DROP CONSTRAINT salary_payments_amount_check;
+  INSERT INTO salary_payments (id, salary_id, company_id, payment_type, amount, payment_date, description, payment_category, source_type, created_by)
+  VALUES (p8, '5a2b0000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-00000000000a',
+          'cash', 0.00, '2023-03-04', 'Bar null', 'Bargehalt', 'manual', admin_a);
+  PERFORM _pt_eq('2b.1 a cash payment of 0,00: invalid_amount', _pt_set(admin_a, p8, true), 'invalid_amount');
+  PERFORM _pt_eq('2b.2 and the till is untouched', (SELECT count(*) FROM cash_movements)::integer, base);
+  DELETE FROM salary_payments WHERE id = p8;
+  SET CONSTRAINTS ALL IMMEDIATE;
+  ALTER TABLE salary_payments ADD CONSTRAINT salary_payments_amount_check CHECK (amount > (0)::numeric);
+  PERFORM _pt_eq('2b.3 the constraint is back and refuses a zero amount again',
+    (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.salary_payments'::regclass
+        AND conname = 'salary_payments_amount_check')::integer, 1);
 END $$;
 
 -- ─── 3. a payment with an issued receipt is bookable ────────────────────────
@@ -465,6 +505,14 @@ BEGIN
   PERFORM _pt_eq('6.28 and its till row went', (SELECT count(*) FROM cash_movements WHERE company_id = co_c)::integer, 0);
 END $$;
 
+-- 6.29: the guard is a SECURITY DEFINER with a pinned search_path and no
+-- EXECUTE for anybody a client can be, because it must read the movement and
+-- the company row whatever the caller's row security shows. (M15 breaks it.)
+DO $$
+BEGIN
+  PERFORM _pt_eq('6.29 the guard function is SECURITY DEFINER, pinned, with no client EXECUTE', _pt_guard_shape(), true);
+END $$;
+
 -- ─── 7. 20261003130000's rule: no client role writes the ledger ─────────────
 
 DO $$
@@ -639,6 +687,52 @@ BEGIN
   DELETE FROM companies WHERE id = 'cd2b0000-0000-4000-8000-0000000000c1';
   PERFORM _pt_eq('M11 restored: the company hard delete runs',
     (SELECT count(*) FROM companies WHERE id = 'cd2b0000-0000-4000-8000-0000000000c1')::integer, 0);
+
+  -- M13: invalid_amount. Without the branch the ledger's own CHECK raises 23514
+  -- out of the function; the control asserts that exact class, so it cannot
+  -- pass on a different error.
+  ALTER TABLE salary_payments DROP CONSTRAINT salary_payments_amount_check;
+  INSERT INTO salary_payments (id, salary_id, company_id, payment_type, amount, payment_date, description, payment_category, source_type, created_by)
+  VALUES ('9a2b0000-0000-4000-8000-000000000008', '5a2b0000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-00000000000a',
+          'cash', 0.00, '2023-03-04', 'Bar null', 'Bargehalt', 'manual', admin_a);
+  PERFORM _pt_mutate(rpc, 'IF v_pay.amount IS NULL OR v_pay.amount <= 0 THEN', 'IF false THEN');
+  v_got := _pt_set(admin_a, '9a2b0000-0000-4000-8000-000000000008', true);
+  PERFORM _pt_restore(rpc);
+  PERFORM _pt_eq('M13 without the amount test the ledger CHECK raises 23514 out of the function (the 2b.1 probe notices)', v_got, 'ERR 23514 -');
+  PERFORM _pt_eq('M13 restored: invalid_amount again',
+    _pt_set(admin_a, '9a2b0000-0000-4000-8000-000000000008', true), 'invalid_amount');
+  DELETE FROM salary_payments WHERE id = '9a2b0000-0000-4000-8000-000000000008';
+  SET CONSTRAINTS ALL IMMEDIATE;
+  ALTER TABLE salary_payments ADD CONSTRAINT salary_payments_amount_check CHECK (amount > (0)::numeric);
+
+  -- M14: the idempotent re-read of the movement is bounded by the company. The
+  -- key (source_type, source_id) is global, so a row of ANOTHER company on P1's
+  -- key makes the INSERT do nothing and the re-read is all that is left; it must
+  -- not hand that company's movement id to the caller.
+  PERFORM _pt_eq('M14 take P1 out so its key is free', _pt_set(admin_a, p1, false), 'ok in_till=false');
+  INSERT INTO cash_movements (id, company_id, direction, amount, movement_date, source_type, source_id, description)
+  VALUES ('c2b00000-0000-4000-8000-0000000000d2', 'c0000000-0000-4000-8000-00000000000b', 'out', 1.00, '2023-03-01',
+          'salary_payment', p1, 'foreign row on the same key');
+  PERFORM _pt_as(admin_a);
+  v_open := public.salary_payment_till_set(p1, true);
+  RESET ROLE;
+  PERFORM _pt_eq('M14.1 the re-read never returns another company''s movement id', v_open ->> 'movement_id', NULL::text);
+  PERFORM _pt_mutate(rpc, 'WHERE m.company_id = v_company
+       AND m.source_type = ''salary_payment'' AND m.source_id', 'WHERE m.source_type = ''salary_payment'' AND m.source_id');
+  PERFORM _pt_as(admin_a);
+  v_open := public.salary_payment_till_set(p1, true);
+  RESET ROLE;
+  PERFORM _pt_restore(rpc);
+  PERFORM _pt_eq('M14 without the company bound the re-read returns the foreign id (the M14.1 probe notices)',
+    v_open ->> 'movement_id', 'c2b00000-0000-4000-8000-0000000000d2');
+  DELETE FROM cash_movements WHERE id = 'c2b00000-0000-4000-8000-0000000000d2';
+
+  -- M15: the guard's shape assertion (6.29) breaks when the function stops being
+  -- a definer.
+  ALTER FUNCTION public.guard_salary_payment_in_till() SECURITY INVOKER;
+  PERFORM _pt_eq('M15 as an invoker the shape check reads false (the 6.29 probe notices)', _pt_guard_shape(), false);
+  ALTER FUNCTION public.guard_salary_payment_in_till() SECURITY DEFINER;
+  PERFORM _pt_eq('M15 restored: the shape check reads true again', _pt_guard_shape(), true);
 
   -- Clean-up and a final look at the till.
   PERFORM _pt_eq('M12 put P1 back', _pt_set(admin_a, p1, false), 'ok in_till=false');

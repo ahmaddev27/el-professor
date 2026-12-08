@@ -18,6 +18,7 @@ export type TillReason =
   | 'not_cash'
   | 'receipt_payment'
   | 'retained_cash'
+  | 'invalid_amount'
   | 'platform_session_not_allowed'
   | 'no_response'
   | 'unexpected';
@@ -28,7 +29,7 @@ export type TillResult =
 
 const KNOWN_REASONS: ReadonlySet<string> = new Set<TillReason>([
   'not_authorized', 'invalid_request', 'not_found', 'not_cash', 'receipt_payment',
-  'retained_cash', 'platform_session_not_allowed',
+  'retained_cash', 'invalid_amount', 'platform_session_not_allowed',
 ]);
 
 export const TILL_REASON_KEYS: Record<TillReason, TranslationKey> = {
@@ -38,6 +39,7 @@ export const TILL_REASON_KEYS: Record<TillReason, TranslationKey> = {
   not_cash: 'salaries.payment.till.notCash',
   receipt_payment: 'salaries.payment.till.receiptPayment',
   retained_cash: 'salaries.payment.till.retainedCash',
+  invalid_amount: 'salaries.payment.tillInvalidAmount',
   platform_session_not_allowed: 'salaries.payment.till.platformSession',
   no_response: 'salaries.payment.till.noResponse',
   unexpected: 'salaries.payment.till.unexpected',

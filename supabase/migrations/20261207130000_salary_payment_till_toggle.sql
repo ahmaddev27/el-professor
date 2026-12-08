@@ -35,7 +35,14 @@
     6. a payment created by a Gehaltsquittung: `receipt_payment`, its receipt
        already booked the till;
     7. a weekly "Bar zurueck" retention: `retained_cash`, that money never
-       entered the till (06.10.2026).
+       entered the till (06.10.2026);
+    8. a payment whose amount is NULL or not positive: `invalid_amount`. The
+       ledger's own CHECK wants a positive amount, so without this answer the
+       INSERT would raise 23514 out of the function and the screen could only
+       say "unexpected". Production's `salary_payments` carries NOT NULL and
+       `salary_payments_amount_check (amount > 0)` today, so no such row exists;
+       the branch is the function's own answer should that constraint ever go,
+       and the kit proves it with the constraint dropped inside its transaction.
 
   A payment that carries an ISSUED receipt (`books_cash = false`) is NOT
   refused. That receipt booked nothing, and these payments are exactly the
@@ -130,6 +137,12 @@ BEGIN
   IF v_pay.source_type IS NOT DISTINCT FROM 'weekly_cash_difference' THEN
     RETURN jsonb_build_object('ok', false, 'reason', 'retained_cash', 'in_till', NULL, 'movement_id', NULL);
   END IF;
+  -- cash_movements.amount is CHECK (amount > 0). salary_payments has its own
+  -- positive-amount CHECK today, so this is the function's answer for the day
+  -- that constraint is loosened, not a case a screen meets now.
+  IF v_pay.amount IS NULL OR v_pay.amount <= 0 THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'invalid_amount', 'in_till', NULL, 'movement_id', NULL);
+  END IF;
 
   IF NOT p_in_till THEN
     DELETE FROM public.cash_movements m
@@ -166,7 +179,8 @@ BEGIN
 
   IF v_mid IS NULL THEN
     SELECT m.id INTO v_mid FROM public.cash_movements m
-     WHERE m.source_type = 'salary_payment' AND m.source_id = p_payment_id;
+     WHERE m.company_id = v_company
+       AND m.source_type = 'salary_payment' AND m.source_id = p_payment_id;
   END IF;
 
   RETURN jsonb_build_object('ok', true, 'reason', NULL, 'in_till', true, 'movement_id', v_mid);
@@ -182,9 +196,21 @@ GRANT EXECUTE ON FUNCTION public.salary_payment_till_set(uuid, boolean) TO authe
 
 -- ─── 3. A booked payment cannot change under its booking ────────────────────
 
+-- SECURITY DEFINER on purpose, like drivers_delete_guard (20261127130000) and
+-- the stand-aside guards of 20261016140000: the two questions below, "is there a
+-- till row for this payment" and "is the company row still there", must be
+-- answered from the data and not from what the caller's row security lets the
+-- caller see. As an invoker, a caller who cannot see the movement or the company
+-- row would read "no booking" or "company gone" and the refusal would be
+-- skipped. The rule "the trigger function must stay SECURITY INVOKER" belongs to
+-- refuse_direct_subscription_write and the audit purge, which tell roles apart
+-- by current_user; this guard reads no role, no claim and no setting, so
+-- running as its owner changes nothing but what it can see. It names no
+-- app_private object and nobody is granted EXECUTE: a trigger needs none.
 CREATE FUNCTION public.guard_salary_payment_in_till()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
@@ -288,10 +314,21 @@ BEGIN
     RAISE EXCEPTION 'till toggle 4: cash_movements has a write policy';
   END IF;
 
-  -- 5. The guard: invoker, pinned, on the right events, names nothing private.
+  -- 5. The guard: definer, pinned, nobody holds EXECUTE, on the right events,
+  -- names nothing private.
   IF v_goid IS NULL THEN RAISE EXCEPTION 'till toggle 5: guard function missing'; END IF;
-  IF (SELECT prosecdef FROM pg_proc WHERE oid = v_goid) THEN
-    RAISE EXCEPTION 'till toggle 5: the guard must be SECURITY INVOKER';
+  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = v_goid) THEN
+    RAISE EXCEPTION 'till toggle 5: the guard must be SECURITY DEFINER';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = v_goid AND proconfig IS NOT NULL
+                    AND proconfig::text LIKE '%search_path%') THEN
+    RAISE EXCEPTION 'till toggle 5: the guard''s search_path is not pinned';
+  END IF;
+  IF has_function_privilege('anon', v_goid, 'EXECUTE')
+     OR has_function_privilege('authenticated', v_goid, 'EXECUTE')
+     OR has_function_privilege('service_role', v_goid, 'EXECUTE')
+     OR has_function_privilege('public', v_goid, 'EXECUTE') THEN
+    RAISE EXCEPTION 'till toggle 5: a client role or PUBLIC can execute the guard function';
   END IF;
   IF pg_get_functiondef(v_goid) ~* 'app_private' THEN
     RAISE EXCEPTION 'till toggle 5: the guard names an app_private object';

@@ -7592,4 +7592,5 @@ export const ar: PartialDictionary = {
   'salaries.payment.tillAdded': 'الدفعة مسجّلة الآن في دفتر الصندوق.',
   'salaries.payment.tillFailed': 'حُفظت الدفعة لكنها لم تُسجَّل في دفتر الصندوق.',
   'salaries.payment.tillRemoved': 'أُزيلت الدفعة من دفتر الصندوق.',
+  'salaries.payment.tillInvalidAmount': 'لا يمكن تسجيل دفعة بلا مبلغ موجب في دفتر الصندوق (Kassenbuch).',
 };

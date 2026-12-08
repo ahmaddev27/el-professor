@@ -8027,4 +8027,7 @@ export const de = {
   'salaries.payment.tillAdded':            'Die Zahlung steht im Kassenbuch.',
   'salaries.payment.tillFailed':           'Die Zahlung ist gespeichert, aber nicht im Kassenbuch eingetragen.',
   'salaries.payment.tillRemoved':          'Die Zahlung wurde aus dem Kassenbuch entfernt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'salaries.payment.tillInvalidAmount': 'Eine Zahlung ohne positiven Betrag kann nicht ins Kassenbuch eingetragen werden.',
 } as const;

@@ -173,3 +173,13 @@ export const PAYMENT_WRITE_REFUSAL_KEYS: Record<PaymentWriteRefusal, Translation
   in_till_locked: 'salaries.payment.removeFromTillFirst',
   payment_not_found: 'sal.payment.rowNotFound',
 };
+
+/**
+ * A salary delete cascades into its payments, and `salary_payments_till_guard`
+ * (20261207130000) refuses with 42501 and HINT `payment_in_till` while one of
+ * them is in the Kassenbuch. The generic 42501 sentence would tell the user
+ * their role lacks a right, which is false, so the delete path asks this first.
+ */
+export function isPaymentInTillError(err: unknown): boolean {
+  return (err as { hint?: unknown } | null | undefined)?.hint === 'payment_in_till';
+}

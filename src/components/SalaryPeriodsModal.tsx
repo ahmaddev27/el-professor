@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { handleDatabaseError } from '../utils/errorHandler';
+import { isPaymentInTillError } from '../utils/salaryPaymentWrite';
 import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 import { findOverlappingSalaryPeriods } from '../utils/salaryPeriodOverlap';
 import {
@@ -320,11 +321,14 @@ const SalaryPeriodsModal: React.FC<SalaryPeriodsModalProps> = ({
   /**
    * 23503 is `salary_cash_receipts.salary_id ON DELETE RESTRICT`, the same
    * refusal `findSalaryDeletionBlock` makes — reached only if a receipt was
-   * issued between the fresh read above and the DELETE.
+   * issued between the fresh read above and the DELETE. A payment still in the
+   * Kassenbuch is refused by `salary_payments_till_guard` (HINT
+   * `payment_in_till`), which would otherwise read as a missing right.
    */
   const deleteErrorMessage = (err: unknown): string => {
     const code = (err as { code?: string } | null | undefined)?.code;
     if (code === '23503') return t('sal.periods.error.receiptExists');
+    if (isPaymentInTillError(err)) return t('salaries.payment.removeFromTillFirst');
     return handleDatabaseError(err);
   };
 

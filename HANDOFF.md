@@ -7,6 +7,12 @@ Last updated: **07.12.2026**
   2. **Reversible choices.** Taking it out deletes the row (no Storno row); a payment with an issued receipt is bookable; `salaries` is the only page gate; "Bar zurück" and Gehaltsquittung payments are refused.
   3. **Verification.** The kit file `tests/rls/salary-payment-till.sql` and the new `matrix.sql` line run only in CI's `rls-kit` job.
   4. **Open.** Staging has not been shown the switch by a person yet.
+  5. **Review fix-ups (08.12.2026).**
+     - The guard trigger is SECURITY DEFINER with a pinned `search_path` and no EXECUTE for any role, so its movement and company lookups do not depend on the caller's row security; the self-check and the kit (6.29, control M15) assert it.
+     - `invalid_amount` answers a payment whose amount is NULL or not positive. Production's `salary_payments_amount_check` (`amount > 0`) makes that unreachable today; the kit drops the constraint inside its rolled-back transaction to prove the answer (2b, control M13).
+     - The idempotent re-read of the movement is bound to the caller's company (control M14).
+     - A salary delete refused by the guard shows the "take it out of the Kassenbuch first" sentence (`SalaryPeriodsModal`, `isPaymentInTillError`).
+     - Known: `salary_payment` rows show no driver in the Bargeldbestand list (the description carries the name), because a lookup through `salary_payments` / `salaries` would be a cross-module read (`moduleReadScope.test.ts`).
 - **07.12.2026 — the seven uncalled engine functions and `extendShiftsForSalary` are deleted** (branch `chore/delete-uncalled-engine-functions`, [PR #463](https://github.com/ahmaddev27/el-professor/pull/463) against `staging`; **no migration**, no edge function, no host step, no behaviour change; brief `cleanup-uncalled-engine-2026-12-07.md`). This carries out point 2 of the protected-trips PR 2 entry below, after production `912ad38`.
   1. **What went.** Each name was re-verified with `git grep` over src, tests, scripts, design-harness, e2e and Docs: imported by the Arbeitsstunden wizard, called by tests only.
      - Four clean-engine functions with their types and private helpers. The file went from 3182 to 1537 lines; everything kept is byte for byte, `computeLohnartSeconds` and the holiday tables included.

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { vi } from 'vitest';
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
 import { describe, expect, it } from 'vitest';
@@ -7,9 +8,10 @@ import {
   type CashLedgerLabels,
   type CashMovementRow,
 } from './cashLedger';
-import { decidePaymentWrite, paymentFieldLock } from './salaryPaymentWrite';
+import { decidePaymentWrite, isPaymentInTillError, paymentFieldLock } from './salaryPaymentWrite';
 import { paymentRowOffersTill } from './salaryPaymentReceiptRow';
-import { tillResultFromRpc } from '../lib/salaryPaymentTill';
+import { TILL_REASON_KEYS, tillResultFromRpc } from '../lib/salaryPaymentTill';
+import { de } from '../i18n/de';
 
 const labels: CashLedgerLabels = {
   bargeldIncome: 'in', beleg: 'Beleg', gehaltsquittung: 'GQ', gehaltsquittungStorno: 'Storno',
@@ -74,6 +76,12 @@ describe('reading the RPC answer', () => {
   it('a refusal value carries its reason', () => {
     expect(tillResultFromRpc({ ok: false, reason: 'not_cash' }, null)).toEqual({ ok: false, reason: 'not_cash' });
   });
+  it('invalid_amount is a known refusal with its own sentence', () => {
+    expect(tillResultFromRpc({ ok: false, reason: 'invalid_amount', in_till: null, movement_id: null }, null))
+      .toEqual({ ok: false, reason: 'invalid_amount' });
+    expect(TILL_REASON_KEYS.invalid_amount).toBe('salaries.payment.tillInvalidAmount');
+    expect(de['salaries.payment.tillInvalidAmount']).toMatch(/positiven Betrag/);
+  });
   it('a raised hint is read, a bare 42501 is not_authorized, no code is no_response', () => {
     expect(tillResultFromRpc(null, { code: '42501', hint: 'platform_session_not_allowed' }))
       .toEqual({ ok: false, reason: 'platform_session_not_allowed' });
@@ -83,5 +91,19 @@ describe('reading the RPC answer', () => {
   it('control: an object that is not the documented answer is never a success', () => {
     expect(tillResultFromRpc({ ok: true }, null)).toEqual({ ok: false, reason: 'unexpected' });
     expect(tillResultFromRpc([], null)).toEqual({ ok: false, reason: 'unexpected' });
+  });
+});
+
+describe('a salary delete refused by the till guard', () => {
+  it('is recognised by its hint, and only by it', () => {
+    expect(isPaymentInTillError({ code: '42501', hint: 'payment_in_till' })).toBe(true);
+    expect(isPaymentInTillError({ code: '42501', hint: 'not_authorized' })).toBe(false);
+    expect(isPaymentInTillError({ code: '42501' })).toBe(false);
+    expect(isPaymentInTillError(null)).toBe(false);
+    expect(isPaymentInTillError('payment_in_till')).toBe(false);
+  });
+  it('the salary delete path maps it to the remove-from-Kassenbuch sentence', () => {
+    const source = readFileSync('src/components/SalaryPeriodsModal.tsx', 'utf8');
+    expect(source).toMatch(/if \(isPaymentInTillError\(err\)\) return t\('salaries\.payment\.removeFromTillFirst'\);/);
   });
 });

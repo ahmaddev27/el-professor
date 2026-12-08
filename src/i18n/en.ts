@@ -7953,4 +7953,7 @@ export const en: PartialDictionary = {
   'salaries.payment.tillAdded':            'The payment is in the Kassenbuch.',
   'salaries.payment.tillFailed':           'The payment is saved but was not entered in the Kassenbuch.',
   'salaries.payment.tillRemoved':          'The payment was removed from the Kassenbuch.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'salaries.payment.tillInvalidAmount': 'A payment without a positive amount cannot be entered in the Kassenbuch.',
 };
