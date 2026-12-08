@@ -16,6 +16,7 @@ import type { TranslationKey } from '../i18n';
 import { protectingNoteTypeKeys } from '../utils/noteTypeLabelKeys';
 import type { ProtectedTripLink } from '../utils/protectedTrips';
 import { SimulatedBadge, SimulatedNotice } from './simulatedRides/SimulatedBadge';
+import { UberPullBadge } from './UberPullBadge';
 import {
   Alert,
   Badge,
@@ -548,6 +549,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
                     {t(MONTH_KEYS[imp.month - 1])} {imp.year}
                     {imp.is_simulated ? <SimulatedBadge /> : null}
+                    {imp.source === 'uber_pull' ? <UberPullBadge /> : null}
                   </p>
                   <p className="break-words text-xs tabular-nums text-fg-muted">
                     {imp.file_name} · {t('imp.trips.tripCount', { count: imp.row_count })} ·{' '}
