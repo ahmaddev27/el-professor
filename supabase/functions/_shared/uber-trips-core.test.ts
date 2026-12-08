@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import {
+  berlinToday, windowDays, parseTripsBody, tripDay, daysOfRange, tripsOfDays, readyAmong, dayReason,
+  type UberTrip,
+} from './uber-trips-core.ts';
+
+const U1 = '11111111-1111-4111-8111-111111111111';
+const U2 = '22222222-2222-4222-8222-222222222222';
+
+function trip(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    uber_trip_uuid: U1, uber_driver_uuid: U2, uber_vehicle_uuid: null,
+    driver_first_name: 'Max', driver_last_name: 'Muster', plate: 'XX-AB 123', service_type: 'Taxi',
+    pickup_address: 'Musterstrasse 1', dropoff_address: 'Beispielweg 2', product_type: 'UberX',
+    payment_method: 'cash', ordered_at: '2026-12-01 10:00:00', arrived_at: null, dispatched_at: null,
+    started_at: '2026-12-01 10:05:00', distance_km: 4.25, status: 'completed',
+    vehicle_position_at_dispatch: { lat: 51.5, lon: 7.4 }, fare_cents: 1250, rider_total_cents: null,
+    ...over,
+  };
+}
+
+function body(trips: unknown[] = [trip()], over: Record<string, unknown> = {}) {
+  return {
+    data: {
+      from: '2026-12-01', to: '2026-12-02', time_zone: 'Europe/Berlin',
+      days: [
+        { day: '2026-12-01', ready: true, report_completed_at: '2026-12-02T05:00:00+01:00' },
+        { day: '2026-12-02', ready: false, reason: 'not_generated' },
+      ],
+      trips, ...over,
+    },
+  };
+}
+
+const parse = (b: unknown) => parseTripsBody(b, '2026-12-01', '2026-12-02');
+
+describe('window', () => {
+  it('today is the Berlin date of now minus four hours', () => {
+    expect(berlinToday(new Date('2026-12-08T02:59:00Z'))).toBe('2026-12-07'); // 03:59 Berlin
+    expect(berlinToday(new Date('2026-12-08T03:00:00Z'))).toBe('2026-12-08'); // 04:00 Berlin
+  });
+  it('holds seven days, yesterday first', () => {
+    const w = windowDays(new Date('2026-12-08T12:00:00Z'));
+    expect(w.days).toEqual(['2026-12-07', '2026-12-06', '2026-12-05', '2026-12-04', '2026-12-03', '2026-12-02', '2026-12-01']);
+  });
+  it('is seven calendar days across the March change', () => {
+    const w = windowDays(new Date('2026-03-31T12:00:00Z'));
+    expect(w.days).toHaveLength(7);
+    expect(w.days).toContain('2026-03-29');
+    expect(new Set(w.days).size).toBe(7);
+    expect(w.days[6]).toBe('2026-03-24');
+  });
+  it('is seven calendar days across the October change', () => {
+    const w = windowDays(new Date('2026-10-28T12:00:00Z'));
+    expect(w.days).toContain('2026-10-25');
+    expect(w.days[6]).toBe('2026-10-21');
+    expect(new Set(w.days).size).toBe(7);
+  });
+  it('subtracts on the wall clock, as the database does, on the change nights', () => {
+    expect(berlinToday(new Date('2026-03-29T02:30:00Z'))).toBe('2026-03-29'); // 04:30 CEST
+    expect(berlinToday(new Date('2026-03-29T01:30:00Z'))).toBe('2026-03-28'); // 03:30 CEST
+    expect(berlinToday(new Date('2026-10-25T02:30:00Z'))).toBe('2026-10-24'); // 03:30 CET
+    expect(berlinToday(new Date('2026-10-25T03:30:00Z'))).toBe('2026-10-25'); // 04:30 CET
+  });
+});
+
+describe('tripDay', () => {
+  it('completed with a start: the start day', () => {
+    expect(tripDay({ status: 'completed', started_at: '2026-12-02 00:10:00', ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-02');
+  });
+  it('completed without a start: the order day', () => {
+    expect(tripDay({ status: 'completed', started_at: null, ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-01');
+  });
+  it('cancelled with a start: still the order day', () => {
+    expect(tripDay({ status: 'rider_cancelled', started_at: '2026-12-02 00:10:00', ordered_at: '2026-12-01 23:58:00' })).toBe('2026-12-01');
+  });
+  it('no times: undatable', () => {
+    expect(tripDay({ status: 'completed', started_at: null, ordered_at: null })).toBeNull();
+  });
+});
+
+describe('parseTripsBody', () => {
+  it('reads a clean body', () => {
+    const r = parse(body());
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.value.trips).toHaveLength(1);
+      expect(readyAmong(r.value, new Set(['2026-12-01', '2026-12-02']))).toEqual(['2026-12-01']);
+      expect(dayReason(r.value, '2026-12-02')).toBe('not_generated');
+      expect(tripsOfDays(r.value.trips as UberTrip[], new Set(['2026-12-02']))).toEqual([]);
+    }
+  });
+
+  // Each rule: the clean body passes (above), the one mutated field refuses.
+  const bad: Array<[string, unknown]> = [
+    ['null body', null],
+    ['no data', {}],
+    ['range from', body([trip()], { from: '2026-11-30' })],
+    ['range to', body([trip()], { to: '2026-12-03' })],
+    ['time zone', body([trip()], { time_zone: 'UTC' })],
+    ['days not array', body([trip()], { days: null })],
+    ['days short', body([trip()], { days: [{ day: '2026-12-01', ready: false, reason: 'not_generated' }] })],
+    ['days out of order', body([trip()], { days: [
+      { day: '2026-12-02', ready: false, reason: 'not_generated' }, { day: '2026-12-01', ready: false, reason: 'not_generated' }] })],
+    ['day reason unknown', body([trip()], { days: [
+      { day: '2026-12-01', ready: false, reason: 'weird' }, { day: '2026-12-02', ready: false, reason: 'not_generated' }] })],
+    ['ready without completion time', body([trip()], { days: [
+      { day: '2026-12-01', ready: true }, { day: '2026-12-02', ready: false, reason: 'not_generated' }] })],
+    ['completion time without offset', body([trip()], { days: [
+      { day: '2026-12-01', ready: true, report_completed_at: '2026-12-02T05:00:00' }, { day: '2026-12-02', ready: false, reason: 'not_generated' }] })],
+    ['ready not boolean', body([trip()], { days: [
+      { day: '2026-12-01', ready: 'yes', report_completed_at: '2026-12-02T05:00:00Z' }, { day: '2026-12-02', ready: false, reason: 'not_generated' }] })],
+    ['trips not array', body([trip()], { trips: {} })],
+    ['trip not object', body([5])],
+    ['trip uuid shape', body([trip({ uber_trip_uuid: 'nope' })])],
+    ['trip uuid null', body([trip({ uber_trip_uuid: null })])],
+    ['driver uuid shape', body([trip({ uber_driver_uuid: 'x' })])],
+    ['vehicle uuid shape', body([trip({ uber_vehicle_uuid: 7 })])],
+    ['text empty', body([trip({ plate: '' })])],
+    ['text blank', body([trip({ pickup_address: '   ' })])],
+    ['text not string', body([trip({ service_type: 3 })])],
+    ['wall text with T', body([trip({ ordered_at: '2026-12-01T10:00:00' })])],
+    ['wall text with millis', body([trip({ started_at: '2026-12-01 10:05:00.000' })])],
+    ['status unknown', body([trip({ status: 'refunded' })])],
+    ['status null', body([trip({ status: null })])],
+    ['distance negative', body([trip({ distance_km: -1 })])],
+    ['distance string', body([trip({ distance_km: '4.2' })])],
+    ['cents negative', body([trip({ fare_cents: -1 })])],
+    ['cents fractional', body([trip({ rider_total_cents: 12.5 })])],
+    ['cents string', body([trip({ fare_cents: '100' })])],
+    ['position partial', body([trip({ vehicle_position_at_dispatch: { lat: 1 } })])],
+    ['position not finite', body([trip({ vehicle_position_at_dispatch: { lat: 1, lon: null } })])],
+    ['duplicate uuid', body([trip(), trip()])],
+    ['day before range', body([trip({ ordered_at: '2026-11-30 10:00:00', started_at: '2026-11-30 10:05:00' })])],
+    ['day after range', body([trip({ started_at: '2026-12-03 00:05:00' })])],
+    ['undatable', body([trip({ started_at: null, ordered_at: null })])],
+  ];
+  for (const [name, input] of bad) {
+    it(`refuses: ${name}`, () => {
+      const r = parse(input);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.problem.length).toBeLessThanOrEqual(200);
+    });
+  }
+
+  it('every key of the contract must be present', () => {
+    for (const key of Object.keys(trip())) {
+      const t = trip(); delete t[key];
+      expect(parse(body([t])).ok, key).toBe(false);
+    }
+  });
+
+  it('accepts every nullable field as null and the three status codes', () => {
+    const nulls = Object.fromEntries(Object.keys(trip()).filter((k) => k !== 'uber_trip_uuid' && k !== 'status').map((k) => [k, null]));
+    expect(parse(body([trip({ ...nulls, ordered_at: '2026-12-01 10:00:00' })])).ok).toBe(true);
+    expect(parse(body([trip({ status: 'driver_cancelled' })])).ok).toBe(true);
+  });
+
+  it('a problem never carries row content', () => {
+    const r = parse(body([trip({ plate: '', pickup_address: 'Geheimweg 9' })]));
+    expect(JSON.stringify(r)).not.toContain('Geheimweg');
+  });
+
+  it('a cancelled trip started the day after its order, at the last day: dated by the order (mutation control)', () => {
+    const t = trip({ status: 'rider_cancelled', ordered_at: '2026-12-02 23:58:00', started_at: '2026-12-03 00:04:00' });
+    expect(parse(body([t])).ok).toBe(true);
+    // The same row as a completed ride is dated by its start, outside the range.
+    expect(parse(body([{ ...t, status: 'completed' }])).ok).toBe(false);
+  });
+});
+
+describe('daysOfRange', () => {
+  it('lists the days, refuses reversed, over 31 and impossible dates', () => {
+    expect(daysOfRange('2026-12-01', '2026-12-03')).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+    expect(daysOfRange('2026-12-03', '2026-12-01')).toBeNull();
+    expect(daysOfRange('2026-12-01', '2027-01-05')).toBeNull();
+    expect(daysOfRange('2026-02-30', '2026-03-01')).toBeNull();
+  });
+});

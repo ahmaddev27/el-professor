@@ -1,0 +1,228 @@
+/**
+ * The scheduled Uber trips pull: which seven days are due, and a strict reading
+ * of Reidey's `GET /api/v1/elprofessor/trips` answer. Decided here and tested
+ * without a database or a network.
+ *
+ * No Deno, `npm:` or `jsr:` import, so vitest runs this file in Node.
+ *
+ * ## The rules this file is the only place for
+ *
+ * 1. **"Today" is the Berlin date of (now - 4 h)**, Uber's operating-day start,
+ *    and the window is the seven Berlin calendar days `today-7 ... today-1`.
+ *    The database's `uber_trip_pull_claim` computes the same date.
+ * 2. **A trip's day** (D1) is `started_at`'s date for a completed ride with a
+ *    start, else `ordered_at`'s: the selection Reidey's route itself applies.
+ * 3. **Fail closed.** One field that does not match the contract refuses the
+ *    whole body: a day with a trip quietly missing reads as a day with no ride.
+ *    The problem is a short code, never row content.
+ */
+import { addDays, berlinParts } from './abrechnung-schedule-core.ts';
+
+export const TRIPS_WINDOW_DAYS = 7;
+const OPERATING_DAY_START_HOURS = 4;
+
+/** The Berlin "today" of the trips pull. */
+export function berlinToday(now: Date): string {
+  // Wall-clock, not an instant: the database subtracts the four hours from
+  // `now() AT TIME ZONE 'Europe/Berlin'`, and the two differ on the change nights.
+  const parts = berlinParts(now);
+  return parts.minutes < OPERATING_DAY_START_HOURS * 60 ? addDays(parts.day, -1) : parts.day;
+}
+
+/** The seven days `today-7 ... today-1`, yesterday first (the claim order). */
+export function windowDays(now: Date): { today: string; days: string[] } {
+  const today = berlinToday(now);
+  const days: string[] = [];
+  for (let offset = 1; offset <= TRIPS_WINDOW_DAYS; offset++) days.push(addDays(today, -offset));
+  return { today, days };
+}
+
+export const DAY_REASONS = [
+  'not_generated', 'report_in_progress', 'uber_report_failed', 'uber_report_timeout',
+  'no_uber_session', 'no_proxy', 'uber_session_rejected', 'uber_error',
+  'unexpected_response', 'bad_request',
+] as const;
+export type DayReason = typeof DAY_REASONS[number];
+
+export const TRIP_STATUSES = ['completed', 'rider_cancelled', 'driver_cancelled'] as const;
+
+/** One trip, every key of the contract, as Reidey sent it. */
+export interface UberTrip {
+  uber_trip_uuid: string;
+  uber_driver_uuid: string | null;
+  uber_vehicle_uuid: string | null;
+  driver_first_name: string | null;
+  driver_last_name: string | null;
+  plate: string | null;
+  service_type: string | null;
+  pickup_address: string | null;
+  dropoff_address: string | null;
+  product_type: string | null;
+  payment_method: string | null;
+  ordered_at: string | null;
+  arrived_at: string | null;
+  dispatched_at: string | null;
+  started_at: string | null;
+  distance_km: number | null;
+  status: typeof TRIP_STATUSES[number];
+  vehicle_position_at_dispatch: { lat: number; lon: number } | null;
+  fare_cents: number | null;
+  rider_total_cents: number | null;
+}
+
+export type TripDay =
+  | { day: string; ready: true; reportCompletedAt: string }
+  | { day: string; ready: false; reason: DayReason };
+
+export interface TripsBody {
+  days: TripDay[];
+  trips: UberTrip[];
+}
+
+export type TripsParse = { ok: true; value: TripsBody } | { ok: false; problem: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WALL = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const OFFSET_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+const UUID_KEYS = ['uber_driver_uuid', 'uber_vehicle_uuid'] as const;
+const TEXT_KEYS = [
+  'driver_first_name', 'driver_last_name', 'plate', 'service_type', 'pickup_address',
+  'dropoff_address', 'product_type', 'payment_method',
+] as const;
+const WALL_KEYS = ['ordered_at', 'arrived_at', 'dispatched_at', 'started_at'] as const;
+const CENT_KEYS = ['fare_cents', 'rider_total_cents'] as const;
+const ALL_KEYS = [
+  'uber_trip_uuid', ...UUID_KEYS, ...TEXT_KEYS, ...WALL_KEYS, 'distance_km', 'status',
+  'vehicle_position_at_dispatch', ...CENT_KEYS,
+] as const;
+
+/**
+ * The day a trip belongs to (D1), exactly Reidey's route: a COMPLETED ride with
+ * a start is dated by `started_at`; every other row (cancelled, or no start) by
+ * `ordered_at`, even when a cancelled row carries a start. Null when undatable.
+ */
+export function tripDay(trip: Pick<UberTrip, 'started_at' | 'ordered_at' | 'status'>): string | null {
+  const text = trip.status === 'completed' && trip.started_at !== null ? trip.started_at : trip.ordered_at;
+  return text === null ? null : text.slice(0, 10);
+}
+
+function validDay(text: string): boolean {
+  if (!DAY.test(text)) return false;
+  return addDays(text, 0) === text;
+}
+
+/** Every calendar day of `from ... to`, in order; null for a reversed or over-long range. */
+export function daysOfRange(from: string, to: string): string[] | null {
+  if (!validDay(from) || !validDay(to) || to < from) return null;
+  const days: string[] = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) {
+    days.push(day);
+    if (days.length > 31) return null;
+  }
+  return days;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readDays(raw: unknown, range: string[]): TripDay[] | null {
+  if (!Array.isArray(raw) || raw.length !== range.length) return null;
+  const out: TripDay[] = [];
+  for (let i = 0; i < range.length; i++) {
+    const d = raw[i];
+    if (!isObject(d) || d.day !== range[i]) return null;
+    if (d.ready === true) {
+      if (typeof d.report_completed_at !== 'string' || !OFFSET_ISO.test(d.report_completed_at)) return null;
+      out.push({ day: range[i], ready: true, reportCompletedAt: d.report_completed_at });
+    } else if (d.ready === false) {
+      if (typeof d.reason !== 'string' || !(DAY_REASONS as readonly string[]).includes(d.reason)) return null;
+      out.push({ day: range[i], ready: false, reason: d.reason as DayReason });
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+const isNullOrUuid = (v: unknown) => v === null || (typeof v === 'string' && UUID.test(v));
+const isNullOrText = (v: unknown) => v === null || (typeof v === 'string' && v.trim() !== '');
+const isNullOrWall = (v: unknown) => v === null || (typeof v === 'string' && WALL.test(v));
+const isNullOrCents = (v: unknown) => v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
+const isNullOrDistance = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+const isNullOrPosition = (v: unknown) => v === null || (
+  isObject(v) && typeof v.lat === 'number' && Number.isFinite(v.lat)
+  && typeof v.lon === 'number' && Number.isFinite(v.lon)
+);
+
+/** A problem code for one trip that does not match the contract, or null. */
+function tripProblem(t: unknown): string | null {
+  if (!isObject(t)) return 'trip_shape';
+  if (!ALL_KEYS.every((k) => k in t)) return 'trip_key_missing';
+  if (typeof t.uber_trip_uuid !== 'string' || !UUID.test(t.uber_trip_uuid)) return 'trip_uuid';
+  if (!UUID_KEYS.every((k) => isNullOrUuid(t[k]))) return 'trip_ref_uuid';
+  if (!TEXT_KEYS.every((k) => isNullOrText(t[k]))) return 'trip_text';
+  if (!WALL_KEYS.every((k) => isNullOrWall(t[k]))) return 'trip_time';
+  if (!isNullOrDistance(t.distance_km)) return 'trip_distance';
+  if (typeof t.status !== 'string' || !(TRIP_STATUSES as readonly string[]).includes(t.status)) return 'trip_status';
+  if (!isNullOrPosition(t.vehicle_position_at_dispatch)) return 'trip_position';
+  if (!CENT_KEYS.every((k) => isNullOrCents(t[k]))) return 'trip_cents';
+  return null;
+}
+
+function readTrips(raw: unknown, range: string[]): { trips: UberTrip[] } | { problem: string } {
+  if (!Array.isArray(raw)) return { problem: 'trips_shape' };
+  const inRange = new Set(range);
+  const seen = new Set<string>();
+  for (const t of raw) {
+    const problem = tripProblem(t);
+    if (problem) return { problem };
+    const trip = t as UberTrip;
+    const key = trip.uber_trip_uuid.toLowerCase();
+    if (seen.has(key)) return { problem: 'trip_duplicated' };
+    seen.add(key);
+    const day = tripDay(trip);
+    if (day === null || !inRange.has(day)) return { problem: 'trip_day_outside' };
+  }
+  return { trips: raw as UberTrip[] };
+}
+
+/**
+ * Reads Reidey's 200 body for `from ... to`. The answer must echo the range and
+ * `Europe/Berlin`, name every day once in order, and every trip must match the
+ * contract; anything else is `partner_malformed` with a short code.
+ */
+export function parseTripsBody(body: unknown, from: string, to: string): TripsParse {
+  const data = isObject(body) ? body.data : undefined;
+  if (!isObject(data)) return { ok: false, problem: 'malformed' };
+  if (data.from !== from || data.to !== to) return { ok: false, problem: 'range_mismatch' };
+  if (data.time_zone !== 'Europe/Berlin') return { ok: false, problem: 'time_zone' };
+  const range = daysOfRange(from, to);
+  if (range === null) return { ok: false, problem: 'range_invalid' };
+  const days = readDays(data.days, range);
+  if (days === null) return { ok: false, problem: 'days_invalid' };
+  const read = readTrips(data.trips, range);
+  if ('problem' in read) return { ok: false, problem: read.problem };
+  return { ok: true, value: { days, trips: read.trips } };
+}
+
+/** The trips whose day is one of `days`: the part of the answer a run writes. */
+export function tripsOfDays(trips: readonly UberTrip[], days: ReadonlySet<string>): UberTrip[] {
+  return trips.filter((t) => {
+    const day = tripDay(t);
+    return day !== null && days.has(day);
+  });
+}
+
+/** The ready days among `days`: what the writer may write. */
+export function readyAmong(body: TripsBody, days: ReadonlySet<string>): string[] {
+  return body.days.filter((d) => d.ready && days.has(d.day)).map((d) => d.day);
+}
+
+/** Reidey's reason for a day it has not produced, or null for a ready or unknown day. */
+export function dayReason(body: TripsBody, day: string): DayReason | null {
+  const entry = body.days.find((d) => d.day === day);
+  return entry && !entry.ready ? entry.reason : null;
+}
