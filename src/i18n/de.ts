@@ -6888,7 +6888,7 @@ export const de = {
   'abr.handover.excess':         '+{amount} mehr',
   'abr.handover.invalidAmount':  'Bitte einen gültigen Betrag eingeben, zum Beispiel 30,00.',
   'abr.handover.lede':           '{name} hat das Bargeld für {period} an das Unternehmen zurückgegeben.',
-  'abr.handover.monthlyNote':    'Die Monatsansicht summiert die Rückgaben der Wochen. Eine hier erfasste Übergabe wird auf die Wochen des Monats verteilt, älteste zuerst.',
+  'abr.handover.monthlyNote':    'Die Monatsansicht summiert die Rückgaben der Wochen. Eine hier erfasste Übergabe wird auf die Wochen des Monats verteilt, älteste zuerst. Wochen mit negativem Saldo erhalten nichts; die Wochenansicht kann deshalb eine frühere Woche als teilweise übergeben zeigen.',
   'abr.handover.recordOnly':     'Das ist nur ein Vermerk. Der Bargeldbestand ändert sich dadurch nicht.',
   'abr.handover.remaining':      'Rest {amount}',
   'abr.handover.saveFailed':     'Die Rückgabe konnte nicht gespeichert werden.',
@@ -8039,11 +8039,14 @@ export const de = {
   'simrides.cars.noType.other':  '{count} Fahrzeuge ohne Fahrzeugtyp: Die Spalte Fahrzeugtyp schreibt dort „Mietwagen“.',
   'simrides.cars.noTypeLink':    'Zu den Fahrzeugen',
   'abr.handover.ledeMonth':    '{name} – {month} {year}',
-  'abr.handover.monthlySplit': 'Der Betrag wird auf die Wochen des Monats verteilt, älteste zuerst, je Woche höchstens die Differenz dieser Woche.',
+  'abr.handover.monthlySplit': 'Der Betrag wird auf die Wochen des Monats verteilt, älteste zuerst, je Woche höchstens die Differenz dieser Woche; ein Überschuss geht auf die letzte Woche mit Betrag.',
   'abr.handover.weekCol':      'Woche',
   'abr.handover.weekDue':      'Differenz',
   'abr.handover.weekGiven':    'Bisher übergeben',
   'abr.mail.confirmLedeMonth': '{count} Fahrer erhalten ihre eigene Abrechnung für {period}. Die E-Mails gehen sofort raus und lassen sich nicht zurückholen.',
   'abr.mail.nobodyMonth':      'Für diesen Monat hat kein Fahrer eine E-Mail-Adresse.',
   'abr.mail.sendMonth':        'Monat an alle Fahrer senden',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'abr.handover.replacesWeekly': 'Bereits erfasste Beträge einzelner Wochen werden beim Speichern ersetzt.',
 } as const;

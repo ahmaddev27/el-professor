@@ -46,6 +46,7 @@ import {
   deriveHandover,
   indexWeeklyHandovers,
   allocateMonthlyHandover,
+  hasWeeklyHandoverAmount,
   monthlyGivenCents,
   sumGivenCents,
   weeklyGivenCents,
@@ -1708,6 +1709,9 @@ export function AbrechnungPage() {
                 />
               </Field>
               <p className="text-xs text-fg-muted">{t('abr.handover.monthlySplit')}</p>
+              {hasWeeklyHandoverAmount(handoverMonth.weeks) && (
+                <p className="text-xs text-fg-muted">{t('abr.handover.replacesWeekly')}</p>
+              )}
               <p className="text-xs text-fg-muted">{t('abr.handover.recordOnly')}</p>
             </div>
           ) : handoverTarget ? (

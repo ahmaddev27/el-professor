@@ -45,6 +45,12 @@ describe('the monthly handover', () => {
     expect(save).toContain("'abrechnung_handovers'");
   });
 
+  it('warns about replacing weekly amounts only under the predicate', () => {
+    expect(page).toContain(
+      "{hasWeeklyHandoverAmount(handoverMonth.weeks) && (\n                <p className=\"text-xs text-fg-muted\">{t('abr.handover.replacesWeekly')}</p>",
+    );
+  });
+
   it('is not drawn while a load failed', () => {
     const button = between(page, 'const monthHandoverButton', '\n  };');
     expect(button).toContain('loadFailed ||');
