@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getWithinTimeout, mayReachNextCompany, refusalReasonOf, RUN_BUDGET_MS, MAX_UNAVAILABLE,
   berlinToday, windowDays, parseTripsBody, tripDay, daysOfRange, tripsOfDays, readyAmong, dayReason,
   type UberTrip,
 } from './uber-trips-core.ts';
@@ -175,5 +176,63 @@ describe('daysOfRange', () => {
     expect(daysOfRange('2026-12-03', '2026-12-01')).toBeNull();
     expect(daysOfRange('2026-12-01', '2027-01-05')).toBeNull();
     expect(daysOfRange('2026-02-30', '2026-03-01')).toBeNull();
+  });
+});
+
+describe('mayReachNextCompany', () => {
+  it('reaches a company inside the budget with Reidey answering', () => {
+    expect(mayReachNextCompany(1000, 1000 + RUN_BUDGET_MS, 0)).toBe(true);
+    expect(mayReachNextCompany(1000, 1000 + RUN_BUDGET_MS, MAX_UNAVAILABLE - 1)).toBe(true);
+  });
+  it('stops once the budget is over or Reidey was unavailable three times', () => {
+    expect(mayReachNextCompany(1000, 1000 + RUN_BUDGET_MS + 1, 0)).toBe(false);
+    expect(mayReachNextCompany(1000, 1000, MAX_UNAVAILABLE)).toBe(false);
+  });
+});
+
+describe('refusalReasonOf', () => {
+  it('keeps a stable code and drops everything else', () => {
+    expect(refusalReasonOf({ reason: 'range_exceeds_31_days', message: 'x' })).toBe('range_exceeds_31_days');
+    expect(refusalReasonOf({ reason: 'Not A Code' })).toBeNull();
+    expect(refusalReasonOf({ reason: 7 })).toBeNull();
+    expect(refusalReasonOf(null)).toBeNull();
+  });
+});
+
+describe('getWithinTimeout', () => {
+  const url = new URL('https://reidey.example.test/api');
+  const okJson = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
+
+  it('returns the status and the parsed body', async () => {
+    const got = await getWithinTimeout(url, {}, 1000, okJson({ data: 1 }) as unknown as typeof fetch);
+    expect(got).toEqual({ kind: 'answer', status: 200, ok: true, body: { data: 1 }, bodyReadable: true });
+  });
+
+  it('keeps the status of an error answer and its body', async () => {
+    const got = await getWithinTimeout(url, {}, 1000, okJson({ reason: 'bad_request' }, 422) as unknown as typeof fetch);
+    expect(got).toMatchObject({ kind: 'answer', status: 422, ok: false, body: { reason: 'bad_request' } });
+  });
+
+  it('a body that is not JSON is unreadable, not unavailable', async () => {
+    const bad = (async () => new Response('<html>', { status: 200 })) as unknown as typeof fetch;
+    expect(await getWithinTimeout(url, {}, 1000, bad)).toMatchObject({ kind: 'answer', ok: true, bodyReadable: false });
+  });
+
+  it('a network error is unavailable', async () => {
+    const down = (async () => { throw new TypeError('network'); }) as unknown as typeof fetch;
+    expect(await getWithinTimeout(url, {}, 1000, down)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('headers sent and a body that never ends: aborted at the timeout, unavailable (mutation control)', async () => {
+    const stalled = (async (_u: URL, init: RequestInit) => {
+      const signal = init.signal as AbortSignal;
+      const body = new ReadableStream({
+        start(c) { signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError'))); },
+      });
+      return new Response(body, { status: 200 });
+    }) as unknown as typeof fetch;
+    const started = Date.now();
+    expect(await getWithinTimeout(url, {}, 50, stalled)).toEqual({ kind: 'unavailable' });
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

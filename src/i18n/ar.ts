@@ -7646,4 +7646,6 @@ export const ar: PartialDictionary = {
   'imp.pull.outcome.unchanged': 'دون تغيير',
   'imp.pull.reason.day_uploaded': 'يوجد سجل رحلات (Fahrtenbuch) مرفوع لهذا اليوم.',
   'imp.pull.reason.partner_not_ready': 'لم تُنشئ أوبر تقرير هذا اليوم بعد.',
+  'imp.pull.card.interrupted': 'توقف قبل الاكتمال',
+  'imp.pull.reason.simulated_week': 'توجد رحلات محاكاة في أسبوع هذا السائق، لذلك لم تُحمَّل رحلات هذا اليوم.',
 };

@@ -22,10 +22,11 @@ export const UBER_TRIPS_OUTCOME_KEYS = {
   failed: 'imp.pull.outcome.failed',
 } as const satisfies Record<string, TranslationKey>;
 
-/** The two reasons a day can be held back (`held_back[].reason`). */
+/** The reasons a day can be held back (`held_back[].reason`). */
 export const UBER_TRIPS_HELD_REASON_KEYS = {
   day_uploaded: 'imp.pull.reason.day_uploaded',
   partner_not_ready: 'imp.pull.reason.partner_not_ready',
+  simulated_week: 'imp.pull.reason.simulated_week',
 } as const satisfies Record<string, TranslationKey>;
 
 /** Outcomes that are a problem a person should see rather than a normal answer. */
@@ -45,4 +46,18 @@ export function uberTripsOutcomeTone(outcome: string): 'positive' | 'caution' | 
 export function germanDay(day: string): string {
   const [y, m, d] = day.split('-');
   return `${d}.${m}.${y}`;
+}
+
+/**
+ * An open run older than this was cut off (the worker is stopped at 60 s) and
+ * the next tick claims it again. The database's `uber_trip_open_run_stale_after()`
+ * holds the same ten minutes; `uberTripsPullCard.render.test.ts` compares them.
+ */
+export const OPEN_RUN_STALE_MS = 10 * 60 * 1000;
+
+/** An unsettled run whose claim is older than `OPEN_RUN_STALE_MS`; an unreadable time is not called interrupted. */
+export function isInterruptedRun(outcome: string | null, claimedAt: string | null | undefined, nowMs: number): boolean {
+  if (outcome !== null || !claimedAt) return false;
+  const claimed = Date.parse(claimedAt);
+  return Number.isFinite(claimed) && nowMs - claimed > OPEN_RUN_STALE_MS;
 }

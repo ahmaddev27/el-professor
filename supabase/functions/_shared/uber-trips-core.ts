@@ -226,3 +226,55 @@ export function dayReason(body: TripsBody, day: string): DayReason | null {
   const entry = body.days.find((d) => d.day === day);
   return entry && !entry.ready ? entry.reason : null;
 }
+
+/** A run claims nothing more after this long; the worker is stopped at 60 s. */
+export const RUN_BUDGET_MS = 35_000;
+/** Reidey not answering this often in one run stops the run. */
+export const MAX_UNAVAILABLE = 3;
+
+/**
+ * Whether the run may claim and fetch another company. Checked before each
+ * company's claim: a company the run does not reach is never claimed, so the
+ * next tick takes it.
+ */
+export function mayReachNextCompany(startedAtMs: number, nowMs: number, unavailable: number): boolean {
+  return unavailable < MAX_UNAVAILABLE && nowMs - startedAtMs <= RUN_BUDGET_MS;
+}
+
+/** What one timed GET returned, the body already read. */
+export type TimedAnswer =
+  | { kind: 'unavailable' }
+  | { kind: 'answer'; status: number; ok: boolean; body: unknown; bodyReadable: boolean };
+
+/**
+ * One GET whose timer covers the body as well as the headers. A body that
+ * stalls after the headers is aborted with the call, so it cannot outlast the
+ * call timeout and the run's budget. A network error, a timeout or an abort
+ * while reading is `unavailable`; a body that is not JSON is `bodyReadable:
+ * false` and the caller decides what that means for the status.
+ */
+export async function getWithinTimeout(
+  url: URL, init: RequestInit, timeoutMs: number, doFetch: typeof fetch = fetch,
+): Promise<TimedAnswer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const answer = await doFetch(url, { ...init, signal: controller.signal });
+    try {
+      return { kind: 'answer', status: answer.status, ok: answer.ok, body: await answer.json(), bodyReadable: true };
+    } catch (err) {
+      if (controller.signal.aborted || !(err instanceof SyntaxError)) return { kind: 'unavailable' };
+      return { kind: 'answer', status: answer.status, ok: answer.ok, body: null, bodyReadable: false };
+    }
+  } catch {
+    return { kind: 'unavailable' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Reidey's stable refusal code from an error body, or null; the sentence beside it is not kept. */
+export function refusalReasonOf(body: unknown): string | null {
+  const reason = (body as { reason?: unknown } | null)?.reason;
+  return typeof reason === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(reason) ? reason : null;
+}

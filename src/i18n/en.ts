@@ -8019,4 +8019,8 @@ export const en: PartialDictionary = {
   'imp.pull.outcome.unchanged':           'Unchanged',
   'imp.pull.reason.day_uploaded':         'An uploaded Fahrtenbuch exists for this day.',
   'imp.pull.reason.partner_not_ready':    'Uber has not produced the report for this day yet.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.interrupted':      'interrupted',
+  'imp.pull.reason.simulated_week': 'Simulated rides exist in this driver\'s week. The rides of this day were not loaded.',
 };

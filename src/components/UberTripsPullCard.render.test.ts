@@ -47,12 +47,17 @@ vi.mock('../contexts/LanguageContext', async () => {
 
 const { UberTripsPullCard, summariseRuns } = await import('./UberTripsPullCard');
 const { UberPullBadge } = await import('./UberPullBadge');
-const { UBER_TRIPS_OUTCOME_KEYS } = await import('../lib/uberTripsOutcomeLabels');
+const { UBER_TRIPS_OUTCOME_KEYS, OPEN_RUN_STALE_MS } = await import('../lib/uberTripsOutcomeLabels');
 const { translate } = await import('../i18n');
 
-const run = (day: string, outcome: string | null, held: Array<{ reason?: string }> | null = null, occurrence = '2026-12-08') => ({
-  day_key: day, occurrence_day: occurrence, outcome, held_back: held,
+const run = (
+  day: string, outcome: string | null, held: Array<{ reason?: string }> | null = null, occurrence = '2026-12-08',
+  claimedAt: string | null = null,
+) => ({
+  day_key: day, occurrence_day: occurrence, outcome, claimed_at: claimedAt, held_back: held,
 });
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 async function render(language: Language = 'de') {
   world.language = language;
@@ -104,6 +109,44 @@ describe('UberTripsPullCard', () => {
     world.connections = [{ id: 'c1' }];
     world.runs = [run('2026-12-07', null)];
     expect(textOf(await render())).toContain('läuft');
+  });
+
+  it('an open run claimed minutes ago reads as running (control for the interrupted label)', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [run('2026-12-07', null, null, '2026-12-08', minutesAgo(9))];
+    const text = textOf(await render());
+    expect(text).toContain('läuft');
+    expect(text).not.toContain('abgebrochen');
+  });
+
+  it('an open run claimed over ten minutes ago reads as interrupted, in every language', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [run('2026-12-07', null, null, '2026-12-08', minutesAgo(11))];
+    const de = textOf(await render('de'));
+    expect(de).toContain('abgebrochen');
+    expect(de).not.toContain('läuft');
+    expect(textOf(await render('en'))).toContain('interrupted');
+    expect(textOf(await render('ar'))).toContain(translate('ar', 'imp.pull.card.interrupted'));
+  });
+
+  it('a settled run is never called interrupted, however old its claim', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [run('2026-12-07', 'imported', null, '2026-12-08', minutesAgo(600))];
+    expect(textOf(await render())).not.toContain('abgebrochen');
+  });
+
+  it('the stale limit is the database\'s ten minutes', () => {
+    const sql = readFileSync('supabase/migrations/20261209100000_uber_trips_pull.sql', 'utf8');
+    expect(sql).toMatch(/uber_trip_open_run_stale_after\(\)[\s\S]{0,200}interval '10 minutes'/);
+    expect(OPEN_RUN_STALE_MS).toBe(10 * 60 * 1000);
+  });
+
+  it('a day held back for a simulated week says why', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [run('2026-12-07', 'refused', [{ reason: 'simulated_week' }])];
+    const text = textOf(await render());
+    expect(text).toContain('simulierte Fahrten');
+    expect(text).toContain('07.12.2026');
   });
 
   it('no run yet says so', async () => {

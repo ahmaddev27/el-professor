@@ -25,7 +25,7 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
-**Uber trips pull, slice 1 (08.12.2026, branch `feat/uber-trips-pull`, PR into `staging`, not merged):** the writer, the run table, the forgery guards, the edge job `uber_trips`, the Dokumente badge and run card are built; the Reidey half is ridy PR #591 (not merged). Nothing has run against Uber (no Fleet Hub session is reachable from tests). Not in slice 1: the 540-day backfill, declined offers, Trinkgeld, panel cards, driver linking by `uber_driver_uuid`.
+**Uber trips pull, slice 1 (08.12.2026, branch `feat/uber-trips-pull`, PR into `staging`, not merged):** the writer, the run table, the forgery guards, the edge job `uber_trips`, the Dokumente badge and run card are built; the Reidey half is merged (ridy PR #591, 09.12.2026, `FLEET_TRIP_ACTIVITY_SYNC` still off). Nothing has run against Uber (no Fleet Hub session is reachable from tests). Not in slice 1: the 540-day backfill, declined offers, Trinkgeld, panel cards, driver linking by `uber_driver_uuid`.
 
 > **"Fahrten simulieren" downloads one Stundennachweis per driver in a ZIP with the Fahrtenbuch (08.12.2026, branch `feat/simulated-stundennachweis-per-driver`, no migration).**
 > - A fourth button: the export service's xlsx byte for byte plus one PDF per driver, drawn from the planned duties, hours only, every page stamped SIMULIERT. Nothing is stored.

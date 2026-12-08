@@ -177,6 +177,39 @@ BEGIN
     public.uber_trip_pull_claim('c0000000-0000-4000-8000-00000000000b', v_today - 1, v_today) IS NOT NULL);
 END $$;
 
+-- ─── 2b. an open run a crashed worker left behind ───────────────────────────
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
+  v_run uuid; v_open uuid; v_done uuid;
+BEGIN
+  v_open := public.uber_trip_pull_claim(co, v_today - 4, v_today);
+  PERFORM _utk_ok('stale claim: a fresh open run is claimed once', v_open IS NOT NULL);
+
+  UPDATE uber_trip_pull_runs SET claimed_at = now() - interval '9 minutes' WHERE id = v_open;
+  PERFORM _utk_ok('stale claim control: a run open for 9 minutes may still be live and is not claimed again',
+    public.uber_trip_pull_claim(co, v_today - 4, v_today) IS NULL);
+
+  UPDATE uber_trip_pull_runs SET claimed_at = now() - interval '11 minutes' WHERE id = v_open;
+  v_run := public.uber_trip_pull_claim(co, v_today - 4, v_today);
+  PERFORM _utk_ok('stale claim: a run open for 11 minutes is claimed again, on the same row', v_run = v_open);
+  PERFORM _utk_ok('stale claim: the reopened row is clean and freshly claimed',
+    (SELECT outcome IS NULL AND settled_at IS NULL AND held_back IS NULL AND claimed_at >= now() - interval '1 minute'
+       FROM uber_trip_pull_runs WHERE id = v_open));
+  PERFORM _utk_ok('stale claim: and then it is held again',
+    public.uber_trip_pull_claim(co, v_today - 4, v_today) IS NULL);
+
+  v_done := public.uber_trip_pull_claim(co, v_today - 5, v_today);
+  PERFORM public.uber_trip_pull_settle(v_done, 'imported', NULL, 1, 0, 0, NULL);
+  UPDATE uber_trip_pull_runs SET claimed_at = now() - interval '3 hours' WHERE id = v_done;
+  PERFORM _utk_ok('stale claim control: an old settled run stays final for the morning',
+    public.uber_trip_pull_claim(co, v_today - 5, v_today) IS NULL);
+  PERFORM _utk_ok('stale claim: the constant is ten minutes',
+    app_private.uber_trip_open_run_stale_after() = interval '10 minutes');
+END $$;
+
 -- ─── 3. validate ────────────────────────────────────────────────────────────
 
 DO $$
@@ -361,6 +394,133 @@ BEGIN
     _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name) VALUES (%L, %L, DATE ''2026-12-02'', ''x'', ''x'')',
                       'c0000000-0000-4000-8000-00000000000b',
                       (SELECT id FROM fahrtenbuch_imports LIMIT 1))) IN ('ok', '23503'));
+END $$;
+
+-- ─── the after-midnight ride, uploaded one day early and pulled on its own day ─
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  v_up uuid; r jsonb; v_hint text;
+BEGIN
+  INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, status)
+  VALUES (co, 9, 2026, 'upload-sept.xlsx', 'a0000000-0000-4000-8000-000000000001', 'confirmed') RETURNING id INTO v_up;
+
+  -- upload first: labelled the 13th, really started the 14th at 00:15 Berlin
+  INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, start_at, end_at, time_zone, time_source)
+  VALUES (co, v_up, DATE '2026-09-13', 'Max Muster', 'Max Muster', TIMESTAMPTZ '2026-09-14 00:15:00 Europe/Berlin',
+          TIMESTAMPTZ '2026-09-14 00:35:00 Europe/Berlin', 'Europe/Berlin', 'source_start_end');
+  PERFORM _utk_ok('after midnight: the upload keeps its real start',
+    (SELECT start_at FROM fahrtenbuch_trips WHERE import_id = v_up AND trip_date = DATE '2026-09-13')
+      = TIMESTAMPTZ '2026-09-14 00:15:00 Europe/Berlin');
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-09-14', DATE '2026-09-14', ARRAY[DATE '2026-09-14'],
+         jsonb_build_array(_utk_trip('44444444-4444-4444-8444-444444444401', 'completed', '2026-09-13 23:58:00', '2026-09-14 00:15:00')));
+  PERFORM _utk_ok('after midnight: an upload labelled D-1 that started on D holds D back as day_uploaded',
+    r -> 'days' -> 0 ->> 'outcome' = 'day_uploaded' AND r -> 'days' -> 0 -> 'held_back' = '[{"reason": "day_uploaded"}]'
+    AND NOT EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE uber_trip_uuid = '44444444-4444-4444-8444-444444444401'));
+
+  -- control: labelled the 27th, started on the 27th: the 28th is free
+  INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, start_at, end_at, time_zone, time_source)
+  VALUES (co, v_up, DATE '2026-09-27', 'Max Muster', 'Max Muster', TIMESTAMPTZ '2026-09-27 22:00:00 Europe/Berlin',
+          TIMESTAMPTZ '2026-09-27 22:20:00 Europe/Berlin', 'Europe/Berlin', 'source_start_end');
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-09-28', DATE '2026-09-28', ARRAY[DATE '2026-09-28'],
+         jsonb_build_array(_utk_trip('44444444-4444-4444-8444-444444444402', 'completed', '2026-09-28 10:00:00', '2026-09-28 10:05:00')));
+  PERFORM _utk_ok('after midnight control: an upload labelled D-1 that started on D-1 does not hold D back',
+    r -> 'days' -> 0 ->> 'outcome' = 'imported');
+
+  -- NULL start_at: the label is all there is, as before
+  INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name)
+  VALUES (co, v_up, DATE '2026-09-03', 'Max Muster', 'Max Muster');
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-09-04', DATE '2026-09-04', ARRAY[DATE '2026-09-04'],
+         jsonb_build_array(_utk_trip('44444444-4444-4444-8444-444444444403', 'completed', '2026-09-04 10:00:00', '2026-09-04 10:05:00')));
+  PERFORM _utk_ok('after midnight: an upload with no start_at labelled D-1 does not hold D back',
+    r -> 'days' -> 0 ->> 'outcome' = 'imported');
+  INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name)
+  VALUES (co, v_up, DATE '2026-09-05', 'Max Muster', 'Max Muster');
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-09-05', DATE '2026-09-05', ARRAY[DATE '2026-09-05'],
+         jsonb_build_array(_utk_trip('44444444-4444-4444-8444-444444444404', 'completed', '2026-09-05 10:00:00', '2026-09-05 10:05:00')));
+  PERFORM _utk_ok('after midnight: an upload with no start_at labelled D still holds D back',
+    r -> 'days' -> 0 ->> 'outcome' = 'day_uploaded');
+
+  -- the other order: pull the 21st first, then an upload labelled the 20th that started the 21st
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-09-21', DATE '2026-09-21', ARRAY[DATE '2026-09-21'],
+         jsonb_build_array(_utk_trip('44444444-4444-4444-8444-444444444405', 'completed', '2026-09-20 23:58:00', '2026-09-21 00:20:00')));
+  PERFORM _utk_ok('after midnight: the 21st was pulled', r -> 'days' -> 0 ->> 'outcome' = 'imported');
+  BEGIN
+    INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, start_at, end_at, time_zone, time_source)
+    VALUES (co, v_up, DATE '2026-09-20', 'Max Muster', 'Max Muster', TIMESTAMPTZ '2026-09-21 00:15:00 Europe/Berlin',
+            TIMESTAMPTZ '2026-09-21 00:35:00 Europe/Berlin', 'Europe/Berlin', 'source_start_end');
+    RAISE EXCEPTION 'day_pulled did not fire';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+    PERFORM _utk_ok('after midnight: an upload labelled D-1 that started on a pulled D is refused (HINT day_pulled)',
+      v_hint = 'day_pulled');
+  END;
+  PERFORM _utk_ok('after midnight control: an upload labelled the 20th that started on the 20th is fine',
+    _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, start_at, end_at, time_zone, time_source) VALUES (%L, %L, DATE ''2026-09-20'', ''x'', ''x'', TIMESTAMPTZ ''2026-09-20 23:00:00 Europe/Berlin'', TIMESTAMPTZ ''2026-09-20 23:20:00 Europe/Berlin'', ''Europe/Berlin'', ''source_start_end'')', co, v_up)) = 'ok');
+  PERFORM _utk_ok('after midnight: an upload with no start_at labelled the pulled day is still refused',
+    _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name) VALUES (%L, %L, DATE ''2026-09-21'', ''x'', ''x'')', co, v_up)) = 'P0001');
+  PERFORM _utk_ok('after midnight control: an upload with no start_at labelled the day before the pulled day is fine',
+    _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name) VALUES (%L, %L, DATE ''2026-09-19'', ''x'', ''x'')', co, v_up)) = 'ok');
+END $$;
+
+-- ─── a simulated driver-week holds back its day, never the call ─────────────
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  v_sim uuid; r jsonb; v_hint text;
+BEGIN
+  INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, status, is_simulated)
+  VALUES (co, 8, 2026, 'SIMULIERT-august.xlsx', 'a0000000-0000-4000-8000-000000000001', 'confirmed', true) RETURNING id INTO v_sim;
+  -- Wednesday 5 August 2026: the week of 3 to 9 August holds a simulated trip of Max Muster
+  INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, is_simulated)
+  VALUES (co, v_sim, DATE '2026-08-05', 'Max Muster', 'Max Muster', true);
+
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-08-04', DATE '2026-08-12',
+         ARRAY[DATE '2026-08-04', DATE '2026-08-12'],
+         jsonb_build_array(
+           _utk_trip('55555555-5555-4555-8555-555555555501', 'completed', '2026-08-04 10:00:00', '2026-08-04 10:05:00'),
+           _utk_trip('55555555-5555-4555-8555-555555555502', 'completed', '2026-08-12 10:00:00', '2026-08-12 10:05:00')));
+  PERFORM _utk_ok('simulated week: the call does not fail', (r ->> 'ok')::boolean AND jsonb_array_length(r -> 'days') = 9);
+  PERFORM _utk_ok('simulated week: the day is refused with the reason simulated_week',
+    r -> 'days' -> 0 ->> 'outcome' = 'refused' AND r -> 'days' -> 0 -> 'held_back' = '[{"reason": "simulated_week"}]'
+    AND (r -> 'days' -> 0 ->> 'inserted')::int = 0);
+  PERFORM _utk_ok('simulated week: nothing of that day was written',
+    NOT EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE uber_trip_uuid = '55555555-5555-4555-8555-555555555501'));
+  PERFORM _utk_ok('simulated week: another day of the same call, in a free week, is imported',
+    r -> 'days' -> 8 ->> 'outcome' = 'imported' AND (r -> 'days' -> 8 ->> 'inserted')::int = 1
+    AND EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE uber_trip_uuid = '55555555-5555-4555-8555-555555555502'));
+  PERFORM _utk_ok('simulated week: the pull import counts only the imported trip',
+    (SELECT row_count FROM fahrtenbuch_imports WHERE company_id = co AND source = 'uber_pull' AND year = 2026 AND month = 8) = 1);
+  PERFORM _utk_ok('simulated week: the day entry is storable on the run',
+    (SELECT public.uber_trip_pull_settle(
+       public.uber_trip_pull_claim(co, ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 6,
+                                       ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date),
+       'refused', NULL, 0, 0, 0, '[{"reason": "simulated_week"}]')));
+  PERFORM _utk_ok('simulated week: held_back still refuses an unknown reason',
+    _utk_state('SELECT app_private.uber_trip_held_back_ok(''[{"reason": "other"}]'')::int / 0') = '22012'
+    AND NOT app_private.uber_trip_held_back_ok('[{"reason": "other"}]'));
+
+  -- control: any other exception still propagates, it is not turned into a held day
+  CREATE FUNCTION pg_temp._utk_boom() RETURNS trigger LANGUAGE plpgsql AS $f$
+  BEGIN
+    IF NEW.original_driver_name = 'Probe Fehler' THEN
+      RAISE EXCEPTION 'another refusal' USING ERRCODE = 'P0001', HINT = 'something_else';
+    END IF;
+    RETURN NEW;
+  END $f$;
+  CREATE TRIGGER _utk_boom BEFORE INSERT ON fahrtenbuch_trips FOR EACH ROW EXECUTE FUNCTION pg_temp._utk_boom();
+  BEGIN
+    PERFORM public.fahrtenbuch_uber_trips_apply(co, DATE '2026-08-18', DATE '2026-08-18', ARRAY[DATE '2026-08-18'],
+      jsonb_build_array(_utk_trip('55555555-5555-4555-8555-555555555503', 'completed', '2026-08-18 10:00:00', '2026-08-18 10:05:00',
+                                  '{"driver_first_name": "Probe", "driver_last_name": "Fehler"}')));
+    RAISE EXCEPTION 'the other refusal was swallowed';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+    PERFORM _utk_ok('simulated week control: a refusal with another hint still aborts the call', v_hint = 'something_else');
+  END;
+  DROP TRIGGER _utk_boom ON fahrtenbuch_trips;
 END $$;
 
 -- ─── 5. forgery ─────────────────────────────────────────────────────────────

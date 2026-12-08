@@ -49,9 +49,11 @@
 --   car of the company has that key; the modal also accepts a substring match.
 --   A driver is not matched at all (slice 1). Trinkgeld is empty, so salaries
 --   keep reading the earnings pull. Declined offers are an upload-only thing.
---   KNOWN LIMIT: fahrtenbuch_trips_refuse_double_count (20261020110000) can
---   still abort a whole apply when a real trip lands in a driver-week that
---   already holds a simulated trip. The writer does not catch it.
+--   A real trip landing in a driver-week that already holds a simulated trip
+--   is refused by fahrtenbuch_trips_refuse_double_count (20261020110000); the
+--   writer catches that one refusal per day, rolls the day back and answers it
+--   as outcome refused with held_back simulated_week. Any other error still
+--   aborts the call.
 
 -- ─── 1. fahrtenbuch_imports: where an import came from ───────────────────────
 
@@ -215,11 +217,16 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
+  -- Two readings of one ride's day: the file's "Datum der Fahrt" (trip_date,
+  -- a day early for a ride starting just after midnight) and the Berlin date of
+  -- the real start (start_at), which is what the pull dates a ride by.
   IF NEW.uber_trip_uuid IS NULL AND EXISTS (
        SELECT 1 FROM public.fahrtenbuch_trips t
         WHERE t.company_id = NEW.company_id
-          AND t.trip_date = NEW.trip_date
-          AND t.uber_trip_uuid IS NOT NULL) THEN
+          AND t.uber_trip_uuid IS NOT NULL
+          AND (t.trip_date = NEW.trip_date
+               OR (NEW.start_at IS NOT NULL
+                   AND t.trip_date = (NEW.start_at AT TIME ZONE 'Europe/Berlin')::date))) THEN
     RAISE EXCEPTION 'fahrtenbuch_trips: the day already holds trips pulled from Uber'
       USING ERRCODE = 'P0001', HINT = 'day_pulled';
   END IF;
@@ -250,7 +257,7 @@ CREATE TRIGGER fahrtenbuch_trips_b_refuse_pulled_day
   FOR EACH ROW EXECUTE FUNCTION public.fahrtenbuch_trips_refuse_pulled_day();
 
 -- The shape of a run's held_back: NULL, or an array of at most five objects
--- with exactly the key reason, whose value is one of two words. A CASE, so
+-- with exactly the key reason, whose value is one of three words. A CASE, so
 -- every branch is a plain true or false and no NULL lets a bad shape through.
 -- One copy: the table's CHECK and the settle function both call it.
 CREATE OR REPLACE FUNCTION app_private.uber_trip_held_back_ok(p_held_back jsonb)
@@ -267,7 +274,7 @@ AS $$
     WHEN jsonb_path_exists(p_held_back, 'lax $[*].keyvalue() ? (@.key != "reason")') THEN false
     WHEN jsonb_path_exists(p_held_back, 'lax $[*] ? (!exists(@.reason))') THEN false
     WHEN jsonb_path_exists(p_held_back, 'lax $[*] ? (@.reason.type() != "string")') THEN false
-    WHEN jsonb_path_exists(p_held_back, 'lax $[*] ? (@.reason != "day_uploaded" && @.reason != "partner_not_ready")') THEN false
+    WHEN jsonb_path_exists(p_held_back, 'lax $[*] ? (@.reason != "day_uploaded" && @.reason != "partner_not_ready" && @.reason != "simulated_week")') THEN false
     ELSE true
   END;
 $$;
@@ -392,7 +399,7 @@ BEGIN
     ('historical_reconciliation_results', 'totals_json',
      'as rows_json'),
     ('uber_trip_pull_runs', 'held_back',
-     'a closed list of reasons (day_uploaded, partner_not_ready), never a name or an id; a CHECK closes its shape (20261209100000)')
+     'a closed list of reasons (day_uploaded, partner_not_ready, simulated_week), never a name or an id; a CHECK closes its shape (20261209100000)')
   ) AS v(tbl, col, reason);
 END;
 $$;
@@ -597,9 +604,25 @@ REVOKE ALL ON FUNCTION app_private.uber_trip_import_for(uuid, integer, integer) 
 
 -- ─── 7. The claim ────────────────────────────────────────────────────────────
 
+-- How long a claimed day may stay open before the next tick claims it again.
+-- The worker is stopped at 60 s, so a run still open after ten minutes was cut
+-- off (a crash, a timeout) and will never be settled. One copy: the claim and
+-- the card's "interrupted" label (10 minutes, src/lib/uberTripsOutcomeLabels.ts)
+-- both follow it.
+CREATE OR REPLACE FUNCTION app_private.uber_trip_open_run_stale_after()
+RETURNS interval
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog, public
+AS $$ SELECT interval '10 minutes' $$;
+
+REVOKE ALL ON FUNCTION app_private.uber_trip_open_run_stale_after() FROM PUBLIC, anon, authenticated, service_role;
+
 -- The morning is Berlin's operating day today (04:00 start). The window is the
 -- seven days before it. A day settled partner_not_ready or partner_unavailable
--- is reopened (D6); every other existing row is final for that morning.
+-- is reopened (D6), and so is a run a crashed worker left open for longer than
+-- app_private.uber_trip_open_run_stale_after(); every other existing row is
+-- final for that morning.
 CREATE OR REPLACE FUNCTION public.uber_trip_pull_claim(
   p_company_id uuid,
   p_day        date,
@@ -641,13 +664,14 @@ BEGIN
      SET claimed_at = now(), settled_at = NULL, outcome = NULL, detail = NULL,
          rows_inserted = 0, rows_seen_changed = 0, rows_unchanged = 0, held_back = NULL
    WHERE r.outcome IN ('partner_not_ready', 'partner_unavailable')
+      OR (r.outcome IS NULL AND r.claimed_at < now() - app_private.uber_trip_open_run_stale_after())
   RETURNING r.id INTO v_id;
 
   RETURN v_id;
 END $fn$;
 
 COMMENT ON FUNCTION public.uber_trip_pull_claim(uuid, date, date) IS
-  'Claims one day of the seven before the morning for the Uber trips pull; NULL when the company may not be pulled or the day is held. A day settled partner_not_ready or partner_unavailable is reopened. service_role only. 20261209100000.';
+  'Claims one day of the seven before the morning for the Uber trips pull; NULL when the company may not be pulled or the day is held. A day settled partner_not_ready or partner_unavailable is reopened, and so is a run left open for over ten minutes. service_role only. 20261209100000.';
 
 -- ─── 8. The settle ───────────────────────────────────────────────────────────
 
@@ -756,6 +780,7 @@ DECLARE
   v_hi       timestamptz;
   v_notes    uuid[];
   v_note     uuid;
+  v_hint     text;
 BEGIN
   IF p_company_id IS NULL OR p_from IS NULL OR p_to IS NULL OR p_ready_days IS NULL OR p_trips IS NULL THEN
     RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
@@ -796,11 +821,19 @@ BEGIN
       v_outcome := 'partner_not_ready';
       v_held := '[{"reason": "partner_not_ready"}]'::jsonb;
     ELSIF EXISTS (SELECT 1 FROM public.fahrtenbuch_trips t
-                   WHERE t.company_id = p_company_id AND t.trip_date = v_day
-                     AND t.uber_trip_uuid IS NULL) THEN
+                   WHERE t.company_id = p_company_id AND t.uber_trip_uuid IS NULL
+                     AND t.trip_date BETWEEN v_day - 1 AND v_day
+                     AND (t.trip_date = v_day
+                          -- labelled the day before, started after its midnight: the same ride
+                          OR (t.start_at >= (v_day::timestamp AT TIME ZONE 'Europe/Berlin')
+                              AND t.start_at < ((v_day + 1)::timestamp AT TIME ZONE 'Europe/Berlin')))) THEN
       v_outcome := 'day_uploaded';
       v_held := '[{"reason": "day_uploaded"}]'::jsonb;
     ELSE
+     -- One subtransaction per day: the double-count refusal of a driver-week that
+     -- holds simulated trips (20261020110000) holds back that day only, never
+     -- the call. Every other exception still propagates.
+     BEGIN
       v_import := NULL;
       FOR v_row IN
         SELECT e.value AS trip, e.ordinality AS idx
@@ -907,6 +940,15 @@ BEGIN
       v_outcome := CASE WHEN v_ins > 0 THEN 'imported'
                         WHEN v_seen > 0 THEN 'unchanged'
                         ELSE 'nothing_to_import' END;
+     EXCEPTION WHEN raise_exception THEN
+      GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+      IF v_hint IS DISTINCT FROM 'simulated_double_count_refused' THEN
+        RAISE;
+      END IF;
+      v_ins := 0; v_chg := 0; v_same := 0; v_seen := 0;
+      v_outcome := 'refused';
+      v_held := '[{"reason": "simulated_week"}]'::jsonb;
+     END;
     END IF;
 
     v_days := v_days || jsonb_build_array(jsonb_build_object(
@@ -1007,6 +1049,7 @@ BEGIN
     'app_private.uber_trip_day(text, text, text)', 'app_private.uber_trip_cents_text(bigint)',
     'app_private.uber_trip_valid(jsonb)', 'app_private.uber_trip_raw(jsonb, date)',
     'app_private.uber_trip_import_for(uuid, integer, integer)', 'app_private.uber_trip_held_back_ok(jsonb)',
+    'app_private.uber_trip_open_run_stale_after()',
     'public.fahrtenbuch_imports_refuse_pull_forgery()', 'public.fahrtenbuch_trips_refuse_pull_forgery()',
     'public.fahrtenbuch_trips_refuse_pulled_day()'] LOOP
     FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP

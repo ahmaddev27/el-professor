@@ -8093,4 +8093,8 @@ export const de = {
   'imp.pull.outcome.unchanged':           'Unverändert',
   'imp.pull.reason.day_uploaded':         'Für diesen Tag liegt ein hochgeladenes Fahrtenbuch vor.',
   'imp.pull.reason.partner_not_ready':    'Uber hat den Bericht für diesen Tag noch nicht erzeugt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.interrupted':      'abgebrochen',
+  'imp.pull.reason.simulated_week': 'In dieser Fahrerwoche liegen simulierte Fahrten. Die Fahrten dieses Tages wurden nicht geladen.',
 } as const;

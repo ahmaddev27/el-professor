@@ -5,13 +5,14 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui';
 import {
-  UBER_TRIPS_HELD_REASON_KEYS, germanDay, uberTripsOutcomeKey, uberTripsOutcomeTone,
+  UBER_TRIPS_HELD_REASON_KEYS, germanDay, isInterruptedRun, uberTripsOutcomeKey, uberTripsOutcomeTone,
 } from '../lib/uberTripsOutcomeLabels';
 
 export interface TripsPullRun {
   day_key: string;
   occurrence_day: string;
   outcome: string | null;
+  claimed_at?: string | null;
   held_back: Array<{ reason?: string }> | null;
 }
 
@@ -52,7 +53,7 @@ export function UberTripsPullCard() {
         if (conn.error) throw conn.error;
         if ((conn.data ?? []).length === 0) { if (live) setState({ phase: 'hidden' }); return; }
         const runs = await supabase.from('uber_trip_pull_runs')
-          .select('day_key, occurrence_day, outcome, held_back')
+          .select('day_key, occurrence_day, outcome, claimed_at, held_back')
           .eq('company_id', companyId)
           .order('occurrence_day', { ascending: false }).order('day_key', { ascending: false })
           .limit(RUN_LIMIT);
@@ -91,7 +92,7 @@ function RunSummary({ runs }: { runs: TripsPullRun[] }) {
       <p className="flex flex-wrap items-center gap-2 text-sm text-fg">
         <span className="font-medium">{t('imp.pull.card.lastRun')}</span>
         <bdi dir="ltr" className="tabular-nums">{germanDay(latest.day_key)}</bdi>
-        <OutcomeBadge outcome={latest.outcome} />
+        <OutcomeBadge outcome={latest.outcome} claimedAt={latest.claimed_at} />
       </p>
       {held.length > 0 ? (
         <div className="grid grid-cols-1 gap-1">
@@ -117,8 +118,11 @@ function heldReason(t: ReturnType<typeof useTranslation>['t'], run: TripsPullRun
     : code;
 }
 
-function OutcomeBadge({ outcome }: { outcome: string | null }) {
+function OutcomeBadge({ outcome, claimedAt }: { outcome: string | null; claimedAt?: string | null }) {
   const { t } = useTranslation();
+  if (isInterruptedRun(outcome, claimedAt, Date.now())) {
+    return <Badge tone="caution">{t('imp.pull.card.interrupted')}</Badge>;
+  }
   if (outcome === null) return <Badge tone="neutral">{t('imp.pull.card.running')}</Badge>;
   const key = uberTripsOutcomeKey(outcome);
   return <Badge tone={uberTripsOutcomeTone(outcome)}>{key ? t(key) : outcome}</Badge>;

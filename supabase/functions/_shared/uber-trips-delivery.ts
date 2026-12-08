@@ -3,11 +3,13 @@
  * `uber-trips-core.ts`; this file has no test of its own, like
  * `uber-pull-delivery.ts`).
  *
- * One run: candidates from `uber_pull_daily_candidates`, the seven days claimed
- * per company (yesterday first for every company before any older day), ONE
- * Reidey GET per company over the claimed range, ONE `fahrtenbuch_uber_trips_apply`
- * call, then every claimed day settled from the writer's day entry. A failure of
- * a company settles every claimed day of that company with that outcome.
+ * One run: candidates from `uber_pull_daily_candidates`; per company, in turn,
+ * the seven days claimed immediately before its ONE Reidey GET over the claimed
+ * range, ONE `fahrtenbuch_uber_trips_apply` call, then every claimed day settled
+ * from the writer's day entry. A failure of a company settles every claimed day
+ * of that company with that outcome. The budget and the Reidey-unavailable stop
+ * are checked before each company's claim, so a company the run does not reach
+ * is never claimed and the next tick takes it.
  *
  * The report is counts and codes only: never a name, address, amount or trip
  * uuid. The token is never logged.
@@ -19,18 +21,14 @@ import {
   type PartnerContext,
 } from './uber-pull-delivery.ts';
 import {
-  dayReason, parseTripsBody, readyAmong, tripsOfDays, windowDays,
+  dayReason, getWithinTimeout, mayReachNextCompany, parseTripsBody, readyAmong, refusalReasonOf,
+  tripsOfDays, windowDays,
   type TripsBody,
 } from './uber-trips-core.ts';
 
 const FN = 'notify-expiries';
 const LOG_CONTEXT = { purpose: 'uber_trips' };
 const PARTNER = 'reidey';
-/** A run claims nothing more after this long; the worker is stopped at 60 s. */
-const BUDGET_MS = 35_000;
-/** Reidey not answering this often in one run stops the run. */
-const MAX_UNAVAILABLE = 3;
-
 export type UberTripsRunMode = 'dry_run' | 'send';
 
 export interface UberTripsRunItem {
@@ -49,6 +47,7 @@ export interface UberTripsRunReport {
   already_held: number;
   claim_failed: number;
   failed: number;
+  /** Companies the run did not reach (budget or Reidey unavailable): never claimed, so the next tick takes them. */
   deferred: number;
   /** Outcome code to count of days, over every company. */
   outcomes: Record<string, number>;
@@ -81,17 +80,18 @@ export async function runUberTripsJob(
     return report;
   }
 
-  const claimed = await claimAll(admin, companies, days, today, report);
   const ctx = partnerContextOf(admin);
   let unavailable = 0;
-  for (const [companyId, list] of claimed) {
+  for (let i = 0; i < companies.length; i++) {
+    if (!mayReachNextCompany(startedAt, Date.now(), unavailable)) {
+      report.deferred += companies.length - i;
+      break;
+    }
+    const companyId = companies[i];
+    const list = await claimCompany(admin, companyId, days, today, report);
+    if (list.length === 0) continue;
     const item: UberTripsRunItem = { company_id: companyId, days: list.length, outcomes: {} };
     report.items.push(item);
-    if (unavailable >= MAX_UNAVAILABLE || Date.now() - startedAt > BUDGET_MS) {
-      report.deferred += list.length;
-      await settleAll(admin, list, simple('partner_unavailable', 'deferred'), report, item);
-      continue;
-    }
     try {
       const outcome = await runCompany(ctx, companyId, list, report, item);
       if (outcome === 'partner_unavailable') unavailable += 1;
@@ -118,29 +118,25 @@ async function listCompanies(admin: SupabaseClient, report: UberTripsRunReport):
   return ids;
 }
 
-/** Yesterday for every company first, then the day before, and so on. */
-async function claimAll(
-  admin: SupabaseClient, companies: string[], days: string[], today: string, report: UberTripsRunReport,
-): Promise<Map<string, Claimed[]>> {
-  const claimed = new Map<string, Claimed[]>();
+/** One company's seven days, yesterday first, claimed just before its GET. */
+async function claimCompany(
+  admin: SupabaseClient, companyId: string, days: string[], today: string, report: UberTripsRunReport,
+): Promise<Claimed[]> {
+  const list: Claimed[] = [];
   for (const day of days) {
-    for (const companyId of companies) {
-      const { data, error } = await admin.rpc('uber_trip_pull_claim', {
-        p_company_id: companyId, p_day: day, p_occurrence: today,
-      });
-      if (error) {
-        report.claim_failed += 1;
-        logFailure(FN, 'claim', { ...LOG_CONTEXT, company_id: companyId }, error);
-        continue;
-      }
-      if (typeof data !== 'string') { report.already_held += 1; continue; }
-      report.claimed += 1;
-      const list = claimed.get(companyId) ?? [];
-      list.push({ day, runId: data });
-      claimed.set(companyId, list);
+    const { data, error } = await admin.rpc('uber_trip_pull_claim', {
+      p_company_id: companyId, p_day: day, p_occurrence: today,
+    });
+    if (error) {
+      report.claim_failed += 1;
+      logFailure(FN, 'claim', { ...LOG_CONTEXT, company_id: companyId }, error);
+      continue;
     }
+    if (typeof data !== 'string') { report.already_held += 1; continue; }
+    report.claimed += 1;
+    list.push({ day, runId: data });
   }
-  return claimed;
+  return list;
 }
 
 async function runCompany(
@@ -244,50 +240,26 @@ export async function fetchTrips(
   url.searchParams.set('from', from);
   url.searchParams.set('to', to);
 
-  let answer: Response;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
-  try {
-    answer = await fetch(url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      signal: controller.signal,
-    });
-  } catch {
-    return { ok: false, outcome: 'partner_unavailable', detail: null };
-  } finally {
-    clearTimeout(timer);
-  }
+  const timed = await getWithinTimeout(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  }, CALL_TIMEOUT_MS);
+  if (timed.kind === 'unavailable') return { ok: false, outcome: 'partner_unavailable', detail: null };
 
-  if (answer.status === 401 || answer.status === 403) {
+  if (timed.status === 401 || timed.status === 403) {
     await ctx.admin.rpc('partner_pull_record', {
       p_company_id: companyId, p_partner: PARTNER, p_error: 'token_rejected',
     });
     return { ok: false, outcome: 'token_rejected', detail: null };
   }
-  if (!answer.ok) {
-    const reason = await refusalReason(answer);
+  if (!timed.ok) {
+    const reason = refusalReasonOf(timed.body);
     return reason
       ? { ok: false, outcome: 'partner_refused', detail: reason }
       : { ok: false, outcome: 'partner_unavailable', detail: null };
   }
-  let payload: unknown;
-  try {
-    payload = await answer.json();
-  } catch {
-    return { ok: false, outcome: 'partner_malformed', detail: 'malformed' };
-  }
-  const read = parseTripsBody(payload, from, to);
+  if (!timed.bodyReadable) return { ok: false, outcome: 'partner_malformed', detail: 'malformed' };
+  const read = parseTripsBody(timed.body, from, to);
   if (!read.ok) return { ok: false, outcome: 'partner_malformed', detail: read.problem.slice(0, 200) };
   return { ok: true, body: read.value };
-}
-
-/** Reidey's stable refusal code, or null; the sentence beside it is not kept. */
-async function refusalReason(answer: Response): Promise<string | null> {
-  try {
-    const body = (await answer.json()) as { reason?: unknown };
-    return typeof body?.reason === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(body.reason) ? body.reason : null;
-  } catch {
-    return null;
-  }
 }
