@@ -4561,6 +4561,7 @@ UPDATE _mx_rpc r SET staff = o.staff
     ('platform_support_company_id() is company A',                  '0Y'),
     ('is_company_admin()',                                          'NY'),
     ('driver_delete_check(driver of A)',                           'NY'),
+    ('note_trip_autolink_import(import of A)',                      'NY'),
     ('current_role_permits(drivers, edit)',                          'NY'),
     -- both principals carry the text role `viewer`, not `admin`
     ('is_role(admin)',                                              'NN'),
