@@ -2281,6 +2281,97 @@ Start here when you pick up this project. Read it together with [CLAUDE.md](CLAU
 
 ## Where things stand
 
+**Uber trips pull, slice 1, SQL half (08.12.2026, branch `feat/uber-trips-pull`; migration `20261209100000`, additive, no `SCHEMA_EPOCH` bump; the edge job and the screens are the other branch, `feat/uber-trips-pull-edge`).** What it is is in CLAUDE.md. Host steps, all waiting for the owner:
+
+  1. **Measure first, as root on staging, before any cron line** (counts only, read-only). If `Datum der Fahrt` is the order's day for rides starting after midnight, the D1 rule changes in `app_private.uber_trip_day` alone before the first run:
+
+     ```
+     docker exec -i ya-mobility-staging-db-1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+-- Read-only, counts only. Run as root on STAGING:
+--   docker exec -i ya-mobility-staging-db-1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < this-file
+BEGIN;
+CREATE FUNCTION pg_temp.cd(j jsonb) RETURNS date LANGUAGE plpgsql AS $$
+DECLARE s text;
+BEGIN
+  IF j IS NULL OR jsonb_typeof(j) = 'null' THEN RETURN NULL; END IF;
+  IF jsonb_typeof(j) = 'number' THEN
+    IF (j#>>'{}')::numeric >= 61 THEN RETURN date '1899-12-30' + floor((j#>>'{}')::numeric)::int; END IF;
+    RETURN NULL;
+  END IF;
+  s := btrim(j#>>'{}');
+  IF s ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN RETURN to_date(substr(s,1,10),'YYYY-MM-DD'); END IF;
+  IF s ~ '^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}' THEN RETURN to_date(substring(s from '^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}'),'DD.MM.YYYY'); END IF;
+  RETURN NULL;
+EXCEPTION WHEN others THEN RETURN NULL;
+END $$;
+CREATE FUNCTION pg_temp.ch(j jsonb) RETURNS int LANGUAGE plpgsql AS $$
+DECLARE s text; n numeric;
+BEGIN
+  IF j IS NULL OR jsonb_typeof(j) = 'null' THEN RETURN NULL; END IF;
+  IF jsonb_typeof(j) = 'number' THEN
+    n := (j#>>'{}')::numeric;
+    IF n >= 61 THEN RETURN floor((n - floor(n)) * 24)::int; END IF;
+    RETURN NULL;
+  END IF;
+  s := btrim(j#>>'{}');
+  IF s ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:' THEN RETURN substring(s from '[ T]([0-9]{2}):')::int; END IF;
+  IF s ~ '^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4} [0-9]{1,2}:' THEN RETURN substring(s from ' ([0-9]{1,2}):')::int; END IF;
+  RETURN NULL;
+EXCEPTION WHEN others THEN RETURN NULL;
+END $$;
+CREATE FUNCTION pg_temp.shape(j jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE
+    WHEN j IS NULL THEN 'absent'
+    WHEN jsonb_typeof(j)='null' THEN 'null'
+    WHEN jsonb_typeof(j)='number' THEN 'number'
+    WHEN jsonb_typeof(j)<>'string' THEN jsonb_typeof(j)
+    WHEN btrim(j#>>'{}')='' THEN 'empty'
+    WHEN btrim(j#>>'{}')='\N' THEN 'null_marker'
+    ELSE regexp_replace(regexp_replace(left(btrim(j#>>'{}'),40),'[0-9]','9','g'),'[A-Za-zÄÖÜäöüß]+','a','g')
+  END $$;
+WITH t AS (
+  SELECT ft.raw_data_json AS j
+    FROM public.fahrtenbuch_trips ft
+    JOIN public.fahrtenbuch_imports i ON i.id = ft.import_id
+   WHERE NOT COALESCE(i.is_simulated,false)
+),
+r AS (
+  SELECT j,
+         pg_temp.cd(j->'Datum der Fahrt')               AS d_datum,
+         pg_temp.cd(j->'Datum/Uhrzeit Auftragseingang') AS d_order,
+         pg_temp.cd(j->'Uhrzeit des Fahrtbeginns')      AS d_start,
+         pg_temp.ch(j->'Uhrzeit des Fahrtbeginns')      AS h_start
+    FROM t
+),
+split AS (
+  SELECT CASE WHEN h_start < 4 THEN 'start_before_04' ELSE 'start_from_04_control' END AS grp,
+         CASE
+           WHEN d_datum IS NULL OR d_start IS NULL THEN 'no_date'
+           WHEN d_datum = d_start AND d_datum = d_order THEN 'eq_start_and_order'
+           WHEN d_datum = d_start THEN 'eq_start_only'
+           WHEN d_datum = d_order THEN 'eq_order_only'
+           WHEN d_datum = d_start - 1 THEN 'start_minus_1'
+           ELSE 'other'
+         END AS rel
+    FROM r WHERE h_start IS NOT NULL
+)
+SELECT '1_date_rule' AS section, grp||' / '||rel AS k, count(*) AS n FROM split GROUP BY 1,2
+UNION ALL SELECT '2_Fahrtstatus', COALESCE(j->>'Fahrtstatus','<absent>'), count(*) FROM t GROUP BY 1,2
+UNION ALL SELECT '3_Zahlungsart', COALESCE(j->>'Zahlungsart','<absent>'), count(*) FROM t GROUP BY 1,2
+UNION ALL SELECT '4_shape_Datum_der_Fahrt', pg_temp.shape(j->'Datum der Fahrt'), count(*) FROM t GROUP BY 1,2
+UNION ALL SELECT '5_shape_Position', pg_temp.shape(j->'Standort des Fahrzeugs bei Auftragsuebermittlung'), count(*) FROM t GROUP BY 1,2
+UNION ALL SELECT '6_shape_Fahrtbeginn', pg_temp.shape(j->'Uhrzeit des Fahrtbeginns'), count(*) FROM t GROUP BY 1,2
+UNION ALL SELECT '7_shape_Auftragseingang', pg_temp.shape(j->'Datum/Uhrzeit Auftragseingang'), count(*) FROM t GROUP BY 1,2
+UNION ALL SELECT '8_shape_Trinkgeld', pg_temp.shape(j->'Trinkgeld'), count(*) FROM t GROUP BY 1,2
+ORDER BY 1,2;
+ROLLBACK;
+     SQL
+     ```
+
+  2. **Dry run** (reports, writes nothing): `curl -fsS -m 300 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' -d '{"job":"uber_trips"}' https://api-staging.elprofessor.eu/functions/v1/notify-expiries`
+  3. **The cron line waits for the owner** (new file `/etc/cron.d/el-professor-uber-trips`, root, 0644, modelled on `el-professor-notifications`: same `PROJECT_NAME` guard, `flock`, bearer from the host's `.env`; the body is `{"job":"uber_trips","mode":"send"}`; every ten minutes, the job decides by Berlin time). Staging first. Do not install it before ridy PR #591 is merged and `FLEET_TRIP_ACTIVITY_SYNC` and `UBER_SERVER_SYNC` are on: no Fleet Hub session is reachable from any test, so the first real run is the first test.
+  4. **Not built:** the 540-day backfill, declined offers, Trinkgeld, panel cards, driver linking by `uber_driver_uuid`. A crashed run leaves open rows and the next morning pulls the seven days again.
+
 **The Fahrzeuge screen draws no vehicle cap any more (08.12.2026, branch `fix/vehicles-screen-cap-removed`, browser only: no migration, no edge function, no host step).** The browser half of `20261026110000`, which dropped both fleet-cap triggers and quotes the invoice on the fleet a company really runs. `CarsManagement` still refused the hand-add at `companies.subscription_car_limit`: the toast branch, the disabled add button, the critical count and the alert are gone, and the count line reads `fleet.activeCarsCount` ("{count} aktive Fahrzeuge"). The four `fleet.carLimitReached*` / `fleet.activeCarsOfLimit` keys left all three dictionaries. Other readers of `planState.carLimit`: only `PlanContext`'s `calcPricing(...)` (the signup quote on the stated count, kept); `CarsManagement` no longer calls `usePlan()`. The other `carLimit` names in `src/` are the signup/registration forms' own state and the panel's tariff screens, which already say "no limit". Test: `CarsManagement.noCap.test.ts` (limit 2, two active cars: button enabled, no alert, modal opens); mutation control: restoring `carLimitReached` fails it.
 
 **The panel pauses and resumes a company's Uber pull (03.12.2026, branch `feat/panel-uber-pause`, panel phase 2 PR 2; migration `20261203120010`, additive, no `SCHEMA_EPOCH` bump, no edge function, no host step). Not to be merged before the production promotion that was opened on 03.12.2026 is out.**

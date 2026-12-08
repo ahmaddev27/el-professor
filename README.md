@@ -25,6 +25,8 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+**Uber trips pull, slice 1 (09.12.2026, branch `feat/uber-trips-pull`):** the database half is built and kit-tested on a scratch PostgreSQL; the edge job and screens are on `feat/uber-trips-pull-edge`. Nothing has run against Uber (no Fleet Hub session is reachable from tests). Not in slice 1: the 540-day backfill, declined offers, Trinkgeld, panel cards, driver linking by `uber_driver_uuid`.
+
 > **"Fahrten simulieren" downloads one Stundennachweis per driver in a ZIP with the Fahrtenbuch (08.12.2026, branch `feat/simulated-stundennachweis-per-driver`, no migration).**
 > - A fourth button: the export service's xlsx byte for byte plus one PDF per driver, drawn from the planned duties, hours only, every page stamped SIMULIERT. Nothing is stored.
 > - The builder reads the browser's time zone, the simulator Europe/Berlin; the screen warns when they differ.
