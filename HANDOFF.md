@@ -2,6 +2,11 @@
 
 Last updated: **08.12.2026**
 
+- **08.12.2026 (latest) — one Stundennachweis per driver from the simulated month, delivered in one ZIP with the Fahrtenbuch** (branch `feat/simulated-stundennachweis-per-driver`, one PR into `staging`; **no migration**, no edge function, no kit change, no host step; `jszip` is now a direct dependency).
+  1. **What it does.** `src/utils/simulatedRides/stundennachweisFromSim.ts` maps the `FullMonthResult` to a `StoredMonthlyPlan` (one block per `SimShift`, planned end, a two-part duty stays two blocks so the break is unpaid) and runs the existing `buildMonthlyPlanStundennachweise`; `stundennachweisZip.ts` fetches the workbook from the export service FIRST, stores its bytes untouched, then adds one PDF per driver. A fourth button on `CalendarResult`; the three existing downloads are unchanged.
+  2. **Rules.** Hours only: no rate, no Euro, no Ausgleich. Every sheet stamped SIMULIERT on every page and named `SIMULIERT_Stundennachweis_<Fahrer>_<MM>_<YYYY>.pdf`. A failed service call gives the export-failure toast and no file. Nothing is written to `saved_stundennachweise`, the bucket or an import; the module names no `fahrtenbuch_trips`. No Pers.-Nr. line: driver plans carry none.
+  3. **Known limit.** The builder classifies in the BROWSER's zone while the simulator's moments are Europe/Berlin. A browser elsewhere shifts clock labels and the night/Sunday/holiday hours; the screen says so (`simrides.cal.zip.zone`). Not changed here.
+  4. **Left to CI:** the full suite and the build.
 - **08.12.2026 (latest) — simulated fares vary at the floor, and a duty's first order comes after an idle lead-in** (branch `fix/simulator-fare-first-order`, one PR into `staging`, `full-month/4.7.0`; **no migration, no edge function, no host step**).
   1. **D1.** `fareFor` applies the floor before the noise: `round2(max(minFare, linear) × noise)`. Same single `rng.next()`; a floored ride now spreads over `minFare × [0,90; 1,12]`. Sheet I's row is `Tarif Untergrenze vor Streuung (EUR)`.
   2. **D2.** `firstApproach` draws an idle lead-in from `ctx.rng` with the inter-ride wait's shape and cap, further capped to leave room for the drive and one ride. Part 2 of a split duty gets it too. The planned duty, the break and `driverMonthPlan.ts` are untouched; the plan hash is identical before and after (`fareFirstOrder.test.ts`).

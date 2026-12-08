@@ -25,6 +25,9 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+> **"Fahrten simulieren" downloads one Stundennachweis per driver in a ZIP with the Fahrtenbuch (08.12.2026, branch `feat/simulated-stundennachweis-per-driver`, no migration).**
+> - A fourth button: the export service's xlsx byte for byte plus one PDF per driver, drawn from the planned duties, hours only, every page stamped SIMULIERT. Nothing is stored.
+> - The builder reads the browser's time zone, the simulator Europe/Berlin; the screen warns when they differ.
 > **Simulated fares vary at the floor and a duty's first order comes after an idle lead-in (08.12.2026, `full-month/4.7.0`, no migration).**
 > - The tariff's floor is applied before the noise, so floored rides no longer share one fare.
 > - The first order of every duty, part 2 included, comes after a lead-in drawn like the inter-ride wait; worked hours are unchanged.

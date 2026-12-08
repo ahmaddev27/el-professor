@@ -39,6 +39,10 @@ import { buildOperationalReport } from '../utils/simulatedRides/operationalRepor
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
 import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
+import { ExportServiceError, fetchWorkbook } from '../lib/exportService';
+import { reportExportFailure } from '../lib/exportFeedback';
+import { triggerDownload } from '../utils/browserDownload';
+import { buildFahrtenbuchZip, fahrtenbuchZipFileName } from '../utils/simulatedRides/stundennachweisZip';
 
 /**
  * Fahrten simulieren: a month of rides for the calendar month, ending in a
@@ -141,6 +145,7 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
+  const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
   const [routingFailed, setRoutingFailed] = useState(false);
@@ -290,6 +295,7 @@ export default function SimulatedRidesPage() {
   const begin = () => {
     setError(null);
     setCalendarResult(null);
+    setZipNotice(null);
     setFormError(null);
     setRoutingFailed(false);
   };
@@ -340,6 +346,33 @@ export default function SimulatedRidesPage() {
       deliverWorkbookPayload(payload, fileName);
     } catch (err) {
       setError(failureText(err));
+    }
+  };
+
+  // 08.12.2026: the workbook comes from the export service as returned, the PDFs
+  // are drawn here. A failed service call is the export-failure toast and no file.
+  const downloadZip = async () => {
+    if (!calendarResult) return;
+    setZipNotice(null);
+    try {
+      const { getStundennachweisBlob } = await import('../utils/stundennachweisPdfExport');
+      const built = await buildFahrtenbuchZip(calendarResult, new Date(), {
+        fetchWorkbook: payload => fetchWorkbook(payload),
+        renderPdf: getStundennachweisBlob,
+      });
+      triggerDownload(built.blob, built.fileName);
+      setZipNotice({
+        withheld: built.set.withheld.map(w => w.driverName),
+        sheets: built.set.sheets.length,
+        zoneOk: built.set.browserZoneIsBerlin,
+      });
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      reportExportFailure({
+        error: failure,
+        filename: fahrtenbuchZipFileName(calendarResult),
+        retry: failure instanceof ExportServiceError && failure.retryable ? () => { void downloadZip(); } : undefined,
+      });
     }
   };
 
@@ -412,7 +445,17 @@ export default function SimulatedRidesPage() {
       {calendarResult ? (
         <CalendarResult result={calendarResult} onDownload={() => downloadReport(buildMonthReport)}
           onDownloadOperational={() => downloadReport(buildOperationalReport)}
-          onDownloadClosing={() => downloadReport(buildMonthClosing)} />
+          onDownloadClosing={() => downloadReport(buildMonthClosing)}
+          onDownloadZip={() => { void downloadZip(); }} />
+      ) : null}
+      {calendarResult && zipNotice ? (
+        <div className="grid grid-cols-1 gap-3">
+          {zipNotice.sheets === 0 ? <Alert tone="caution" role="note">{t('simrides.cal.zip.noSheets')}</Alert> : null}
+          {zipNotice.withheld.length > 0 ? (
+            <Alert tone="caution" role="note">{t('simrides.cal.zip.withheld', { names: zipNotice.withheld.join(', ') })}</Alert>
+          ) : null}
+          {!zipNotice.zoneOk ? <Alert tone="caution" role="note">{t('simrides.cal.zip.zone')}</Alert> : null}
+        </div>
       ) : null}
     </div>
   );

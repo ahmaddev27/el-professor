@@ -7973,6 +7973,11 @@ export const en: PartialDictionary = {
   'abr.handover.replacesWeekly': 'Amounts already recorded for individual weeks are replaced when you save.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadZip':     'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipHint': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, and one Stundennachweis PDF per driver. The hours come from the planned duties, with no rates and no amounts. Every page carries the SIMULIERT notice.',
+  'simrides.cal.zip.noSheets':           'No driver has a planned duty this month: the ZIP holds the Fahrtenbuch only.',
+  'simrides.cal.zip.withheld':           'No Stundennachweis was created for these drivers because their times are not usable: {names}',
+  'simrides.cal.zip.zone':               'This browser is not in the Europe/Berlin time zone. Clock times and premium hours (night, Sunday, holiday) on the Stundennachweise may be shifted. Please download from a browser set to German time.',
   'imp.autoLink.failed':          'Notes not linked',
   'imp.autoLink.failedDetail':    'The import is saved. The notes could not be linked to rides automatically; assign them by hand in Notes.',
   'imp.autoLink.linked':          '{count} notes linked to rides automatically.',
