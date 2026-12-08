@@ -2281,104 +2281,39 @@ Start here when you pick up this project. Read it together with [CLAUDE.md](CLAU
 
 ## Where things stand
 
-**Uber trips pull, slice 1 (08.12.2026, branch `feat/uber-trips-pull`; migration `20261209100000`, additive, no `SCHEMA_EPOCH` bump; the SQL, the edge job `uber_trips` and the screens in one PR; the Reidey half, ridy PR #591, is merged: 09.12.2026, merge commit 567c5b45, deployed with `FLEET_TRIP_ACTIVITY_SYNC` off).** What it is is in CLAUDE.md. Owner steps, in order: (1) set the GitHub secret that ridy's deploy.yml reads and deploy Reidey, together with `UBER_SERVER_SYNC`; (2) the root SQL; (3) the staging dry run; (4) the cron line. Host steps, all waiting for the owner:
+**Uber trips pull, slice 1 (08.12.2026, branch `feat/uber-trips-pull`, EP PR #476; migration `20261209100000`, additive, no `SCHEMA_EPOCH` bump; the SQL, the edge job `uber_trips` and the screens in one PR; the Reidey half, ridy PR #591, is merged: 09.12.2026, merge commit 567c5b45, deployed with `FLEET_TRIP_ACTIVITY_SYNC` off; its day rule follows in ridy PR #593).** What it is is in CLAUDE.md.
 
-  1. **Measure first, as root on staging, before any cron line** (counts only, read-only). If `Datum der Fahrt` is the order's day for rides starting after midnight, the D1 rule changes in `app_private.uber_trip_day` alone before the first run:
+**Open, first: the owner's question.** Once the cron runs, every day of a closed month is pulled, and the monthly XLSX the owner uploads is then refused on its first row with HINT `day_pulled`, with no override. The original file arrives by e-mail on request. Which is it:
+  - (a) a pulled month is final; the mailed original file is for comparison only;
+  - (b) an upload replaces the pull's import for that month, with a named reason.
 
-     ```
-     docker exec -i ya-mobility-staging-db-1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
--- Read-only, counts only. Run as root on STAGING:
---   docker exec -i ya-mobility-staging-db-1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < this-file
-BEGIN;
-CREATE FUNCTION pg_temp.cd(j jsonb) RETURNS date LANGUAGE plpgsql AS $$
-DECLARE s text;
-BEGIN
-  IF j IS NULL OR jsonb_typeof(j) = 'null' THEN RETURN NULL; END IF;
-  IF jsonb_typeof(j) = 'number' THEN
-    IF (j#>>'{}')::numeric >= 61 THEN RETURN date '1899-12-30' + floor((j#>>'{}')::numeric)::int; END IF;
-    RETURN NULL;
-  END IF;
-  s := btrim(j#>>'{}');
-  IF s ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN RETURN to_date(substr(s,1,10),'YYYY-MM-DD'); END IF;
-  IF s ~ '^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}' THEN RETURN to_date(substring(s from '^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}'),'DD.MM.YYYY'); END IF;
-  RETURN NULL;
-EXCEPTION WHEN others THEN RETURN NULL;
-END $$;
-CREATE FUNCTION pg_temp.ch(j jsonb) RETURNS int LANGUAGE plpgsql AS $$
-DECLARE s text; n numeric;
-BEGIN
-  IF j IS NULL OR jsonb_typeof(j) = 'null' THEN RETURN NULL; END IF;
-  IF jsonb_typeof(j) = 'number' THEN
-    n := (j#>>'{}')::numeric;
-    IF n >= 61 THEN RETURN floor((n - floor(n)) * 24)::int; END IF;
-    RETURN NULL;
-  END IF;
-  s := btrim(j#>>'{}');
-  IF s ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:' THEN RETURN substring(s from '[ T]([0-9]{2}):')::int; END IF;
-  IF s ~ '^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4} [0-9]{1,2}:' THEN RETURN substring(s from ' ([0-9]{1,2}):')::int; END IF;
-  RETURN NULL;
-EXCEPTION WHEN others THEN RETURN NULL;
-END $$;
-CREATE FUNCTION pg_temp.shape(j jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE
-    WHEN j IS NULL THEN 'absent'
-    WHEN jsonb_typeof(j)='null' THEN 'null'
-    WHEN jsonb_typeof(j)='number' THEN 'number'
-    WHEN jsonb_typeof(j)<>'string' THEN jsonb_typeof(j)
-    WHEN btrim(j#>>'{}')='' THEN 'empty'
-    WHEN btrim(j#>>'{}')='\N' THEN 'null_marker'
-    ELSE regexp_replace(regexp_replace(left(btrim(j#>>'{}'),40),'[0-9]','9','g'),'[A-Za-zÄÖÜäöüß]+','a','g')
-  END $$;
-WITH t AS (
-  SELECT ft.raw_data_json AS j
-    FROM public.fahrtenbuch_trips ft
-    JOIN public.fahrtenbuch_imports i ON i.id = ft.import_id
-   WHERE NOT COALESCE(i.is_simulated,false)
-),
-r AS (
-  SELECT j,
-         pg_temp.cd(j->'Datum der Fahrt')               AS d_datum,
-         pg_temp.cd(j->'Datum/Uhrzeit Auftragseingang') AS d_order,
-         pg_temp.cd(j->'Uhrzeit des Fahrtbeginns')      AS d_start,
-         pg_temp.ch(j->'Uhrzeit des Fahrtbeginns')      AS h_start
-    FROM t
-),
-split AS (
-  SELECT CASE WHEN h_start < 4 THEN 'start_before_04' ELSE 'start_from_04_control' END AS grp,
-         CASE
-           WHEN d_datum IS NULL OR d_start IS NULL THEN 'no_date'
-           WHEN d_datum = d_start AND d_datum = d_order THEN 'eq_start_and_order'
-           WHEN d_datum = d_start THEN 'eq_start_only'
-           WHEN d_datum = d_order THEN 'eq_order_only'
-           WHEN d_datum = d_start - 1 THEN 'start_minus_1'
-           ELSE 'other'
-         END AS rel
-    FROM r WHERE h_start IS NOT NULL
-)
-SELECT '1_date_rule' AS section, grp||' / '||rel AS k, count(*) AS n FROM split GROUP BY 1,2
-UNION ALL SELECT '2_Fahrtstatus', COALESCE(j->>'Fahrtstatus','<absent>'), count(*) FROM t GROUP BY 1,2
-UNION ALL SELECT '3_Zahlungsart', COALESCE(j->>'Zahlungsart','<absent>'), count(*) FROM t GROUP BY 1,2
-UNION ALL SELECT '4_shape_Datum_der_Fahrt', pg_temp.shape(j->'Datum der Fahrt'), count(*) FROM t GROUP BY 1,2
-UNION ALL SELECT '5_shape_Position', pg_temp.shape(j->'Standort des Fahrzeugs bei Auftragsuebermittlung'), count(*) FROM t GROUP BY 1,2
-UNION ALL SELECT '6_shape_Fahrtbeginn', pg_temp.shape(j->'Uhrzeit des Fahrtbeginns'), count(*) FROM t GROUP BY 1,2
-UNION ALL SELECT '7_shape_Auftragseingang', pg_temp.shape(j->'Datum/Uhrzeit Auftragseingang'), count(*) FROM t GROUP BY 1,2
-UNION ALL SELECT '8_shape_Trinkgeld', pg_temp.shape(j->'Trinkgeld'), count(*) FROM t GROUP BY 1,2
-ORDER BY 1,2;
-ROLLBACK;
-     SQL
-     ```
+Until he answers, nothing changes: `day_pulled` refuses the upload on its first row, and there is no override.
 
-  2. **Dry run** (reports, writes nothing): `curl -fsS -m 300 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' -d '{"job":"uber_trips"}' https://api-staging.elprofessor.eu/functions/v1/notify-expiries`
-  3. **The cron line waits for the owner.** A new file `/etc/cron.d/el-professor-uber-trips` (root, mode 0644), the same shape as `el-professor-uber`: `SHELL=/bin/bash`, the `PATH` line, the `PROJECT_NAME` guard, `flock`, the bearer read from the host's `.env`. Staging first; the production line is the same with `/srv/PRO`, `ya-mobility`, `-production.lock` and `https://api.elprofessor.eu`, added only after staging has run clean.
+Host steps, in this order, all waiting for the owner:
+
+  1. **ridy PR #593** (branch `feat/elprofessor-trip-activity-dispatch-day`) merged and deployed, by the owner. It dates a day's trips by `dispatched_at` (else `ordered_at`), the rule EP's writer and edge job use since 09.12. Until it is live, a ride dispatched before midnight and started after it is served for the wrong day, and EP refuses that company's whole answer as `partner_malformed` (`trip_day_outside`) on most mornings.
+  2. **ridy secret `FLEET_TRIP_ACTIVITY_SYNC=true`** with `UBER_SERVER_SYNC` on, and a Reidey redeploy, by the owner.
+  3. **EP #476 merged to `staging`**, and the staging deploy watched.
+  4. **Staging dry run** (reports, writes nothing): `curl -fsS -m 300 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' -d '{"job":"uber_trips"}' https://api-staging.elprofessor.eu/functions/v1/notify-expiries`
+  5. **The cron line, only on the owner's explicit yes.** A new file `/etc/cron.d/el-professor-uber-trips` (root, mode 0644), the same shape as `el-professor-uber`: `SHELL=/bin/bash`, the `PATH` line, the `PROJECT_NAME` guard, `flock`, the bearer read from the host's `.env`. Staging first; the production line is the same with `/srv/PRO`, `ya-mobility`, `-production.lock` and `https://api.elprofessor.eu`, added only after staging has run clean.
 
      ```
      50 4-12 * * * root cd /srv/PRO-staging/deploy && tr -d '\r' < .env | grep -qx 'PROJECT_NAME=ya-mobility-staging' && flock -n /run/lock/el-professor-uber-trips-staging.lock curl -fsS -m 120 -X POST -H "Authorization: Bearer $(tr -d '\r' < /srv/PRO-staging/deploy/.env | sed -n 's/^SERVICE_ROLE_KEY=//p')" -H 'Content-Type: application/json' -d '{"job":"uber_trips","mode":"send"}' https://api-staging.elprofessor.eu/functions/v1/notify-expiries 2>&1 | logger -t el-professor-uber-trips
      ```
 
      **Why `50 4-12` and not `*/10`:** the job has no hour gate of its own, and a day Reidey has not marked ready (`partner_not_ready`) or could not answer for (`partner_unavailable`) is claimed again on the next tick (D6). Reidey builds the report hourly at :35 from 04:30 to 12:00 Berlin, so a tick at :50 reads each new report a quarter of an hour later, and a day whose report failed is asked again once an hour, not six times. The host's time zone is Europe/Berlin (measured 08.12.2026), so the hours are Berlin hours. Before 04:00 Berlin the job's "today" is still the previous day, so a 04:50 tick is the first of the morning. Do not install it before `FLEET_TRIP_ACTIVITY_SYNC` and `UBER_SERVER_SYNC` are on: no Fleet Hub session is reachable from any test, so the first real run is the first test.
-  4. **Not built:** the 540-day backfill, declined offers, Trinkgeld, panel cards, driver linking by `uber_driver_uuid`. A crashed run leaves open rows and the next morning pulls the seven days again.
 
-**Fix round of the slice-1 PR (08.12.2026).** Closed: the after-midnight double count (writer and trigger read `start_at`), a simulated driver-week holding back its day instead of failing the call (`refused` / `simulated_week`), lazy claiming in the edge job, the body read inside the timed section of `fetchTrips`, re-claiming a run left open over 10 minutes, and an "abgebrochen" label on the card. Two items stay open: (a) the Fahrtstatus set is closed on this side (`TRIP_STATUSES`, `app_private.uber_trip_valid`): one trip with a status outside `completed`, `rider_cancelled` and `driver_cancelled`, or with a negative amount, refuses that company's whole answer as `partner_malformed`, by the brief's fail-closed rule, and it is asked again the next morning. Reidey stores any status as it comes, so a new Uber code would hold such a company back every morning until this list learns it. Whether to hold back only that trip instead is the owner's decision; (b) `fetchEarnings` (the earnings pull) still reads its body after its timer is cleared, so a stalled body is not bounded there; it is not touched here.
+**Measured 09.12.2026 on staging (counts only; this was the old step "measure first").** 14 286 non-simulated uploaded trips, February to August 2026. Uber's "Datum der Fahrt" is the Berlin date of the order's transmission to the vehicle (`dispatched_at`): that rule reproduces the label for 99.8 % of them (29 misses). Dating by the start, the slice's first rule, missed 107, which is 5.2 % of the 2 037 rides starting 00:00 to 03:59. `ordered_at` missed 154, including all 120 pre-reserved rides. 21 rides (0.15 %) are reproduced by no column.
+
+**Known and left (A.6).** Those 21 rides carry a label of D-1 while every timestamp is on D. At a boundary between an uploaded month and a pulled one, such a ride can exist twice, once per source, because an uploaded trip has no `uber_trip_uuid` to match on. Nothing guesses: no fuzzy matcher, by the Fahrtenbuch boundary rule.
+
+**Late trips in a planned month (E).** Pulled trips that arrive after a month is planned or finalized do not break finalization: `FinalizePlanningModal` reads the run's trips by `assignment_planning_run_id`, so its count check never sees them. They sit unassigned in the month's `uber_pull` import, visible on Dokumente with the Uber-Abruf badge.
+
+**Not built:** the 540-day backfill, declined offers, Trinkgeld, panel cards, driver linking by `uber_driver_uuid`. A crashed run leaves open rows and the next morning pulls the seven days again.
+
+**Fix round of the slice-1 PR (08.12.2026).** Closed: the after-midnight double count (then by reading `start_at` in the writer and the trigger; since the second round both sources date by the dispatch day and the label alone is compared), a simulated driver-week holding back its day instead of failing the call (`refused` / `simulated_week`), lazy claiming in the edge job, the body read inside the timed section of `fetchTrips`, re-claiming a run left open over 10 minutes, and an "abgebrochen" label on the card. Two items stay open: (a) the Fahrtstatus set is closed on this side (`TRIP_STATUSES`, `app_private.uber_trip_valid`): one trip with a status outside `completed`, `rider_cancelled` and `driver_cancelled`, or with a negative amount, refuses that company's whole answer as `partner_malformed`, by the brief's fail-closed rule, and it is asked again the next morning. Reidey stores any status as it comes, so a new Uber code would hold such a company back every morning until this list learns it. Whether to hold back only that trip instead is the owner's decision; (b) `fetchEarnings` (the earnings pull) still reads its body after its timer is cleared, so a stalled body is not bounded there; it is not touched here.
+
+**Second fix round of the slice-1 PR (09.12.2026).** (1) D1 moved to the dispatch day (`app_private.uber_trip_day(p_dispatched_at, p_ordered_at)`, `tripDay` the same), rewritten in place; the `day_uploaded` hold-back and the `day_pulled` trigger compare the label alone, because an upload labelled D-1 of a ride started on D was a false positive for D. (2) The edge job and the writer refuse the same trips: one explicit rule on both sides (a wall time is a real calendar moment, so `24:00:00` and 30 February are refused; a distance has at most six decimals below 1 000 000 km; a position stays within the poles and the date line; cents stay below 1e9; a uuid is read in any case and stored in lower case), and one fixture list in `tests/rls/uber-trips-pull.sql` that the kit runs through `app_private.uber_trip_valid` and `src/utils/uberTripsValidationParity.test.ts` runs through `tripProblem`. (3) The claim and the writer also refuse a company whose subscription is not live, as `uber_pull_daily_candidates` does. (4) The Dokumente card says the trips pull and the earnings pull share one pause.
 
 **The Fahrzeuge screen draws no vehicle cap any more (08.12.2026, branch `fix/vehicles-screen-cap-removed`, browser only: no migration, no edge function, no host step).** The browser half of `20261026110000`, which dropped both fleet-cap triggers and quotes the invoice on the fleet a company really runs. `CarsManagement` still refused the hand-add at `companies.subscription_car_limit`: the toast branch, the disabled add button, the critical count and the alert are gone, and the count line reads `fleet.activeCarsCount` ("{count} aktive Fahrzeuge"). The four `fleet.carLimitReached*` / `fleet.activeCarsOfLimit` keys left all three dictionaries. Other readers of `planState.carLimit`: only `PlanContext`'s `calcPricing(...)` (the signup quote on the stated count, kept); `CarsManagement` no longer calls `usePlan()`. The other `carLimit` names in `src/` are the signup/registration forms' own state and the panel's tariff screens, which already say "no limit". Test: `CarsManagement.noCap.test.ts` (limit 2, two active cars: button enabled, no alert, modal opens); mutation control: restoring `carLimitReached` fails it.
 
