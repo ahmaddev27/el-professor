@@ -1,16 +1,22 @@
 /*
-  The Uber trips pull tolerates a wrong or unknown status (migration 20261209110000, brief 2a).
+  The Uber trips pull stores only a status Uber gave it, through a rule (migration 20261209120000,
+  brief 2c, replacing 2a's unknown arm).
 
   Runs after uber-trips-pull.sql against the same throwaway database, as the owner. Every check
   raises on failure; a silent run is a pass. One transaction, rolled back at the end. Every
   figure, name and address below is invented.
 
-    1. unknown   a status the pull does not know is stored for review, verbatim
-    2. suspect   a cancellation with completion traces is flagged; each non-trace is not
-    3. order     the review reasons in the importer's canonical order
-    4. run row   rows_needs_review is the day's stored count, also on an unchanged morning
-    5. append    the trips stay append-only, the review CHECK keeps its domain
-    6. upload    the uploaded file's unknown row is accepted exactly as before
+    1. vocabulary  a status without a rule: 22023 with the hint unknown_status, nothing stored
+    2. contract    a broken status beside it: 22023 with no hint, the contract failure wins
+    3. ruled       the edge removes a held day; the others store, with the right words
+    4. no unknown  no pulled row can be unknown or carry unknown_status; control: the guard fails
+    5. suspect     a cancellation with completion traces is flagged; each non-trace is not
+    6. order       the review reasons in the importer's canonical order
+    7. run row     rows_needs_review is the day's stored count, also on an unchanged morning
+    8. claim       a day settled unknown_status is claimed again the same morning, with the count reset
+    9. outcomes    the outcome CHECK holds the fifteen; one settle overload
+   10. append      the trips stay append-only, the review CHECK keeps its domain
+   11. upload      the uploaded file's unknown row is accepted exactly as before
 
   DISCARD PLANS runs before every principal, as matrix.sql's guard does.
 */
@@ -96,65 +102,136 @@ $$;
 CREATE OR REPLACE FUNCTION _utk_row(p_uuid text) RETURNS public.fahrtenbuch_trips
 LANGUAGE sql AS $$ SELECT t FROM public.fahrtenbuch_trips t WHERE t.uber_trip_uuid = p_uuid::uuid $$;
 
--- ─── 1. an unknown status ───────────────────────────────────────────────────
+-- A refusal with SQLSTATE 22023 and no hint (the hint is empty or absent).
+CREATE OR REPLACE FUNCTION _utk_nohint(p text) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$ SELECT p LIKE 'ERR 22023 %' AND p NOT LIKE 'ERR 22023 unknown_status %' $$;
+
+-- ─── 1. a status without a rule, and 2. a broken contract ─────────────────
+
+CREATE OR REPLACE FUNCTION _utk_counts(p_co uuid) RETURNS text
+LANGUAGE sql AS $$
+  SELECT (SELECT count(*) FROM public.fahrtenbuch_trips WHERE company_id = p_co) || '/'
+      || (SELECT count(*) FROM public.fahrtenbuch_imports WHERE company_id = p_co)
+$$;
 
 DO $$
 DECLARE
   co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
   d  constant text := '2026-07-06';
   v_sql text := 'SELECT public.fahrtenbuch_uber_trips_apply(%L, DATE ''2026-07-06'', DATE ''2026-07-06'', ARRAY[DATE ''2026-07-06''], %L::jsonb)';
-  r jsonb; v_t public.fahrtenbuch_trips;
+  v_words text[] := ARRAY['refunded', 'reserved', 'fare_split', 'delivery_failed', 'failed', 'payment_failed', 'Completed'];
+  v_before text; v_res text; i int;
 BEGIN
-  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-07-06', DATE '2026-07-06', ARRAY[DATE '2026-07-06'], jsonb_build_array(
-    _utk_trip('11111111-1111-4111-8111-1111111111a1', 'refunded', d || ' 10:00:00', d || ' 10:05:00'),
-    _utk_trip('11111111-1111-4111-8111-1111111111a2', 'completed', d || ' 11:00:00', d || ' 11:05:00'),
-    _utk_trip('11111111-1111-4111-8111-1111111111a3', 'canceled', d || ' 12:00:00', d || ' 12:05:00')));
-  PERFORM _utk_ok('unknown: the call is ok and imports three trips',
-    (r ->> 'ok')::boolean AND r -> 'days' -> 0 ->> 'outcome' = 'imported' AND (r -> 'days' -> 0 ->> 'inserted')::int = 3);
+  FOR i IN 1 .. cardinality(v_words) LOOP
+    v_before := _utk_counts(co);
+    v_res := _utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(
+      _utk_trip('11111111-1111-4111-8111-11111111a' || lpad(i::text, 3, '0'), v_words[i], d || ' 10:00:00', d || ' 10:05:00'))));
+    PERFORM _utk_ok('vocabulary: ' || v_words[i] || ' raises 22023 with the hint unknown_status', v_res LIKE 'ERR 22023 unknown_status %');
+    PERFORM _utk_ok('vocabulary: ' || v_words[i] || ' stored nothing, no trip and no import', _utk_counts(co) = v_before);
+  END LOOP;
 
-  v_t := _utk_row('11111111-1111-4111-8111-1111111111a1');
-  PERFORM _utk_ok('unknown: stored as unknown, not cancelled, for review, with exactly one reason',
-    v_t.trip_status = 'unknown' AND NOT v_t.is_canceled AND v_t.needs_review
-    AND v_t.review_reasons = ARRAY['unknown_status']::text[] AND v_t.plausibility_status = 'pending');
-  PERFORM _utk_ok('unknown: the source word is kept verbatim in source_status and the raw record',
-    v_t.source_status = 'refunded' AND v_t.raw_data_json ->> 'Fahrtstatus' = 'refunded'
-    AND v_t.raw_data_json ->> 'uber_trip_status' = 'refunded');
-  PERFORM _utk_ok('unknown: the clock times are read like a completed ride''s',
-    v_t.start_at IS NOT NULL AND v_t.end_at IS NOT NULL AND v_t.start_time IS NOT NULL AND v_t.duration_minutes = 20);
-  PERFORM _utk_ok('unknown: the money follows the payment',
-    v_t.price_amount = 18.50 AND v_t.cash_amount = 18.50 AND v_t.online_amount = 0);
+  v_before := _utk_counts(co);
+  v_res := _utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(
+    _utk_trip('11111111-1111-4111-8111-11111111b001', 'completed', d || ' 09:00:00', d || ' 09:05:00'),
+    _utk_trip('11111111-1111-4111-8111-11111111b002', 'reserved', d || ' 10:00:00', d || ' 10:05:00'))));
+  PERFORM _utk_ok('vocabulary: one unruled trip refuses the whole call, the ruled one beside it is not stored',
+    v_res LIKE 'ERR 22023 unknown_status %' AND _utk_counts(co) = v_before);
 
-  v_t := _utk_row('11111111-1111-4111-8111-1111111111a2');
-  PERFORM _utk_ok('unknown control: the completed ride beside it has no review and Abgeschlossen',
-    v_t.trip_status = 'completed' AND NOT v_t.needs_review AND v_t.review_reasons = ARRAY[]::text[]
-    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Abgeschlossen' AND v_t.source_status = 'Abgeschlossen');
+  PERFORM public.fahrtenbuch_uber_trips_apply(co, DATE '2026-07-06', DATE '2026-07-06', ARRAY[DATE '2026-07-06'],
+    jsonb_build_array(_utk_trip('11111111-1111-4111-8111-11111111c001', 'completed', d || ' 10:00:00', d || ' 10:05:00')));
+  PERFORM _utk_ok('vocabulary control: the same trip with completed stores one completed row',
+    (SELECT trip_status = 'completed' AND NOT needs_review FROM _utk_row('11111111-1111-4111-8111-11111111c001'))
+    AND _utk_counts(co) <> v_before);
 
-  v_t := _utk_row('11111111-1111-4111-8111-1111111111a3');
-  PERFORM _utk_ok('unknown: a word that reads as cancelled elsewhere stays unknown here, never Storniert',
-    v_t.trip_status = 'unknown' AND NOT v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'canceled');
-
-  PERFORM _utk_ok('unknown: service_role may call the writer with an unknown status',
-    _utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(
-      _utk_trip('11111111-1111-4111-8111-1111111111a4', 'pending_review', d || ' 13:00:00', d || ' 13:05:00')))) = 'rows 1');
-
-  PERFORM _utk_ok('unknown control: a blank status still breaks the contract',
-    _utk_state(format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-1111111111b1', '   ', d || ' 10:00:00', d || ' 10:05:00')))) = '22023');
-  PERFORM _utk_ok('unknown control: an empty status still breaks the contract',
-    _utk_state(format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-1111111111b2', '', d || ' 10:00:00', d || ' 10:05:00')))) = '22023');
-  PERFORM _utk_ok('unknown control: a 65-character status still breaks the contract',
-    _utk_state(format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-1111111111b3', repeat('x', 65), d || ' 10:00:00', d || ' 10:05:00')))) = '22023');
-  PERFORM _utk_ok('unknown control: a null status still breaks the contract',
-    _utk_state(format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-1111111111b4', NULL, d || ' 10:00:00', d || ' 10:05:00')))) = '22023');
-  PERFORM _utk_ok('unknown control: a numeric status still breaks the contract',
-    _utk_state(format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-1111111111b5', 'x', d || ' 10:00:00', d || ' 10:05:00') || '{"status": 7}'))) = '22023');
-  PERFORM _utk_ok('unknown control: exactly 64 characters is a status',
-    _utk_state(format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-1111111111b6', repeat('x', 64), d || ' 14:00:00', d || ' 14:05:00')))) = 'ok');
-  PERFORM _utk_ok('unknown: the refused calls wrote none of their trips',
-    NOT EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE uber_trip_uuid::text LIKE '11111111-1111-4111-8111-1111111111b%'
-                  AND uber_trip_uuid::text <> '11111111-1111-4111-8111-1111111111b6'));
+  -- 2. The contract failure wins over the vocabulary.
+  v_before := _utk_counts(co);
+  v_res := _utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(
+    _utk_trip('11111111-1111-4111-8111-11111111d001', 'reserved', d || ' 10:00:00', d || ' 10:05:00'),
+    _utk_trip('11111111-1111-4111-8111-11111111d002', '   ', d || ' 11:00:00', d || ' 11:05:00'))));
+  PERFORM _utk_ok('contract: an unruled word beside a blank status raises 22023 with no hint',
+    _utk_nohint(v_res) AND _utk_counts(co) = v_before);
+  PERFORM _utk_ok('contract control: a blank status alone has no hint',
+    _utk_nohint(_utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-11111111d003', '', d || ' 10:00:00', d || ' 10:05:00'))))));
+  PERFORM _utk_ok('contract control: a 65-character status has no hint',
+    _utk_nohint(_utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-11111111d004', repeat('x', 65), d || ' 10:00:00', d || ' 10:05:00'))))));
+  PERFORM _utk_ok('contract control: a null status has no hint',
+    _utk_nohint(_utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-11111111d005', NULL, d || ' 10:00:00', d || ' 10:05:00'))))));
+  PERFORM _utk_ok('contract control: a numeric status has no hint',
+    _utk_nohint(_utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-11111111d006', 'x', d || ' 10:00:00', d || ' 10:05:00') || '{"status": 7}')))));
+  PERFORM _utk_ok('contract control: a 64-character word passes the contract and meets the vocabulary',
+    _utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(_utk_trip('11111111-1111-4111-8111-11111111d007', repeat('x', 64), d || ' 10:00:00', d || ' 10:05:00')))) LIKE 'ERR 22023 unknown_status %');
+  PERFORM _utk_ok('vocabulary: authenticated and anon may not call the writer',
+    _utk_try('authenticated', 'a0000000-0000-4000-8000-000000000001', format(v_sql, co, '[]')) LIKE 'ERR 42501%'
+    AND _utk_try('anon', NULL, format(v_sql, co, '[]')) LIKE 'ERR 42501%');
 END $$;
 
--- ─── 2. a suspect cancellation ──────────────────────────────────────────────
+-- ─── 3. the ruled words, with the held day removed by the edge ──────────────
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  r jsonb; v_t public.fahrtenbuch_trips;
+BEGIN
+  -- Three days; the edge held the middle one back, so it is neither ready nor in the trips.
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-06-10', DATE '2026-06-12',
+    ARRAY[DATE '2026-06-10', DATE '2026-06-12'], jsonb_build_array(
+      _utk_trip('55555555-5555-4555-8555-5555555555a1', 'completed', '2026-06-10 10:00:00', '2026-06-10 10:05:00'),
+      _utk_trip('55555555-5555-4555-8555-5555555555a2', 'rider_cancelled', '2026-06-12 10:00:00', NULL, '{"fare_cents": 0, "distance_km": null}'),
+      _utk_trip('55555555-5555-4555-8555-5555555555a3', 'driver_cancelled', '2026-06-12 11:00:00', NULL, '{"fare_cents": 0, "distance_km": null}')));
+  PERFORM _utk_ok('ruled: the other days store normally',
+    r -> 'days' -> 0 ->> 'outcome' = 'imported' AND (r -> 'days' -> 0 ->> 'inserted')::int = 1
+    AND r -> 'days' -> 2 ->> 'outcome' = 'imported' AND (r -> 'days' -> 2 ->> 'inserted')::int = 2);
+  PERFORM _utk_ok('ruled: the held day is listed as not ready and nothing is stored for it',
+    r -> 'days' -> 1 ->> 'outcome' = 'partner_not_ready' AND (r -> 'days' -> 1 ->> 'inserted')::int = 0
+    AND NOT EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE company_id = co AND trip_date = DATE '2026-06-11' AND uber_trip_uuid IS NOT NULL));
+
+  v_t := _utk_row('55555555-5555-4555-8555-5555555555a1');
+  PERFORM _utk_ok('ruled: completed is completed, Abgeschlossen, the word verbatim',
+    v_t.trip_status = 'completed' AND NOT v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Abgeschlossen'
+    AND v_t.source_status = 'Abgeschlossen' AND v_t.raw_data_json ->> 'uber_trip_status' = 'completed');
+  v_t := _utk_row('55555555-5555-4555-8555-5555555555a2');
+  PERFORM _utk_ok('ruled: rider_cancelled is cancelled, Storniert, the word verbatim',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
+    AND v_t.source_status = 'Storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'rider_cancelled');
+  v_t := _utk_row('55555555-5555-4555-8555-5555555555a3');
+  PERFORM _utk_ok('ruled: driver_cancelled is cancelled, Storniert, the word verbatim',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
+    AND v_t.source_status = 'Storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'driver_cancelled');
+END $$;
+
+-- ─── 4. no pulled row is unknown ────────────────────────────────────────────
+
+-- The invariant the pull must keep: no stored pulled trip is unknown and none
+-- carries the review reason unknown_status (the upload path may write both).
+CREATE OR REPLACE FUNCTION _utk_no_unknown() RETURNS boolean
+LANGUAGE sql AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM public.fahrtenbuch_trips t
+                      WHERE t.uber_trip_uuid IS NOT NULL
+                        AND (t.trip_status = 'unknown' OR 'unknown_status' = ANY (t.review_reasons)))
+$$;
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  v_imp uuid := (SELECT id FROM fahrtenbuch_imports WHERE company_id = co AND source = 'uber_pull' AND month = 6 AND year = 2026);
+  v_caught boolean := false;
+BEGIN
+  PERFORM _utk_ok('no unknown: after every call above, no pulled row is unknown or carries unknown_status', _utk_no_unknown());
+  -- Control: the shape the old unknown arm wrote, inserted in a subtransaction
+  -- that is rolled back; the guard must see it.
+  BEGIN
+    INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name,
+                                   trip_status, needs_review, review_reasons, uber_trip_uuid)
+    VALUES (co, v_imp, DATE '2026-06-10', 'x', 'x', 'unknown', true, ARRAY['unknown_status'], gen_random_uuid());
+    IF NOT _utk_no_unknown() THEN v_caught := true; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ008', MESSAGE = 'control rolled back';
+  EXCEPTION WHEN SQLSTATE 'ZZ008' THEN NULL;
+  END;
+  PERFORM _utk_ok('no unknown control: the old unknown arm''s row makes the guard fail, and it was rolled back',
+    v_caught AND _utk_no_unknown());
+END $$;
+
+-- ─── 5. a suspect cancellation ──────────────────────────────────────────────
 
 DO $$
 DECLARE
@@ -212,7 +289,7 @@ BEGIN
     AND NOT has_function_privilege('service_role', 'app_private.uber_trip_status_suspect(jsonb)', 'EXECUTE'));
 END $$;
 
--- ─── 3. the reasons in canonical order ──────────────────────────────────────
+-- ─── 6. the reasons in canonical order ──────────────────────────────────────
 
 DO $$
 DECLARE
@@ -223,17 +300,12 @@ BEGIN
   r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-07-08', DATE '2026-07-08', ARRAY[DATE '2026-07-08'], jsonb_build_array(
     _utk_trip('33333333-3333-4333-8333-3333333333a1', 'rider_cancelled', d || ' 08:00:00', d || ' 08:05:00',
               '{"driver_first_name": null, "driver_last_name": null}'),
-    _utk_trip('33333333-3333-4333-8333-3333333333a2', 'refunded', d || ' 09:00:00', NULL,
-              '{"driver_first_name": null, "driver_last_name": null}'),
     _utk_trip('33333333-3333-4333-8333-3333333333a3', 'completed', d || ' 10:00:00', NULL,
               '{"driver_first_name": null, "driver_last_name": null}'),
     _utk_trip('33333333-3333-4333-8333-3333333333a4', 'completed', d || ' 11:00:00', d || ' 11:30:00',
               '{"arrived_at": "2026-07-08 11:10:00"}')));
   PERFORM _utk_ok('order: a suspect cancellation with no driver lists missing_driver, then status_suspect',
     (SELECT review_reasons FROM _utk_row('33333333-3333-4333-8333-3333333333a1')) = ARRAY['missing_driver', 'status_suspect']::text[]);
-  PERFORM _utk_ok('order: an unknown ride with no driver and no start lists the importer''s order',
-    (SELECT review_reasons FROM _utk_row('33333333-3333-4333-8333-3333333333a2'))
-      = ARRAY['missing_start', 'missing_end', 'missing_driver', 'unknown_status']::text[]);
   PERFORM _utk_ok('order: a completed ride with no driver and no start is in the same canonical order',
     (SELECT review_reasons FROM _utk_row('33333333-3333-4333-8333-3333333333a3'))
       = ARRAY['missing_start', 'missing_end', 'missing_driver']::text[]);
@@ -245,7 +317,7 @@ BEGIN
         FROM unnest(t.review_reasons) x)));
 END $$;
 
--- ─── 4. the run row ─────────────────────────────────────────────────────────
+-- ─── 7. the run row ─────────────────────────────────────────────────────────
 
 DO $$
 DECLARE
@@ -256,7 +328,7 @@ DECLARE
   v_run uuid; v_run2 uuid; v_run3 uuid; r jsonb; v_n int; v_trips jsonb;
 BEGIN
   v_trips := jsonb_build_array(
-    _utk_trip('44444444-4444-4444-8444-4444444444a1', 'refunded', v_review || ' 10:00:00', v_review || ' 10:05:00'),
+    _utk_trip('44444444-4444-4444-8444-4444444444a1', 'driver_cancelled', v_review || ' 10:00:00', v_review || ' 10:05:00'),
     _utk_trip('44444444-4444-4444-8444-4444444444a2', 'completed', v_review || ' 11:00:00', v_review || ' 11:05:00'),
     _utk_trip('44444444-4444-4444-8444-4444444444a3', 'completed', v_review || ' 12:00:00', v_review || ' 12:05:00',
               '{"driver_first_name": null, "driver_last_name": null}'),
@@ -265,7 +337,7 @@ BEGIN
   v_run := public.uber_trip_pull_claim(co, v_review, v_today - 1);
   r := public.fahrtenbuch_uber_trips_apply(co, v_review, v_review, ARRAY[v_review], v_trips);
   v_n := (r -> 'days' -> 0 ->> 'needs_review')::int;
-  PERFORM _utk_ok('run row: the day entry counts the unknown ride, the one with no driver and the suspect cancellation', v_n = 3);
+  PERFORM _utk_ok('run row: the day entry counts the two suspect cancellations and the one with no driver', v_n = 3);
   PERFORM _utk_ok('run row: the count is the stored day''s needs_review trips, whatever the reason',
     v_n = (SELECT count(*) FROM fahrtenbuch_trips WHERE company_id = co AND trip_date = v_review
              AND uber_trip_uuid IS NOT NULL AND needs_review));
@@ -317,8 +389,9 @@ BEGIN
     AND _utk_try('anon', NULL, format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, NULL, 1)', v_run)) LIKE 'ERR 42501%');
   SELECT pg_get_constraintdef(oid) INTO v_def FROM pg_constraint
    WHERE conrelid = 'public.uber_trip_pull_runs'::regclass AND conname = 'uber_trip_pull_runs_outcome_check';
-  PERFORM _utk_ok('run table: the outcome list is still the fourteen codes',
-    (SELECT count(*) FROM regexp_matches(v_def, '''[a-z_]+''::text', 'g')) = 14 AND v_def NOT LIKE '%needs_review%');
+  PERFORM _utk_ok('run table: the outcome list is the fifteen codes, unknown_status among them',
+    (SELECT count(*) FROM regexp_matches(v_def, '''[a-z_]+''::text', 'g')) = 15 AND v_def LIKE '%unknown_status%'
+    AND v_def NOT LIKE '%needs_review%');
   PERFORM _utk_ok('run table: the new column refuses a negative value',
     _utk_state(format('UPDATE uber_trip_pull_runs SET rows_needs_review = -1 WHERE id = %L', v_run)) = '23514');
   PERFORM _utk_ok('run table: the new column is a plain integer and no json column was added',
@@ -328,7 +401,75 @@ BEGIN
           WHERE table_schema = 'public' AND table_name = 'uber_trip_pull_runs' AND data_type IN ('json', 'jsonb')) = 1);
 END $$;
 
--- ─── 5. append-only, unchanged ──────────────────────────────────────────────
+-- ─── 8. the claim reopens a held day ────────────────────────────────────────
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
+  v_day date := v_today - 6;
+  v_run uuid; v_again uuid; v_next uuid; v_other uuid;
+BEGIN
+  v_run := public.uber_trip_pull_claim(co, v_day, v_today - 1);
+  PERFORM _utk_ok('claim: a day is claimed', v_run IS NOT NULL);
+  PERFORM _utk_ok('claim: settling it unknown_status works',
+    public.uber_trip_pull_settle(v_run, 'unknown_status', '2|reserved', 0, 0, 0, NULL, 4));
+  PERFORM _utk_ok('claim: the held outcome and its detail are stored',
+    (SELECT outcome = 'unknown_status' AND detail = '2|reserved' AND rows_needs_review = 4 FROM uber_trip_pull_runs WHERE id = v_run));
+  v_again := public.uber_trip_pull_claim(co, v_day, v_today - 1);
+  PERFORM _utk_ok('claim: the same morning claims the held day again, on the same row', v_again = v_run);
+  PERFORM _utk_ok('claim: the reopened row is clean, the review count included',
+    (SELECT outcome IS NULL AND settled_at IS NULL AND detail IS NULL AND held_back IS NULL
+            AND rows_needs_review = 0 AND rows_inserted = 0 FROM uber_trip_pull_runs WHERE id = v_run));
+
+  PERFORM public.uber_trip_pull_settle(v_run, 'imported', NULL, 3, 0, 0, NULL, 0);
+  PERFORM _utk_ok('claim control: an imported day is not reopened the same morning',
+    public.uber_trip_pull_claim(co, v_day, v_today - 1) IS NULL);
+
+  v_next := public.uber_trip_pull_claim(co, v_day, v_today);
+  PERFORM _utk_ok('claim: a later morning claims the day as a new row', v_next IS NOT NULL AND v_next <> v_run);
+
+  v_other := public.uber_trip_pull_claim(co, v_today - 7, v_today);
+  PERFORM _utk_ok('settle: unknown_status with a 201-character detail raises 22023',
+    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''unknown_status'', %L, 0, 0, 0, NULL, 0)', v_other, repeat('x', 201))) = '22023');
+  PERFORM _utk_ok('settle control: a 200-character detail is accepted',
+    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''unknown_status'', %L, 0, 0, 0, NULL, 0)', v_other, repeat('x', 200))) = 'ok');
+  PERFORM _utk_ok('claim: the claim function is service_role only',
+    NOT has_function_privilege('authenticated', 'public.uber_trip_pull_claim(uuid, date, date)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.uber_trip_pull_claim(uuid, date, date)', 'EXECUTE')
+    AND has_function_privilege('service_role', 'public.uber_trip_pull_claim(uuid, date, date)', 'EXECUTE'));
+END $$;
+
+-- ─── 9. the outcomes ────────────────────────────────────────────────────────
+
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
+  v_run uuid := public.uber_trip_pull_claim(co, v_today - 2, v_today);
+  v_def text;
+BEGIN
+  SELECT pg_get_constraintdef(oid) INTO v_def FROM pg_constraint
+   WHERE conrelid = 'public.uber_trip_pull_runs'::regclass AND conname = 'uber_trip_pull_runs_outcome_check';
+  PERFORM _utk_ok('outcomes: the CHECK holds exactly the fifteen values',
+    (SELECT array_agg(m[1] ORDER BY m[1]) FROM regexp_matches(v_def, '''([a-z_]+)''::text', 'g') AS m)
+      = (SELECT array_agg(o ORDER BY o) FROM unnest(ARRAY[
+          'imported', 'unchanged', 'nothing_to_import', 'day_uploaded', 'partner_not_ready',
+          'not_connected', 'seal_unreadable', 'token_rejected', 'partner_refused',
+          'partner_unavailable', 'partner_malformed', 'company_blocked', 'refused', 'failed',
+          'unknown_status']) AS o));
+  PERFORM _utk_ok('outcomes: settle refuses bogus with 22023',
+    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''bogus'', NULL, 0, 0, 0, NULL, 0)', v_run)) = '22023');
+  PERFORM _utk_ok('outcomes: the refusal settled nothing', (SELECT outcome IS NULL FROM uber_trip_pull_runs WHERE id = v_run));
+  PERFORM _utk_ok('outcomes: exactly one settle overload, with eight arguments',
+    (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'uber_trip_pull_settle') = 1
+    AND to_regprocedure('public.uber_trip_pull_settle(uuid, text, text, integer, integer, integer, jsonb, integer)') IS NOT NULL);
+  PERFORM _utk_ok('outcomes: the seven-positional-argument call of matrix.sql still resolves',
+    public.uber_trip_pull_settle(v_run, 'unknown_status', '1|reserved', 0, 0, 0, NULL));
+END $$;
+
+-- ─── 10. append-only, unchanged ──────────────────────────────────────────────
 
 DO $$
 DECLARE
@@ -350,9 +491,9 @@ BEGIN
   PERFORM _utk_ok('append-only: a client updating the review reasons changes no row (no update policy)',
     _utk_try('authenticated', adm, 'UPDATE fahrtenbuch_trips SET review_reasons = ARRAY[]::text[], needs_review = false WHERE uber_trip_uuid IS NOT NULL') = 'rows 0');
   PERFORM _utk_ok('append-only: the trip status of a stored trip cannot change, even for the owner',
-    _utk_state('UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''unknown'' AND uber_trip_uuid IS NOT NULL') = 'P0001');
+    _utk_state('UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''cancelled'' AND uber_trip_uuid IS NOT NULL') = 'P0001');
   PERFORM _utk_ok('append-only: a client updating the trip status changes no row (no update policy)',
-    _utk_try('authenticated', adm, 'UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''unknown'' AND uber_trip_uuid IS NOT NULL') = 'rows 0');
+    _utk_try('authenticated', adm, 'UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''cancelled'' AND uber_trip_uuid IS NOT NULL') = 'rows 0');
   PERFORM _utk_ok('append-only: a client still cannot insert a pulled trip',
     _utk_try('authenticated', adm, format(
       'INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, uber_trip_uuid) VALUES (%L, %L, DATE ''2026-09-01'', ''x'', ''x'', gen_random_uuid())',
@@ -369,7 +510,7 @@ BEGIN
     _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, needs_review, review_reasons) VALUES (%L, %L, DATE ''2026-09-03'', ''x'', ''x'', true, ARRAY[''bogus''])', co, v_up)) = '23514');
 END $$;
 
--- ─── 6. the uploaded file's unknown row, unchanged ──────────────────────────
+-- ─── 11. the uploaded file's unknown row, unchanged ──────────────────────────
 
 DO $$
 DECLARE
