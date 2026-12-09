@@ -15,6 +15,7 @@ import {
   type Totals,
 } from './monthTotals';
 import { VERDICT_TEXT, verifyMonth, type MonthVerification, type CheckOutcome } from './monthVerification';
+import { NOTE_RIDE_REASON_TEXT } from './noteRides';
 import { operatingDayIn } from './period';
 import { SHARE_MEANING_TEXT } from './reconciliation';
 import { cancellationFeeOf } from './revenue';
@@ -160,9 +161,19 @@ function rideRow(ride: SimRide, nr: number, s: SimulationTenantSettings): Row {
   ];
 }
 
+/** Appended at the end, and only in a month with typed rides, so a month without any keeps its sheet byte for byte. */
+export const NOTE_SOURCE_HEADER = 'Quelle';
+export const NOTE_SOURCE_WORD = 'laut Notiz';
+
 export function ridesSheetRows(result: FullMonthResult): Row[] {
   const s = result.provenance.settings;
-  return [[...RIDE_HEADERS], ...reportRides(result).map((r, i) => rideRow(r, i + 1, s))];
+  const rows = reportRides(result).map((r, i) => rideRow(r, i + 1, s));
+  if (result.noteRides.seen === 0) return [[...RIDE_HEADERS], ...rows];
+  const rides = reportRides(result);
+  return [
+    [...RIDE_HEADERS, NOTE_SOURCE_HEADER],
+    ...rows.map((row, i): Row => [...row, rides[i].note ? `${NOTE_SOURCE_WORD} ${rides[i].note!.noteId} / ${rides[i].note!.noteRideId}` : '']),
+  ];
 }
 
 // ── Sheets B, C, D: the breakdowns ─────────────────────────────────────────
@@ -320,6 +331,9 @@ function limitLines(result: FullMonthResult): Row[] {
     line('davon harte Sperren', c.hardBlocks),
     line('davon manuelle Pruefung', c.humanReview),
     ...(result.constraintConflicts > 0 ? [line('Konflikte zur Pruefung (Blatt H)', result.constraintConflicts)] : []),
+    ...(result.noteRides.seen > 0
+      ? [line('Fahrten laut Notiz', `${result.noteRides.seen}, davon nicht platziert: ${result.noteRides.notPlaced}`)]
+      : []),
     ...(result.provenance.vehicleBindings.seen > 0
       ? [line('Fahrzeugbindungen aus Notizen', `${result.provenance.vehicleBindings.seen}, davon nicht erfuellt: ${result.provenance.vehicleBindings.notHonoured}`)]
       : []),
@@ -385,7 +399,25 @@ export function eventsSheetRows(result: FullMonthResult): Row[] {
     c.subject === 'driver' ? 'Fahrer' : 'Fahrzeug', c.subjectLabel, c.eventLabel, c.source,
     certaintyWord(c.certainty), c.effect, windowText(c), yesNo(c.needsHumanReview), c.reason,
   ]);
-  return [[...EVENT_HEADERS], ...rows];
+  return [[...EVENT_HEADERS], ...rows, ...noteRideRows(result)];
+}
+
+export const NOTE_RIDE_HEADERS: readonly string[] = [
+  'Fahrt laut Notiz', 'Notiz', 'Betriebstag', 'Fahrer', 'Kennzeichen', 'Von', 'Nach', 'Kilometer', 'Beginn', 'Ende', 'Platziert', 'Grund',
+];
+
+/** One row per typed ride, placed or not, under its own header after a blank row. Empty in a month without typed rides. */
+function noteRideRows(result: FullMonthResult): Row[] {
+  if (result.noteRides.seen === 0) return [];
+  return [
+    [],
+    [...NOTE_RIDE_HEADERS],
+    ...result.noteRides.rows.map((r): Row => [
+      r.ride.id, r.ride.noteId, r.day ?? '', r.driverName, r.plate, r.ride.fromAddress, r.ride.toAddress, r.ride.km,
+      stampOrEmpty(r.ride.startMs), stampOrEmpty(r.ride.endMs), r.placed ? 'ja' : 'nein',
+      r.reason ? `${NOTE_RIDE_REASON_TEXT[r.reason]} (${r.reason})` : '',
+    ]),
+  ];
 }
 
 export const DECISION_HEADERS: readonly string[] = [
@@ -694,7 +726,7 @@ function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
   return [
     formatStamp(ride.orderReceivedMs, true), formatStamp(ride.orderTransmittedMs, true),
     stampOrNoValue(ride.plannedPickupMs, true), formatStamp(ride.orderTransmittedMs, false).slice(0, 10),
-    STATUS_WORD[ride.status], positionText(ride.vehiclePosition),
+    STATUS_WORD[ride.status], ride.note ? '' : positionText(ride.vehiclePosition),
     stampOrNoValue(ride.startMs), stampOrNoValue(ride.endMs), ride.vehicle.plate,
     ride.vehicle.type || FAHRTENBUCH_NO_VALUE, ride.driver.name,
     done ? ride.fare : euro(fee ?? 0), done ? ride.tip : 0, done ? ride.km : 0,

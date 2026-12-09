@@ -75,6 +75,7 @@ const CHECK_KEY: Record<VerificationCheck['code'], TranslationKey> = {
   drivers_planned: 'simrides.cal.check.code.driversPlanned',
   base_configured: 'simrides.cal.check.code.baseConfigured',
   real_trips_kept: 'simrides.cal.check.code.realTripsKept',
+  note_rides_placed: 'simrides.cal.check.code.noteRidesPlaced',
   tips_backed: 'simrides.cal.check.code.tipsBacked',
   rides_generated: 'simrides.cal.check.code.ridesGenerated',
 };

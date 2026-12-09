@@ -23,7 +23,8 @@ import {
   type DriverPlanConfig,
 } from './driverMonthPlan';
 import { buildPeriod, operatingDayIn, type PeriodDay } from './period';
-import { fnv1a } from './hash';
+import { NOTE_RIDE_REASON_TEXT, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
+import { fnv1a, fnv1a32 } from './hash';
 import { createRng } from './rng';
 import { countRevenue, type RevenueBreakdown } from './revenue';
 import { marginProblem } from './repositioning';
@@ -234,6 +235,12 @@ export interface FullMonthInput {
    */
   realTrips?: RealTripsRead;
   /**
+   * Rides the office typed on driver notes (`loadNoteRides`). Each is placed
+   * exactly as typed, with a duty built around it, or reported as not placed.
+   * Absent or empty: the month is byte-identical to one without the feature.
+   */
+  noteRides?: readonly NoteRide[];
+  /**
    * The fare tariff (`measureFareTariff`, from the company's real trips of the
    * month and the five before it). Absent: nobody read the trips, and the month
    * runs on `STANDARD_FARE_TARIFF` with the record saying so (`not_read`).
@@ -376,6 +383,8 @@ export interface Provenance {
    * a car that was not free, a day with no duty, a time the duty did not cover) and the rest.
    */
   vehicleBindings: { seen: number; honoured: number; notHonoured: number };
+  /** Present only when the month had typed rides: how many, and how many were placed. */
+  noteRides?: { seen: number; placed: number; notPlaced: number };
   /** Plates whose Fahrzeugtyp column is the word `Mietwagen` because the car records no type. */
   vehiclesWithoutType: string[];
   /**
@@ -445,6 +454,8 @@ export interface FullMonthResult {
   vehicleUnavailability: UnavailabilityWindow[];
   /** The month's real trips exactly as read (`IMPORTIERT`); null when none were read. */
   realTrips: RealTripsRead | null;
+  /** Rides typed on notes, and what became of each (empty when the month had none). */
+  noteRides: NoteRidesReport;
   /**
    * The money against Uber (section 5 and 6): the tips' allocation, the share
    * per driver-day and the financial status. Separate from the export verdict
@@ -650,7 +661,54 @@ export function generateFullMonth(
   const noDutyCause = (driverId: string, day: string): string =>
     !poolIds.has(driverId) ? 'driver_not_in_pool' : dayPlanOf.get(`${driverId}|${day}`)?.status ?? 'driver_not_in_pool';
 
+  // Rides typed on notes (own random stream, so the base stream is never drawn
+  // from for them): their duties are laid out first and reserve vehicle and driver
+  // before any simulated shift is placed. Without typed rides nothing below runs.
+  const typedRides = input.noteRides ?? [];
+  const noteCtx: Context = { ...ctx, rng: createRng(fnv1a32(`${input.seed}:note-rides`)) };
+  const noteMonth = planNoteRides(typedRides, {
+    timeZone: settings.timeZone,
+    operatingDayStartHour: settings.operatingDayStartHour,
+    period,
+    vehicles: input.vehicles,
+    drivers: input.drivers,
+    notes: notesInPeriod,
+    realDays: input.realTrips?.days ?? input.realTripDays ?? new Map(),
+    realByPlate: realHeld.byPlate,
+    plateKey,
+    unavailability,
+    vehicleGapMs: opts.minVehicleGapMinutes * 60_000,
+    dayPlan: (driverId, day) => dayPlanOf.get(`${driverId}|${day}`),
+    ctx: noteCtx,
+  });
+  const noteDutiesOn = new Map<string, typeof noteMonth.duties>();
+  const driverReal = typedRides.length > 0 ? new Map(realHeld.byDriver) : realHeld.byDriver;
+  for (const duty of noteMonth.duties) {
+    noteDutiesOn.set(duty.day, [...(noteDutiesOn.get(duty.day) ?? []), duty]);
+    const window = { start: duty.startMs, end: duty.endMs };
+    vehicleBusy.set(duty.vehicle.plate, [...(vehicleBusy.get(duty.vehicle.plate) ?? []), window]);
+    driverReal.set(duty.driverId, [...(driverReal.get(duty.driverId) ?? []), window]);
+  }
+
   for (const day of period) {
+    for (const duty of noteDutiesOn.get(day.day) ?? []) {
+      for (const shift of duty.shifts) {
+        month.shifts.push(shift);
+        scheduling.push({
+          shiftId: shift.id, dutyId: shift.dutyId ?? shift.id, part: shift.part ?? null, day: day.day, plate: duty.vehicle.plate,
+          driverId: duty.driverId, startMs: shift.startMs, plannedEndMs: shift.plannedEndMs ?? shift.endMs, endMs: shift.endMs,
+          endedBy: 'no_budget', refusedSteps: {},
+        });
+        accepted.push({
+          day: day.day, dutyId: shift.dutyId, part: shift.part, plate: duty.vehicle.plate, vehicleId: duty.vehicle.id ?? null,
+          driverId: duty.driverId, outcome: 'accepted', code: 'accepted_note_ride',
+          reason: 'Schicht um eine auf der Notiz erfasste Fahrt gebaut', eventRef: null, certainty: null,
+          startMs: shift.startMs, endMs: shift.endMs, count: 1,
+        });
+      }
+      month.rides.push(...duty.rides);
+      driverLastEnd.set(duty.driverId, Math.max(driverLastEnd.get(duty.driverId) ?? 0, duty.endMs));
+    }
     if (input.vehicles.length === 0) {
       refusals.push({ day: day.day, reason: 'no_vehicle_in_fleet' });
       continue;
@@ -732,7 +790,7 @@ export function generateFullMonth(
         notes: notesInPeriod,
         vehicleBusy,
         driverLastEnd,
-        driverReal: realHeld.byDriver,
+        driverReal,
         refusals,
         shiftId: `S${nextShift}`,
       });
@@ -872,7 +930,8 @@ export function generateFullMonth(
   const eventRows = simulatorView(constraintLog, input.driverNotesMap);
   const conflicts = conflictRows(driverPlans);
   const bindingRows = vehicleBindingRows(binds.conflicts, bindingReviews, driverById);
-  const constraints = [...eventRows, ...conflicts, ...bindingRows];
+  const noteRideRows = noteRideDecisionRows(noteMonth.report);
+  const constraints = [...eventRows, ...conflicts, ...bindingRows, ...noteRideRows];
 
   const days = summariseDays(period, month, refusals, settings);
   const driverIds = new Set(input.drivers.map(d => d.id));
@@ -920,6 +979,7 @@ export function generateFullMonth(
     financial: { uberDigest: uberDigestOf(input.uber), shareSetting: input.shareSetting ?? null, settingsSource: input.settingsSource ?? 'company_settings' },
     studyMode: studyModeProvenance,
     vehicleBindings: bindingTally(binds, bindingReviews),
+    ...(noteMonth.report.seen > 0 ? { noteRides: { seen: noteMonth.report.seen, placed: noteMonth.report.placed, notPlaced: noteMonth.report.notPlaced } } : {}),
     vehiclesWithoutType: [...(input.vehiclesWithoutType ?? [])],
     runId: '',
   };
@@ -968,6 +1028,7 @@ export function generateFullMonth(
       driverOutcomes,
       vehicleUnavailability: [...unavailability],
       realTrips: input.realTrips ?? null,
+      noteRides: noteMonth.report,
       financial,
     },
   };
@@ -1041,6 +1102,29 @@ function conflictRows(plans: readonly DriverMonthPlan[]): ConstraintDecision[] {
     }
   }
   return out;
+}
+
+/** A typed ride that was not placed, as a review row for sheet H: never dropped silently. */
+function noteRideDecisionRows(report: NoteRidesReport): ConstraintDecision[] {
+  return report.rows.filter(r => !r.placed).map(r => ({
+    subject: 'driver' as const,
+    subjectId: r.ride.driverId,
+    subjectLabel: r.driverName,
+    identityMatch: 'uuid' as const,
+    event: 'note_ride_not_placed',
+    eventLabel: 'Fahrt laut Notiz nicht platziert',
+    source: 'driver_note' as const,
+    certainty: 'reported' as const,
+    effect: 'human_review' as const,
+    windowStart: r.day,
+    windowEnd: r.day,
+    windowStartTime: null,
+    windowEndTime: null,
+    windowFromNoticeDate: false,
+    needsHumanReview: true,
+    reason: `${NOTE_RIDE_REASON_TEXT[r.reason as NoteRideNotPlacedReason]} (${r.reason}) - die Fahrt steht nicht in der Datei, bitte Notiz oder Fahrt korrigieren`,
+    noteId: r.ride.noteId,
+  }));
 }
 
 type BindingReviewKind = 'vehicle_bound_unavailable' | 'vehicle_bound_no_duty' | 'vehicle_bound_time_outside_duty';
@@ -1135,7 +1219,9 @@ function runIdOf(p: Provenance): string {
   const basis = JSON.stringify([p.generatorVersion, p.tenantId, p.seed, p.year, p.month, p.settings, p.options,
     p.shiftsPerVehicleDay, p.inputs, p.travel, p.routing?.computedAt ?? null, p.base, p.returnToBase, p.realTrips, p.fareTariff, p.financial,
     // Only a month that has a binding names it, so a month without one keeps the id it had.
-    ...(p.vehicleBindings.seen > 0 ? [p.vehicleBindings] : [])]);
+    ...(p.vehicleBindings.seen > 0 ? [p.vehicleBindings] : []),
+    // Same rule for typed rides: a month without any keeps the id it had.
+    ...(p.noteRides ? [p.noteRides] : [])]);
   return `SIM-${p.year}-${mm}-${p.seed}-${fnv1a(basis)}`;
 }
 
@@ -1448,7 +1534,10 @@ export function checkDriverShifts(
     if (minutes > MAX_PART_MINUTES) out.push(`${s.id}: a shift of ${minutes} minutes is longer than ${MAX_PART_MINUTES}`);
     if (s.endMs > end) out.push(`${s.id}: the last ride ends after the shift's planned end`);
     const d = dayPlan.get(`${id}|${s.operatingDay}`);
-    if (!d || d.status !== 'planned') {
+    // A duty built around a typed ride exists because the office typed it, not because the plan wanted a shift that day.
+    if (s.fromNote) {
+      // nothing to read against the driver's weekday plan or window
+    } else if (!d || d.status !== 'planned') {
       out.push(`${s.id}: driver ${id} is not planned on ${s.operatingDay}`);
     } else if (d.windowStartMs === null || d.windowEndMs === null || s.startMs < d.windowStartMs || end > d.windowEndMs) {
       out.push(`${s.id}: the shift lies outside driver ${id}'s window on ${s.operatingDay}`);
@@ -1465,7 +1554,8 @@ export function checkDriverShifts(
       if (days.has(duty.day)) out.push(`driver ${id}: two duties on ${duty.day}`);
       days.add(duty.day);
       const prev = duties[i - 1];
-      if (prev && duty.startMs < prev.endMs + restMinutes * 60_000) {
+      // Two typed duties on consecutive days are the office's entry: the generator cannot rest a driver between them.
+      if (prev && !(prev.fromNote && duty.fromNote) && duty.startMs < prev.endMs + restMinutes * 60_000) {
         out.push(`driver ${id}: ${prev.label} and ${duty.label} leave less than ${restMinutes} minutes of rest`);
       }
     }
@@ -1475,7 +1565,8 @@ export function checkDriverShifts(
       if (minutes > MAX_WEEK_WORK_MINUTES) out.push(`driver ${id}: ${minutes} minutes of work in the week of ${week} exceed ${MAX_WEEK_WORK_MINUTES}`);
     }
     const plan = planOf.get(id);
-    const total = list.reduce((n, s) => n + dutyMinutes(s), 0);
+    // The month's range maximum is the plan's; a duty built around a typed ride replaces that day's plan and is not held to it.
+    const total = list.filter(s => !s.fromNote).reduce((n, s) => n + dutyMinutes(s), 0);
     const max = plan && !plan.isOwner ? plan.range.effectiveMaxHours : null;
     if (max !== null && total > max * 60 + 1e-6) {
       out.push(`driver ${id}: ${total} minutes in the month exceed the maximum of ${Math.floor(max * 60)}`);
@@ -1484,7 +1575,7 @@ export function checkDriverShifts(
   return out;
 }
 
-interface Duty { label: string; day: string; startMs: number; endMs: number; workMinutes: number }
+interface Duty { label: string; day: string; startMs: number; endMs: number; workMinutes: number; fromNote: boolean }
 
 /** One driver's shifts as duties, in start order, each checked against §3 and §4 ArbZG. */
 function groupDuties(list: readonly SimShift[], out: string[]): Duty[] {
@@ -1496,7 +1587,7 @@ function groupDuties(list: readonly SimShift[], out: string[]): Duty[] {
     const work = sorted.reduce((n, s) => n + dutyMinutes(s), 0);
     checkDutyShape(label, sorted, work, out);
     const last = sorted[sorted.length - 1];
-    duties.push({ label, day: sorted[0].operatingDay, startMs: sorted[0].startMs, endMs: last.plannedEndMs ?? last.endMs, workMinutes: work });
+    duties.push({ label, day: sorted[0].operatingDay, startMs: sorted[0].startMs, endMs: last.plannedEndMs ?? last.endMs, workMinutes: work, fromNote: sorted[0].fromNote === true });
   }
   return duties.sort((a, b) => a.startMs - b.startMs);
 }
@@ -1596,6 +1687,8 @@ export function validateFullMonth(
   // 3. No shift sits inside a CONFIRMED blocking note of its driver. The same
   //    rule the generator applies (`noteVerdict`), read back from the output.
   for (const shift of month.shifts) {
+    // The note a typed ride sits on may itself be a blocking type; placement refuses a ride under any OTHER note.
+    if (shift.fromNote) continue;
     const id = findDriverId(notes, shift);
     if (id === null) continue;
     const blocking = noteVerdict(id, shift.startMs, shift.endMs, notes).blocking;

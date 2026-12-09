@@ -94,6 +94,10 @@ CLOSING_SHEETS = [
     "Fahrzeuge und Leerfahrten", "Kalendermonat", "Pruefung und Herkunft", "SIMULIERT",
 ]
 CLOSING_LABELS = {"SIMULIERT", "IMPORTIERT", "ABGELEITET"}
+# A ride typed on a driver note (09.12.2026) is in sheet A as typed: column "Quelle" says so, its places are the office's words and
+# were never measured, so the route pairs and the empty drives around it are not checked against them.
+NOTE_SOURCE_HEADER = "Quelle"
+NOTE_SOURCE_WORD = "laut Notiz"
 VERDICTS = ("VALIDATED_FOR_EXPORT", "VERIFICATION_INCOMPLETE", "NOT_VALIDATED")
 
 
@@ -220,6 +224,7 @@ def verify(report_path, ops_path):
     # ── A: the report's rides ────────────────────────────────────────────────
     _, rides = table(book, "A Fahrten")
     by_id = {r["Fahrt-ID"]: r for r in rides}
+    typed = {r["Fahrt-ID"] for r in rides if str(r.get(NOTE_SOURCE_HEADER) or "").startswith(NOTE_SOURCE_WORD)}
     done = [r for r in rides if r["Status"] == "abgeschlossen"]
     cancelled = [r for r in rides if r["Status"] == "storniert"]
     check_book(check, report, rides)
@@ -277,6 +282,37 @@ def verify(report_path, ops_path):
     verdict = verify_rows.get("Exportstatus", {}).get("Wert / Summe der Teile")
     check(verdict in ("VALIDATED_FOR_EXPORT", "VERIFICATION_INCOMPLETE", "NOT_VALIDATED"), "F: states a verdict", str(verdict))
     check(str(verdict) in str(report_path), "the verdict is in the file name", str(verdict))
+
+    # ── rides typed on a note: the sheet F line, sheet H and the verdict agree with A ─────────────
+    note_line = next((r["Wert / Summe der Teile"] for r in f_rows
+                      if r["Abschnitt"] == "Pruefergebnisse und Einschraenkungen" and r["Posten"] == "Fahrten laut Notiz"), None)
+    check((note_line is None) == (not typed and "Fahrt laut Notiz nicht platziert" not in
+                                    {r[3] for r in book["H Ereignisse"].iter_rows(values_only=True) if len(r) > 3}),
+          "F: the line 'Fahrten laut Notiz' is there exactly when a ride was typed on a note", str(note_line))
+    if note_line is not None:
+        found = re.fullmatch(r"(\d+), davon nicht platziert: (\d+)", str(note_line))
+        check(bool(found), "F: the line reads 'n, davon nicht platziert: m'", str(note_line))
+        seen, unplaced = (int(found[1]), int(found[2])) if found else (0, 0)
+        h_rows = list(book["H Ereignisse"].iter_rows(values_only=True))
+        start = next((i for i, r in enumerate(h_rows) if len(r) > 1 and r[1] == "Fahrt laut Notiz"), None)
+        listed = [r for r in h_rows[start + 1:] if r[1]] if start is not None else []
+        shown = [r for r in listed if r[11] in ("ja", "nein")]
+        check(len(shown) == seen and sum(1 for r in shown if r[11] == "ja") == len(typed) == seen - unplaced,
+              "H: one row per ride typed on a note; the placed ones are the rides of A marked laut Notiz",
+              f"{len(shown)} rows, {len(typed)} placed in A, F says {seen} / {unplaced}")
+        by_note_ride = {str(r["Quelle"]).rsplit(" / ", 1)[-1]: r for r in rides if r["Fahrt-ID"] in typed}
+        as_typed = [r[1] for r in shown if r[11] == "ja" and not (
+            r[1] in by_note_ride and by_note_ride[r[1]]["Abholort"] == r[6] and by_note_ride[r[1]]["Zielort"] == r[7]
+            and by_note_ride[r[1]]["Kilometer"] == r[8] and by_note_ride[r[1]]["Fahrtbeginn"] == r[9]
+            and by_note_ride[r[1]]["Fahrtende"] == r[10] and by_note_ride[r[1]]["Fahrer"] == r[4]
+            and by_note_ride[r[1]]["Kennzeichen"] == r[5])]
+        check(not as_typed, "A: every placed ride typed on a note carries its sheet H row's addresses, km, times, driver and plate",
+              f"{len(as_typed)} differ")
+        flagged = [r for r in h_rows if len(r) > 3 and r[3] == "Fahrt laut Notiz nicht platziert"]
+        check(len(flagged) == unplaced and all(r[1] == "Fahrer" for r in flagged),
+              "H: every ride not placed is a discrepancy row naming its note's driver", f"{len(flagged)} rows, {unplaced} not placed")
+        check(not (unplaced and verdict == "VALIDATED_FOR_EXPORT"), "F: not VALIDATED while a ride typed on a note is not placed",
+              f"{unplaced} not placed, verdict {verdict}")
 
     # ── B: the calendar ──────────────────────────────────────────────────────
     _, b_rows = table(book, "B Monatsuebersicht")
@@ -411,9 +447,11 @@ def verify(report_path, ops_path):
             groups[r[key]].append((instant(r["Fahrtbeginn"]), r["Fahrt-ID"]))
         for spans in groups.values():
             spans.sort()
-            pairs |= {(key, a[1], b[1]) for a, b in zip(spans, spans[1:])}
-    check(len(g_rows) == len(pairs), "G: one row per consecutive completed pair (vehicle and driver)",
+            pairs |= {(key, a[1], b[1]) for a, b in zip(spans, spans[1:]) if a[1] not in typed and b[1] not in typed}
+    check(len(g_rows) == len(pairs), "G: one row per consecutive completed pair (vehicle and driver), none with a ride typed on a note",
           f"{len(g_rows)} rows, {len(pairs)} pairs")
+    check(not any(r["Fahrt-ID frueher"] in typed or r["Fahrt-ID spaeter"] in typed for r in g_rows),
+          "G: no route pair names a ride typed on a note", f"{len(typed)} typed rides")
     status = Counter(r["Status"] for r in g_rows)
     check(set(status) <= STATUSES, "G: only the four statuses", json.dumps(status))
     gap_wrong, fit_wrong = [], []
@@ -447,7 +485,17 @@ def verify(report_path, ops_path):
     orphan, owner_wrong, leg_bad = [], [], []
     returns_home = source.get("Rueckkehr zum Betriebssitz am Schichtende")
     base_point = (source.get("Betriebssitz Breite"), source.get("Betriebssitz Laenge"))
-    home_legs = [leg for leg in legs if leg["Zweck"] == RETURN_PURPOSE]
+    # The leg that runs to the base before a typed ride carries the return purpose and the typed ride as its next ride: it is
+    # a boundary leg, not the shift's return home.
+    home_legs = [leg for leg in legs if leg["Zweck"] == RETURN_PURPOSE and leg["Fahrt-ID nachher"] not in typed]
+    boundary = [leg for leg in legs if leg["Zweck"] == RETURN_PURPOSE and leg["Fahrt-ID nachher"] in typed]
+    bad_boundary = []
+    for leg in boundary:
+        prev = by_id.get(leg["Fahrt-ID vorher"]) if leg["Fahrt-ID vorher"] else None
+        if not prev or leg["Von"] != prev["Zielort"] or (leg["Nach Breite"], leg["Nach Laenge"]) != base_point:
+            bad_boundary.append(leg["Leerfahrt-ID"])
+    check(not bad_boundary, "L: a leg before a typed ride runs from the previous ride to the base, never to the typed address",
+          f"{len(boundary)} legs, {len(bad_boundary)} differ")
     for leg in home_legs:
         prev = by_id.get(leg["Fahrt-ID vorher"]) if leg["Fahrt-ID vorher"] else None
         if not prev or prev["Status"] != "abgeschlossen":
@@ -471,10 +519,12 @@ def verify(report_path, ops_path):
             last_ride[r["Schicht"]] = r
     home_by_shift = Counter(leg["Schicht"] for leg in home_legs)
     part_one = {r["Schicht"] for r in planned if r["Teil"] == 1}
+    # A shift whose last ride is typed has no return leg: the car is where the office's ride ended, which nobody measured.
+    last_ride_untyped = {s: r for s, r in last_ride.items() if r["Fahrt-ID"] not in typed}
     if returns_home == "Ja":
-        missing = [s for s in last_ride if home_by_shift.get(s, 0) != 1]
+        missing = [s for s in last_ride_untyped if home_by_shift.get(s, 0) != 1]
         wrong_start = [leg["Leerfahrt-ID"] for leg in home_legs if leg["Fahrt-ID vorher"] != last_ride.get(leg["Schicht"], {}).get("Fahrt-ID")]
-        check(not missing, "L: every shift with a completed ride returns to the base exactly once", f"{len(missing)} of {len(last_ride)} do not")
+        check(not missing, "L: every shift with a completed ride returns to the base exactly once", f"{len(missing)} of {len(last_ride_untyped)} do not")
         check(not wrong_start, "L: every return starts at its shift's last completed ride", f"{len(wrong_start)} do not")
     else:
         extra = [leg for leg in home_legs if leg["Schicht"] not in part_one]
