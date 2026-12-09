@@ -289,18 +289,18 @@ BEGIN
   IF v_n <> 1 THEN
     RAISE EXCEPTION 'org uuid self-check 1: the shape CHECK is missing';
   END IF;
-  IF NOT ('7b118561-0f8e-4816-a93f-d6e9c770cfd0' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-     OR ('7B118561-0F8E-4816-A93F-D6E9C770CFD0' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN
+  IF NOT ('5b0a0000-0000-4000-8000-00000000ee01' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+     OR ('5B0A0000-0000-4000-8000-00000000EE01' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN
     RAISE EXCEPTION 'org uuid self-check 1: the CHECK pattern does not hold lower case';
   END IF;
 
   -- 2. the normaliser: trims, lower-cases, NULL for the rest, never raises.
-  IF app_private.partner_org_uuid_normalise('  7B118561-0F8E-4816-A93F-D6E9C770CFD0 ')
-       IS DISTINCT FROM '7b118561-0f8e-4816-a93f-d6e9c770cfd0'
+  IF app_private.partner_org_uuid_normalise('  5B0A0000-0000-4000-8000-00000000EE01 ')
+       IS DISTINCT FROM '5b0a0000-0000-4000-8000-00000000ee01'
      OR app_private.partner_org_uuid_normalise('not-a-uuid') IS NOT NULL
      OR app_private.partner_org_uuid_normalise('') IS NOT NULL
      OR app_private.partner_org_uuid_normalise(NULL) IS NOT NULL
-     OR app_private.partner_org_uuid_normalise('7b118561-0f8e-4816-a93f-d6e9c770cfd0x') IS NOT NULL THEN
+     OR app_private.partner_org_uuid_normalise('5b0a0000-0000-4000-8000-00000000ee01x') IS NOT NULL THEN
     RAISE EXCEPTION 'org uuid self-check 2: the normaliser answers wrongly';
   END IF;
 
@@ -366,10 +366,10 @@ BEGIN
         p_company_id => v_co, p_partner => 'selfcheck', p_key_hash => v_hash,
         p_sealed_token => NULL, p_external_company_id => 'x1',
         p_external_company_name => 'x', p_connected_by => NULL,
-        p_uber_org_uuid => '  7B118561-0F8E-4816-A93F-D6E9C770CFD0 ');
+        p_uber_org_uuid => '  5B0A0000-0000-4000-8000-00000000EE01 ');
       SELECT uber_org_uuid INTO v_val FROM public.partner_connections
        WHERE company_id = v_co AND partner = 'selfcheck' AND status = 'active';
-      IF v_val IS DISTINCT FROM '7b118561-0f8e-4816-a93f-d6e9c770cfd0' THEN
+      IF v_val IS DISTINCT FROM '5b0a0000-0000-4000-8000-00000000ee01' THEN
         RAISE EXCEPTION 'org uuid self-check 6: connect did not store the normalised value (%)', v_val;
       END IF;
 
@@ -377,7 +377,7 @@ BEGIN
       PERFORM public.partner_pull_record(p_company_id => v_co, p_partner => 'selfcheck');
       SELECT uber_org_uuid INTO v_val FROM public.partner_connections
        WHERE company_id = v_co AND partner = 'selfcheck' AND status = 'active';
-      IF v_val IS DISTINCT FROM '7b118561-0f8e-4816-a93f-d6e9c770cfd0' THEN
+      IF v_val IS DISTINCT FROM '5b0a0000-0000-4000-8000-00000000ee01' THEN
         RAISE EXCEPTION 'org uuid self-check 6: a pull that read no fleet answer changed the value';
       END IF;
 

@@ -34,7 +34,9 @@ import { loadRealTripRows } from '../utils/simulatedRides/realTripsLoader';
 import { loadTariffTripRows } from '../utils/simulatedRides/fareTariffLoader';
 import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAvailability';
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
-import { buildMonthReport } from '../utils/simulatedRides/monthWorkbook';
+import { buildMonthReport, reportNameBasis, type ReportNameBasis } from '../utils/simulatedRides/monthWorkbook';
+import { verifyMonth } from '../utils/simulatedRides/monthVerification';
+import { loadUberOrgUuid } from '../lib/partnerOrgUuid';
 import { buildOperationalReport } from '../utils/simulatedRides/operationalReport';
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
@@ -145,6 +147,7 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
+  const [uberOrgUuid, setUberOrgUuid] = useState<string | null>(null);
   const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
@@ -187,6 +190,15 @@ export default function SimulatedRidesPage() {
         if (live) setLoadFailed(true);
       }
     })();
+    return () => { live = false; };
+  }, [companyId]);
+
+  // Read once per page load (and company): the Fahrtenbuch report takes Uber's file name with it.
+  useEffect(() => {
+    setUberOrgUuid(null);
+    if (!companyId) return;
+    let live = true;
+    void loadUberOrgUuid(companyId, supabase).then(value => { if (live) setUberOrgUuid(value); });
     return () => { live = false; };
   }, [companyId]);
 
@@ -339,7 +351,15 @@ export default function SimulatedRidesPage() {
     }
   };
 
-  const downloadReport = (build: typeof buildMonthReport | typeof buildOperationalReport | typeof buildMonthClosing) => {
+  const naming = { uberOrgUuid };
+  const nameBasis: ReportNameBasis | null = useMemo(
+    () => (calendarResult ? reportNameBasis(verifyMonth(calendarResult), naming) : null),
+    // `naming` is rebuilt every render; its one field is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [calendarResult, uberOrgUuid],
+  );
+
+  const downloadReport = (build: (result: FullMonthResult) => { fileName: string; payload: Parameters<typeof deliverWorkbookPayload>[0] }) => {
     if (!calendarResult) return;
     try {
       const { fileName, payload } = build(calendarResult);
@@ -359,7 +379,7 @@ export default function SimulatedRidesPage() {
       const built = await buildFahrtenbuchZip(calendarResult, new Date(), {
         fetchWorkbook: payload => fetchWorkbook(payload),
         renderPdf: getStundennachweisBlob,
-      });
+      }, naming);
       triggerDownload(built.blob, built.fileName);
       setZipNotice({
         withheld: built.set.withheld.map(w => w.driverName),
@@ -443,10 +463,15 @@ export default function SimulatedRidesPage() {
       </Card>
 
       {calendarResult ? (
-        <CalendarResult result={calendarResult} onDownload={() => downloadReport(buildMonthReport)}
+        <CalendarResult result={calendarResult} onDownload={() => downloadReport(r => buildMonthReport(r, undefined, naming))}
           onDownloadOperational={() => downloadReport(buildOperationalReport)}
           onDownloadClosing={() => downloadReport(buildMonthClosing)}
           onDownloadZip={() => { void downloadZip(); }} />
+      ) : null}
+      {calendarResult && nameBasis && nameBasis !== 'uber' ? (
+        <Alert tone="neutral" role="note">
+          {t(nameBasis === 'org_uuid_missing' ? 'simrides.cal.fileName.orgUuidMissing' : 'simrides.cal.fileName.notValidated')}
+        </Alert>
       ) : null}
       {calendarResult && zipNotice ? (
         <div className="grid grid-cols-1 gap-3">

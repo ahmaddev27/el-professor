@@ -242,7 +242,7 @@ DECLARE
   v_set constant text := 'UPDATE partner_connections SET uber_org_uuid = %L WHERE id = ''5b000000-0000-4000-8000-000000000001'' RETURNING uber_org_uuid';
 BEGIN
   PERFORM _po_rec(1, 'the CHECK refuses an upper-case uuid',
-    _po_call('owner', format(v_set, '7B118561-0F8E-4816-A93F-D6E9C770CFD0')), 'ERR 23514 (no hint)');
+    _po_call('owner', format(v_set, '5B0A0000-0000-4000-8000-00000000EE01')), 'ERR 23514 (no hint)');
   PERFORM _po_rec(2, 'the CHECK refuses a value that is not a uuid',
     _po_call('owner', format(v_set, 'not-a-uuid')), 'ERR 23514 (no hint)');
   PERFORM _po_rec(3, 'the CHECK accepts a lower-case uuid',

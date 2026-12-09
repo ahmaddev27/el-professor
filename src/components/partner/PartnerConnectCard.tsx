@@ -43,6 +43,7 @@ import {
   Button,
   Field,
   Input,
+  LtrFigure,
 } from '../ui';
 
 interface Connection {
@@ -53,6 +54,7 @@ interface Connection {
   last_success_at: string | null;
   last_error: string | null;
   connected_at: string;
+  uber_org_uuid: string | null;
 }
 
 /** The function's stable reasons, against what the operator is told. */
@@ -109,7 +111,7 @@ export function PartnerConnectCard({ companyId, onChanged }: PartnerConnectCardP
     try {
       const { data, error } = await supabase
         .from('partner_connections')
-        .select('id, partner, external_company_name, status, last_success_at, last_error, connected_at')
+        .select('id, partner, external_company_name, status, last_success_at, last_error, connected_at, uber_org_uuid')
         .eq('company_id', companyId)
         .neq('status', 'revoked')
         .order('connected_at', { ascending: false })
@@ -220,6 +222,16 @@ export function PartnerConnectCard({ companyId, onChanged }: PartnerConnectCardP
             <Alert tone="caution" title={t('partner.connect.lastErrorTitle')}>
               {connection.last_error}
             </Alert>
+          ) : null}
+          {connection.status === 'active' ? (
+            <p className="text-sm text-fg-muted">
+              {connection.uber_org_uuid ? (
+                <>
+                  {t('partner.connect.orgUuid.label')}{' '}
+                  <LtrFigure>{connection.uber_org_uuid.slice(0, 8)}…</LtrFigure>
+                </>
+              ) : t('partner.connect.orgUuid.missing')}
+            </p>
           ) : null}
           <p className="text-sm text-fg-muted">{t('partner.connect.replaceHint')}</p>
         </div>

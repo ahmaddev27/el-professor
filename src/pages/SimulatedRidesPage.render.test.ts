@@ -44,6 +44,11 @@ const world = vi.hoisted(() => ({
   zipDownloads: [] as string[],
   zipFailures: [] as string[],
   built: [] as unknown[],
+  /** 09.12.2026: the live connection's stored Uber organisation uuid, and whether reading it fails. */
+  orgUuid: null as string | null,
+  connectionError: false,
+  /** The naming each Fahrtenbuch report build was handed. */
+  namings: [] as unknown[],
   /** Round 8 S8: the company's stored simulation settings row, none, or a failed read. */
   simulationRow: null as Record<string, unknown> | null,
   simulationError: false,
@@ -75,6 +80,7 @@ const fake = createFakeSupabase(call => {
     return world.tariffError ? { data: null, error: { message: 'boom' } } : { data: world.tariffTrips, error: null };
   }
   if (call.table === 'fahrtenbuch_trips' && world.tripsError) return { data: null, error: { message: 'boom' } };
+  if (call.table === 'partner_connections' && world.connectionError) return { data: null, error: { message: 'boom' } };
   if (call.table === 'company_simulation_settings' && world.simulationError) return { data: null, error: { message: 'boom' } };
   const rows: Record<string, unknown[]> = {
     cars: [
@@ -90,6 +96,7 @@ const fake = createFakeSupabase(call => {
     werkstatt_checks: [],
     fahrtenbuch_trips: world.realTrips,
     company_simulation_settings: world.simulationRow ? [world.simulationRow] : [],
+    partner_connections: [{ uber_org_uuid: world.orgUuid }],
   };
   return { data: rows[call.table] ?? [], error: null };
 });
@@ -182,7 +189,7 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
 });
 vi.mock('../utils/simulatedRides/monthWorkbook', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/monthWorkbook')>()),
-  buildMonthReport: (result: unknown) => { world.built.push(result); return { fileName: 'SIMULIERT_test.xlsx', payload: { version: 1, sheets: [] } }; },
+  buildMonthReport: (result: unknown, _verification?: unknown, naming?: unknown) => { world.built.push(result); world.namings.push(naming); return { fileName: 'SIMULIERT_test.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
 vi.mock('../utils/simulatedRides/operationalReport', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/operationalReport')>()),
@@ -272,6 +279,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.zipServiceFails = false;
     world.zipDownloads.length = 0;
     world.zipFailures.length = 0;
+    world.orgUuid = null;
+    world.connectionError = false;
+    world.namings.length = 0;
     world.built.length = 0;
     world.simulationRow = null;
     world.simulationError = false;
@@ -352,6 +362,50 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(world.zipDownloads[0]).toMatch(/^SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_.*\.zip$/);
     // The three existing downloads are untouched by the fourth.
     expect(world.delivered).toEqual([]);
+  });
+
+  it('says the Uber id is missing beside the downloads, and hands the report no uuid', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID fehlt');
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
+    expect(world.namings).toEqual([{ uberOrgUuid: null }]);
+  });
+
+  it('a failed connection read is the same missing-id line, never a crash', async () => {
+    world.connectionError = true;
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID fehlt');
+  });
+
+  it('with the id known and a validated month, says nothing and hands the uuid on', async () => {
+    world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const text = collect(renderer.root);
+    expect(text).not.toContain('Die Uber-Organisations-ID fehlt');
+    expect(text).not.toContain('nicht „VALIDATED FOR EXPORT“');
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
+    expect(world.namings).toEqual([{ uberOrgUuid: '5b0a0000-0000-4000-8000-00000000dd01' }]);
+  });
+
+  it('with the id known and a month that is not validated, says the month is the reason', async () => {
+    world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
+    world.injectViolation = true;
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const text = collect(renderer.root);
+    expect(text).toContain('nicht „VALIDATED FOR EXPORT“');
+    expect(text).not.toContain('Die Uber-Organisations-ID fehlt');
   });
 
   it('with no saved point, the company address found at house level is the base, labelled as derived', async () => {

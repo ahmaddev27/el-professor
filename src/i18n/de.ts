@@ -8117,4 +8117,10 @@ export const de = {
   'imp.pull.outcome.unknown_status':   'Status ohne Regel, Tag zurückgehalten',
   'imp.trips.status.canceledByDriver': 'Storniert (Fahrer)',
   'imp.trips.status.canceledByRider':  'Storniert (Fahrgast)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'partner.connect.orgUuid.label':        'Uber-Organisation:',
+  'partner.connect.orgUuid.missing':      'Uber-Organisations-ID noch nicht übernommen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
+  'simrides.cal.fileName.notValidated':   'Der Monat ist nicht „VALIDATED FOR EXPORT“, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen und nicht den Namen wie bei Uber.',
+  'simrides.cal.fileName.orgUuidMissing': 'Die Uber-Organisations-ID fehlt, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
 } as const;

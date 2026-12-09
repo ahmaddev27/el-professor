@@ -7662,4 +7662,8 @@ export const ar: PartialDictionary = {
   'imp.pull.outcome.unknown_status': 'حالة بلا قاعدة، اليوم محجوز',
   'imp.trips.status.canceledByDriver': 'ملغاة (السائق)',
   'imp.trips.status.canceledByRider': 'ملغاة (الراكب)',
+  'partner.connect.orgUuid.label': 'مؤسسة Uber:',
+  'partner.connect.orgUuid.missing': 'لم يتم أخذ معرّف مؤسسة Uber بعد. اضغط «Fahrer aus Reidey aktualisieren» في صفحة Fahrer.',
+  'simrides.cal.fileName.notValidated': 'الشهر ليس في حالة «VALIDATED FOR EXPORT»، لذلك يحتفظ ملف Fahrtenbuch باسمه السابق وليس بالاسم على طريقة Uber.',
+  'simrides.cal.fileName.orgUuidMissing': 'معرّف مؤسسة Uber غير موجود، لذلك يحتفظ ملف Fahrtenbuch باسمه السابق. اضغط «Fahrer aus Reidey aktualisieren» في صفحة Fahrer.',
 };

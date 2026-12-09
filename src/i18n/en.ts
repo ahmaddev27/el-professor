@@ -8043,4 +8043,10 @@ export const en: PartialDictionary = {
   'imp.pull.outcome.unknown_status':   'Status without a rule, day held',
   'imp.trips.status.canceledByDriver': 'Cancelled (driver)',
   'imp.trips.status.canceledByRider':  'Cancelled (rider)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'partner.connect.orgUuid.label':        'Uber organisation:',
+  'partner.connect.orgUuid.missing':      'Uber organisation ID not taken over yet. Press “Fahrer aus Reidey aktualisieren” on the Fahrer page.',
+  'simrides.cal.fileName.notValidated':   'The month is not “VALIDATED FOR EXPORT”, so the Fahrtenbuch file keeps its earlier name and not the Uber-style one.',
+  'simrides.cal.fileName.orgUuidMissing': 'The Uber organisation ID is missing, so the Fahrtenbuch file keeps its earlier name. Press “Fahrer aus Reidey aktualisieren” on the Fahrer page.',
 };
