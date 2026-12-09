@@ -8150,4 +8150,7 @@ export const de = {
   'notes.rides.problem.denied':    'Dafür fehlt die Berechtigung.',
   'notes.rides.problem.immutable': 'Eine Fahrt kann nicht auf eine andere Notiz oder ein anderes Unternehmen verschoben werden.',
   'notes.rides.problem.rule':      'Die Angaben verstoßen gegen eine Regel: Kilometer über 0, Ende nach Beginn, höchstens 12 Stunden.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.check.code.noteRidesPlaced': 'Fahrten laut Notiz genau wie erfasst in der Datei',
 } as const;

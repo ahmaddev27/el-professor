@@ -8076,4 +8076,7 @@ export const en: PartialDictionary = {
   'notes.rides.problem.denied':    'You do not have the right to do this.',
   'notes.rides.problem.immutable': 'A ride cannot be moved to another note or company.',
   'notes.rides.problem.rule':      'The entry breaks a rule: kilometres above 0, end after start, at most 12 hours.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.check.code.noteRidesPlaced': 'Rides typed on a note are in the file exactly as typed',
 };

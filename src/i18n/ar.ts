@@ -7691,4 +7691,5 @@ export const ar: PartialDictionary = {
   'notes.rides.problem.denied': 'لا تملك الصلاحية لهذا الإجراء.',
   'notes.rides.problem.immutable': 'لا يمكن نقل الرحلة إلى ملاحظة أخرى أو شركة أخرى.',
   'notes.rides.problem.rule': 'البيانات تخالف قاعدة: الكيلومترات أكبر من 0، والنهاية بعد البداية، وبحد أقصى 12 ساعة.',
+  'simrides.cal.check.code.noteRidesPlaced': 'الرحلات المسجّلة على الملاحظة (Notiz) موجودة في الملف تماماً كما أُدخلت',
 };
