@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from './fahrtenbuchExport';
-import { tripDay } from '../../supabase/functions/_shared/uber-trips-core';
+import { tripDay, KNOWN_TRIP_STATUSES, TRIP_STATUS_MAX_CODEPOINTS, isStorableTripStatus } from '../../supabase/functions/_shared/uber-trips-core';
 
 // The pull writes the importer's own 18 columns plus eight uber_* keys into
 // raw_data_json, in SQL. This reads the migration and holds that construction
@@ -11,6 +12,21 @@ const MIGRATION = readFileSync(
   fileURLToPath(new URL('../../supabase/migrations/20261209100000_uber_trips_pull.sql', import.meta.url)),
   'utf8',
 );
+
+// The raw record and the status rule are restated by later migrations, so they
+// are read from the newest migration that defines them; the first file stays
+// the one for everything it alone defines (the import, the dispatch-day rule).
+const MIGRATIONS_DIR = fileURLToPath(new URL('../../supabase/migrations/', import.meta.url));
+function newestDefining(needle: string): { file: string; text: string } {
+  const hits = readdirSync(MIGRATIONS_DIR).filter(f => f.endsWith('.sql'))
+    .filter(f => readFileSync(join(MIGRATIONS_DIR, f), 'utf8').includes(needle)).sort();
+  if (hits.length === 0) throw new Error(`no migration defines ${needle}`);
+  const file = hits[hits.length - 1];
+  return { file, text: readFileSync(join(MIGRATIONS_DIR, file), 'utf8') };
+}
+const RAW = newestDefining('FUNCTION app_private.uber_trip_raw');
+const VALID = newestDefining('FUNCTION app_private.uber_trip_valid');
+const SUSPECT = newestDefining('FUNCTION app_private.uber_trip_status_suspect');
 
 const EXTRA_KEYS = [
   'uber_trip_uuid', 'uber_driver_uuid', 'uber_vehicle_uuid', 'uber_service_type',
@@ -26,7 +42,7 @@ function between(text: string, start: string, end: string): string {
 }
 
 const rawBody = (text: string) =>
-  between(text, 'FUNCTION app_private.uber_trip_raw', 'FUNCTION app_private.uber_trip_import_for');
+  between(text, 'FUNCTION app_private.uber_trip_raw', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
 const importBody = (text: string) =>
   between(text, 'FUNCTION app_private.uber_trip_import_for', 'REVOKE ALL ON FUNCTION app_private.uber_trip_day');
 
@@ -38,6 +54,38 @@ function missingKeys(text: string): string[] {
   return [...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !body.includes(`'${k}'`));
 }
 
+// The status word of the raw record: Storniert only for the two known
+// cancellations, the source's own text for anything else.
+function statusWordProblems(body: string): string[] {
+  const problems: string[] = [];
+  if (!body.includes("'Abgeschlossen'")) problems.push('no Abgeschlossen');
+  if (!body.includes("'Storniert'")) problems.push('no Storniert');
+  if (!/ELSE t ->> 'status'/.test(body)) problems.push('the unknown status is not verbatim');
+  if (/ELSE 'Storniert'/.test(body)) problems.push('every unknown status is called Storniert');
+  return problems;
+}
+
+// The writer's status length rule against the shared constant.
+function statusLimitProblems(validBody: string): string[] {
+  return validBody.includes(`char_length(t ->> 'status') > ${TRIP_STATUS_MAX_CODEPOINTS}`)
+    ? [] : ['the status length limit is not the shared constant'];
+}
+
+// The suspect rule is exactly two traces, each a pairing: both clock times, or
+// a fare and a distance above zero. Operands are read as the migration writes
+// them, through t ->> 'key' with an optional coalesce and cast.
+function suspectProblems(body: string): string[] {
+  const norm = body.replace(/\s+/g, ' ');
+  const times = /\(t ->> 'started_at'\) IS NOT NULL AND \(t ->> 'arrived_at'\) IS NOT NULL/;
+  const money = /coalesce\(\(t ->> 'fare_cents'\)::numeric, 0\) > 0 AND coalesce\(\(t ->> 'distance_km'\)::numeric, 0\) > 0/;
+  const problems: string[] = [];
+  if (!times.test(norm)) problems.push('the clock-time trace is not started_at AND arrived_at');
+  if (!money.test(norm)) problems.push('the money trace is not fare_cents > 0 AND distance_km > 0');
+  if (!/IS NOT NULL\) OR \(?\s*coalesce|IS NOT NULL\) OR coalesce/.test(norm)) problems.push('the two traces are not alternatives');
+  if (/rider_total_cents|payment_method|plate/.test(norm)) problems.push('a non-trace operand is read');
+  return problems;
+}
+
 function headerList(text: string): string[] {
   const body = importBody(text);
   const list = between(body, "jsonb_build_array('Datum/Uhrzeit", "'uber_pull')");
@@ -46,7 +94,7 @@ function headerList(text: string): string[] {
 
 describe('the Uber trips pull raw record', () => {
   it('names every importer column and the eight uber keys', () => {
-    expect(missingKeys(MIGRATION)).toEqual([]);
+    expect(missingKeys(RAW.text)).toEqual([]);
   });
 
   it('stores the importer\'s 18 headers, in order, as the import\'s source columns', () => {
@@ -82,12 +130,78 @@ describe('the Uber trips pull raw record', () => {
   });
 
   it('control: a copy without one key is caught', () => {
-    const broken = MIGRATION.replace("'Kilometer', CASE", "'Km', CASE");
+    const broken = RAW.text.replace("'Kilometer', CASE", "'Km', CASE");
+    expect(broken).not.toBe(RAW.text);
     expect(missingKeys(broken)).toEqual(['Kilometer']);
   });
 
   it('control: a copy with a header dropped from the import is caught', () => {
     const broken = MIGRATION.replace("'Trinkgeld', 'Kilometer', 'Zahlungsart', 'Abholort'", "'Kilometer', 'Zahlungsart', 'Abholort'");
     expect(headerList(broken)).not.toEqual(FAHRTENBUCH_ORIGINAL_COLUMNS);
+  });
+
+  it('Fahrtstatus is the two German words for the known ones and the source text verbatim otherwise', () => {
+    const body = rawBody(RAW.text);
+    expect(statusWordProblems(body)).toEqual([]);
+    const keys = [...body.matchAll(/^\s+'([^']+)',/gm)].map(m => m[1]);
+    expect(new Set([...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !keys.includes(k)))).toEqual(new Set());
+  });
+
+  it('control: a copy that calls every unknown status Storniert is caught', () => {
+    const body = rawBody(RAW.text);
+    const broken = body.replace(/ELSE t ->> 'status'/, "ELSE 'Storniert'");
+    expect(broken).not.toBe(body);
+    expect(statusWordProblems(broken)).toContain('every unknown status is called Storniert');
+    expect(statusWordProblems(broken)).toContain('the unknown status is not verbatim');
+  });
+});
+
+describe('the status rule: the writer and the edge job agree', () => {
+  const validBody = between(VALID.text, 'FUNCTION app_private.uber_trip_valid', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
+
+  it('is read from the newest migration that defines each function', () => {
+    expect(VALID.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+    expect(RAW.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+    expect(SUSPECT.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+  });
+
+  it('the writer takes a string that is not blank and has at most 64 code points', () => {
+    expect(validBody).toContain("!~ '[^ \\t\\n\\r\\f\\v]'");
+    expect(statusLimitProblems(validBody)).toEqual([]);
+    expect(validBody).not.toMatch(/status'\) (NOT )?IN/);
+    expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS))).toBe(true);
+    expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS + 1))).toBe(false);
+  });
+
+  it('the known statuses are the ones the apply names', () => {
+    const apply = VALID.text.slice(VALID.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
+    expect(apply).toContain("IN ('rider_cancelled', 'driver_cancelled')");
+    expect(apply).toContain("= 'completed'");
+    expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
+  });
+
+  const suspectBody = between(SUSPECT.text, 'FUNCTION app_private.uber_trip_status_suspect', 'REVOKE ALL ON FUNCTION app_private.uber_trip_status_suspect');
+
+  it('the suspect rule is two traces: both times, or a fare and a distance, and nothing else', () => {
+    expect(suspectProblems(suspectBody)).toEqual([]);
+  });
+
+  it('control: the suspect checker rejects each mutated copy of the rule', () => {
+    const mutate = (from: string | RegExp, to: string) => {
+      const out = suspectBody.replace(from, to);
+      expect(out).not.toBe(suspectBody);
+      return suspectProblems(out);
+    };
+    expect(mutate(" AND (t ->> 'arrived_at') IS NOT NULL", '')).not.toEqual([]);
+    expect(mutate("(t ->> 'arrived_at') IS NOT NULL", "(t ->> 'fare_cents') IS NOT NULL")).not.toEqual([]);
+    expect(mutate("(t ->> 'distance_km')::numeric, 0) > 0", "(t ->> 'distance_km')::numeric, 0) >= 0")).not.toEqual([]);
+    expect(mutate("coalesce((t ->> 'fare_cents')::numeric, 0) > 0\n        AND", "(t ->> 'started_at') IS NOT NULL AND")).not.toEqual([]);
+    expect(mutate("'distance_km'", "'rider_total_cents'")).not.toEqual([]);
+  });
+
+  it('control: a copy with the 64 raised is caught', () => {
+    const broken = validBody.replace('> 64', '> 65');
+    expect(broken).not.toBe(validBody);
+    expect(statusLimitProblems(broken)).not.toEqual([]);
   });
 });

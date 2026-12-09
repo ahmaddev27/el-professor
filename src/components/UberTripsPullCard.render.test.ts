@@ -164,6 +164,27 @@ describe('UberTripsPullCard', () => {
     expect(text).toContain('07.12.2026');
   });
 
+  it('a run with trips to review counts them and says nothing was discarded', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [{ ...run('2026-12-07', 'imported'), rows_needs_review: 3 }];
+    const text = textOf(await render());
+    expect(text).toContain('3');
+    expect(text).toContain('Fahrten zur Prüfung');
+    expect(text).toContain('nichts wurde verworfen');
+  });
+
+  it('one trip to review reads in the singular', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [{ ...run('2026-12-07', 'imported'), rows_needs_review: 1 }];
+    expect(textOf(await render())).toContain('Fahrt zur Prüfung');
+  });
+
+  it('a run with nothing to review draws no count (control)', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [{ ...run('2026-12-07', 'imported'), rows_needs_review: 0 }];
+    expect(textOf(await render())).not.toContain('zur Prüfung');
+  });
+
   it('no run yet says so', async () => {
     world.connections = [{ id: 'c1' }];
     expect(textOf(await render())).toContain('Es ist noch kein Abruf gelaufen.');

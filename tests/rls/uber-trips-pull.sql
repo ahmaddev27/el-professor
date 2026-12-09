@@ -103,7 +103,7 @@ DECLARE v_fn text;
 BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
     'public.uber_trip_pull_claim(uuid, date, date)',
-    'public.uber_trip_pull_settle(uuid, text, text, integer, integer, integer, jsonb)',
+    'public.uber_trip_pull_settle(uuid, text, text, integer, integer, integer, jsonb, integer)',
     'public.fahrtenbuch_uber_trips_apply(uuid, date, date, date[], jsonb)'] LOOP
     PERFORM _utk_ok('shape: ' || v_fn || ' is a definer for service_role only',
       to_regprocedure(v_fn) IS NOT NULL
@@ -238,8 +238,10 @@ BEGIN
     PERFORM _utk_ok('validate: a trip without ' || v_k || ' is refused',
       _utk_state(format(v_sql, co, jsonb_build_array(good - v_k))) = '22023');
   END LOOP;
-  PERFORM _utk_ok('validate: an unknown status is refused',
-    _utk_state(format(v_sql, co, jsonb_build_array(good || '{"status": "refunded"}'))) = '22023');
+  PERFORM _utk_ok('validate: an unknown status is stored, not refused (20261209110000)',
+    _utk_state(format(v_sql, co, jsonb_build_array(good || '{"status": "refunded"}'))) = 'ok');
+  PERFORM _utk_ok('validate: a blank status is still refused',
+    _utk_state(format(v_sql, co, jsonb_build_array(good || '{"status": "  "}'))) = '22023');
   PERFORM _utk_ok('validate: a negative fare is refused',
     _utk_state(format(v_sql, co, jsonb_build_array(good || '{"fare_cents": -1}'))) = '22023');
   PERFORM _utk_ok('validate: a fractional fare is refused',
@@ -366,8 +368,20 @@ BEGIN
     ('trip_distance', false, '{"distance_km": "7.5"}', NULL),
     ('trip_status', true, '{"status": "rider_cancelled"}', NULL),
     ('trip_status', true, '{"status": "driver_cancelled"}', NULL),
-    ('trip_status', false, '{"status": "refunded"}', NULL),
-    ('trip_status', false, '{"status": "Completed"}', NULL),
+    ('trip_status', true, '{"status": "refunded"}', NULL),
+    ('trip_status', true, '{"status": "Completed"}', NULL),
+    ('trip_status', true, '{"status": "canceled"}', NULL),
+    ('trip_status', true, '{"status": " x "}', NULL),
+    ('trip_status', true, '{"status": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}', NULL),
+    ('trip_status', true, '{"status": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}', NULL),
+    ('trip_status', false, '{"status": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}', NULL),
+    ('trip_status', false, '{"status": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}', NULL),
+    ('trip_status', false, '{"status": ""}', NULL),
+    ('trip_status', false, '{"status": "   "}', NULL),
+    ('trip_status', false, '{"status": "\t\n"}', NULL),
+    ('trip_status', false, '{"status": 3}', NULL),
+    ('trip_status', false, '{"status": true}', NULL),
+    ('trip_status', false, '{"status": ["completed"]}', NULL),
     ('trip_status', false, '{"status": null}', NULL),
     ('trip_position', true, '{"vehicle_position_at_dispatch": {"lat": 90, "lon": -180}}', NULL),
     ('trip_position', true, '{"vehicle_position_at_dispatch": {"lat": -90, "lon": 180}}', NULL),
