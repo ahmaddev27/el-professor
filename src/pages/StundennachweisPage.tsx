@@ -593,11 +593,12 @@ export function applyMustIncludeNotesToRows(
 // Divide by 100 for euros. This is the canonical formula used by both the
 // generator and the live display — they must be identical.
 
-export function salaryInCents(rows: DayRow[], hourlyRateCents: number): number {
+export function salaryInCents(rows: DayRow[], hourlyRateCents: number, bundesland?: string | null): number {
   // Every worked minute earns the base; the premiums are the table's, priced once on the
   // month's engine buckets (one rounding per bucket). A shift is classified on its own
   // start and end, so a shift across midnight is split where the engine splits it.
   const holidaySet = new Set(rows.filter(r => r.isHol).map(r => dayKey(r.date)));
+  addDayAfterLastRow(holidaySet, rows, bundesland);
   const buckets: PremiumBucketSeconds = { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 };
   let baseCents = 0;
   for (const row of rows) {
@@ -612,6 +613,15 @@ export function salaryInCents(rows: DayRow[], hourlyRateCents: number): number {
     }
   }
   return Math.round(baseCents) + premiumPayFor(buckets, hourlyRateCents).zuschlaegeCents;
+}
+
+// A shift on the month's last row runs into the day after it, which has no row: its holiday status
+// comes from the page's own table (the Bundesland's, or the national days when none is given).
+function addDayAfterLastRow(holidaySet: Set<string>, rows: DayRow[], bundesland?: string | null): void {
+  if (rows.length === 0) return;
+  const last = rows.reduce((a, r) => (r.date.getTime() > a.getTime() ? r.date : a), rows[0].date);
+  const next = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1);
+  if (dateIsHoliday(next, bundesland)) holidaySet.add(dayKey(next));
 }
 
 function dayKey(d: Date): string {
@@ -634,8 +644,8 @@ function dayPremiumPercent(row: DayRow): number {
   return row.isHol ? PREMIUM_RATES.holiday125.percent : PREMIUM_RATES.sunday.percent;
 }
 
-function salaryEuros(rows: DayRow[], hourlyRate: number): number {
-  return salaryInCents(rows, Math.round(hourlyRate * 100)) / 100;
+function salaryEuros(rows: DayRow[], hourlyRate: number, bundesland?: string | null): number {
+  return salaryInCents(rows, Math.round(hourlyRate * 100), bundesland) / 100;
 }
 
 // ─── Plan generator ─────────────────────────────────────────────────────────
@@ -813,7 +823,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
   if (targetSalary <= 0 || hourlyRate <= 0) return rows;
 
   // Salary already covered by notes
-  let coveredCents  = salaryInCents(rows, hourlyRateCents);
+  let coveredCents  = salaryInCents(rows, hourlyRateCents, bundesland);
   let remainCents   = targetCents - coveredCents;
   if (remainCents <= 0) return rows;
 
@@ -1060,7 +1070,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
     // Night premium on this specific day (approximate: assume shift is daytime for correction)
     // We add minutes to bis1 which may enter night territory. For the correction we use the
     // simplest possible: add/remove whole minutes and recompute until cents match.
-    const currentCents = salaryInCents(rows, hourlyRateCents);
+    const currentCents = salaryInCents(rows, hourlyRateCents, bundesland);
     const diffCents    = targetCents - currentCents;
 
     if (diffCents === 0) return;
@@ -1091,7 +1101,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
 
     // After adjustment, there may still be a 1–3 cent residual from the
     // night-premium calculation changing. Do one more fine-tune pass (±2 min).
-    const afterCents  = salaryInCents(rows, hourlyRateCents);
+    const afterCents  = salaryInCents(rows, hourlyRateCents, bundesland);
     const residual    = targetCents - afterCents;
     if (residual === 0) return;
 
@@ -1107,7 +1117,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
       const trial = calcRow({ ...rows[adjIdx], bis1: hhmm(Math.floor(tryEnd/60), tryEnd%60) });
       const trialRows = [...rows];
       trialRows[adjIdx] = trial;
-      if (salaryInCents(trialRows, hourlyRateCents) === targetCents) {
+      if (salaryInCents(trialRows, hourlyRateCents, bundesland) === targetCents) {
         rows[adjIdx] = trial;
         return;
       }
@@ -1115,7 +1125,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
 
     // Sub-minute residual that no integer-minute adjustment can close:
     // Distribute it by also adjusting a second day (the one before adjIdx).
-    const residual2 = targetCents - salaryInCents(rows, hourlyRateCents);
+    const residual2 = targetCents - salaryInCents(rows, hourlyRateCents, bundesland);
     if (residual2 === 0) return;
 
     for (let i = adjIdx - 1; i >= 0; i--) {
@@ -1129,7 +1139,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
           const trial2 = calcRow({ ...rows[i], bis1: hhmm(Math.floor(tryEnd2/60), tryEnd2%60) });
           const trialRows2 = [...rows];
           trialRows2[i] = trial2;
-          if (salaryInCents(trialRows2, hourlyRateCents) === targetCents) {
+          if (salaryInCents(trialRows2, hourlyRateCents, bundesland) === targetCents) {
             rows[i] = trial2;
             return;
           }
@@ -3494,7 +3504,7 @@ const StundennachweisPage: React.FC = () => {
   }, []);
 
   const totals   = calcTotals(rows);
-  const calcSal  = salaryEuros(rows, hourlyRate);
+  const calcSal  = salaryEuros(rows, hourlyRate, bundesland);
 
   const durationViolations = useMemo(() => validateRowDurations(rows), [rows]);
   // What the month's notes do to the plan, read from the same notes the carousel
