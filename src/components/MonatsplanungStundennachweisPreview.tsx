@@ -1120,6 +1120,26 @@ function exportDriverPdf(group: DriverGroup, month: number, year: number, bundes
 }
 
 /**
+ * The Prüfexport's two PDF night columns: the engine's buckets of the block's paid span, classified with
+ * the block's own start as `begunAtMs` and the same holiday set as the printed row (§ 3b Abs. 3 EStG:
+ * night25 holds 00-04 of work begun at or after 0 Uhr, night40 only 00-04 of work begun before 0 Uhr).
+ * The two flags compare them with the clock windows: night25 + night40 must equal 20-24 + 00-04 + 04-06,
+ * and night40 can never exceed the 00-04 window.
+ */
+export function pruefPdfNight(
+  s: Pick<ShiftBlock, 'block_start_ms' | 'paid_end_ms' | 'night_23_00' | 'night_00_04' | 'night_04_06'>,
+  bundesland?: string | null,
+): { nachtarbeitMin: number; nacht0bis4Min: number; sumMismatch: boolean; night40TooLarge: boolean } {
+  const b = computeLohnartSeconds(s.block_start_ms, s.paid_end_ms, holidaySetFor(s.block_start_ms, s.paid_end_ms, bundesland), s.block_start_ms);
+  const nachtarbeitMin = b.night25Sec / 60, nacht0bis4Min = b.night40Sec / 60;
+  return {
+    nachtarbeitMin, nacht0bis4Min,
+    sumMismatch: nachtarbeitMin + nacht0bis4Min !== s.night_23_00 + s.night_00_04 + s.night_04_06,
+    night40TooLarge: nacht0bis4Min > s.night_00_04,
+  };
+}
+
+/**
  * Audit-trail workbook for the Steuerberater. Every sheet name, header and
  * warning label in here stays German in both UI languages — the export is a
  * record, not a screen, and it has to read the same whoever produced it.
@@ -1130,6 +1150,7 @@ function buildPruefExportXlsx(
   month: number,
   year: number,
   simulated: boolean,
+  bundesland?: string | null,
 ): void {
   const wb = XLSX.utils.book_new();
   const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -1150,7 +1171,7 @@ function buildPruefExportXlsx(
     'Bezahlter Start', 'Bezahltes Ende', 'Bezahlte Dauer Min',
     'Mindest-Schichtdauer angewendet', 'Zusätzliche Minuten durch Mindest-Schichtdauer',
     'Kennzeichen', 'Fahrten', 'Quelle',
-    'Nacht 23–00 Min', 'Nacht 00–04 Min', 'Nacht 04–06 Min',
+    'Nacht 20–24 Min', 'Nacht 00–04 Min', 'Nacht 04–06 Min',
     'PDF Nachtarbeit Min', 'PDF Nacht 0–4 Min',
     'Nachtarbeit Anzeige', 'Nacht 0–4 Anzeige',
     'Ausnahme',
@@ -1168,8 +1189,9 @@ function buildPruefExportXlsx(
         s.monatslimit_exception ? 'Monatslimit' : '',
       ].filter(Boolean).join(', ') || (s.manual_exception ? 'Manuell' : '—');
 
-      const pdfNachtarbeitMin = s.nachtarbeit_minutes;
-      const pdfNacht0bis4Min  = s.nacht0bis4_minutes;
+      const night = pruefPdfNight(s, bundesland);
+      const pdfNachtarbeitMin = night.nachtarbeitMin;
+      const pdfNacht0bis4Min  = night.nacht0bis4Min;
       const nachtarbeitAnz    = minsToHHMM(pdfNachtarbeitMin);
       const nacht0bis4Anz     = minsToHHMM(pdfNacht0bis4Min);
 
@@ -1220,17 +1242,16 @@ function buildPruefExportXlsx(
         warnings.push(['Kennzeichen fehlt', g.driver_name, s.service_date, `Block ${s.block_id}`]);
       }
       if (s.night_23_00 < 0 || s.night_00_04 < 0 || s.night_04_06 < 0) {
-        warnings.push(['Negatives Nachtbucket', g.driver_name, s.service_date, `Block ${s.block_id}: 23–00=${s.night_23_00} 00–04=${s.night_00_04} 04–06=${s.night_04_06}`]);
+        warnings.push(['Negatives Nachtbucket', g.driver_name, s.service_date, `Block ${s.block_id}: 20–24=${s.night_23_00} 00–04=${s.night_00_04} 04–06=${s.night_04_06}`]);
       }
-      const bucketSum = s.night_23_00 + s.night_00_04 + s.night_04_06;
-      if (pdfNachtarbeitMin !== bucketSum) {
-        warnings.push(['Nachtarbeit Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nachtarbeit ${pdfNachtarbeitMin} ≠ 23–00+00–04+04–06 ${bucketSum}`]);
+      if (night.sumMismatch) {
+        warnings.push(['Nachtarbeit Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nachtarbeit ${pdfNachtarbeitMin} + PDF Nacht 0–4 ${pdfNacht0bis4Min} ≠ 20–24+00–04+04–06 ${s.night_23_00 + s.night_00_04 + s.night_04_06}`]);
       }
-      if (pdfNacht0bis4Min !== s.night_00_04) {
-        warnings.push(['Nacht 0–4 Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nacht0–4 ${pdfNacht0bis4Min} ≠ 00–04 ${s.night_00_04}`]);
+      if (night.night40TooLarge) {
+        warnings.push(['Nacht 0–4 Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nacht 0–4 ${pdfNacht0bis4Min} > 00–04 ${s.night_00_04}`]);
       }
-      if (pdfNachtarbeitMin > s.paid_duration_minutes) {
-        warnings.push(['Nachtarbeit > Schichtdauer', g.driver_name, s.service_date, `Block ${s.block_id}: ${pdfNachtarbeitMin} Min > ${s.paid_duration_minutes} Min`]);
+      if (pdfNachtarbeitMin + pdfNacht0bis4Min > s.paid_duration_minutes) {
+        warnings.push(['Nachtarbeit > Schichtdauer', g.driver_name, s.service_date, `Block ${s.block_id}: ${pdfNachtarbeitMin + pdfNacht0bis4Min} Min > ${s.paid_duration_minutes} Min`]);
       }
       if (s.minimum_added_minutes < 0) {
         warnings.push(['Negative Mindest-Minuten', g.driver_name, s.service_date, `Block ${s.block_id}: minimum_added_minutes=${s.minimum_added_minutes}`]);
@@ -1982,7 +2003,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     setExportError('');
     try {
       setXlsxExporting(true);
-      buildPruefExportXlsx(driverGroups, trips, run.month, run.year, simulated);
+      buildPruefExportXlsx(driverGroups, trips, run.month, run.year, simulated, companyBundesland);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.xlsxExportFailed'));
     } finally {
@@ -2516,7 +2537,7 @@ function DriverCard({
             </div>
             <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-3 text-fg-subtle">
               <span>{t('stn.card.nightTotal')} <strong className="text-fg-muted">{fmtHours(group.night_total)}</strong></span>
-              <span>23–00: <strong className="text-fg-muted">{fmtHours(group.night_23_00)}</strong></span>
+              <span>20–24: <strong className="text-fg-muted">{fmtHours(group.night_23_00)}</strong></span>
               <span>00–04: <strong className="text-fg-muted">{fmtHours(group.night_00_04)}</strong></span>
               <span>04–06: <strong className="text-fg-muted">{fmtHours(group.night_04_06)}</strong></span>
               {group.hourly_rate != null && (
@@ -2594,7 +2615,7 @@ function DriverCard({
             <span>{group.shifts.length} {t('stn.label.shifts')}</span>
             <span>{group.work_days} {t('stn.label.workingDays')}</span>
             <span>{t('stn.card.nightShort')} {fmtHours(group.night_total)}</span>
-            <span>23–00: {fmtHours(group.night_23_00)}</span>
+            <span>20–24: {fmtHours(group.night_23_00)}</span>
             <span>00–04: {fmtHours(group.night_00_04)}</span>
             <span>04–06: {fmtHours(group.night_04_06)}</span>
             <span className={group.expected_brutto != null ? 'text-positive' : 'text-fg-subtle'}>
@@ -2693,7 +2714,7 @@ function DayBlock({
                 <th className="px-2 py-1 text-start">{t('stn.day.col.plate')}</th>
                 <th className="px-2 py-1 text-end">{t('stn.label.trips')}</th>
                 <th className="px-2 py-1 text-start">{t('stn.day.col.source')}</th>
-                <th className="px-2 py-1 text-end">23–00</th>
+                <th className="px-2 py-1 text-end">20–24</th>
                 <th className="px-2 py-1 text-end">00–04</th>
                 <th className="px-2 py-1 text-end">04–06</th>
                 <th className="px-2 py-1 text-start">{t('stn.day.col.exception')}</th>

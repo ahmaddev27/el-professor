@@ -2530,7 +2530,7 @@ const Step2: React.FC<Step2Props> = ({
             <TabsContent value="salary" className="mt-5 grid gap-4">
               <Alert tone="neutral" role="note">
                 <p>{t('stn.step2.salaryIntro')}</p>
-                <p className="mt-1 text-xs text-fg-subtle">{t('stn.step2.premiumHintRates', {
+                <p className="mt-1 text-xs text-fg-subtle">{t('stn.step2.premiumHintAbs3', {
                   night25: String(PREMIUM_RATES.night25.percent), night40: String(PREMIUM_RATES.night40.percent),
                   sunday: String(PREMIUM_RATES.sunday.percent), holiday125: String(PREMIUM_RATES.holiday125.percent),
                   holiday150: String(PREMIUM_RATES.holiday150.percent),

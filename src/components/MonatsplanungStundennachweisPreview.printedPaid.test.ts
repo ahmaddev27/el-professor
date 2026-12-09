@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
 
-import { buildPdfRows, calcExpectedBrutto } from './MonatsplanungStundennachweisPreview';
+import { buildPdfRows, calcExpectedBrutto, pruefPdfNight } from './MonatsplanungStundennachweisPreview';
 import { premiumPayFor } from '../utils/premiumRates';
 
 /**
@@ -146,5 +146,28 @@ describe('D: the holiday carry past midnight is printed', () => {
     }, 1500).zuschlaegeCents;
     const base = (totals.grundlohn * 1500) / 60;
     expect(Math.round(base + paid) / 100).toBe(calcExpectedBrutto(g.shifts, 15, 'NW'));
+  });
+});
+
+/**
+ * The Prüfexport's PDF night columns are the engine's buckets, so the two checks hold for a block begun
+ * 01:00 (all of 01-04 is 25 %) and one begun 22:00 (00-04 is 40 %), and the columns equal the printed row.
+ * Clock windows are written by hand: 01:00-05:00 = 00-04 180 min + 04-06 60 min; 22:00-03:00 = 20-24 120 + 00-04 180.
+ * Mutation control (run by hand): read the clock buckets again for the PDF columns; the first assertion fails.
+ */
+describe('D: the Prüfexport PDF night columns are the printed ones', () => {
+  const early = { ...shift('e', '2026-03-04', '01:00:00', '2026-03-04', '05:00:00'), night_00_04: 180, night_04_06: 60 };
+  const late = { ...shift('l', '2026-03-10', '22:00:00', '2026-03-11', '03:00:00'), night_23_00: 120, night_00_04: 180 };
+
+  it('no Inkonsistenz and the columns equal the printed row', () => {
+    for (const s of [early, late]) {
+      const n = pruefPdfNight(s, 'NW');
+      expect(n.sumMismatch).toBe(false);
+      expect(n.night40TooLarge).toBe(false);
+      const { totals } = buildPdfRows(group([s]), 3, 2026, 'NW');
+      expect([n.nachtarbeitMin, n.nacht0bis4Min]).toEqual([totals.nachtarbeit, totals.nacht04]);
+    }
+    expect(pruefPdfNight(early, 'NW')).toMatchObject({ nachtarbeitMin: 240, nacht0bis4Min: 0 });
+    expect(pruefPdfNight(late, 'NW')).toMatchObject({ nachtarbeitMin: 120, nacht0bis4Min: 180 });
   });
 });

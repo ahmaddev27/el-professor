@@ -2230,8 +2230,8 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                               <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs max-w-xl text-fg-muted">
                                 {([
                                   ['rec2.breakdownBaseWage', null, `${r.historicalGrossReconciliation.grundlohnH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.grundlohnCents)} €`],
-                                  ['rec2.breakdownNight25Rate', 'night25', `${r.historicalGrossReconciliation.nachtarbeitH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nachtarbeitCents)} €`],
-                                  ['rec2.breakdownNight40Rate', 'night40', `${r.historicalGrossReconciliation.nacht04H.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nacht04Cents)} €`],
+                                  ['rec2.breakdownNightLa1500Rate', 'night25', `${r.historicalGrossReconciliation.nachtarbeitH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nachtarbeitCents)} €`],
+                                  ['rec2.breakdownNightLa1501Rate', 'night40', `${r.historicalGrossReconciliation.nacht04H.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nacht04Cents)} €`],
                                   ['rec2.breakdownSundayRate', 'sunday', `${r.historicalGrossReconciliation.sonntagH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.sonntagCents)} €`],
                                   ['rec2.breakdownHoliday125Rate', 'holiday125', `${r.historicalGrossReconciliation.feiertagH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.feiertagCents)} €`],
                                   ['rec2.breakdownHoliday150Rate', 'holiday150', `${r.historicalGrossReconciliation.weihnachtenH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.weihnachtenCents)} €`],
