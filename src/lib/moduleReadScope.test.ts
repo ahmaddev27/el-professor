@@ -99,6 +99,7 @@ const TABLE_PAGE: Readonly<Record<string, string>> = {
   werkstatt_checks:        'werkstatt',
   driver_notes:            'notes',
   driver_note_trips:       'notes',
+  driver_note_rides:       'notes',
   salaries:                'salaries',
   salary_payments:         'salaries',
 };
@@ -148,6 +149,7 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // reader belongs to none; the dialog's own reads are the Notes page's.
   'src/lib/protectedTripLinks.ts':      null,
   'src/lib/noteTripsClient.ts':         'notes',
+  'src/lib/noteRidesClient.ts':         'notes',
   // Round 8: the imported Uber figures of the month the simulator plans
   // against (income, drivers, partner links), for the same module-less screen.
   'src/utils/simulatedRides/uberImportLoader.ts': null,
@@ -753,7 +755,7 @@ describe('every variable-table reader is accounted for', () => {
       iterates, so this cannot drift from the thing it describes.
     */
     const carried = [...BACKUP_TABLES, ...BACKUP_CHILD_TABLES.map(c => c.table)];
-    expect(carried.length).toBe(51);
+    expect(carried.length).toBe(52);
     expect(Object.keys(TABLE_PAGE).filter(table => !carried.includes(table))).toEqual([]);
   });
 

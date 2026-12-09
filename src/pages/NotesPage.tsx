@@ -35,6 +35,8 @@ import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
 import { NoteProvenanceFields } from '../components/notes/NoteProvenanceFields';
 import { NoteReviewPanel } from '../components/notes/NoteReviewPanel';
 import { NoteTripsDialog } from '../components/notes/NoteTripsDialog';
+import { NoteRidesSection } from '../components/notes/NoteRidesSection';
+import { loadNoteRideCounts } from '../lib/noteRidesClient';
 import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
 import { protectedTripErrorText } from '../utils/protectedTrips';
 import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
@@ -296,6 +298,8 @@ export function NotesPage() {
   // Live links per note (protected trips). null = not known: a failed read must
   // not be drawn as "no links", which would invite deleting a note that protects.
   const [linkCounts, setLinkCounts] = useState<Map<string, number> | null>(null);
+  // Rides typed on a note, per note. null = not known: a failed read claims nothing.
+  const [rideCounts, setRideCounts] = useState<Map<string, number> | null>(null);
   const [autoLinkedNotes, setAutoLinkedNotes] = useState<ReadonlySet<string>>(new Set());
   // Trip proposals per note. null = not known: a failed read shows no count, never "0 suggestions".
   const [proposals, setProposals] = useState<Map<string, Proposal[]> | null>(null);
@@ -400,7 +404,7 @@ export function NotesPage() {
     try {
       setLoading(true);
       const [loaded, counts] = await Promise.all([
-        loadNotes(), loadLinkCounts(), loadDrivers(), loadCars(), loadWaitingForLink(), loadPeople(),
+        loadNotes(), loadLinkCounts(), loadDrivers(), loadCars(), loadWaitingForLink(), loadPeople(), loadRideCounts(),
       ]);
       void loadProposals(loaded, counts);
     } catch (error: any) {
@@ -439,6 +443,14 @@ export function NotesPage() {
   // reviewing a note does not ask again; a link written or removed does.
   const loadProposals = (list: readonly Note[], counts: ReadonlyMap<string, number> | null) =>
     loadProposalsFor(proposalNoteIds(list, counts));
+
+  const loadRideCounts = async () => {
+    try {
+      setRideCounts(await loadNoteRideCounts(supabase, companyId as string));
+    } catch {
+      setRideCounts(null);
+    }
+  };
 
   const loadLinkCounts = async (): Promise<Map<string, number> | null> => {
     try {
@@ -766,6 +778,7 @@ export function NotesPage() {
           { key: 'source',     label: t('notes.prov.col.source'),       width: 22 },
           { key: 'review',     label: t('notes.prov.col.review'),       width: 14 },
           { key: 'evidence',   label: t('notes.prov.col.evidence'),     width: 10, align: 'center' },
+          { key: 'rides',      label: t('notes.rides.exportColumn'),    width: 12, align: 'center', type: 'integer' },
         ],
         rows: toExport.map(note => ({
           driver: getDriverName(note),
@@ -789,6 +802,7 @@ export function NotesPage() {
           source: t(`notes.prov.source.${entrySourceOf(note)}`),
           review: t(`notes.prov.status.${verificationOf(note)}`),
           evidence: yesNo(Boolean(note.evidence_path)),
+          rides: rideCounts?.get(note.id) ?? 0,
         })),
       };
 
@@ -1119,6 +1133,11 @@ export function NotesPage() {
                   {note.ride_offer_uuid && (note.ride_ordered_at ?? note.ride_requested_at) && (
                     <p className="text-xs tabular-nums text-fg-subtle">{rideReferenceLine(note, t)}</p>
                   )}
+                  {rideCounts && (rideCounts.get(note.id) ?? 0) > 0 && (
+                    <p className="text-xs tabular-nums text-fg-subtle">
+                      {tPlural({ one: 'notes.rides.count.one', other: 'notes.rides.count.other' }, rideCounts.get(note.id) ?? 0)}
+                    </p>
+                  )}
                   <ProtectedTripsLine automatic={autoLinkedNotes.has(note.id)} note={note} count={linkCounts?.get(note.id) ?? 0} known={linkCounts !== null}
                     proposalCount={proposals ? proposalCount(proposals, note.id) : 0}
                     mayEdit={mayEdit} t={t} tPlural={tPlural} onAssign={() => setTripsNote(note)} />
@@ -1311,6 +1330,16 @@ export function NotesPage() {
               <NoteProvenanceFields
                 values={formData}
                 onChange={patch => setFormData(p => ({ ...p, ...patch }))}
+              />
+            )}
+
+            {editingNote && companyId && (
+              <NoteRidesSection
+                noteId={editingNote.id}
+                companyId={companyId}
+                hasVehicle={Boolean(editingNote.car_id)}
+                mayEdit={mayEdit}
+                onChanged={() => { void loadRideCounts(); }}
               />
             )}
 
