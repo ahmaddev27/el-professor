@@ -33,6 +33,7 @@ import { checkTripTransfer, isTripTransferable } from '../utils/tripTransferGuar
 import { deleteChecked, type WriteOutcome } from '../lib/writeOutcome';
 import { resolveActualRideWindow } from '../utils/planningQualityChecks';
 import { isPublicHoliday } from '../utils/germanHolidays';
+import { holidaySetForSpan as holidaySetFor } from '../utils/finalizePdfRows';
 import { PREMIUM_RATES, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
 import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { writeMarkedWorkbook } from '../utils/simulatedRides/marker';
@@ -291,16 +292,6 @@ export function computeNightBuckets(startMs: number, endMs: number) {
     n_total: nNachtarbeit + n00,
     n_nachtarbeit: nNachtarbeit,
   };
-}
-
-// The holiday dates (YYYY-MM-DD) a span touches, for the engine's classifier.
-function holidaySetFor(startMs: number, endMs: number, bundesland?: string | null): Set<string> {
-  const set = new Set<string>();
-  for (let d = localMidnightMs(startMs); d < endMs; d = nextLocalMidnightMs(d)) {
-    const key = localDateString(d);
-    if (isPublicHoliday(key, bundesland)) set.add(key);
-  }
-  return set;
 }
 
 /**
