@@ -383,9 +383,11 @@ function computeGrossFromTrips(trips: FahrtenbuchTrip[], driverId: string, hourl
   if (hourlyCents <= 0 || trips.length === 0) return 0;
   let totalMins = 0;
   const segsByDate = new Map<string, ReturnType<typeof normalizeTripServiceDate>>();
+  const segById = new Map<string, ReturnType<typeof normalizeTripServiceDate>[number]>();
   for (const trip of trips) {
     const segs = normalizeTripServiceDate(trip);
     for (const seg of segs) {
+      segById.set(seg.id, seg);
       if (!segsByDate.has(seg.serviceDate)) segsByDate.set(seg.serviceDate, []);
       segsByDate.get(seg.serviceDate)!.push(seg);
     }
@@ -442,14 +444,34 @@ export type HistBuckets = PremiumBucketSeconds;
 const emptyBuckets = (): HistBuckets => ({ night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 });
 
 /** One shift of a service day, classified by the engine on its own start and end. */
-export function shiftBuckets(year: number, month: number, day: number, from: string, to: string, holidays: Set<string>): HistBuckets {
+export function shiftBuckets(year: number, month: number, day: number, from: string, to: string, holidays: Set<string>, begunAtMs?: number): HistBuckets {
   if (!from || !to) return emptyBuckets();
   const f = timeToMinutes(from), endMin = timeToMinutes(to);
   const absTo = endMin >= f ? endMin : endMin + 1440;
-  return computeLohnartSeconds(new Date(year, month - 1, day, 0, f).getTime(), new Date(year, month - 1, day, 0, absTo).getTime(), holidays);
+  const startMs = new Date(year, month - 1, day, 0, f).getTime();
+  // begunAtMs is passed on as it is: § 3b Abs. 3 EStG is decided in computeLohnartSeconds only.
+  return computeLohnartSeconds(startMs, new Date(year, month - 1, day, 0, absTo).getTime(), holidays, begunAtMs ?? startMs);
 }
 
-function buildDriverPdfRows(
+/**
+ * When a day-shift holds the day D+1 piece of a cross-midnight trip, the work began on day D:
+ * the earliest real start (ms, local) of those trips' originals. Undefined when it holds none.
+ * The pieces are cut at 23:59 (one minute per crossing is lost from Grundlohn and premium, as on the sheet).
+ */
+function continuationBegunAtMs(tripIds: string[], segById: Map<string, ReturnType<typeof normalizeTripServiceDate>[number]>): number | undefined {
+  let begun: number | undefined;
+  for (const id of tripIds) {
+    const seg = segById.get(id);
+    if (!seg || seg.reason !== 'cross_midnight_day_d1') continue;
+    const [y, m, d] = seg.original.trip_date.split('-').map(Number);
+    const startMin = timeToMinutes(seg.original.start_time);
+    const ms = new Date(y, m - 1, d, 0, startMin).getTime();
+    if (begun === undefined || ms < begun) begun = ms;
+  }
+  return begun;
+}
+
+export function buildDriverPdfRows(
   trips: FahrtenbuchTrip[],
   driverId: string,
   month: number,
@@ -462,9 +484,11 @@ function buildDriverPdfRows(
   };
 
   const segsByDate = new Map<string, ReturnType<typeof normalizeTripServiceDate>>();
+  const segById = new Map<string, ReturnType<typeof normalizeTripServiceDate>[number]>();
   for (const trip of trips) {
     const segs = normalizeTripServiceDate(trip);
     for (const seg of segs) {
+      segById.set(seg.id, seg);
       if (!segsByDate.has(seg.serviceDate)) segsByDate.set(seg.serviceDate, []);
       segsByDate.get(seg.serviceDate)!.push(seg);
     }
@@ -491,6 +515,7 @@ function buildDriverPdfRows(
     const schichten = merged.slice(0, 3).map(b => ({
       von: minutesToTimeStr(b.startMin),
       bis: minutesToTimeStr(b.endMin),
+      begunAtMs: continuationBegunAtMs(b.tripIds, segById),
     }));
 
     const [s1, s2, s3] = schichten;
@@ -503,7 +528,7 @@ function buildDriverPdfRows(
       na04 += night0to4MinsForSeg(s.von, s.bis);
       if (isSun && !isHol) sun += dur;
       if (isHol) hol += dur;
-      const sb = shiftBuckets(year, month, day, s.von, s.bis, holidays);
+      const sb = shiftBuckets(year, month, day, s.von, s.bis, holidays, s.begunAtMs);
       buckets.night25Sec += sb.night25Sec; buckets.night40Sec += sb.night40Sec;
       buckets.sundaySec += sb.sundaySec; buckets.holidaySec += sb.holidaySec; buckets.holiday150Sec += sb.holiday150Sec;
     }
