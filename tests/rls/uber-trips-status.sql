@@ -231,6 +231,320 @@ BEGIN
     v_caught AND _utk_no_unknown());
 END $$;
 
+-- The old code path as a real control (20261209110000's writer, restated in a
+-- subtransaction that is rolled back): a refunded ride written through it is an
+-- unknown pulled row, and the guard above must see it. Then the current writer
+-- must be back, refusing the same ride with the hint.
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  d  constant text := '2026-07-21';
+  v_ride jsonb := jsonb_build_array(_utk_trip('66666666-6666-4666-8666-666666666601', 'refunded', d || ' 10:00:00', d || ' 10:05:00'));
+  v_sql text := format('SELECT public.fahrtenbuch_uber_trips_apply(%L, DATE ''2026-07-21'', DATE ''2026-07-21'', ARRAY[DATE ''2026-07-21''], %L::jsonb)', co, v_ride);
+  v_old_has_arm boolean := false; v_caught boolean := false;
+BEGIN
+  PERFORM _utk_ok('old path control: the current writer refuses refunded with the hint',
+    _utk_try('service_role', NULL, v_sql) LIKE 'ERR 22023 unknown_status %');
+  BEGIN
+    EXECUTE 'CREATE OR REPLACE FUNCTION app_private.uber_trip_valid(t jsonb) RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $q$ SELECT app_private.uber_trip_contract_valid(t) $q$';
+    EXECUTE $oldapply$
+CREATE OR REPLACE FUNCTION public.fahrtenbuch_uber_trips_apply(
+  p_company_id uuid,
+  p_from       date,
+  p_to         date,
+  p_ready_days date[],
+  p_trips      jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE
+  c_bad CONSTANT text := 'fahrtenbuch_uber_trips_apply: the arguments do not match the contract';
+  v_day      date;
+  v_days     jsonb := '[]'::jsonb;
+  v_row      record;
+  v_t        jsonb;
+  v_raw      jsonb;
+  v_import   uuid;
+  v_touched  uuid[] := ARRAY[]::uuid[];
+  v_ins      integer;
+  v_chg      integer;
+  v_same     integer;
+  v_seen     integer;
+  v_outcome  text;
+  v_held     jsonb;
+  v_old      jsonb;
+  v_n        integer;
+  v_completed boolean;
+  v_known_cancel boolean;
+  v_unknown boolean;
+  v_needs    integer;
+  v_name     text;
+  v_times    record;
+  v_start_time time;
+  v_end_time   time;
+  v_duration integer;
+  v_reasons  text[];
+  v_car      uuid;
+  v_car_n    integer;
+  v_price    numeric(10,2);
+  v_cash     boolean;
+  v_lo       timestamptz;
+  v_hi       timestamptz;
+  v_notes    uuid[];
+  v_note     uuid;
+  v_hint     text;
+BEGIN
+  IF p_company_id IS NULL OR p_from IS NULL OR p_to IS NULL OR p_ready_days IS NULL OR p_trips IS NULL THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+  IF p_to < p_from OR p_to - p_from > 30 THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM unnest(p_ready_days) d WHERE d IS NULL OR d < p_from OR d > p_to) THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+  IF jsonb_typeof(p_trips) <> 'array' OR jsonb_array_length(p_trips) > 20000 THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_trips) e WHERE NOT app_private.uber_trip_valid(e)) THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (
+       SELECT 1 FROM jsonb_array_elements(p_trips) e
+        WHERE app_private.uber_trip_day(e ->> 'dispatched_at', e ->> 'ordered_at')
+              NOT BETWEEN p_from AND p_to) THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT count(*) <> count(DISTINCT lower(e ->> 'uber_trip_uuid')) FROM jsonb_array_elements(p_trips) e) THEN
+    RAISE EXCEPTION '%', c_bad USING ERRCODE = '22023';
+  END IF;
+
+  -- The same company gate as the claim, uber_pull_daily_candidates' terms: a
+  -- lapsed subscription is written nothing, whoever holds the service key.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.companies c
+     WHERE c.id = p_company_id AND c.approval_status = 'approved' AND c.status = 'active'
+       AND c.subscription_status = 'active'
+       AND (c.subscription_expires_at IS NULL OR c.subscription_expires_at > now())
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'company_blocked');
+  END IF;
+
+  FOR v_day IN SELECT g::date FROM generate_series(p_from, p_to, interval '1 day') g LOOP
+    v_ins := 0; v_chg := 0; v_same := 0; v_seen := 0; v_held := NULL; v_needs := 0;
+
+    IF NOT (v_day = ANY (p_ready_days)) THEN
+      v_outcome := 'partner_not_ready';
+      v_held := '[{"reason": "partner_not_ready"}]'::jsonb;
+    -- An uploaded file labels a ride with the day its order was transmitted,
+    -- the same day D1 dates a pulled ride by, so the label alone matches. A ride
+    -- labelled the day before and started after midnight belongs to the day
+    -- before for both sources and holds back nothing here.
+    ELSIF EXISTS (SELECT 1 FROM public.fahrtenbuch_trips t
+                   WHERE t.company_id = p_company_id AND t.uber_trip_uuid IS NULL
+                     AND t.trip_date = v_day) THEN
+      v_outcome := 'day_uploaded';
+      v_held := '[{"reason": "day_uploaded"}]'::jsonb;
+    ELSE
+     -- One subtransaction per day: the double-count refusal of a driver-week that
+     -- holds simulated trips (20261020110000) holds back that day only, never
+     -- the call. Every other exception still propagates.
+     BEGIN
+      v_import := NULL;
+      FOR v_row IN
+        SELECT e.value AS trip, e.ordinality AS idx
+          FROM jsonb_array_elements(p_trips) WITH ORDINALITY e
+         WHERE app_private.uber_trip_day(e.value ->> 'dispatched_at', e.value ->> 'ordered_at') = v_day
+         ORDER BY e.ordinality
+      LOOP
+        v_t := v_row.trip;
+        v_seen := v_seen + 1;
+        v_raw := app_private.uber_trip_raw(v_t, v_day);
+
+        IF v_import IS NULL THEN
+          v_import := app_private.uber_trip_import_for(
+            p_company_id, extract(year FROM v_day)::integer, extract(month FROM v_day)::integer);
+        END IF;
+
+        v_completed := v_t ->> 'status' = 'completed';
+        v_known_cancel := v_t ->> 'status' IN ('rider_cancelled', 'driver_cancelled');
+        v_unknown := NOT v_completed AND NOT v_known_cancel;
+        v_name := nullif(btrim(coalesce(v_t ->> 'driver_first_name', '') || ' '
+                               || coalesce(v_t ->> 'driver_last_name', '')), '');
+
+        -- A cancelled trip has no journey: no clock times, as the importer does.
+        -- A status we do not know is not a cancellation: its times are read like
+        -- a completed ride's, as the importer does for an unknown row.
+        IF NOT v_known_cancel THEN
+          SELECT * INTO v_times FROM app_private.fahrtenbuch_times_from_cells(
+            v_t -> 'started_at', v_t -> 'arrived_at', v_day, NULL, NULL);
+          v_start_time := CASE WHEN v_t ->> 'started_at' IS NOT NULL
+                               THEN substr(v_t ->> 'started_at', 12, 5)::time END;
+          v_end_time := CASE WHEN v_t ->> 'arrived_at' IS NOT NULL
+                             THEN substr(v_t ->> 'arrived_at', 12, 5)::time END;
+        ELSE
+          SELECT NULL::timestamptz AS start_at, NULL::timestamptz AS end_at, NULL::text AS time_zone,
+                 'missing'::text AS time_source INTO v_times;
+          v_start_time := NULL; v_end_time := NULL;
+        END IF;
+
+        v_duration := NULL;
+        IF v_times.start_at IS NOT NULL AND v_times.end_at >= v_times.start_at THEN
+          v_duration := (extract(epoch FROM date_trunc('minute', v_times.end_at)
+                                          - date_trunc('minute', v_times.start_at)) / 60)::integer;
+        ELSIF v_start_time IS NOT NULL AND v_end_time IS NOT NULL THEN
+          v_duration := (extract(epoch FROM (v_end_time - v_start_time)) / 60)::integer;
+          IF v_duration < 0 THEN v_duration := v_duration + 1440; END IF;
+        END IF;
+
+        -- review_reasons is written in the importer's canonical order
+        -- (REVIEW_REASONS in fahrtenbuchImportParser.ts), the CHECK's list order.
+        v_reasons := ARRAY[]::text[];
+        IF NOT v_known_cancel THEN
+          IF v_t ->> 'started_at' IS NULL THEN v_reasons := array_append(v_reasons, 'missing_start'::text); END IF;
+          IF v_times.time_source = 'ambiguous' THEN v_reasons := array_append(v_reasons, 'unreadable_start'::text); END IF;
+          IF v_t ->> 'arrived_at' IS NULL THEN v_reasons := array_append(v_reasons, 'missing_end'::text); END IF;
+          IF v_times.time_source = 'source_start_end' AND v_times.end_at < v_times.start_at THEN
+            v_reasons := array_append(v_reasons, 'end_before_start'::text);
+          END IF;
+        END IF;
+        IF v_name IS NULL THEN v_reasons := array_append(v_reasons, 'missing_driver'::text); END IF;
+        IF v_unknown THEN v_reasons := array_append(v_reasons, 'unknown_status'::text); END IF;
+        IF v_known_cancel AND app_private.uber_trip_status_suspect(v_t) THEN
+          v_reasons := array_append(v_reasons, 'status_suspect'::text);
+        END IF;
+
+        SELECT count(*), min(c.id::text)::uuid INTO v_car_n, v_car
+          FROM public.cars c
+         WHERE c.company_id = p_company_id AND app_private.plate_key(v_t ->> 'plate') IS NOT NULL
+           AND app_private.plate_key(c.kennzeichen) = app_private.plate_key(v_t ->> 'plate');
+        IF v_car_n <> 1 THEN v_car := NULL; END IF;
+
+        v_price := coalesce((v_t ->> 'fare_cents')::numeric, 0) / 100;
+        v_cash := lower(coalesce(v_t ->> 'payment_method', '')) = 'cash';
+
+        INSERT INTO public.fahrtenbuch_trips (
+          company_id, import_id, trip_date, start_time, end_time, duration_minutes,
+          original_driver_id, original_driver_name, assigned_driver_id, assigned_driver_name,
+          car_id, car_identifier, route_start, route_end,
+          price_amount, cash_amount, online_amount, tip_amount, action_amount,
+          raw_data_json, plausibility_status, source_status, is_canceled, source_row_index,
+          start_at, end_at, time_zone, time_source, trip_status, needs_review, review_reasons,
+          currency, currency_source, source_row_key, source_row_key_basis,
+          order_transmitted_at, uber_trip_uuid)
+        VALUES (
+          p_company_id, v_import, v_day, v_start_time, v_end_time, v_duration,
+          NULL, coalesce(v_name, ''), NULL, coalesce(v_name, ''),
+          v_car, v_t ->> 'plate', v_t ->> 'pickup_address', v_t ->> 'dropoff_address',
+          v_price,
+          CASE WHEN NOT v_known_cancel AND v_cash THEN v_price ELSE 0 END,
+          CASE WHEN NOT v_known_cancel AND NOT v_cash THEN v_price ELSE 0 END,
+          0, 0,
+          v_raw, CASE WHEN v_known_cancel THEN 'canceled' ELSE 'pending' END,
+          v_raw ->> 'Fahrtstatus', v_known_cancel, v_row.idx::integer,
+          v_times.start_at, v_times.end_at, v_times.time_zone, v_times.time_source,
+          CASE WHEN v_completed THEN 'completed' WHEN v_known_cancel THEN 'cancelled' ELSE 'unknown' END,
+          cardinality(v_reasons) > 0, v_reasons,
+          'EUR', 'assumed', 'uber_trip:' || lower(v_t ->> 'uber_trip_uuid'), 'uber_trip_uuid',
+          app_private.fahrtenbuch_order_instant(v_raw), (v_t ->> 'uber_trip_uuid')::uuid)
+        ON CONFLICT (company_id, uber_trip_uuid) WHERE uber_trip_uuid IS NOT NULL DO NOTHING;
+        GET DIAGNOSTICS v_n = ROW_COUNT;
+
+        IF v_n > 0 THEN
+          v_ins := v_ins + 1;
+        ELSE
+          SELECT t.raw_data_json INTO v_old FROM public.fahrtenbuch_trips t
+           WHERE t.company_id = p_company_id AND t.uber_trip_uuid = (v_t ->> 'uber_trip_uuid')::uuid;
+          IF v_old IS DISTINCT FROM v_raw THEN v_chg := v_chg + 1; ELSE v_same := v_same + 1; END IF;
+        END IF;
+      END LOOP;
+
+      IF v_ins > 0 THEN
+        UPDATE public.fahrtenbuch_imports SET row_count = row_count + v_ins WHERE id = v_import;
+        IF NOT (v_import = ANY (v_touched)) THEN v_touched := array_append(v_touched, v_import); END IF;
+      END IF;
+      v_outcome := CASE WHEN v_ins > 0 THEN 'imported'
+                        WHEN v_seen > 0 THEN 'unchanged'
+                        ELSE 'nothing_to_import' END;
+      -- The day's stored pulled trips that wait for a look, whatever the reason
+      -- and whoever wrote them: a morning that inserts nothing still reports it.
+      SELECT count(*) INTO v_needs FROM public.fahrtenbuch_trips t
+       WHERE t.company_id = p_company_id AND t.trip_date = v_day
+         AND t.uber_trip_uuid IS NOT NULL AND t.needs_review;
+     EXCEPTION WHEN raise_exception THEN
+      GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+      IF v_hint IS DISTINCT FROM 'simulated_double_count_refused' THEN
+        RAISE;
+      END IF;
+      v_ins := 0; v_chg := 0; v_same := 0; v_seen := 0; v_needs := 0;
+      v_outcome := 'refused';
+      v_held := '[{"reason": "simulated_week"}]'::jsonb;
+     END;
+    END IF;
+
+    v_days := v_days || jsonb_build_array(jsonb_build_object(
+      'day', v_day::text, 'outcome', v_outcome, 'inserted', v_ins,
+      'changed_seen', v_chg, 'unchanged', v_same, 'held_back', v_held,
+      'needs_review', v_needs));
+  END LOOP;
+
+  -- D4. The note autolink for each import written into. Every step is its own
+  -- subtransaction: a failure is dropped, never raised.
+  FOREACH v_import IN ARRAY v_touched LOOP
+    BEGIN
+      SELECT min(t.order_transmitted_at), max(t.order_transmitted_at) INTO v_lo, v_hi
+        FROM public.fahrtenbuch_trips t
+       WHERE t.import_id = v_import AND t.company_id = p_company_id;
+      IF v_lo IS NOT NULL THEN
+        SELECT array_agg(n.id) INTO v_notes
+          FROM public.driver_notes n
+         WHERE n.company_id = p_company_id
+           AND n.ride_offer_uuid IS NOT NULL
+           AND ((n.ride_ordered_at BETWEEN v_lo - app_private.note_trip_autolink_tolerance()
+                                       AND v_hi + app_private.note_trip_autolink_tolerance())
+             OR (n.ride_requested_at BETWEEN v_lo - app_private.note_trip_autolink_tolerance()
+                                         AND v_hi + app_private.note_trip_autolink_tolerance()))
+           AND NOT EXISTS (SELECT 1 FROM public.driver_note_trips l
+                            WHERE l.note_id = n.id AND l.removed_at IS NULL);
+        IF v_notes IS NOT NULL THEN
+          FOREACH v_note IN ARRAY v_notes LOOP
+            BEGIN
+              PERFORM app_private.note_trip_autolink(p_company_id, ARRAY[v_note], v_import);
+            EXCEPTION WHEN OTHERS THEN
+              NULL;
+            END;
+          END LOOP;
+        END IF;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
+  END LOOP;
+
+  RETURN jsonb_build_object('ok', true, 'days', v_days);
+END $fn$;
+$oldapply$;
+    v_old_has_arm := pg_get_functiondef('public.fahrtenbuch_uber_trips_apply(uuid, date, date, date[], jsonb)'::regprocedure) LIKE '%v_unknown%';
+    PERFORM public.fahrtenbuch_uber_trips_apply(co, DATE '2026-07-21', DATE '2026-07-21', ARRAY[DATE '2026-07-21'], v_ride);
+    v_caught := NOT _utk_no_unknown();
+    RAISE EXCEPTION USING ERRCODE = 'ZZ008', MESSAGE = 'old path rolled back';
+  EXCEPTION WHEN SQLSTATE 'ZZ008' THEN NULL;
+  END;
+  PERFORM _utk_ok('old path control: the restated old writer has its unknown arm', v_old_has_arm);
+  PERFORM _utk_ok('old path control: through the old writer a refunded ride is an unknown pulled row, and the guard sees it', v_caught);
+  PERFORM _utk_ok('old path control: rolled back, the guard is clean and the ride is not stored',
+    _utk_no_unknown() AND NOT EXISTS (SELECT 1 FROM public.fahrtenbuch_trips WHERE uber_trip_uuid = '66666666-6666-4666-8666-666666666601'));
+  PERFORM _utk_ok('old path control: the current functions are back',
+    pg_get_functiondef('public.fahrtenbuch_uber_trips_apply(uuid, date, date, date[], jsonb)'::regprocedure) NOT LIKE '%v_unknown%'
+    AND pg_get_functiondef('app_private.uber_trip_valid(jsonb)'::regprocedure) LIKE '%uber_trip_contract_valid%'
+    AND pg_get_functiondef('app_private.uber_trip_valid(jsonb)'::regprocedure) LIKE '%rider_cancelled%'
+    AND _utk_try('service_role', NULL, v_sql) LIKE 'ERR 22023 unknown_status %');
+END $$;
+
 -- ─── 5. a suspect cancellation ──────────────────────────────────────────────
 
 DO $$
@@ -368,9 +682,10 @@ DO $$
 DECLARE
   co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
   v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
-  v_run uuid; v_def text;
+  v_run uuid; v_run2 uuid; v_def text;
 BEGIN
   v_run := public.uber_trip_pull_claim(co, v_today - 5, v_today - 1);
+  v_run2 := public.uber_trip_pull_claim(co, v_today - 6, v_today - 1);
   PERFORM _utk_ok('settle: a negative review count is refused',
     _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, NULL, -1)', v_run)) = '22023');
   PERFORM _utk_ok('settle: the refusal settled nothing', (SELECT outcome IS NULL FROM uber_trip_pull_runs WHERE id = v_run));
@@ -379,6 +694,14 @@ BEGIN
                                  p_seen_changed => 0, p_unchanged => 0, p_held_back => NULL));
   PERFORM _utk_ok('settle control: and it stores 0',
     (SELECT rows_needs_review = 0 AND outcome = 'failed' FROM uber_trip_pull_runs WHERE id = v_run));
+  -- The held day's detail round trip: what the edge writes is what the card reads.
+  PERFORM public.uber_trip_pull_settle(v_run2, 'unknown_status', '3|Erstattet-äö', 0, 0, 0, NULL, 0);
+  PERFORM _utk_ok('settle: unknown_status takes <count>|<word>, a non-ASCII word included, and stores it as sent',
+    (SELECT outcome = 'unknown_status' AND detail = '3|Erstattet-äö' AND rows_inserted = 0
+       FROM uber_trip_pull_runs WHERE id = v_run2));
+  PERFORM _utk_ok('settle: the stored detail matches the card''s parser shape (a count, a bar, a word without a bar)',
+    (SELECT detail ~ '^[1-9][0-9]{0,5}\|[^|]+$' AND char_length(split_part(detail, '|', 2)) <= 64
+       FROM uber_trip_pull_runs WHERE id = v_run2));
   PERFORM _utk_ok('settle: exactly one overload exists, with eight arguments',
     (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'public' AND p.proname = 'uber_trip_pull_settle') = 1

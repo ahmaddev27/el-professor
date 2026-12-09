@@ -21,8 +21,8 @@ import {
   type PartnerContext,
 } from './uber-pull-delivery.ts';
 import {
-  dayReason, getWithinTimeout, heldDaysOf, mayReachNextCompany, parseTripsBody, refusalReasonOf,
-  unknownStatusDetail, windowDays, writablePart,
+  applyErrorOutcome, dayReason, getWithinTimeout, mayReachNextCompany, parseTripsBody, partitionClaim,
+  refusalReasonOf, unknownStatusDetail, windowDays,
   type TripsBody,
 } from './uber-trips-core.ts';
 
@@ -156,39 +156,39 @@ async function runCompany(
     await settleAll(ctx.admin, list, simple(fetched.outcome, fetched.detail), report, item);
     return fetched.outcome;
   }
-  return await applyAndSettle(ctx, companyId, list, fetched.body, from, to, report, item);
+  return await applyAndSettle(ctx, companyId, list, fetched.body, report, item);
 }
 
 async function applyAndSettle(
-  ctx: PartnerContext, companyId: string, list: Claimed[], body: TripsBody, from: string, to: string,
-  report: UberTripsRunReport, item: UberTripsRunItem,
+  ctx: PartnerContext, companyId: string, list: Claimed[], body: TripsBody, report: UberTripsRunReport,
+  item: UberTripsRunItem,
 ): Promise<string> {
-  const claimedDays = new Set(list.map((c) => c.day));
-  const held = heldDaysOf(body.trips, claimedDays);
-  const part = writablePart(body, claimedDays, held);
+  const part = partitionClaim(body, list.map((c) => c.day));
+  // A held day is settled first and never reaches the writer.
+  for (const c of list) {
+    const h = part.held.get(c.day);
+    if (h) await settleOne(ctx.admin, c, simple('unknown_status', unknownStatusDetail(h)), report, item);
+  }
+  const rest = list.filter((c) => !part.held.has(c.day));
+  if (rest.length === 0) return 'unknown_status';
   const { data, error } = await ctx.admin.rpc('fahrtenbuch_uber_trips_apply', {
-    p_company_id: companyId, p_from: from, p_to: to, p_ready_days: part.readyDays, p_trips: part.trips,
+    p_company_id: companyId, p_from: part.from, p_to: part.to, p_ready_days: part.readyDays, p_trips: part.trips,
   });
   if (error) {
     // Fixed detail: the error text could carry row content.
     logFailure(FN, 'apply', { ...LOG_CONTEXT, company_id: companyId }, error);
-    await settleAll(ctx.admin, list, simple('failed', 'apply_failed'), report, item);
-    return 'failed';
+    const outcome = applyErrorOutcome(error as { hint?: string | null });
+    await settleAll(ctx.admin, rest, outcome === 'failed' ? simple('failed', 'apply_failed') : simple(outcome, 'writer_refused'), report, item);
+    return outcome;
   }
   const answer = data as { ok?: boolean; reason?: string; days?: WriterDay[] } | null;
   if (answer?.ok !== true || !Array.isArray(answer.days)) {
     const outcome = answer?.reason === 'company_blocked' ? 'company_blocked' : 'refused';
-    await settleAll(ctx.admin, list, simple(outcome, null), report, item);
+    await settleAll(ctx.admin, rest, simple(outcome, null), report, item);
     return outcome;
   }
   const byDay = new Map(answer.days.map((d) => [d.day, d]));
-  for (const c of list) {
-    const h = held.get(c.day);
-    const settlement = h
-      ? simple('unknown_status', unknownStatusDetail(h))
-      : settlementOf(byDay.get(c.day), dayReason(body, c.day));
-    await settleOne(ctx.admin, c, settlement, report, item);
-  }
+  for (const c of rest) await settleOne(ctx.admin, c, settlementOf(byDay.get(c.day), dayReason(body, c.day)), report, item);
   return 'ok';
 }
 

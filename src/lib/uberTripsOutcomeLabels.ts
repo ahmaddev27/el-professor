@@ -1,4 +1,5 @@
 import type { TranslationKey } from '../i18n';
+import { DOCUMENTED_UNRULED_STATUSES } from '../../supabase/functions/_shared/uber-trips-core';
 
 /**
  * The word for every outcome a trips-pull run may end in
@@ -49,9 +50,8 @@ export function uberTripsOutcomeTone(outcome: string): 'positive' | 'caution' | 
  * rule for (Vehicle Suppliers, Performance Based Reports, trip activity). A held
  * day names its word; the card says whether Uber documents it.
  */
-export const DOCUMENTED_UNRULED_WORDS: readonly string[] = [
-  'delivery_failed', 'fare_split', 'failed', 'payment_failed', 'reserved',
-];
+// One list, the edge's: the card and the job cannot disagree about which words Uber documents.
+export const DOCUMENTED_UNRULED_WORDS: readonly string[] = DOCUMENTED_UNRULED_STATUSES;
 
 export interface UnknownStatusDetail { readonly count: number; readonly word: string }
 

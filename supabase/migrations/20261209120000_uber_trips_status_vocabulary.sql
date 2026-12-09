@@ -637,6 +637,7 @@ DECLARE
   v_frag    text;
   v_def     text;
   v_refused boolean;
+  v_pos     integer;
   v_expected text[];
   v_trip    jsonb := jsonb_build_object(
     'uber_trip_uuid', '11111111-1111-4111-8111-111111111111', 'uber_driver_uuid', NULL, 'uber_vehicle_uuid', NULL,
@@ -760,11 +761,26 @@ BEGIN
     'run and outcome are required', 'the outcome, detail, counts or held_back are not valid',
     'uber_trip_held_back_ok', 'EXCEPTION WHEN check_violation',
     'WHERE id = p_run_id AND settled_at IS NULL', 'RETURN v_rows > 0',
-    'rows_needs_review = coalesce(p_needs_review, 0)', 'SECURITY DEFINER'] LOOP
+    'rows_needs_review = coalesce(p_needs_review, 0)', 'coalesce(p_needs_review, 0)) < 0',
+    'SECURITY DEFINER'] LOOP
     IF position(v_frag IN v_def) = 0 THEN
       RAISE EXCEPTION 'uber trips vocabulary self-check 5: the settle lost %', v_frag;
     END IF;
   END LOOP;
+  -- A negative review count is refused with 22023, a zero is not (the run is
+  -- unknown, so the call answers false).
+  v_refused := false;
+  BEGIN
+    PERFORM public.uber_trip_pull_settle(gen_random_uuid(), 'imported', NULL, 0, 0, 0, NULL, -1);
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    v_refused := true;
+  END;
+  IF NOT v_refused THEN
+    RAISE EXCEPTION 'uber trips vocabulary self-check 5: the settle accepts a negative review count';
+  END IF;
+  IF public.uber_trip_pull_settle(gen_random_uuid(), 'imported', NULL, 0, 0, 0, NULL, 0) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'uber trips vocabulary self-check 5: the settle does not answer false for an unknown run';
+  END IF;
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'public' AND p.proname = 'uber_trip_pull_settle') <> 1 THEN
     RAISE EXCEPTION 'uber trips vocabulary self-check 5: uber_trip_pull_settle is not exactly one function';
@@ -798,6 +814,20 @@ BEGIN
       RAISE EXCEPTION 'uber trips vocabulary self-check 6: the apply lost %', v_frag;
     END IF;
   END LOOP;
+  -- The day's entry names the apply's own spelling of the changed count
+  -- (the settle's column is rows_seen_changed).
+  IF position($q$'changed_seen'$q$ IN v_def) = 0 THEN
+    RAISE EXCEPTION 'uber trips vocabulary self-check 6: the apply lost changed_seen';
+  END IF;
+  -- The review reasons are appended in the importer's canonical order.
+  v_pos := 0;
+  FOREACH v_frag IN ARRAY ARRAY['missing_start', 'unreadable_start', 'missing_end', 'end_before_start',
+                                'missing_driver', 'status_suspect'] LOOP
+    IF position(format('array_append(v_reasons, ''%s''::text)', v_frag) IN v_def) <= v_pos THEN
+      RAISE EXCEPTION 'uber trips vocabulary self-check 6: the apply writes % out of order or not at all', v_frag;
+    END IF;
+    v_pos := position(format('array_append(v_reasons, ''%s''::text)', v_frag) IN v_def);
+  END LOOP;
   IF position('v_unknown' IN v_def) > 0 OR position('''unknown''' IN v_def) > 0
      OR position($q$'unknown_status'::text$q$ IN v_def) > 0 THEN
     RAISE EXCEPTION 'uber trips vocabulary self-check 6: the apply still has an unknown arm';
@@ -810,6 +840,10 @@ BEGIN
      OR position('uber_trip_contract_valid(e)' IN v_def) > position($q$NOT app_private.uber_trip_valid(e)$q$ IN v_def)
      OR position('HINT = ''unknown_status''' IN v_def) < position($q$NOT app_private.uber_trip_valid(e)$q$ IN v_def) THEN
     RAISE EXCEPTION 'uber trips vocabulary self-check 6: the two walls of the apply are out of order';
+  END IF;
+  IF position('HINT' IN substr(v_def, position('uber_trip_contract_valid(e)' IN v_def),
+       position($q$NOT app_private.uber_trip_valid(e)$q$ IN v_def) - position('uber_trip_contract_valid(e)' IN v_def))) > 0 THEN
+    RAISE EXCEPTION 'uber trips vocabulary self-check 6: the contract wall of the apply carries a hint';
   END IF;
   IF (SELECT count(*) FROM regexp_matches(v_def, 'HINT = ''unknown_status''', 'g')) <> 1 THEN
     RAISE EXCEPTION 'uber trips vocabulary self-check 6: the hint is raised in more than one place';

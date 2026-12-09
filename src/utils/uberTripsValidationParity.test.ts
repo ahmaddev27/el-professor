@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { TRIP_CHECKS, tripProblem, tripVocabularyProblem, type TripCheck } from '../../supabase/functions/_shared/uber-trips-core';
+import { TRIP_CHECKS, tripProblem, TRIP_VOCABULARY_CHECKS, type TripCheck } from '../../supabase/functions/_shared/uber-trips-core';
 
 const KIT = readFileSync(fileURLToPath(new URL('../../tests/rls/uber-trips-pull.sql', import.meta.url)), 'utf8');
 
@@ -77,12 +77,13 @@ function tripOf(base: Record<string, unknown>, f: Fixture): unknown {
 function mismatch(base: Record<string, unknown>, f: Fixture): string | null {
   const trip = tripOf(base, f);
   // The writer's own order: the contract first, then the vocabulary.
-  const problem = tripProblem(trip) ?? tripVocabularyProblem(trip);
+  const problem = tripProblem(trip, ALL_CHECKS);
   if (f.accept) return problem === null ? null : `expected accepted, refused as ${problem}`;
   return problem === f.rule ? null : `expected ${f.rule}, got ${problem ?? 'accepted'}`;
 }
 
 const { base, fixtures } = readBlock(KIT);
+const ALL_CHECKS: readonly TripCheck[] = [...TRIP_CHECKS, ...TRIP_VOCABULARY_CHECKS];
 const CODES = TRIP_CHECKS.map(([code]) => code);
 const refusedBy = (rule: string) => fixtures.filter((f) => f.rule === rule && !f.accept);
 const without = (code: string): readonly TripCheck[] => TRIP_CHECKS.filter(([c]) => c !== code);
@@ -122,7 +123,8 @@ describe('mutation controls', () => {
     const rows = refusedBy('trip_status_word');
     expect(rows.length).toBeGreaterThanOrEqual(10);
     expect(rows.map((f) => tripProblem(tripOf(base, f)))).toEqual(rows.map(() => null));
-    expect(rows.map((f) => tripVocabularyProblem(tripOf(base, f)))).toEqual(rows.map(() => 'trip_status_word'));
+    expect(rows.map((f) => tripProblem(tripOf(base, f), ALL_CHECKS))).toEqual(rows.map(() => 'trip_status_word'));
+    expect(tripProblem({ ...base, status: 'refunded' }, TRIP_CHECKS)).toBeNull();
   });
 
   it('a line the reader does not know fails the read', () => {
