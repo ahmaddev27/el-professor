@@ -223,16 +223,15 @@ export function PartnerConnectCard({ companyId, onChanged }: PartnerConnectCardP
               {connection.last_error}
             </Alert>
           ) : null}
-          {connection.status === 'active' ? (
-            <p className="text-sm text-fg-muted">
-              {connection.uber_org_uuid ? (
-                <>
-                  {t('partner.connect.orgUuid.label')}{' '}
-                  <LtrFigure>{connection.uber_org_uuid.slice(0, 8)}…</LtrFigure>
-                </>
-              ) : t('partner.connect.orgUuid.missing')}
-            </p>
-          ) : null}
+          {/* Every live row: a failed pull marks the connection `failed` and keeps the id. */}
+          <p className="text-sm text-fg-muted">
+            {connection.uber_org_uuid ? (
+              <>
+                {t('partner.connect.orgUuid.label')}{' '}
+                <LtrFigure>{connection.uber_org_uuid.slice(0, 8)}…</LtrFigure>
+              </>
+            ) : t('partner.connect.orgUuid.missing')}
+          </p>
           <p className="text-sm text-fg-muted">{t('partner.connect.replaceHint')}</p>
         </div>
       ) : (
