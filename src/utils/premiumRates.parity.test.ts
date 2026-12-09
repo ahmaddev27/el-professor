@@ -184,3 +184,33 @@ describe('B: a cross-midnight trip carries the midnight rule through buildDriver
     expect(computeGrossBreakdown(out.buckets, out.grundlohnMinutes, RATE_CENTS).zuschlaegeCents).toBe(hand);
   });
 });
+
+/**
+ * B prints what it pays: the five printed columns are the buckets the money sums for the row's
+ * shifts (minutes), and the Weihn. column is filled (it printed '' before).
+ *
+ * Mutation control (run by hand): print `weihnachten` as '' in buildDriverPdfRows; the 24.12. case fails.
+ */
+describe('B: printed columns equal the paid buckets', () => {
+  const sec = (min: number) => min * 60;
+  for (const [name, date, from, to, month] of [
+    ['Sat 22:00 to Sun 05:00', '2026-03-07', '22:00:00', '05:00:00', 3],
+    ['Sun 22:00 to Mon 03:00', '2026-03-08', '22:00:00', '03:00:00', 3],
+  ] as const) {
+    it(name, () => {
+      const out = buildDriverPdfRows([crossTrip(date, from, to)], 'd1', month, 2026, new Set());
+      expect([sec(out.totals.nachtarbeit), sec(out.totals.nacht04), sec(out.totals.sonntag)])
+        .toEqual([out.buckets.night25Sec, out.buckets.night40Sec, out.buckets.sundaySec]);
+    });
+  }
+
+  it('24.12.2026 12:00 to 18:00 prints Feiertag and Weihn. hours from 14:00', () => {
+    const t = { ...crossTrip('2026-12-24', '12:00:00', '18:00:00') };
+    const out = buildDriverPdfRows([t], 'd1', 12, 2026, new Set());
+    const row = out.rows[23];
+    expect(row.weihnachten).not.toBe('');
+    expect(sec(out.totals.weihnachten)).toBe(out.buckets.holiday150Sec);
+    expect(sec(out.totals.feiertag)).toBe(out.buckets.holidaySec);
+    expect(out.buckets.holiday150Sec).toBeGreaterThan(0);
+  });
+});

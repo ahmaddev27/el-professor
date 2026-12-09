@@ -208,24 +208,6 @@ function getHolidaysForYear(y: number): Set<string> {
   ]);
 }
 
-function nightMinsForSeg(from: string, to: string): number {
-  if (!from || !to) return 0;
-  const f = timeToMinutes(from), endMin = timeToMinutes(to);
-  const absTo = endMin >= f ? endMin : endMin + 1440;
-  const seg1 = Math.max(0, Math.min(absTo, 24 * 60) - Math.max(f, 20 * 60));
-  const seg2 = Math.max(0, Math.min(absTo, 30 * 60) - Math.max(f, 24 * 60));
-  return seg1 + seg2;
-}
-
-function night0to4MinsForSeg(from: string, to: string): number {
-  if (!from || !to) return 0;
-  const f = timeToMinutes(from), endMin = timeToMinutes(to);
-  const absTo = endMin >= f ? endMin : endMin + 1440;
-  const seg1 = Math.max(0, Math.min(absTo, 240) - Math.max(f, 0));
-  const seg2 = Math.max(0, Math.min(absTo, 1680) - Math.max(f, 1440));
-  return seg1 + seg2;
-}
-
 function segDuration(from: string, to: string): number {
   if (!from || !to) return 0;
   const startMin = timeToMinutes(from), endMin = timeToMinutes(to);
@@ -519,19 +501,18 @@ export function buildDriverPdfRows(
     }));
 
     const [s1, s2, s3] = schichten;
-    let gl = 0, na = 0, na04 = 0, sun = 0, hol = 0;
+    let gl = 0;
+    const rowBuckets = emptyBuckets();
 
     for (const s of schichten) {
-      const dur = segDuration(s.von, s.bis);
-      gl += dur;
-      na += nightMinsForSeg(s.von, s.bis);
-      na04 += night0to4MinsForSeg(s.von, s.bis);
-      if (isSun && !isHol) sun += dur;
-      if (isHol) hol += dur;
+      gl += segDuration(s.von, s.bis);
       const sb = shiftBuckets(year, month, day, s.von, s.bis, holidays, s.begunAtMs);
-      buckets.night25Sec += sb.night25Sec; buckets.night40Sec += sb.night40Sec;
-      buckets.sundaySec += sb.sundaySec; buckets.holidaySec += sb.holidaySec; buckets.holiday150Sec += sb.holiday150Sec;
+      for (const k of Object.keys(rowBuckets) as (keyof HistBuckets)[]) rowBuckets[k] += sb[k];
     }
+    // The printed columns are the buckets the money sums for this row's shifts (minutes).
+    for (const k of Object.keys(buckets) as (keyof HistBuckets)[]) buckets[k] += rowBuckets[k];
+    const na = rowBuckets.night25Sec / 60, na04 = rowBuckets.night40Sec / 60, sun = rowBuckets.sundaySec / 60;
+    const hol = rowBuckets.holidaySec / 60, xmas = rowBuckets.holiday150Sec / 60;
 
     const minsToHrs = (m: number) => m === 0 ? '' : (m / 60).toFixed(2).replace('.', ',');
 
@@ -540,6 +521,7 @@ export function buildDriverPdfRows(
     totals.nacht04 += na04;
     totals.sonntag += sun;
     totals.feiertag += hol;
+    totals.weihnachten += xmas;
     grundlohnMinutes += gl;
 
     rows.push({
@@ -556,7 +538,7 @@ export function buildDriverPdfRows(
       nachtarbeit04: minsToHrs(na04),
       sonntag:       minsToHrs(sun),
       feiertag:      minsToHrs(hol),
-      weihnachten:   '',
+      weihnachten:   minsToHrs(xmas),
     });
   }
 
