@@ -226,7 +226,7 @@ describe('7. the module reaches no database, storage or archive', () => {
   });
 });
 
-describe('8. the ZIP: the service’s workbook untouched, one PDF per driver', () => {
+describe('8. the ZIP: the service’s workbook untouched, one PDF per driver and the hours summary', () => {
   const SERVICE_BYTES = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 9, 8, 7, 6, 5, 250, 251, 252]);
   const deps = (over: { fail?: boolean } = {}) => {
     const calls = { fetch: 0, pdf: 0 };
@@ -239,6 +239,7 @@ describe('8. the ZIP: the service’s workbook untouched, one PDF per driver', (
           return new Blob([SERVICE_BYTES]);
         },
         renderPdf: (data: { driver: { name: string } }) => { calls.pdf++; return new Blob([`pdf ${data.driver.name}`]); },
+        renderSummaryPdf: () => new Blob(['summary']),
       },
     };
   };
@@ -251,7 +252,8 @@ describe('8. the ZIP: the service’s workbook untouched, one PDF per driver', (
     const zip = await JSZip.loadAsync(await built.blob.arrayBuffer());
     const names = Object.keys(zip.files);
     expect(names.filter(n => n.endsWith('.xlsx'))).toEqual([buildMonthReport(r).fileName]);
-    expect(names.filter(n => n.endsWith('.pdf'))).toHaveLength(set.sheets.length);
+    expect(names.filter(n => n.endsWith('.pdf'))).toHaveLength(set.sheets.length + 1);
+    expect(names).toContain('SIMULIERT_Monatsuebersicht_Arbeitsstunden_2026-09_4242.pdf');
     expect(calls.pdf).toBe(set.sheets.length);
     const xlsx = await zip.file(buildMonthReport(r).fileName)!.async('uint8array');
     expect(Array.from(xlsx)).toEqual(Array.from(SERVICE_BYTES));

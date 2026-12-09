@@ -231,7 +231,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.excluded')} value={String(decisions.excluded)} />
         </div>
         <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHint')}</p>
-        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipHint')}</p>
+        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipAllHint')}</p>
         <div className="flex flex-wrap gap-3">
           <Button onClick={onDownload} disabled={broken}>
             <Download aria-hidden /> {t('simrides.cal.result.downloadBook')}
@@ -243,7 +243,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
             <Download aria-hidden /> {t('simrides.cal.result.downloadClosing')}
           </Button>
           <Button variant="secondary" onClick={onDownloadZip} disabled={broken}>
-            <Download aria-hidden /> {t('simrides.cal.result.downloadZip')}
+            <Download aria-hidden /> {t('simrides.cal.result.downloadZipAll')}
           </Button>
         </div>
       </CardContent>

@@ -300,8 +300,8 @@ describe('monthlyPlanFileName', () => {
 
   it('names the whole-month documents without a subject', () => {
     expect(monthlyPlanFileName('fahrtenbuch', plan, 'xlsx')).toBe('Fahrtenbuch_PLANUNG_Oktober_2026.xlsx');
-    expect(monthlyPlanFileName('payroll_summary', plan, 'xlsx'))
-      .toBe('Stundenuebersicht_PLANUNG_Oktober_2026.xlsx');
+    expect(monthlyPlanFileName('payroll_summary', plan, 'pdf'))
+      .toBe('Monatsuebersicht_Arbeitsstunden_PLANUNG_Oktober_2026.pdf');
   });
 
   it('always carries the marker, whatever the document', () => {

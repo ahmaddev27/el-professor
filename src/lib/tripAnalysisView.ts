@@ -93,6 +93,8 @@ export function effectiveSettings(row: SettingsRow | null, useTestDefault: boole
 export interface CompanyDriver {
   id: string;
   name: string;
+  /** The staff number from the driver file; the monthly hours summary prints it. */
+  personalnummer?: string | null;
   status: string | null;
   planning_min_salary: number | string | null;
   planning_max_salary: number | string | null;

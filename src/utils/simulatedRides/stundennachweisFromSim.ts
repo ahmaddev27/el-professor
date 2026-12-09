@@ -48,6 +48,12 @@ export interface SimulatedSheet {
   /** With the `.pdf` suffix, SIMULIERT_ prefix and unique within the month. */
   fileName: string;
   exportData: StundennachweisExportData;
+  /**
+   * The builder's own sheet this one was drawn from, days included: the monthly
+   * hours summary reads its totals and its worked days from here, so the one-pager
+   * and this PDF can never be two opinions about the same driver.
+   */
+  sheet: MonthlyPlanStundennachweis;
   /** Sum of the driver's planned duty minutes (what the closing's sheet 3 calls placed). */
   placedMinutes: number;
   /** Minutes of the planned duties that fall past the month's last day; in no total. */
@@ -144,6 +150,7 @@ function toSheet(
     driverName: doc.driverName,
     fileName,
     exportData: { ...doc.exportData, simulated: true, planningNotice: SIMULATED_SHEET_NOTICE },
+    sheet: doc,
     placedMinutes,
     carryOverMinutes: doc.carryOver.reduce((sum, c) => sum + c.minutes, 0),
   };

@@ -356,9 +356,15 @@ export default function SimulatedRidesPage() {
     setZipNotice(null);
     try {
       const { getStundennachweisBlob } = await import('../utils/stundennachweisPdfExport');
+      const { renderMonthlyHoursSummaryPdf } = await import('../utils/hoursSummary/monthlyHoursSummaryPdf');
       const built = await buildFahrtenbuchZip(calendarResult, new Date(), {
         fetchWorkbook: payload => fetchWorkbook(payload),
         renderPdf: getStundennachweisBlob,
+        renderSummaryPdf: renderMonthlyHoursSummaryPdf,
+      }, {
+        companyName: settings?.legal_company_name?.trim() || settings?.company_name?.trim() || '',
+        // A blank number stays out of the map: the summary prints a blank cell, never an id.
+        personalnummerByDriverId: new Map(drivers.flatMap(d => (d.personalnummer?.trim() ? [[d.id, d.personalnummer.trim()] as [string, string]] : []))),
       });
       triggerDownload(built.blob, built.fileName);
       setZipNotice({

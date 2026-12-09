@@ -3,12 +3,11 @@
  *
  * ── WHY THIS FILE EXISTS ──────────────────────────────────────────────────
  *
- * Two sheets print the same seven Lohnart columns for the same German tax
- * adviser: `fahreruebersichtExport.ts`, which reads the saved Stundennachweis
- * archive, and `monthlyPlanPayrollSummary.ts` (§12), which reads a confirmed
- * monthly plan. A column list copied into two files is a column list that
- * drifts, and a Steuerberater reconciling two sheets whose headers have drifted
- * has no way to see it — the numbers simply do not add up.
+ * This list was shared by two sheets for the same German tax adviser:
+ * `fahreruebersichtExport.ts`, which reads the saved Stundennachweis archive,
+ * and the plan's payroll summary (§12), which read a confirmed monthly plan.
+ * The second is now the monthly hours summary (`hoursSummary/`), which has its
+ * own ten columns and reads no part of this list; only the export reads it.
  *
  * So the list and the formatter live here and nothing restates them. This
  * module is deliberately **dependency-free**: `fahreruebersichtExport.ts`
@@ -94,10 +93,8 @@ export const FAHRERUEBERSICHT_COLUMNS: readonly FahreruebersichtColumn[] = [
 ];
 
 /**
- * Where `Arbeitstage` sits. §12's own required figure — the month's total hours
- * — is inserted directly after it by `monthlyPlanPayrollSummary.ts`, and that
- * position is load-bearing rather than cosmetic: see the note there.
- * `monthlyPlanPayrollSummary.test.ts` pins the index, so a column added to the
- * list above fails the build instead of moving the total silently.
+ * Where `Arbeitstage` sits. The removed payroll summary inserted the month's total
+ * hours directly after it; nothing does that any more, and the index stays as the
+ * list's own fact.
  */
 export const ARBEITSTAGE_INDEX = 3;

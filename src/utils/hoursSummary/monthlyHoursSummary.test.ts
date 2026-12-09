@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest';
+import { generateFullMonth, type FullMonthDriver, type FullMonthResult } from '../simulatedRides/fullMonth';
+import { noRealTrips } from '../simulatedRides/realTrips';
+import { buildSimulatedStundennachweise } from '../simulatedRides/stundennachweisFromSim';
+import { buildFahrtenbuchZip, summaryOfSet } from '../simulatedRides/stundennachweisZip';
+import type { GeoPoint, PoolAddress } from '../simulatedRides/types';
+import { formatPlanHours, planningNoticeLine, type MonthlyPlanStundennachweis } from '../monthlyPlanStundennachweis';
+import {
+  HOURS_SUMMARY_COLUMNS,
+  READING_NOTES,
+  STATUTE_BOX,
+  buildMonthlyHoursSummary,
+  createdLabel,
+  summaryHours,
+  workedDayCount,
+  type BuildMonthlyHoursSummaryInput,
+} from './monthlyHoursSummary';
+import { buildMonthlyHoursSummaryDoc, renderMonthlyHoursSummaryPdf } from './monthlyHoursSummaryPdf';
+
+/** Everything here is invented data; TZ is Europe/Berlin through vitest.config.ts. */
+
+const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
+const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
+  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
+  lat: 51.1 + Math.floor(i / 8) * 0.0055,
+  lon: 7.0 + (i % 8) * 0.0085,
+}));
+const VEHICLES = [
+  { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' },
+  { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' },
+];
+const FULL_TIME = { planning_min_salary: 2000, planning_max_salary: 2300, planning_hourly_rate: 13, allowed_weekdays: [1, 2, 3, 4, 5] } as const;
+const DRIVERS: FullMonthDriver[] = [
+  { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...FULL_TIME },
+  { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Fahrer Beta', ...FULL_TIME },
+];
+
+function month(): FullMonthResult {
+  const out = generateFullMonth({
+    year: 2026, month: 9, base: BASE, pool: POOL, vehicles: VEHICLES, drivers: DRIVERS, driverNotesMap: new Map(),
+    seed: 4242, shiftsPerVehicleDay: 3, realTrips: noRealTrips(),
+  });
+  if (!out.ok) throw new Error('generation refused');
+  return out.result;
+}
+
+const GENERATED_AT = new Date('2026-12-09T09:05:00Z');
+const result = month();
+const set = buildSimulatedStundennachweise(result, GENERATED_AT);
+const NUMBERS = new Map([[DRIVERS[0].id, '1001']]);
+
+const idx = (key: string) => HOURS_SUMMARY_COLUMNS.findIndex(c => c.key === key);
+
+/** A sheet shaped like the builder's, for the pagination and wording cases. */
+function fakeSheet(i: number, grundlohn = 600): MonthlyPlanStundennachweis {
+  return {
+    driverId: `drv-${i}`, driverName: `Fahrer Nummer ${String(i).padStart(2, '0')}`,
+    days: [{ workedMinutes: grundlohn }], assignedBlockCount: 1, exportable: true, problems: [],
+    totals: { grundlohn, nachtarbeit: 0, nacht04: 0, sonntag: 0, feiertag: 0, weihnachten: 0, samstag: 0 },
+  } as unknown as MonthlyPlanStundennachweis;
+}
+
+function input(over: Partial<BuildMonthlyHoursSummaryInput> = {}): BuildMonthlyHoursSummaryInput {
+  return {
+    year: 2026, month: 9, companyName: 'DEMO Monatsplanung GmbH', generatedAt: GENERATED_AT,
+    sheets: [fakeSheet(1), fakeSheet(2)], withheld: [], personalnummerByDriverId: new Map(),
+    provenance: { kind: 'planung' }, ...over,
+  };
+}
+
+const pdfText = async (blob: Blob): Promise<string> => Buffer.from(await blob.arrayBuffer()).toString('latin1');
+const pagesOf = (text: string): number => (text.match(/\/Type \/Page\n/g) ?? []).length;
+
+describe('1. the ten columns', () => {
+  it('are exactly these headers, in this order', () => {
+    expect(HOURS_SUMMARY_COLUMNS.map(c => c.header)).toEqual([
+      'Nr.', 'Personalnr.', 'Fahrername', 'Arbeitstage', 'Std. Gesamt',
+      'Nacht 20–06 Uhr (ohne 00–04 · LA 1500)', 'Nacht 00–04 Uhr (LA 1501)', 'Sonntag (LA 1510)',
+      'Feiertag (gesetzlich)', 'Weihn. / 1. Mai',
+    ]);
+  });
+
+  it('name no Samstag and no Grundlohn column, anywhere in the printed text', async () => {
+    const summary = buildMonthlyHoursSummary(input());
+    const everything = [
+      ...summary.columns.map(c => c.header), ...summary.noticeLines, summary.title, summary.periodLine,
+      summary.subtitle, summary.footerLine, ...READING_NOTES,
+      ...STATUTE_BOX.rows.flat(), STATUTE_BOX.closing, ...summary.rows.flatMap(r => r.cells), ...summary.summe,
+    ].join('\n');
+    expect(everything).not.toMatch(/Samstag|Grundlohn/);
+    expect(await pdfText(renderMonthlyHoursSummaryPdf(summary))).not.toMatch(/Samstag|Grundlohn/);
+  });
+});
+
+describe('2. one source: every figure is the sheet’s own', () => {
+  const summary = summaryOfSet(result, set, GENERATED_AT, { companyName: 'DEMO Monatsplanung GmbH', personalnummerByDriverId: NUMBERS });
+
+  it('simulator: each row equals formatPlanHours of the sheet the ZIP renders, and the days its worked days', () => {
+    expect(summary.rows).toHaveLength(set.sheets.length);
+    set.sheets.forEach((s, i) => {
+      const t = s.sheet.totals;
+      const h = (m: number) => formatPlanHours(m) || '0,00';
+      expect(summary.rows[i].cells.slice(idx('total'))).toEqual([
+        h(t.grundlohn), h(t.nachtarbeit), h(t.nacht04), h(t.sonntag), h(t.feiertag), h(t.weihnachten),
+      ]);
+      expect(summary.rows[i].cells[idx('workingDays')]).toBe(String(s.sheet.days.filter(d => d.workedMinutes > 0).length));
+      expect(summary.rows[i].cells[idx('driverName')]).toBe(s.driverName);
+    });
+  });
+
+  it('simulator: the sheet’s Grundlohn is also what its PDF rows add up to', () => {
+    for (const s of set.sheets) expect(s.sheet.totals.grundlohn).toBe(s.exportData.totals.grundlohn);
+  });
+
+  it('the Summe row adds each column over the drivers, never across', () => {
+    const sum = (pick: (m: MonthlyPlanStundennachweis) => number) => set.sheets.reduce((a, s) => a + pick(s.sheet), 0);
+    expect(summary.summe[idx('total')]).toBe(summaryHours(sum(m => m.totals.grundlohn)));
+    expect(summary.summe[idx('night04')]).toBe(summaryHours(sum(m => m.totals.nacht04)));
+    expect(summary.summe[idx('workingDays')]).toBe(String(set.sheets.reduce((a, s) => a + workedDayCount(s.sheet), 0)));
+    expect(summary.summe[idx('driverName')]).toBe(`Summe (${set.sheets.length} Fahrer)`);
+  });
+
+  it('a zero prints 0,00, never blank', () => {
+    expect(summaryHours(0)).toBe('0,00');
+    expect(summaryHours(90)).toBe('1,50');
+  });
+});
+
+describe('3. who is in, who is named, who is blank', () => {
+  it('a driver left out is listed under the table and is not summed', () => {
+    const summary = buildMonthlyHoursSummary(input({ withheld: [{ driverName: 'Fahrer Gesperrt', reasons: ['Die Zahlen sind unvollständig.'] }] }));
+    expect(summary.notIncluded).toEqual(['Nicht enthalten: Fahrer Gesperrt – Die Zahlen sind unvollständig.']);
+    expect(summary.rows.map(r => r.cells[idx('driverName')])).not.toContain('Fahrer Gesperrt');
+    expect(summary.summe[idx('total')]).toBe('20,00');
+    expect(summary.summe[idx('driverName')]).toBe('Summe (2 Fahrer)');
+  });
+
+  it('Personalnr. is the number from the driver file, blank when missing, never an id', () => {
+    const summary = buildMonthlyHoursSummary(input({
+      sheets: [fakeSheet(1), fakeSheet(2)], personalnummerByDriverId: new Map([['drv-1', ' 1007 ']]),
+    }));
+    expect(summary.rows[0].cells[idx('personalnummer')]).toBe('1007');
+    expect(summary.rows[1].cells[idx('personalnummer')]).toBe('');
+    expect(summary.rows.flatMap(r => r.cells)).not.toContain('drv-2');
+  });
+
+  it('the simulator summary prints the number only for the driver that has one', () => {
+    const summary = summaryOfSet(result, set, GENERATED_AT, { companyName: '', personalnummerByDriverId: NUMBERS });
+    const alpha = summary.rows.find(r => r.driverId === DRIVERS[0].id);
+    const beta = summary.rows.find(r => r.driverId === DRIVERS[1].id);
+    expect(alpha?.cells[idx('personalnummer')]).toBe('1001');
+    expect(beta?.cells[idx('personalnummer')]).toBe('');
+  });
+});
+
+describe('4. hours only', () => {
+  it('prints no euro sign, no rate and no percentage outside the statute box', async () => {
+    const summary = buildMonthlyHoursSummary(input());
+    const outside = [
+      ...summary.noticeLines, summary.title, summary.periodLine, summary.subtitle, summary.footerLine,
+      ...summary.columns.map(c => c.header), ...summary.rows.flatMap(r => r.cells), ...summary.summe, ...READING_NOTES,
+    ].join('\n');
+    expect(outside).not.toMatch(/[€%]|EUR|Euro|Stundenlohn/);
+    const text = await pdfText(renderMonthlyHoursSummaryPdf(summary));
+    expect(text).not.toMatch(/€|EUR/);
+    // The only percent signs in the file are the five ceilings of the statute box.
+    // (the file's own %PDF and %%EOF lines are not drawn text, so count shown strings only)
+    expect((text.match(/\([^)\n]*%[^)\n]*\) Tj/g) ?? []).length).toBe(STATUTE_BOX.rows.length);
+  });
+});
+
+describe('5. the markers follow the provenance', () => {
+  it('simulated: the SIMULIERT notice in the header and the stamp on every page', async () => {
+    const summary = buildMonthlyHoursSummary(input({ provenance: { kind: 'simuliert', shifts: 75, rides: 744 } }));
+    expect(summary.simulated).toBe(true);
+    expect(summary.noticeLines[0]).toContain('SIMULIERT');
+    expect(summary.footerLine).toContain('Datenstand: simulierter Monat, 75 Schichten, 744 Fahrten');
+    const many = buildMonthlyHoursSummary(input({
+      sheets: Array.from({ length: 40 }, (_, i) => fakeSheet(i + 1)), provenance: { kind: 'simuliert', shifts: 1, rides: 1 },
+    }));
+    const text = await pdfText(renderMonthlyHoursSummaryPdf(many));
+    const pages = pagesOf(text);
+    expect(pages).toBeGreaterThanOrEqual(2);
+    // top and bottom of every page
+    expect((text.match(/SIMULIERT/g) ?? []).length).toBeGreaterThanOrEqual(pages * 2);
+  });
+
+  it('plan: the PLANUNG notice is the first header line, and nothing says SIMULIERT', async () => {
+    const summary = buildMonthlyHoursSummary(input());
+    expect(summary.simulated).toBe(false);
+    expect(summary.noticeLines[0]).toBe(planningNoticeLine(GENERATED_AT));
+    expect(summary.footerLine).toContain('Datenstand: bestätigter Monatsplan');
+    expect(await pdfText(renderMonthlyHoursSummaryPdf(summary))).not.toContain('SIMULIERT');
+  });
+
+  it('the footer carries the Berlin clock, whatever the host zone', () => {
+    expect(createdLabel(new Date('2026-12-09T09:05:00Z'))).toBe('Erstellt: 09.12.2026 10:05');
+    expect(createdLabel(new Date('2026-07-01T22:30:00Z'))).toBe('Erstellt: 02.07.2026 00:30');
+  });
+});
+
+describe('6. the page flow never drops a driver', () => {
+  it('28 drivers fit one page', () => {
+    const summary = buildMonthlyHoursSummary(input({ sheets: Array.from({ length: 28 }, (_, i) => fakeSheet(i + 1)) }));
+    expect(buildMonthlyHoursSummaryDoc(summary).getNumberOfPages()).toBe(1);
+  });
+
+  it.each([40, 90])('%i drivers take at least two pages, each with the table header, and every name is printed', async count => {
+    const sheets = Array.from({ length: count }, (_, i) => fakeSheet(i + 1));
+    const summary = buildMonthlyHoursSummary(input({ sheets }));
+    const doc = buildMonthlyHoursSummaryDoc(summary);
+    const text = await pdfText(doc.output('blob'));
+    const pages = doc.getNumberOfPages();
+    expect(pages).toBeGreaterThanOrEqual(2);
+    expect(pagesOf(text)).toBe(pages);
+    // Every page that holds rows repeats the header; a last page of notes alone need not.
+    const headers = (text.match(/\(Fahrername\)/g) ?? []).length;
+    expect(headers).toBeGreaterThanOrEqual(2);
+    expect(headers).toBeGreaterThanOrEqual(pages - 1);
+    for (const s of sheets) expect(text).toContain(`(${s.driverName})`);
+    // Every row sits on a page: a row drawn below the bottom edge has a y near or under zero.
+    const ys = [...text.matchAll(/ ([\d.-]+) Td\n\(Fahrer Nummer \d+\) Tj/g)].map(m => Number(m[1]));
+    expect(ys).toHaveLength(sheets.length);
+    expect(Math.min(...ys)).toBeGreaterThan(40);
+    for (let p = 1; p <= pages; p++) expect(text).toContain(`(Seite ${p} / ${pages})`);
+    expect(summary.summe[idx('driverName')]).toBe(`Summe (${count} Fahrer)`);
+  });
+});
+
+describe('7. the ZIP entry is the same summary', () => {
+  it('the ZIP renders the summary of the very set it draws the sheets from', async () => {
+    let seen: { rows: { driverId: string }[] } | undefined;
+    await buildFahrtenbuchZip(result, GENERATED_AT, {
+      fetchWorkbook: async () => new Blob(['x']),
+      renderPdf: () => new Blob(['p']),
+      renderSummaryPdf: s => { seen = s; return new Blob(['s']); },
+    }, { companyName: 'DEMO', personalnummerByDriverId: NUMBERS });
+    expect(seen?.rows.map(r => r.driverId)).toEqual(set.sheets.map(s => s.driverId));
+  });
+});

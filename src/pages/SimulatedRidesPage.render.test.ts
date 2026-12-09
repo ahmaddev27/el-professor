@@ -340,7 +340,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    const label = 'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)';
+    const label = 'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)';
     world.zipServiceFails = true;
     await act(async () => { button(renderer.root, label).props.onClick(); });
     await settle(() => world.zipFailures.length > 0);
