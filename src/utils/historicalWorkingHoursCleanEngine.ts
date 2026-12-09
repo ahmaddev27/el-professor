@@ -576,6 +576,15 @@ function mergeShortChains(
   return arr;
 }
 
+/** Holiday set for every calendar year a span touches, so a block running past 31.12. still sees 01.01. */
+export function holidaysCoveringSpan(startMs: number, endMs: number): Set<string> {
+  const startYear = new Date(startMs).getFullYear();
+  const endYear = new Date(Math.max(startMs, endMs)).getFullYear();
+  const set = getGermanNationalHolidays(startYear);
+  for (let y = startYear + 1; y <= endYear; y++) getGermanNationalHolidays(y).forEach(d => set.add(d));
+  return set;
+}
+
 // ── Finalize: chain → VehicleBlock ────────────────────────────────────────────
 
 function finalizeBlock(
@@ -659,7 +668,7 @@ function finalizeBlock(
     warnings,
     longReason,
     lohnart: blockStartMs > 0
-      ? computeLohnartSeconds(blockStartMs, blockEndMs, getGermanNationalHolidays(new Date(blockStartMs).getFullYear()))
+      ? computeLohnartSeconds(blockStartMs, blockEndMs, holidaysCoveringSpan(blockStartMs, blockEndMs))
       : { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0, totalSec: 0 },
     ...protectedMarkerOfChain(chain),
   };
