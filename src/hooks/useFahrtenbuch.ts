@@ -61,6 +61,8 @@ export interface FahrtenbuchImport {
   file_sha256: string | null;
   /** True for an import made by the simulated-ride generator (20261020110000). Never changes. */
   is_simulated?: boolean;
+  /** `uber_pull` for an import the Uber trips pull wrote (20261209100000); `upload` otherwise. Never changes. */
+  source?: 'upload' | 'uber_pull';
 }
 
 /**
@@ -544,7 +546,10 @@ export function useFahrtenbuch() {
         await supabase.storage.from('fahrtenbuch-files').remove([storagePath]);
       }
       await fetchImports();
-      const cause = (tripErr as { message?: string } | null)?.message ?? t('imp.error.unknown');
+      // A pulled day refuses an upload with this hint (a BEFORE INSERT trigger on the trips).
+      const cause = (tripErr as { hint?: string } | null)?.hint === 'day_pulled'
+        ? t('imp.error.dayPulled')
+        : (tripErr as { message?: string } | null)?.message ?? t('imp.error.unknown');
       if (!unwound) {
         // Nothing here may be more than is known. An error names itself; nothing
         // deleted and nothing refused out loud is the policy, since the row was

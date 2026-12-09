@@ -17,6 +17,9 @@
  * functions that skips their own authorization, which is worse than a line in
  * two lists.
  *
+ * `{"job":"uber_trips"}` pulls the seven completed days of trips through Reidey
+ * (`_shared/uber-trips-delivery.ts`), on its own cron line.
+ *
  * ─── Three jobs, one door ────────────────────────────────────────────────────
  *
  * `{"job":"uber_pull"}` is the morning Uber earnings pull: every connected,
@@ -61,6 +64,7 @@ import { logFailure } from '../_shared/otp-core.ts';
 import { runNotificationJob, type NotificationRunMode } from '../_shared/notification-delivery.ts';
 import { runAbrechnungJob } from '../_shared/abrechnung-delivery.ts';
 import { runUberPullJob } from '../_shared/uber-pull-delivery.ts';
+import { runUberTripsJob } from '../_shared/uber-trips-delivery.ts';
 import { runUberHistory, type UberHistoryReport } from '../_shared/uber-history-delivery.ts';
 
 const FN = 'notify-expiries';
@@ -94,14 +98,14 @@ function bearer(req: Request): string | null {
  * notifications keeps working unchanged. `mode` is `dry_run` for anything that
  * is not exactly `send`, and an unreadable body is a dry run of the default job.
  */
-type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history';
+type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'uber_trips';
 async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode: NotificationRunMode }> {
   try {
     const body = await req.json();
     const fields = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const mode = fields.mode === 'send' ? 'send' : 'dry_run';
     if (fields.job === undefined) return { job: 'expiries', mode };
-    if (fields.job === 'expiries' || fields.job === 'abrechnung' || fields.job === 'uber_pull' || fields.job === 'uber_history') return { job: fields.job, mode };
+    if (fields.job === 'expiries' || fields.job === 'abrechnung' || fields.job === 'uber_pull' || fields.job === 'uber_history' || fields.job === 'uber_trips') return { job: fields.job, mode };
     return { job: 'unknown', mode: 'dry_run' };
   } catch {
     return { job: 'expiries', mode: 'dry_run' };
@@ -175,6 +179,18 @@ Deno.serve(async (req: Request) => {
       }));
       if (history) console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job: 'uber_history', mode, ...history }));
       return respond({ ok: true, job, ...report, ...(history ? { history } : {}) });
+    }
+
+    if (job === 'uber_trips') {
+      const report = await runUberTripsJob(admin, mode);
+      // Counts and codes only: no name, address, amount or trip id appears in it.
+      console.log(JSON.stringify({
+        level: 'info', fn: FN, step: 'run', job, mode,
+        today: report.today, companies_scanned: report.companies_scanned, claimed: report.claimed,
+        already_held: report.already_held, claim_failed: report.claim_failed,
+        failed: report.failed, deferred: report.deferred, outcomes: report.outcomes,
+      }));
+      return respond({ ok: true, job, ...report });
     }
 
     if (job === 'uber_history') {

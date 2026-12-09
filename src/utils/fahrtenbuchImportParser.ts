@@ -25,7 +25,8 @@
  *     ambiguous           the wall time falls in a DST change: twice (October)
  *                         or never (March), so no single instant exists
  *   The Uber export dates a ride that starts between 00:00 and 00:30 on the
- *   day before ("Datum der Fahrt" is the order's day). `trip_date` keeps that
+ *   day before ("Datum der Fahrt" is the dispatch day, the day the order was
+ *   transmitted to the vehicle; measured 09.12.2026). `trip_date` keeps that
  *   value; `start_at` carries the day the ride actually began.
  * - **trip_status**: `abgeschlossen` → completed; the words the importer
  *   before this release read as cancelled → cancelled; anything else →
