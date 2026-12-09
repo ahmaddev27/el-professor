@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALENDAR_SHIFT_LIMITS, generateFullMonth, type FullMonthInput, type FullMonthResult } from './fullMonth';
+import { CALENDAR_SHIFT_LIMITS, generateFullMonth, validateFullMonth, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { noRealTrips, readRealTrips, type RealTripRow } from './realTrips';
 import { verifyMonth } from './monthVerification';
 import { bookRows, buildMonthReport, eventsSheetRows, NOTE_RIDE_HEADERS, ridesSheetRows, sourceSheetRows, checksSheetRows } from './monthWorkbook';
@@ -422,5 +422,35 @@ describe('rest, week budget, extensions and notes around a typed duty (review ro
       const shift = r.month.shifts.find(x => x.id === ride.shiftId)!;
       expect(ride.orderTransmittedMs, ride.note!.noteRideId).toBeGreaterThanOrEqual(shift.startMs);
     }
+  });
+});
+
+describe('validateFullMonth step 3: a typed duty is judged against every OTHER blocking note, never its own', () => {
+  const note = (id: string, from: string, to: string) => ({
+    id, driver_id: ID_A, note_type: 'appointment', note_text: '', note_planning_behavior: 'exclude_from_plan', is_full_day: false,
+    start_date: DAY, end_date: DAY, note_date: null, start_time: from, end_time: to,
+  });
+  const check = (extra: ReturnType<typeof note>[]) => {
+    const r = run([typed()]);
+    const ride = ridesOf(r)[0];
+    const shift = r.month.shifts.find(x => x.id === ride.shiftId)!;
+    // A simulated neighbour of the same driver, inside the typed duty's window.
+    const neighbour = { ...shift, id: 'S-neighbour', fromNote: false, dutyId: undefined, part: undefined };
+    const month = { ...r.month, shifts: [shift, neighbour] };
+    const own = note(ride.note!.noteId, '00:00:00', '23:59:00');
+    const found = validateFullMonth(month, r.period, new Map([[ID_A, [own, ...extra]]]) as never, r.provenance.settings);
+    return { found, shift, neighbour };
+  };
+
+  it('the typed duty is not flagged against its own note, but its neighbour is', () => {
+    const { found, shift, neighbour } = check([]);
+    expect(found.some(v => v.includes(`shift ${shift.id} runs inside`))).toBe(false);
+    expect(found.some(v => v.includes(`shift ${neighbour.id} runs inside`))).toBe(true);
+  });
+
+  it('another blocking note over the typed duty still flags it, and the neighbour', () => {
+    const { found, shift, neighbour } = check([note('other-1', '00:00:00', '23:59:00')]);
+    expect(found.some(v => v.includes(`shift ${shift.id} runs inside`))).toBe(true);
+    expect(found.some(v => v.includes(`shift ${neighbour.id} runs inside`))).toBe(true);
   });
 });
