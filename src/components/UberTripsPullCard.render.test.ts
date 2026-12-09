@@ -185,6 +185,65 @@ describe('UberTripsPullCard', () => {
     expect(textOf(await render())).not.toContain('zur Prüfung');
   });
 
+  it('a day held for a status without a rule names the word, the count and says nothing was stored', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [
+      { ...run('2026-12-07', 'unknown_status'), detail: '2|reserved' },
+      { ...run('2026-12-06', 'imported') },
+    ];
+    const text = textOf(await render());
+    expect(text).toContain('Status ohne Regel, Tag zurückgehalten');
+    expect(text).toContain('Tage mit einem Status ohne Regel');
+    expect(text).toContain('07.12.2026');
+    expect(text).toContain('reserved');
+    expect(text).toContain('Fahrten mit diesem Status');
+    expect(text).toContain('Uber nennt diesen Status in seiner Dokumentation');
+    expect(text).toContain('Nichts wurde gespeichert');
+  });
+
+  it('a word Uber does not document says so, and one trip reads in the singular', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [{ ...run('2026-12-07', 'unknown_status'), detail: '1|brand_new_word' }];
+    const text = textOf(await render());
+    expect(text).toContain('brand_new_word');
+    expect(text).toContain('Fahrt mit diesem Status');
+    expect(text).toContain('steht nicht in Ubers Dokumentation');
+    expect(text).not.toContain('Uber nennt diesen Status in seiner Dokumentation');
+  });
+
+  it('an unreadable detail still names the day and the outcome, no count and no word', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [{ ...run('2026-12-07', 'unknown_status'), detail: 'x|' }];
+    const text = textOf(await render());
+    expect(text).toContain('07.12.2026');
+    expect(text).toContain('Status ohne Regel, Tag zurückgehalten');
+    expect(text).not.toContain('mit diesem Status');
+  });
+
+  it('control: only the newest morning lists its held days, and an imported day lists none', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [
+      run('2026-12-07', 'imported'),
+      { ...run('2026-12-05', 'unknown_status', null, '2026-12-07'), detail: '3|reserved' },
+    ];
+    expect(textOf(await render())).not.toContain('Tage mit einem Status ohne Regel');
+  });
+
+  it('the held-day sentences read in English and in Arabic with Latin digits', async () => {
+    world.connections = [{ id: 'c1' }];
+    world.runs = [{ ...run('2026-12-07', 'unknown_status'), detail: '12|failed' }];
+    expect(textOf(await render('en'))).toContain('Days with a status that has no rule');
+    const ar = textOf(await render('ar'));
+    expect(ar).toContain('أيام فيها حالة بلا قاعدة');
+    expect(ar).toContain('12');
+    expect(ar).not.toMatch(/[٠-٩]/);
+  });
+
+  it('reads the detail column with the runs (source)', () => {
+    const src = readFileSync(new URL('./UberTripsPullCard.tsx', import.meta.url), 'utf8');
+    expect(src).toContain(".select('day_key, occurrence_day, outcome, detail,");
+  });
+
   it('no run yet says so', async () => {
     world.connections = [{ id: 'c1' }];
     expect(textOf(await render())).toContain('Es ist noch kein Abruf gelaufen.');

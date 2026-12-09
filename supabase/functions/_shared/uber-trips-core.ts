@@ -57,8 +57,9 @@ export const DAY_REASONS = [
 export type DayReason = typeof DAY_REASONS[number];
 
 /**
- * The statuses the pull knows by name. Any other non-blank text is stored for
- * review as an unknown status (20261209110000), never refused.
+ * The statuses the pull has a rule for. Any other word passes the contract
+ * (a non-blank string) but has no rule: the day that holds one is held back
+ * and settled `unknown_status` (20261209120000), never stored.
  */
 export const KNOWN_TRIP_STATUSES = ['completed', 'rider_cancelled', 'driver_cancelled'] as const;
 /** A status longer than this, counted in code points as the writer does, breaks the contract. */
@@ -66,9 +67,19 @@ export const TRIP_STATUS_MAX_CODEPOINTS = 64;
 /** The whitespace set the writer's blank test uses: space, tab, newline, return, form feed, vertical tab. */
 const NON_BLANK = /[^ \t\n\r\f\v]/;
 
-export function isKnownTripStatus(status: string): boolean {
+export function isRuledTripStatus(status: string): boolean {
   return (KNOWN_TRIP_STATUSES as readonly string[]).includes(status);
 }
+
+/**
+ * The other statuses Uber documents (REPORT_TYPE_TRIP_ACTIVITY on
+ * https://developer.uber.com/docs/vehicles/references/api/v1/vehicle-suppliers/suppliers/performance-based-reports-fleet).
+ * They have no rule until the owner says what the word means; the card
+ * tells them apart from a word Uber does not document.
+ */
+export const DOCUMENTED_UNRULED_STATUSES = [
+  'delivery_failed', 'fare_split', 'failed', 'payment_failed', 'reserved',
+] as const;
 
 /** A status the writer accepts: a non-blank string of at most 64 code points. */
 export function isStorableTripStatus(v: unknown): v is string {
@@ -335,6 +346,73 @@ export function tripsOfDays(trips: readonly UberTrip[], days: ReadonlySet<string
     return day !== null && days.has(day);
   });
 }
+
+/**
+ * The vocabulary rule, the twin of `app_private.uber_trip_valid` beyond the
+ * contract. Kept apart from `TRIP_CHECKS`: a trip that fails it is still a
+ * well-formed answer, so `parseTripsBody` accepts it and only its day is held.
+ */
+export const TRIP_VOCABULARY_CHECKS: readonly TripCheck[] = [
+  ['trip_status_word', (t) => typeof t.status === 'string' && isRuledTripStatus(t.status)],
+];
+
+/** One day held for a status without a rule: how many trips carry one, and the first such word. */
+export interface HeldDay { readonly count: number; readonly word: string }
+
+/** Per day, the trips whose status has no rule: their count and the first such word in trip order. */
+export function unruledStatusByDay(trips: readonly UberTrip[]): Map<string, HeldDay> {
+  const held = new Map<string, HeldDay>();
+  for (const t of trips) {
+    const day = tripDay(t);
+    if (day === null || isRuledTripStatus(t.status)) continue;
+    const prev = held.get(day);
+    held.set(day, { count: (prev?.count ?? 0) + 1, word: prev?.word ?? t.status });
+  }
+  return held;
+}
+
+/** The settle detail of a held day, `<count>|<word>`; a `|` in the word would break the card's parser. */
+export function unknownStatusDetail(h: HeldDay): string {
+  return `${h.count}|${h.word.replace(/\|/g, ' ')}`;
+}
+
+/** What one company's claim splits into: the days held for a word, and what the writer is given for the rest. */
+export interface ClaimPartition {
+  held: Map<string, HeldDay>;
+  restDays: string[];
+  from: string;
+  to: string;
+  readyDays: string[];
+  trips: UberTrip[];
+}
+
+/**
+ * A claimed day that is ready and holds an unruled word is held; a day that
+ * is not ready stays `partner_not_ready` (it carries no trips to judge). The
+ * writer's range runs from the first to the last day left, and a held day
+ * inside it is neither ready nor written.
+ */
+export function partitionClaim(body: TripsBody, claimed: readonly string[]): ClaimPartition {
+  const unruled = unruledStatusByDay(body.trips);
+  const ready = new Set(readyAmong(body, new Set(claimed)));
+  const held = new Map<string, HeldDay>();
+  for (const day of claimed) {
+    const h = unruled.get(day);
+    if (h && ready.has(day)) held.set(day, h);
+  }
+  const restDays = claimed.filter((d) => !held.has(d)).sort();
+  const rest = new Set(restDays);
+  return {
+    held, restDays, from: restDays[0] ?? '', to: restDays[restDays.length - 1] ?? '',
+    readyDays: readyAmong(body, rest), trips: tripsOfDays(body.trips, rest),
+  };
+}
+
+/** How an apply error settles the company's days: the writer's vocabulary wall, or a plain failure. */
+export function applyErrorOutcome(error: { hint?: string | null } | null | undefined): 'unknown_status' | 'failed' {
+  return error?.hint === 'unknown_status' ? 'unknown_status' : 'failed';
+}
+
 
 /** The ready days among `days`: what the writer may write. */
 export function readyAmong(body: TripsBody, days: ReadonlySet<string>): string[] {

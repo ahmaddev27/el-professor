@@ -26,6 +26,7 @@ function newestDefining(needle: string): { file: string; text: string } {
 }
 const RAW = newestDefining('FUNCTION app_private.uber_trip_raw');
 const VALID = newestDefining('FUNCTION app_private.uber_trip_valid');
+const CONTRACT = newestDefining('FUNCTION app_private.uber_trip_contract_valid');
 const SUSPECT = newestDefining('FUNCTION app_private.uber_trip_status_suspect');
 
 const EXTRA_KEYS = [
@@ -42,7 +43,7 @@ function between(text: string, start: string, end: string): string {
 }
 
 const rawBody = (text: string) =>
-  between(text, 'FUNCTION app_private.uber_trip_raw', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
+  between(text, 'FUNCTION app_private.uber_trip_raw', 'REVOKE ALL ON FUNCTION app_private.uber_trip_raw');
 const importBody = (text: string) =>
   between(text, 'FUNCTION app_private.uber_trip_import_for', 'REVOKE ALL ON FUNCTION app_private.uber_trip_day');
 
@@ -54,14 +55,15 @@ function missingKeys(text: string): string[] {
   return [...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !body.includes(`'${k}'`));
 }
 
-// The status word of the raw record: Storniert only for the two known
-// cancellations, the source's own text for anything else.
+// The status word of the raw record: Abgeschlossen for completed, Storniert for
+// the rest. A status without a rule never reaches the record (the writer holds
+// the day first), so the source's own text is never copied into it.
 function statusWordProblems(body: string): string[] {
   const problems: string[] = [];
   if (!body.includes("'Abgeschlossen'")) problems.push('no Abgeschlossen');
   if (!body.includes("'Storniert'")) problems.push('no Storniert');
-  if (!/ELSE t ->> 'status'/.test(body)) problems.push('the unknown status is not verbatim');
-  if (/ELSE 'Storniert'/.test(body)) problems.push('every unknown status is called Storniert');
+  if (/ELSE t ->> 'status'/.test(body)) problems.push('an unruled status is copied verbatim');
+  if (!/ELSE 'Storniert'/.test(body)) problems.push('the other branch is not Storniert');
   return problems;
 }
 
@@ -140,44 +142,61 @@ describe('the Uber trips pull raw record', () => {
     expect(headerList(broken)).not.toEqual(FAHRTENBUCH_ORIGINAL_COLUMNS);
   });
 
-  it('Fahrtstatus is the two German words for the known ones and the source text verbatim otherwise', () => {
+  it('Fahrtstatus is Abgeschlossen or Storniert and never the source text', () => {
     const body = rawBody(RAW.text);
     expect(statusWordProblems(body)).toEqual([]);
     const keys = [...body.matchAll(/^\s+'([^']+)',/gm)].map(m => m[1]);
     expect(new Set([...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !keys.includes(k)))).toEqual(new Set());
   });
 
-  it('control: a copy that calls every unknown status Storniert is caught', () => {
+  it('control: a copy that copies an unruled status verbatim is caught', () => {
     const body = rawBody(RAW.text);
-    const broken = body.replace(/ELSE t ->> 'status'/, "ELSE 'Storniert'");
+    const broken = body.replace(/ELSE 'Storniert'/, "ELSE t ->> 'status'");
     expect(broken).not.toBe(body);
-    expect(statusWordProblems(broken)).toContain('every unknown status is called Storniert');
-    expect(statusWordProblems(broken)).toContain('the unknown status is not verbatim');
+    expect(statusWordProblems(broken)).toContain('an unruled status is copied verbatim');
+    expect(statusWordProblems(broken)).toContain('the other branch is not Storniert');
   });
 });
 
 describe('the status rule: the writer and the edge job agree', () => {
-  const validBody = between(VALID.text, 'FUNCTION app_private.uber_trip_valid', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
+  const contractBody = between(CONTRACT.text, 'FUNCTION app_private.uber_trip_contract_valid', 'FUNCTION app_private.uber_trip_valid');
+  const validBody = between(VALID.text, 'FUNCTION app_private.uber_trip_valid', 'REVOKE ALL ON FUNCTION app_private.uber_trip_contract_valid');
 
   it('is read from the newest migration that defines each function', () => {
-    expect(VALID.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
-    expect(RAW.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+    expect(VALID.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
+    expect(CONTRACT.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
+    expect(RAW.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
     expect(SUSPECT.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
   });
 
   it('the writer takes a string that is not blank and has at most 64 code points', () => {
-    expect(validBody).toContain("!~ '[^ \\t\\n\\r\\f\\v]'");
-    expect(statusLimitProblems(validBody)).toEqual([]);
-    expect(validBody).not.toMatch(/status'\) (NOT )?IN/);
+    expect(contractBody).toContain("!~ '[^ \\t\\n\\r\\f\\v]'");
+    expect(statusLimitProblems(contractBody)).toEqual([]);
+    expect(contractBody).not.toMatch(/status'\) (NOT )?IN/);
     expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS))).toBe(true);
     expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS + 1))).toBe(false);
   });
 
-  it('the known statuses are the ones the apply names', () => {
-    const apply = VALID.text.slice(VALID.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
-    expect(apply).toContain("IN ('rider_cancelled', 'driver_cancelled')");
-    expect(apply).toContain("= 'completed'");
+  it('the vocabulary is exactly the three words, on top of the contract', () => {
+    expect(validBody).toContain('app_private.uber_trip_contract_valid(t)');
+    expect(validBody).toContain("IN ('completed', 'rider_cancelled', 'driver_cancelled')");
+    expect([...validBody.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).filter((w) => w.includes('_') || w === 'completed'))
+      .toEqual([...KNOWN_TRIP_STATUSES]);
     expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
+  });
+
+  it('control: a vocabulary with a fourth word, or none, is caught', () => {
+    const more = validBody.replace("'driver_cancelled')", "'driver_cancelled', 'refunded')");
+    expect(more).not.toBe(validBody);
+    expect(more).not.toContain("IN ('completed', 'rider_cancelled', 'driver_cancelled')");
+    const none = validBody.replace('app_private.uber_trip_contract_valid(t)', 'true');
+    expect(none).not.toContain('app_private.uber_trip_contract_valid(t)');
+  });
+
+  it('the apply names the three words once, as completed and the two cancellations', () => {
+    const apply = VALID.text.slice(VALID.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
+    expect(apply).toContain("v_t ->> 'status' IN ('rider_cancelled', 'driver_cancelled')");
+    expect(apply).toContain("v_t ->> 'status' = 'completed'");
   });
 
   const suspectBody = between(SUSPECT.text, 'FUNCTION app_private.uber_trip_status_suspect', 'REVOKE ALL ON FUNCTION app_private.uber_trip_status_suspect');
@@ -200,8 +219,8 @@ describe('the status rule: the writer and the edge job agree', () => {
   });
 
   it('control: a copy with the 64 raised is caught', () => {
-    const broken = validBody.replace('> 64', '> 65');
-    expect(broken).not.toBe(validBody);
+    const broken = contractBody.replace('> 64', '> 65');
+    expect(broken).not.toBe(contractBody);
     expect(statusLimitProblems(broken)).not.toEqual([]);
   });
 });
