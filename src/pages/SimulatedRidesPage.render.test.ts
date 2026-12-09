@@ -413,7 +413,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
     const renderer = await mount();
     await chooseFebruary(renderer);
-    const read = fake.calls.filter(c => c.table === 'partner_connections').at(-1);
+    const read = fake.calls.filter(c => c.table === 'partner_connections').slice(-1)[0];
     // A failed pull marks the row `failed` and keeps the id; `eq:status` (active only) reported it as missing.
     expect(read?.filters).toEqual(['eq:company_id', 'neq:status', 'order:connected_at', 'limit:1']);
   });
