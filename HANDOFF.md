@@ -2,7 +2,7 @@
 
 Last updated: **09.12.2026**
 
-- **09.12.2026 (latest) — the simulator's Fahrtenbuch report takes Uber's file name, with the organisation uuid from Reidey** (branch `feat/fahrtenbuch-report-filename`, one PR into `staging`; migration `20261209150000`, two edge functions, browser; the Reidey half is a separate PR the owner merges).
+- **09.12.2026 (latest) — the simulator's Fahrtenbuch report takes Uber's file name, with the organisation uuid from Reidey** (branch `feat/fahrtenbuch-report-filename`, #487 into `staging`, its Reidey half ridy#597; migration `20261209150000`, two edge functions, browser; the Reidey half is a separate PR the owner merges).
   1. **What.** `partner_connections.uber_org_uuid` (lower-case uuid CHECK), written only by `partner_connection_record` (connect) and `partner_pull_record` (the update button, after one readable `GET /fleet`, `p_fleet_read`); a SECURITY INVOKER guard refuses a direct write by an API role. The report is named `<YYYY-MM-01>_<YYYY-MM-DD last day>_Fahrtenbuch_<uuid>.xlsx` when the id is known and the month is `VALIDATED_FOR_EXPORT`; otherwise the old name, byte for byte, and the screen says why (id missing, or month not validated). The zip's inner report carries the same name; nothing inside the file changed.
   2. **Check on staging.** Press "Fahrer aus Reidey aktualisieren" on the Fahrer page, then see the line "Uber-Organisation: xxxxxxxx…" on the Reidey card; generate a month on "Fahrten simulieren" and read the file name.
   3. **Waits.** The ridy PR (`fleet()` returning `uber_org_uuid`) must be merged and deployed by the owner before any company gets the id; until then `/fleet` carries none, the column stays NULL and every file keeps the old name. Nothing else changes before that.

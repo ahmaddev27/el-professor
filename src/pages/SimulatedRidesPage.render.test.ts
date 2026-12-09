@@ -374,13 +374,16 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(world.namings).toEqual([{ uberOrgUuid: null }]);
   });
 
-  it('a failed connection read is the same missing-id line, never a crash', async () => {
+  it('a failed connection read says the id could not be read, not that it is missing, and keeps the old name', async () => {
     world.connectionError = true;
     const renderer = await mount();
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID fehlt');
+    expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID konnte nicht gelesen werden');
+    expect(collect(renderer.root)).not.toContain('Die Uber-Organisations-ID fehlt');
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
+    expect(world.namings).toEqual([{ uberOrgUuid: null }]);
   });
 
   it('with the id known and a validated month, says nothing and hands the uuid on', async () => {

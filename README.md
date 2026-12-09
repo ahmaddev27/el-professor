@@ -25,7 +25,7 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
-**The simulator's Fahrtenbuch report takes Uber's file name (09.12.2026, branch `feat/fahrtenbuch-report-filename`, PR into `staging`, not merged):** `<first day>_<last day>_Fahrtenbuch_<Uber organisation uuid>.xlsx` when the id is known (Reidey's `/fleet`, stored on the connection by connect and the update button) and the month is `VALIDATED_FOR_EXPORT`, the old name otherwise; the file still says SIMULIERT inside. Waits on the Reidey PR being merged and deployed by the owner.
+**The simulator's Fahrtenbuch report takes Uber's file name (09.12.2026, branch `feat/fahrtenbuch-report-filename`, #487 into `staging` with its Reidey half ridy#597, neither merged):** `<first day>_<last day>_Fahrtenbuch_<Uber organisation uuid>.xlsx` when the id is known (Reidey's `/fleet`, stored on the connection by connect and the update button) and the month is `VALIDATED_FOR_EXPORT`, the old name otherwise; the file still says SIMULIERT inside. Waits on the Reidey PR being merged and deployed by the owner.
 
 **Uber trips pull, brief 2c (09.12.2026, branch `feat/uber-trips-status-vocabulary`, not merged):** the pull stores only the three statuses Uber documents with a rule (`completed`, `rider_cancelled`, `driver_cancelled`); a day holding any other word is held with the outcome `unknown_status`, asked again for seven days, and named on the card. It replaces brief 2a's storing of an unknown status; 2a's review count and `status_suspect` stay.
 

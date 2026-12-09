@@ -36,7 +36,7 @@ import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAv
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
 import { buildMonthReport, reportNameBasis, type ReportNameBasis } from '../utils/simulatedRides/monthWorkbook';
 import { verifyMonth } from '../utils/simulatedRides/monthVerification';
-import { loadUberOrgUuid } from '../lib/partnerOrgUuid';
+import { loadUberOrgUuid, type UberOrgUuidRead } from '../lib/partnerOrgUuid';
 import { buildOperationalReport } from '../utils/simulatedRides/operationalReport';
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
@@ -147,7 +147,8 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
-  const [uberOrgUuid, setUberOrgUuid] = useState<string | null>(null);
+  // null while the read is under way: no note about the id is drawn until it has answered.
+  const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
   const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
@@ -195,10 +196,10 @@ export default function SimulatedRidesPage() {
 
   // Read once per page load (and company): the Fahrtenbuch report takes Uber's file name with it.
   useEffect(() => {
-    setUberOrgUuid(null);
+    setUberOrgUuidRead(null);
     if (!companyId) return;
     let live = true;
-    void loadUberOrgUuid(companyId, supabase).then(value => { if (live) setUberOrgUuid(value); });
+    void loadUberOrgUuid(companyId, supabase).then(read => { if (live) setUberOrgUuidRead(read); });
     return () => { live = false; };
   }, [companyId]);
 
@@ -351,6 +352,7 @@ export default function SimulatedRidesPage() {
     }
   };
 
+  const uberOrgUuid = uberOrgUuidRead?.read ? uberOrgUuidRead.value : null;
   const naming = { uberOrgUuid };
   const nameBasis: ReportNameBasis | null = useMemo(
     () => (calendarResult ? reportNameBasis(verifyMonth(calendarResult), naming) : null),
@@ -468,9 +470,11 @@ export default function SimulatedRidesPage() {
           onDownloadClosing={() => downloadReport(buildMonthClosing)}
           onDownloadZip={() => { void downloadZip(); }} />
       ) : null}
-      {calendarResult && nameBasis && nameBasis !== 'uber' ? (
+      {calendarResult && nameBasis && nameBasis !== 'uber' && !(nameBasis === 'org_uuid_missing' && uberOrgUuidRead === null) ? (
         <Alert tone="neutral" role="note">
-          {t(nameBasis === 'org_uuid_missing' ? 'simrides.cal.fileName.orgUuidMissing' : 'simrides.cal.fileName.notValidated')}
+          {t(nameBasis === 'not_validated' ? 'simrides.cal.fileName.notValidated'
+            : uberOrgUuidRead?.read === false ? 'simrides.cal.fileName.orgUuidUnreadable'
+              : 'simrides.cal.fileName.orgUuidMissing')}
         </Alert>
       ) : null}
       {calendarResult && zipNotice ? (

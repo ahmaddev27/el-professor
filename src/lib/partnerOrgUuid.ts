@@ -5,11 +5,14 @@ import type { supabase } from './supabase';
  * connection (`partner_connections.uber_org_uuid`, written only by the connect
  * and update functions). The simulator's Fahrtenbuch report is named with it.
  *
- * A failed read, no live connection and an empty column all answer null: the
- * report then keeps its own name and the screen says the id is missing, which is
- * a claim the operator can act on, never a crash.
+ * No live connection and an empty column are a read that found no id
+ * (`value: null`): the screen says the id is missing, which the operator can act
+ * on. A failed read is not that claim (`read: false`): the screen says the id
+ * could not be read. Either way the report keeps its own name, never a crash.
  */
-export async function loadUberOrgUuid(companyId: string, client: typeof supabase): Promise<string | null> {
+export type UberOrgUuidRead = { readonly read: true; readonly value: string | null } | { readonly read: false };
+
+export async function loadUberOrgUuid(companyId: string, client: typeof supabase): Promise<UberOrgUuidRead> {
   try {
     const { data, error } = await client
       .from('partner_connections')
@@ -18,10 +21,10 @@ export async function loadUberOrgUuid(companyId: string, client: typeof supabase
       .eq('status', 'active')
       .order('connected_at', { ascending: false })
       .limit(1);
-    if (error) return null;
+    if (error) return { read: false };
     const value = ((data ?? [])[0] as { uber_org_uuid?: unknown } | undefined)?.uber_org_uuid;
-    return typeof value === 'string' && value !== '' ? value : null;
+    return { read: true, value: typeof value === 'string' && value !== '' ? value : null };
   } catch {
-    return null;
+    return { read: false };
   }
 }
