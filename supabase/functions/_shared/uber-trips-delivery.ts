@@ -21,8 +21,8 @@ import {
   type PartnerContext,
 } from './uber-pull-delivery.ts';
 import {
-  dayReason, getWithinTimeout, mayReachNextCompany, parseTripsBody, readyAmong, refusalReasonOf,
-  tripsOfDays, windowDays,
+  dayReason, getWithinTimeout, heldDaysOf, mayReachNextCompany, parseTripsBody, refusalReasonOf,
+  unknownStatusDetail, windowDays, writablePart,
   type TripsBody,
 } from './uber-trips-core.ts';
 
@@ -164,9 +164,10 @@ async function applyAndSettle(
   report: UberTripsRunReport, item: UberTripsRunItem,
 ): Promise<string> {
   const claimedDays = new Set(list.map((c) => c.day));
+  const held = heldDaysOf(body.trips, claimedDays);
+  const part = writablePart(body, claimedDays, held);
   const { data, error } = await ctx.admin.rpc('fahrtenbuch_uber_trips_apply', {
-    p_company_id: companyId, p_from: from, p_to: to,
-    p_ready_days: readyAmong(body, claimedDays), p_trips: tripsOfDays(body.trips, claimedDays),
+    p_company_id: companyId, p_from: from, p_to: to, p_ready_days: part.readyDays, p_trips: part.trips,
   });
   if (error) {
     // Fixed detail: the error text could carry row content.
@@ -182,7 +183,11 @@ async function applyAndSettle(
   }
   const byDay = new Map(answer.days.map((d) => [d.day, d]));
   for (const c of list) {
-    await settleOne(ctx.admin, c, settlementOf(byDay.get(c.day), dayReason(body, c.day)), report, item);
+    const h = held.get(c.day);
+    const settlement = h
+      ? simple('unknown_status', unknownStatusDetail(h))
+      : settlementOf(byDay.get(c.day), dayReason(body, c.day));
+    await settleOne(ctx.admin, c, settlement, report, item);
   }
   return 'ok';
 }

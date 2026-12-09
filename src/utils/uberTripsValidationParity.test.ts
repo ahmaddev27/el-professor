@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { TRIP_CHECKS, tripProblem, type TripCheck } from '../../supabase/functions/_shared/uber-trips-core';
+import { TRIP_CHECKS, tripProblem, tripVocabularyProblem, type TripCheck } from '../../supabase/functions/_shared/uber-trips-core';
 
 const KIT = readFileSync(fileURLToPath(new URL('../../tests/rls/uber-trips-pull.sql', import.meta.url)), 'utf8');
 
@@ -75,7 +75,9 @@ function tripOf(base: Record<string, unknown>, f: Fixture): unknown {
  * agrees: an accepted row must draw no problem, a refused row exactly its rule.
  */
 function mismatch(base: Record<string, unknown>, f: Fixture): string | null {
-  const problem = tripProblem(tripOf(base, f));
+  const trip = tripOf(base, f);
+  // The writer's own order: the contract first, then the vocabulary.
+  const problem = tripProblem(trip) ?? tripVocabularyProblem(trip);
   if (f.accept) return problem === null ? null : `expected accepted, refused as ${problem}`;
   return problem === f.rule ? null : `expected ${f.rule}, got ${problem ?? 'accepted'}`;
 }
@@ -89,8 +91,8 @@ describe('the trip contract: the kit fixtures through tripProblem', () => {
   it('reads a list that covers every rule, with the base trip accepted', () => {
     expect(fixtures.length).toBeGreaterThanOrEqual(80);
     expect(tripProblem(base)).toBeNull();
-    for (const f of fixtures) expect(['trip_shape', ...CODES], f.line).toContain(f.rule);
-    for (const code of ['trip_shape', ...CODES]) expect(refusedBy(code).length, code).toBeGreaterThan(0);
+    for (const f of fixtures) expect(['trip_shape', 'trip_status_word', ...CODES], f.line).toContain(f.rule);
+    for (const code of ['trip_shape', 'trip_status_word', ...CODES]) expect(refusedBy(code).length, code).toBeGreaterThan(0);
   });
 
   it.each(fixtures.map((f) => [f.line, f] as const))('%s', (_line, f) => {
@@ -114,6 +116,13 @@ describe('mutation controls', () => {
     const answers = refusedBy(code).map((f) => tripProblem(tripOf(base, f), reduced));
     expect(answers).toContain(null);
     expect(answers).not.toContain(code);
+  });
+
+  it('without the vocabulary rule, the rows it refuses are accepted', () => {
+    const rows = refusedBy('trip_status_word');
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+    expect(rows.map((f) => tripProblem(tripOf(base, f)))).toEqual(rows.map(() => null));
+    expect(rows.map((f) => tripVocabularyProblem(tripOf(base, f)))).toEqual(rows.map(() => 'trip_status_word'));
   });
 
   it('a line the reader does not know fails the read', () => {

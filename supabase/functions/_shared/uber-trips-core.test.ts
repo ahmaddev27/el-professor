@@ -3,6 +3,7 @@ import {
   getWithinTimeout, mayReachNextCompany, refusalReasonOf, RUN_BUDGET_MS, MAX_UNAVAILABLE,
   berlinToday, windowDays, parseTripsBody, tripDay, daysOfRange, tripsOfDays, readyAmong, dayReason,
   tripProblem, TRIP_CHECKS, KNOWN_TRIP_STATUSES, isKnownTripStatus, type UberTrip,
+  heldDaysOf, unknownStatusDetail, writablePart, tripVocabularyProblem,
 } from './uber-trips-core.ts';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -168,7 +169,7 @@ describe('parseTripsBody', () => {
     expect(parse(body([trip({ status: 'driver_cancelled' })])).ok).toBe(true);
   });
 
-  it('an unknown status is accepted and the trip kept, beside a valid one', () => {
+  it('a status without a rule passes the contract and the trip is kept for the partition', () => {
     const r = parse(body([trip({ status: 'refunded' }), trip({ uber_trip_uuid: U2, status: 'completed' })]));
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.value.trips).toHaveLength(2);
@@ -310,5 +311,49 @@ describe('getWithinTimeout', () => {
     const started = Date.now();
     expect(await getWithinTimeout(url, {}, 50, stalled)).toEqual({ kind: 'unavailable' });
     expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+
+describe('a status without a rule holds its day (20261209120000)', () => {
+  const days = new Set(['2026-12-01', '2026-12-02']);
+  const t1 = trip() as unknown as UberTrip;
+  const t2 = trip({ uber_trip_uuid: U2, status: 'refunded', ordered_at: '2026-12-02 10:00:00', started_at: '2026-12-02 10:05:00' }) as unknown as UberTrip;
+  const t3 = trip({ uber_trip_uuid: '33333333-3333-4333-8333-333333333333', status: 'reserved', ordered_at: '2026-12-02 11:00:00', started_at: '2026-12-02 11:05:00' }) as unknown as UberTrip;
+  const open = { days: [{ day: '2026-12-01', ready: true }, { day: '2026-12-02', ready: true }], trips: [t1, t2, t3] } as never;
+
+  it('counts the unruled trips of a day and keeps the first word', () => {
+    const held = heldDaysOf([t1, t2, t3], days);
+    expect([...held.keys()]).toEqual(['2026-12-02']);
+    expect(held.get('2026-12-02')).toEqual({ count: 2, word: 'refunded' });
+    expect(unknownStatusDetail(held.get('2026-12-02')!)).toBe('2|refunded');
+  });
+
+  it('holds nothing when every status has a rule', () => {
+    expect(heldDaysOf([t1, trip({ uber_trip_uuid: U2, status: 'rider_cancelled' }) as unknown as UberTrip], days).size).toBe(0);
+  });
+
+  it('a day outside the claimed days is not held', () => {
+    expect(heldDaysOf([t2], new Set(['2026-12-01'])).size).toBe(0);
+  });
+
+  it('the writer gets neither the held day nor its trips; the other day is untouched', () => {
+    const part = writablePart(open, days, heldDaysOf([t1, t2, t3], days));
+    expect(part.readyDays).toEqual(['2026-12-01']);
+    expect(part.trips.map((t) => t.uber_trip_uuid)).toEqual([U1]);
+  });
+
+  it('without a held day the whole ready part goes (control)', () => {
+    const part = writablePart(open, days, new Map());
+    expect(part.readyDays).toEqual(['2026-12-01', '2026-12-02']);
+    expect(part.trips).toHaveLength(3);
+  });
+
+  it('the vocabulary rule names trip_status_word for any word but the three', () => {
+    expect(tripVocabularyProblem(trip())).toBeNull();
+    expect(tripVocabularyProblem(trip({ status: 'driver_cancelled' }))).toBeNull();
+    expect(tripVocabularyProblem(trip({ status: 'Completed' }))).toBe('trip_status_word');
+    expect(tripVocabularyProblem(trip({ status: 'delivery_failed' }))).toBe('trip_status_word');
+    expect(tripVocabularyProblem(null)).toBe('trip_status_word');
   });
 });

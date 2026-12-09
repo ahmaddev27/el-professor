@@ -57,8 +57,9 @@ export const DAY_REASONS = [
 export type DayReason = typeof DAY_REASONS[number];
 
 /**
- * The statuses the pull knows by name. Any other non-blank text is stored for
- * review as an unknown status (20261209110000), never refused.
+ * The statuses the pull has a rule for. Any other word passes the contract
+ * (a non-blank string) but has no rule: the day that holds one is held back
+ * and settled `unknown_status` (20261209120000), never stored.
  */
 export const KNOWN_TRIP_STATUSES = ['completed', 'rider_cancelled', 'driver_cancelled'] as const;
 /** A status longer than this, counted in code points as the writer does, breaks the contract. */
@@ -334,6 +335,43 @@ export function tripsOfDays(trips: readonly UberTrip[], days: ReadonlySet<string
     const day = tripDay(t);
     return day !== null && days.has(day);
   });
+}
+
+/** The vocabulary rule, the twin of `app_private.uber_trip_valid` beyond the contract: a ruled status, or `trip_status_word`. */
+export function tripVocabularyProblem(t: unknown): string | null {
+  return isObject(t) && typeof t.status === 'string' && isKnownTripStatus(t.status) ? null : 'trip_status_word';
+}
+
+/** One day held for a status without a rule: how many trips carry one, and the first such word. */
+export interface HeldDay { readonly count: number; readonly word: string }
+
+/** The days among `days` that hold a trip whose status has no rule, in trip order for the word. */
+export function heldDaysOf(trips: readonly UberTrip[], days: ReadonlySet<string>): Map<string, HeldDay> {
+  const held = new Map<string, HeldDay>();
+  for (const t of tripsOfDays(trips, days)) {
+    if (isKnownTripStatus(t.status)) continue;
+    const day = tripDay(t) as string;
+    const prev = held.get(day);
+    held.set(day, { count: (prev?.count ?? 0) + 1, word: prev?.word ?? t.status });
+  }
+  return held;
+}
+
+/** The settle detail of a held day, `<count>|<word>`; the word is at most 64 code points. */
+export function unknownStatusDetail(h: HeldDay): string {
+  return `${h.count}|${h.word}`;
+}
+
+/**
+ * What the writer is given: the ready days and trips of `days` without the
+ * held ones. A held day is neither ready nor written, so the writer never sees
+ * a status it has no rule for.
+ */
+export function writablePart(
+  body: TripsBody, days: ReadonlySet<string>, held: ReadonlyMap<string, HeldDay>,
+): { readyDays: string[]; trips: UberTrip[] } {
+  const open = new Set([...days].filter((d) => !held.has(d)));
+  return { readyDays: readyAmong(body, open), trips: tripsOfDays(body.trips, open) };
 }
 
 /** The ready days among `days`: what the writer may write. */
