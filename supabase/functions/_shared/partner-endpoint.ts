@@ -117,4 +117,34 @@ export function partnerFleetUrl(origin: string): string {
   return `${origin}/api/v1/elprofessor/fleet`
 }
 
+/**
+ * The Uber organisation uuid off a `/fleet` answer's `data` object: a string,
+ * trimmed, and null for anything else (absent, empty, not a string). The shape
+ * check and the lower-casing belong to the database (`partner_org_uuid_normalise`),
+ * so a wrong value is stored as NULL there and never fails a connect or a pull.
+ */
+export function uberOrgUuidOf(fleet: unknown): string | null {
+  if (typeof fleet !== 'object' || fleet === null) return null
+  const value = (fleet as Record<string, unknown>).uber_org_uuid
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed === '' ? null : trimmed
+}
+
+/**
+ * What a pull may learn from a `/fleet` answer's whole body. `read` is true
+ * only when the body carries a `data` object: a body that does not parse or has
+ * no `data` says nothing about the fleet, and the stored value must then be left
+ * as it was, whereas a readable body without the field clears it.
+ */
+export function fleetReadOf(body: unknown): { read: boolean; uberOrgUuid: string | null } {
+  const data = typeof body === 'object' && body !== null
+    ? (body as Record<string, unknown>).data
+    : undefined
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return { read: false, uberOrgUuid: null }
+  }
+  return { read: true, uberOrgUuid: uberOrgUuidOf(data) }
+}
+
 export const PARTNER_ENDPOINT_VAR = 'PARTNER_REIDEY_BASE_URL'

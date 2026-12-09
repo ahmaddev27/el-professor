@@ -49,6 +49,7 @@ import {
   PARTNER_ENDPOINT_VAR,
   partnerEndpoint,
   partnerFleetUrl,
+  uberOrgUuidOf,
 } from '../_shared/partner-endpoint.ts'
 import { partnerKeyHash, normalisePartner } from '../_shared/partner-intake-core.ts'
 import { sealPartnerToken } from '../_shared/partner-token-seal.ts'
@@ -204,6 +205,9 @@ Deno.serve(async (req: Request) => {
     p_external_company_id: tenantId,
     p_external_company_name: tenantName,
     p_connected_by: connectedBy,
+    // Connect reads /fleet itself, so what it saw is authoritative, absent
+    // included. The database lower-cases it and stores NULL for a wrong shape.
+    p_uber_org_uuid: uberOrgUuidOf(fleet),
   })
 
   if (recorded.error) {

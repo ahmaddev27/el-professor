@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { PARTNER_ENDPOINT_VAR, partnerEndpoint, partnerFleetUrl } from './partner-endpoint'
+import {
+  PARTNER_ENDPOINT_VAR, fleetReadOf, partnerEndpoint, partnerFleetUrl, uberOrgUuidOf,
+} from './partner-endpoint'
 
 const ok = (value: string) => partnerEndpoint(value)
 
@@ -106,5 +108,49 @@ describe('partnerFleetUrl', () => {
 describe('the variable name', () => {
   it('is what .env, the compose file and FUNCTION_ENV must all say', () => {
     expect(PARTNER_ENDPOINT_VAR).toBe('PARTNER_REIDEY_BASE_URL')
+  })
+})
+
+describe('uberOrgUuidOf', () => {
+  it('takes a string trimmed', () => {
+    expect(uberOrgUuidOf({ uber_org_uuid: '  5b0a0000-0000-4000-8000-00000000bbb1 ' }))
+      .toBe('5b0a0000-0000-4000-8000-00000000bbb1')
+  })
+
+  it('leaves the case and the shape to the database', () => {
+    expect(uberOrgUuidOf({ uber_org_uuid: 'NOT-A-UUID' })).toBe('NOT-A-UUID')
+  })
+
+  it('is null for an empty or blank string', () => {
+    expect(uberOrgUuidOf({ uber_org_uuid: '' })).toBeNull()
+    expect(uberOrgUuidOf({ uber_org_uuid: '   ' })).toBeNull()
+  })
+
+  it('is null for anything that is not a string, and for no answer at all', () => {
+    expect(uberOrgUuidOf({ uber_org_uuid: 42 })).toBeNull()
+    expect(uberOrgUuidOf({ uber_org_uuid: null })).toBeNull()
+    expect(uberOrgUuidOf({ uber_org_uuid: { id: 'x' } })).toBeNull()
+    expect(uberOrgUuidOf({})).toBeNull()
+    expect(uberOrgUuidOf(null)).toBeNull()
+    expect(uberOrgUuidOf('5b0a0000-0000-4000-8000-00000000bbb1')).toBeNull()
+  })
+})
+
+describe('fleetReadOf', () => {
+  it('reads the value off a body with a data object', () => {
+    expect(fleetReadOf({ data: { tenant_id: 't', uber_org_uuid: '5b0a0000-0000-4000-8000-00000000bbb2' } }))
+      .toEqual({ read: true, uberOrgUuid: '5b0a0000-0000-4000-8000-00000000bbb2' })
+  })
+
+  it('is a read that clears the value when the data carries no field', () => {
+    expect(fleetReadOf({ data: { tenant_id: 't' } })).toEqual({ read: true, uberOrgUuid: null })
+  })
+
+  it('is not a read when the body has no data object, so the stored value is left', () => {
+    expect(fleetReadOf({})).toEqual({ read: false, uberOrgUuid: null })
+    expect(fleetReadOf(null)).toEqual({ read: false, uberOrgUuid: null })
+    expect(fleetReadOf('x')).toEqual({ read: false, uberOrgUuid: null })
+    expect(fleetReadOf({ data: 'x' })).toEqual({ read: false, uberOrgUuid: null })
+    expect(fleetReadOf({ data: [] })).toEqual({ read: false, uberOrgUuid: null })
   })
 })

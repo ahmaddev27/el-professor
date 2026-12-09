@@ -267,8 +267,8 @@ BEGIN
   PERFORM _rp_rec(26, 'neither pull function is executable by anon or authenticated',
     (has_function_privilege('anon', 'public.partner_roster_apply(uuid,text,jsonb)', 'EXECUTE')::int
      + has_function_privilege('authenticated', 'public.partner_roster_apply(uuid,text,jsonb)', 'EXECUTE')::int
-     + has_function_privilege('anon', 'public.partner_pull_record(uuid,text,text)', 'EXECUTE')::int
-     + has_function_privilege('authenticated', 'public.partner_pull_record(uuid,text,text)', 'EXECUTE')::int)::text,
+     + has_function_privilege('anon', 'public.partner_pull_record(uuid,text,text,text,boolean)', 'EXECUTE')::int
+     + has_function_privilege('authenticated', 'public.partner_pull_record(uuid,text,text,text,boolean)', 'EXECUTE')::int)::text,
     '0');
 END $$;
 
