@@ -84,3 +84,46 @@ describe('D: Feiertag and Weihnachten columns', () => {
     expect(totals.weihnachten).toBe(4 * H);
   });
 });
+
+/**
+ * Merging and compression carry buckets, never a start. Mutation control (run by hand): classify a
+ * merged row again with the earliest start of its blocks; the touching case fails.
+ */
+describe('D: merged and compressed rows keep each block\'s own buckets', () => {
+  const printedPremium = (t: ReturnType<typeof buildPdfRows>['totals']) => premiumPayFor({
+    night25Sec: t.nachtarbeit * 60, night40Sec: t.nacht04 * 60, sundaySec: t.sonntag * 60,
+    holidaySec: t.feiertag * 60, holiday150Sec: t.weihnachten * 60,
+  }, 1500).zuschlaegeCents;
+
+  it('touching blocks: Tue 22:00 to Wed 01:00 and Wed 01:00 to 03:00', () => {
+    const g = group([
+      shift('a', '2026-03-10', '22:00:00', '2026-03-11', '01:00:00'),
+      shift('b', '2026-03-11', '01:00:00', '2026-03-11', '03:00:00'),
+    ]);
+    const { rows, totals } = buildPdfRows(g, 3, 2026, 'NW');
+    // Wed 00:00-01:00 belongs to a block begun before 0 Uhr (40 %); 01:00-03:00 to one begun after (25 %).
+    expect([rows[10].nachtarbeit04, rows[10].nachtarbeit]).toEqual(['01:00', '02:00']);
+    const base = (totals.grundlohn * 1500) / 60;
+    expect(Math.round(base + printedPremium(totals)) / 100).toBe(calcExpectedBrutto(g.shifts, 15, 'NW'));
+  });
+
+  it('four blocks: the gap bridged by compression is not printed as night', () => {
+    const g = group([
+      shift('d', '2026-03-17', '05:00:00', '2026-03-17', '06:00:00'),
+      shift('a', '2026-03-17', '20:00:00', '2026-03-17', '21:00:00'),
+      shift('b', '2026-03-17', '21:30:00', '2026-03-17', '22:30:00'),
+      shift('c', '2026-03-17', '23:00:00', '2026-03-17', '23:30:00'),
+    ]);
+    const { rows, totals } = buildPdfRows(g, 3, 2026, 'NW');
+    expect(rows[16].von3).not.toBe('');
+    // 1 h (05-06) + 1 h (20-21) + 1 h (21:30-22:30) + 0,5 h (23:00-23:30); the 30 minutes between 21:00 and 21:30 are not paid.
+    expect([totals.nachtarbeit, totals.nacht04]).toEqual([210, 0]);
+    const base = (totals.grundlohn * 1500) / 60;
+    // night25 3,5 h x 15,00 x 25 % = 1312,5 -> 1313 cents
+    expect(printedPremium(totals)).toBe(1313);
+    // Grundlohn prints the bridged span (display convention); the premium is what is paid.
+    const paidBase = g.shifts.reduce((sum, x) => sum + (x.paid_duration_minutes * 1500) / 60, 0);
+    expect(Math.round(paidBase + printedPremium(totals)) / 100).toBe(calcExpectedBrutto(g.shifts, 15, 'NW'));
+    expect(base).toBeGreaterThan(paidBase);
+  });
+});

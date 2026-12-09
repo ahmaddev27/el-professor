@@ -317,6 +317,10 @@ function spanBuckets(startMs: number, endMs: number, bundesland?: string | null)
   return computeLohnartSeconds(startMs, endMs, holidaySetFor(startMs, endMs, bundesland));
 }
 
+function emptyPremium(): PremiumBucketSeconds {
+  return { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 };
+}
+
 function addBuckets(into: PremiumBucketSeconds, add: PremiumBucketSeconds): void {
   into.night25Sec += add.night25Sec; into.night40Sec += add.night40Sec;
   into.sundaySec += add.sundaySec; into.holidaySec += add.holidaySec;
@@ -637,7 +641,7 @@ function groupByDriver(blocks: ShiftBlock[], wageMap: Map<string, DriverWage>, b
     g.nacht0bis4_minutes  += b.nacht0bis4_minutes;
     addBuckets(g.premium_buckets, spanBuckets(b.block_start_ms, b.paid_end_ms, bundesland));
     // Use split segments so sunday/holiday minutes are assigned to the correct date
-    for (const seg of splitBlockForDisplay(b)) {
+    for (const seg of splitBlockForDisplay(b, bundesland)) {
       if (isSundayLocal(seg.display_date)) g.sunday_minutes += seg.seg_minutes;
       if (isHoliday(seg.display_date, bundesland)) g.holiday_minutes += seg.seg_minutes;
     }
@@ -713,8 +717,9 @@ interface DisplaySegment {
   seg_end_ms: number;
   // Duration of this slice in minutes
   seg_minutes: number;
-  // Start of the ShiftBlock this slice belongs to (§ 3b Abs. 3 EStG: work begun before 0 Uhr); the earliest of a merged slice's blocks
-  begun_at_ms?: number;
+  // The engine's buckets of this slice, classified once with its own block's start (§ 3b Abs. 3 EStG);
+  // a merged slice carries the sum of its constituents', so a bridged gap and a neighbour's start never reclassify.
+  premium_buckets?: PremiumBucketSeconds;
   // Night buckets for this slice only
   nachtarbeit_minutes: number;
   nacht0bis4_minutes: number;
@@ -747,7 +752,7 @@ function localMidnightOf(ms: number): number {
 // Returns one DisplaySegment per calendar day touched by [startMs, endMs).
 // The minimum-shift rule is applied to the FIRST segment only (same as the
 // original behavior — the paid extension is always on the start day).
-function splitBlockForDisplay(block: ShiftBlock): DisplaySegment[] {
+function splitBlockForDisplay(block: ShiftBlock, bundesland?: string | null): DisplaySegment[] {
   const startMs = block.block_start_ms;
   const endMs   = block.paid_end_ms;   // use paid end so minimum-rule is respected
 
@@ -763,6 +768,7 @@ function splitBlockForDisplay(block: ShiftBlock): DisplaySegment[] {
 
     // Night buckets for this slice only
     const nb = computeNightBuckets(cursor, sliceEnd);
+    const premium = computeLohnartSeconds(cursor, sliceEnd, holidaySetFor(cursor, sliceEnd, bundesland), block.block_start_ms);
 
     // Display end: if the slice ends exactly at midnight, show 23:59 for the
     // previous day (the actual midnight minute is assigned to the next day's
@@ -779,7 +785,7 @@ function splitBlockForDisplay(block: ShiftBlock): DisplaySegment[] {
       seg_start_ms:         cursor,
       seg_end_ms:           sliceEnd,
       seg_minutes:          segMinutes,
-      begun_at_ms:          block.block_start_ms,
+      premium_buckets:      premium,
       nachtarbeit_minutes:  nb.n_nachtarbeit,
       nacht0bis4_minutes:   nb.n00_04,
       minimum_applied:      block.minimum_applied,
@@ -816,7 +822,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
   interface MergedSeg {
     startMs: number;
     endMs: number;
-    begunAtMs: number;
+    premium: PremiumBucketSeconds;
     // carry over metadata from first constituent segment
     block_id: string;
     driver_id: string;
@@ -835,7 +841,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
       merged.push({
         startMs: seg.seg_start_ms,
         endMs: seg.seg_end_ms,
-        begunAtMs: seg.begun_at_ms ?? seg.seg_start_ms,
+        premium: { ...seg.premium_buckets ?? emptyPremium() },
         block_id: seg.block_id,
         driver_id: seg.driver_id,
         vehicle: seg.vehicle,
@@ -848,7 +854,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
       });
     } else {
       last.endMs = Math.max(last.endMs, seg.seg_end_ms);
-      last.begunAtMs = Math.min(last.begunAtMs, seg.begun_at_ms ?? seg.seg_start_ms);
+      addBuckets(last.premium, seg.premium_buckets ?? emptyPremium());
       last.minimum_applied = last.minimum_applied || seg.minimum_applied;
       last.manual_exception = last.manual_exception || seg.manual_exception;
       last.dienstzeit_exception = last.dienstzeit_exception || seg.dienstzeit_exception;
@@ -871,7 +877,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
     merged[bestIdx] = {
       ...a,
       endMs: Math.max(a.endMs, b.endMs),
-      begunAtMs: Math.min(a.begunAtMs, b.begunAtMs),
+      premium: (() => { const sum = { ...a.premium }; addBuckets(sum, b.premium); return sum; })(),
       minimum_applied: a.minimum_applied || b.minimum_applied,
       manual_exception: a.manual_exception || b.manual_exception,
       dienstzeit_exception: a.dienstzeit_exception || b.dienstzeit_exception,
@@ -896,7 +902,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
       seg_start_ms:         m.startMs,
       seg_end_ms:           m.endMs,
       seg_minutes:          Math.floor((m.endMs - m.startMs) / 60000),
-      begun_at_ms:          m.begunAtMs,
+      premium_buckets:      m.premium,
       nachtarbeit_minutes:  night.n_nachtarbeit,
       nacht0bis4_minutes:   night.n00_04,
       minimum_applied:      m.minimum_applied,
@@ -937,10 +943,8 @@ function buildPdfDayRow(date: Date, segments: DisplaySegment[], bundesland?: str
   const totalMin = segments.reduce((s, x) => s + x.seg_minutes, 0);
   // The five premium columns are the engine's buckets of the spans the Grundlohn counts, each
   // classified with the start of its own block, so § 3b Abs. 3 lives in the classifier only.
-  const bk = segments.reduce((acc, x) => {
-    addBuckets(acc, computeLohnartSeconds(x.seg_start_ms, x.seg_end_ms, holidaySetFor(x.seg_start_ms, x.seg_end_ms, bundesland), x.begun_at_ms ?? x.seg_start_ms));
-    return acc;
-  }, { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 } as PremiumBucketSeconds);
+  const bk = emptyPremium();
+  for (const x of segments) addBuckets(bk, x.premium_buckets ?? emptyPremium());
   const asMin = (sec: number) => Math.round(sec / 60);
   const nachtarbeitMin = asMin(bk.night25Sec);
   const nacht0bis4Min  = asMin(bk.night40Sec);
@@ -1041,7 +1045,7 @@ export function buildPdfRows(
   // Split every ShiftBlock at calendar-day boundaries and group by display_date.
   const byDate = new Map<string, DisplaySegment[]>();
   for (const s of group.shifts) {
-    for (const seg of splitBlockForDisplay(s)) {
+    for (const seg of splitBlockForDisplay(s, bundesland)) {
       const arr = byDate.get(seg.display_date) ?? [];
       arr.push(seg);
       byDate.set(seg.display_date, arr);
