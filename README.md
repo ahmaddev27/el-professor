@@ -25,6 +25,8 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+**Premium rates A (09.12.2026, branch `feat/premium-rates-table`, #491 into `staging`, not merged):** one table of the five § 3b rates the owner adopted (night 25 %, night 00–04 40 %, Sunday 50 %, holiday 125 %, holiday 150 % with the 24.12. and 31.12. afternoons), read by the classifier and the one-page hours summary. § 3b Abs. 3 now applies: 00–04 is 40 % only for work begun before 0 Uhr, and Sunday or holiday work begun before 0 Uhr carries into the next day until 04:00. Hours only; PR B moves the money modules onto the same table.
+
 **Monthly hours summary (09.12.2026, branch `feat/monthly-hours-summary`, #489 into `staging`, not merged):** one page per month for the Steuerberater, built from the per-driver Stundennachweise. It shows ten columns: total hours plus night, Sunday and holiday hours, with the statutory 20:00–06:00 night window and no Saturday column. It is hours only, with no rate. It goes into the simulator's ZIP and into the plan's documents step, where it replaces the 26-column payroll xlsx. Every SIMULIERT and PLANUNG marker is carried onto it.
 
 **The simulator's Fahrtenbuch report takes Uber's file name (09.12.2026, branch `feat/fahrtenbuch-report-filename`, #487 into `staging` with its Reidey half ridy#597, neither merged):** `<first day>_<last day>_Fahrtenbuch_<Uber organisation uuid>.xlsx` when the id is known (Reidey's `/fleet`, stored on the connection by connect and the update button) and the month is `VALIDATED_FOR_EXPORT`, the old name otherwise; the file still says SIMULIERT inside. Waits on the Reidey PR being merged and deployed by the owner.

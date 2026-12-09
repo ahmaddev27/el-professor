@@ -17,6 +17,7 @@ import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 // never resolves one. See src/i18n/engineMessage.ts.
 import type { EngineMessageKey, EngineMessageVars } from '../i18n/engineMessageTypes';
 import { localHourMs } from './localDayWindow';
+import { premiumDaySegments, spanOverlapMs } from './premiumRates';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -79,10 +80,11 @@ export type VehicleBlockStatus = 'valid' | 'short' | 'long' | 'invalid';
 
 export interface LohnartSeconds {
   baseSec: number;       // 1000 Std (06:00–20:00, non-night)
-  night25Sec: number;    // 1500 N25% (04:00–06:00 and 20:00–00:00)
-  night40Sec: number;    // 1501 N40% (00:00–04:00)
-  sundaySec: number;     // 1510 Son (any time on Sunday)
-  holidaySec: number;    // Feiertag (any time on public holiday)
+  night25Sec: number;    // 1500 N25% (04:00–06:00 and 20:00–00:00; 00:00–04:00 of a block begun at or after 0 Uhr)
+  night40Sec: number;    // 1501 N40% (00:00–04:00, night work begun before 0 Uhr, § 3b Abs. 3 Nr. 1)
+  sundaySec: number;     // 1510 Son (any time on Sunday, holiday time excluded; plus 00:00–04:00 after a Sunday, § 3b Abs. 3 Nr. 2)
+  holidaySec: number;    // Feiertag (public holiday; plus 24.12. and 31.12. from 14:00; plus 00:00–04:00 after a holiday, Abs. 3 Nr. 2)
+  holiday150Sec: number; // subset of holidaySec: 24.12. from 14:00, 25.12., 26.12., 01.05. (and 00:00–04:00 after the last three)
   totalSec: number;      // raw block duration
 }
 
@@ -137,12 +139,35 @@ function msOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): 
  * All timestamps are Unix ms (UTC). Uses local calendar day boundaries based
  * on wall-clock time (using local Date methods — suitable since Fahrtenbuch
  * datetimes are already local-time strings stored in UTC-offset Supabase timestamps).
+ *
+ * § 3b Abs. 3 EStG, applied since 09.12.2026 (owner): 00:00–04:00 of a day is
+ * 1501 (40 %) only when the block began before that day's 0 Uhr, otherwise it is
+ * 1500 (25 %) (Nr. 1); and 00:00–04:00 of the day after a Sunday or a holiday is
+ * Sunday or holiday work when the block began before 0 Uhr (Nr. 2), holiday
+ * replacing Sunday for those minutes too. A holiday here is a whole calendar day
+ * of holiday time (a listed day), so the 24.12. and 31.12. afternoons do not
+ * extend; the day after each is a holiday of its own in both tables.
+ *
+ * "Began" is the start of the block as the caller passes it, or `begunAtMs`
+ * when the caller passes one piece of a longer stretch of work (the plan's
+ * Stundennachweis cuts its windows at midnight and says when each began). A
+ * break long enough to split a shift into two blocks makes the second block
+ * begin after midnight, so its 00:00–04:00 is 25 %: the conservative tax
+ * reading, which never over-states the tax-free part. That is an assumption for
+ * the Steuerberater, and no "reattach after a break" rule is applied. A
+ * `begunAtMs` later than `startMs` means nothing and is read as `startMs`.
  */
-export function computeLohnartSeconds(startMs: number, endMs: number, holidaySet: Set<string>): LohnartSeconds {
-  if (endMs <= startMs) return { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0 };
+export function computeLohnartSeconds(
+  startMs: number,
+  endMs: number,
+  holidaySet: Set<string>,
+  begunAtMs: number = startMs,
+): LohnartSeconds {
+  if (endMs <= startMs) return { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0, totalSec: 0 };
+  const begunMs = Math.min(begunAtMs, startMs);
 
   const totalSec = (endMs - startMs) / 1000;
-  let baseSec = 0, night25Sec = 0, night40Sec = 0, sundaySec = 0, holidaySec = 0;
+  let baseSec = 0, night25Sec = 0, night40Sec = 0, sundaySec = 0, holidaySec = 0, holiday150Sec = 0;
 
   // Walk day-by-day (local time) to classify each segment
   const startDate = new Date(startMs);
@@ -154,9 +179,13 @@ export function computeLohnartSeconds(startMs: number, endMs: number, holidaySet
     const nextDay = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0);
     const nextDayMs = nextDay.getTime();
 
-    const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const isSunday  = d.getDay() === 0;
-    const isHoliday = holidaySet.has(dayKey);
+    // Holiday time (premiumRates.ts): the listed days, plus 24.12. and 31.12. from 14:00.
+    // Holiday replaces Sunday, so Sunday seconds exclude it.
+    const seg = premiumDaySegments(dMs, holidaySet);
+    // § 3b Abs. 3: did the block begin before this day's 0 Uhr? Strictly before:
+    // a block starting at 00:00:00 did not.
+    const begunBeforeThisMidnight = begunMs < dMs;
 
     // Windows within this local calendar day, as WALL-CLOCK hours.
     //
@@ -186,16 +215,41 @@ export function computeLohnartSeconds(startMs: number, endMs: number, holidaySet
 
     const dayOverlap = msOverlap(startMs, endMs, dMs, nextDayMs);
 
-    night40Sec  += msOverlap(startMs, endMs, n40Start, n40End) / 1000;
+    const earlyMs = msOverlap(startMs, endMs, n40Start, n40End);
+    if (begunBeforeThisMidnight) night40Sec += earlyMs / 1000;
+    else night25Sec += earlyMs / 1000;
     night25Sec  += (msOverlap(startMs, endMs, n25eStart, n25eEnd) + msOverlap(startMs, endMs, n25lStart, n25lEnd)) / 1000;
     baseSec     += msOverlap(startMs, endMs, baseStart, baseEnd) / 1000;
-    if (isSunday)  sundaySec  += dayOverlap / 1000;
-    if (isHoliday) holidaySec += dayOverlap / 1000;
+    const holidayMs = spanOverlapMs(startMs, endMs, seg.holiday);
+    const holiday150Ms = spanOverlapMs(startMs, endMs, seg.holiday150);
+
+    // § 3b Abs. 3 Nr. 2: the 00:00–04:00 minutes of this day that are not
+    // already holiday time count for the day before, when that day was a whole
+    // holiday (150 or 125) or a Sunday and the block began before 0 Uhr.
+    let extHolidayMs = 0;
+    let extHoliday150Ms = 0;
+    let extSundayMs = 0;
+    if (begunBeforeThisMidnight && earlyMs > 0) {
+      const prevMs = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 0, 0, 0, 0).getTime();
+      const prevSeg = premiumDaySegments(prevMs, holidaySet);
+      const earlyFreeMs = earlyMs - spanOverlapMs(Math.max(startMs, n40Start), Math.min(endMs, n40End), seg.holiday);
+      if (prevSeg.holiday?.[0] === prevMs) {
+        extHolidayMs = earlyFreeMs;
+        if (prevSeg.holiday150?.[0] === prevMs) extHoliday150Ms = earlyFreeMs;
+      } else if (new Date(prevMs).getDay() === 0) {
+        extSundayMs = earlyFreeMs;
+      }
+    }
+
+    if (isSunday)  sundaySec  += (dayOverlap - holidayMs - extHolidayMs) / 1000;
+    sundaySec     += extSundayMs / 1000;
+    holidaySec    += (holidayMs + extHolidayMs) / 1000;
+    holiday150Sec += (holiday150Ms + extHoliday150Ms) / 1000;
 
     d = nextDay;
   }
 
-  return { baseSec, night25Sec, night40Sec, sundaySec, holidaySec, totalSec };
+  return { baseSec, night25Sec, night40Sec, sundaySec, holidaySec, holiday150Sec, totalSec };
 }
 
 export interface VehicleBlock {
@@ -522,6 +576,15 @@ function mergeShortChains(
   return arr;
 }
 
+/** Holiday set for every calendar year a span touches, so a block running past 31.12. still sees 01.01. */
+export function holidaysCoveringSpan(startMs: number, endMs: number): Set<string> {
+  const startYear = new Date(startMs).getFullYear();
+  const endYear = new Date(Math.max(startMs, endMs)).getFullYear();
+  const set = getGermanNationalHolidays(startYear);
+  for (let y = startYear + 1; y <= endYear; y++) getGermanNationalHolidays(y).forEach(d => set.add(d));
+  return set;
+}
+
 // ── Finalize: chain → VehicleBlock ────────────────────────────────────────────
 
 function finalizeBlock(
@@ -605,8 +668,8 @@ function finalizeBlock(
     warnings,
     longReason,
     lohnart: blockStartMs > 0
-      ? computeLohnartSeconds(blockStartMs, blockEndMs, getGermanNationalHolidays(new Date(blockStartMs).getFullYear()))
-      : { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0 },
+      ? computeLohnartSeconds(blockStartMs, blockEndMs, holidaysCoveringSpan(blockStartMs, blockEndMs))
+      : { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0, totalSec: 0 },
     ...protectedMarkerOfChain(chain),
   };
 }

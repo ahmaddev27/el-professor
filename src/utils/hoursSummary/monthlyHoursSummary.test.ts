@@ -75,8 +75,8 @@ describe('1. the ten columns', () => {
   it('are exactly these headers, in this order', () => {
     expect(HOURS_SUMMARY_COLUMNS.map(c => c.header)).toEqual([
       'Nr.', 'Personalnr.', 'Fahrername', 'Arbeitstage', 'Std. Gesamt',
-      'Nacht 20–06 Uhr (ohne 00–04 · LA 1500)', 'Nacht 00–04 Uhr (LA 1501)', 'Sonntag (LA 1510)',
-      'Feiertag (gesetzlich)', 'Weihn. / 1. Mai',
+      'Nacht 20–06 Uhr (ohne LA 1501 · LA 1500)', 'Nacht 00–04 Uhr (LA 1501)', 'Sonntag (LA 1510)',
+      'Feiertag (gesetzlich; 31.12. ab 14 Uhr)', 'Weihn. / 1. Mai (24.12. ab 14 Uhr)',
     ]);
   });
 
@@ -89,6 +89,29 @@ describe('1. the ten columns', () => {
     ].join('\n');
     expect(everything).not.toMatch(/Samstag|Grundlohn/);
     expect(await pdfText(renderMonthlyHoursSummaryPdf(summary))).not.toMatch(/Samstag|Grundlohn/);
+  });
+});
+
+describe('1b. the statute box reads the rate table of the product', () => {
+  it('prints the five rows with the two afternoons named', () => {
+    expect(STATUTE_BOX.rows).toEqual([
+      ['Nacht 20–06 (LA 1500)', '20:00–24:00 und 04:00–06:00 Uhr; 00:00–04:00 Uhr, wenn die Nachtarbeit ab 0 Uhr begann', '25 %'],
+      ['Nacht 00–04 (LA 1501)', '00:00–04:00 Uhr, wenn die Nachtarbeit vor 0 Uhr begann', '40 %'],
+      ['Sonntag (LA 1510)', 'Sonntag; bis 04:00 Uhr des Folgetags, wenn die Arbeit vor 0 Uhr begann', '50 %'],
+      ['Feiertag', 'gesetzlicher Feiertag und 31.12. ab 14:00 Uhr; bis 04:00 Uhr des Folgetags, wenn die Arbeit vor 0 Uhr begann', '125 %'],
+      ['Weihn. / 1. Mai', '24.12. ab 14:00 Uhr, 25.12., 26.12. und 01.05.; bis 04:00 Uhr des Folgetags, wenn die Arbeit vor 0 Uhr begann', '150 %'],
+    ]);
+  });
+
+  it('says on the paper when 00:00–04:00 is 40 % and when it carries Sunday or holiday time (§ 3b Abs. 3, owner 09.12.2026)', () => {
+    expect(READING_NOTES[4]).toContain('Nacht 00–04 zählt nur Arbeit, die vor 0 Uhr begann');
+    expect(READING_NOTES[4]).toContain('bis 04:00 Uhr des Folgetags unter Sonntag bzw. Feiertag');
+  });
+
+  it('keeps the closing sentence and note 3 names both afternoons', () => {
+    expect(STATUTE_BOX.closing).toContain('Das Blatt weist nur Stunden aus; den Zuschlagssatz wendet die Lohnabrechnung an.');
+    expect(READING_NOTES[2]).toContain('24.12. ab 14:00');
+    expect(READING_NOTES[2]).toContain('31.12. ab 14:00');
   });
 });
 
