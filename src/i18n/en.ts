@@ -8112,10 +8112,7 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'rec2.breakdownHoliday125Rate': 'Public holiday premium ({percent}%)',
   'rec2.breakdownHoliday150Rate': 'Christmas and 1 May premium ({percent}%)',
-  'rec2.breakdownNight25Rate':    'Night work premium 20:00–24:00 and 04:00–06:00 ({percent}%)',
-  'rec2.breakdownNight40Rate':    'Night 0–4 premium ({percent}% in total)',
   'rec2.breakdownSundayRate':     'Sunday premium ({percent}%)',
-  'stn.step2.premiumHintRates':   'Premiums (additive): night work 20:00–24:00 and 04:00–06:00: +{night25}% | night 00:00–04:00: +{night40}% | Sunday: +{sunday}% | public holiday: +{holiday125}% | 24 Dec from 14:00, 25 Dec, 26 Dec, 1 May: +{holiday150}% | Saturday: no premium',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'rec2.breakdownNightLa1500Rate': 'Night work premium 20:00–06:00 without LA 1501 ({percent}%)',

@@ -8186,10 +8186,7 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'rec2.breakdownHoliday125Rate': 'Feiertag-Zuschlag ({percent}%)',
   'rec2.breakdownHoliday150Rate': 'Zuschlag Weihnachten und 1. Mai ({percent}%)',
-  'rec2.breakdownNight25Rate':    'Nachtarbeit-Zuschlag 20–24 und 4–6 Uhr ({percent}%)',
-  'rec2.breakdownNight40Rate':    'Nacht 0–4-Zuschlag ({percent}%, insgesamt)',
   'rec2.breakdownSundayRate':     'Sonntag-Zuschlag ({percent}%)',
-  'stn.step2.premiumHintRates':   'Zuschläge (additiv): Nachtarbeit 20–24 und 4–6 Uhr: +{night25}% | Nacht 0–4 Uhr: +{night40}% | Sonntag: +{sunday}% | Feiertag: +{holiday125}% | 24.12. ab 14 Uhr, 25.12., 26.12., 1. Mai: +{holiday150}% | Samstag: kein Zuschlag',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'rec2.breakdownNightLa1500Rate': 'Nachtarbeit-Zuschlag 20–6 Uhr ohne LA 1501 ({percent}%)',
