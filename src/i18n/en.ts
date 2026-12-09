@@ -8032,4 +8032,15 @@ export const en: PartialDictionary = {
   'imp.pull.card.reviewCount.other': 'trips to review',
   'imp.pull.card.reviewHint':        'Trips with a review note, for example a status the source gave that we do not know, a contradictory one, or a missing driver. All of them are stored; nothing was discarded.',
   'imp.reason.statusSuspect':        'Cancelled, but with signs of a completed ride',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.reviewHintRuled':     'Trips with a review note, for example a cancellation with signs of a ride, or a missing driver. All of them are stored; nothing was discarded.',
+  'imp.pull.card.unknownDocumented':   'Uber lists this status in its documentation, but we have no rule for it yet. Nothing was stored; the day is asked for again until a rule exists, for seven days at most.',
+  'imp.pull.card.unknownTitle':        'Days with a status that has no rule',
+  'imp.pull.card.unknownTrips.one':    'trip with this status',
+  'imp.pull.card.unknownTrips.other':  'trips with this status',
+  'imp.pull.card.unknownUndocumented': 'This status is not in Uber\'s documentation. Nothing was stored; the day is asked for again until a rule exists, for seven days at most.',
+  'imp.pull.outcome.unknown_status':   'Status without a rule, day held',
+  'imp.trips.status.canceledByDriver': 'Cancelled (driver)',
+  'imp.trips.status.canceledByRider':  'Cancelled (rider)',
 };

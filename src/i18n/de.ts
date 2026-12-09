@@ -8106,4 +8106,15 @@ export const de = {
   'imp.pull.card.reviewCount.other': 'Fahrten zur Prüfung',
   'imp.pull.card.reviewHint':        'Fahrten mit Prüfhinweis, z. B. Status laut Quelle unbekannt oder widersprüchlich oder Fahrer fehlt. Alle sind gespeichert, nichts wurde verworfen.',
   'imp.reason.statusSuspect':        'Storniert, aber mit Zeichen einer durchgeführten Fahrt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.reviewHintRuled':     'Fahrten mit Prüfhinweis, z. B. eine Stornierung mit Fahrtspuren oder ein fehlender Fahrer. Alle sind gespeichert, nichts wurde verworfen.',
+  'imp.pull.card.unknownDocumented':   'Uber nennt diesen Status in seiner Dokumentation, für uns gibt es dazu noch keine Regel. Nichts wurde gespeichert; der Tag wird weiter abgerufen, bis eine Regel da ist, höchstens sieben Tage lang.',
+  'imp.pull.card.unknownTitle':        'Tage mit einem Status ohne Regel',
+  'imp.pull.card.unknownTrips.one':    'Fahrt mit diesem Status',
+  'imp.pull.card.unknownTrips.other':  'Fahrten mit diesem Status',
+  'imp.pull.card.unknownUndocumented': 'Dieser Status steht nicht in Ubers Dokumentation. Nichts wurde gespeichert; der Tag wird weiter abgerufen, bis eine Regel da ist, höchstens sieben Tage lang.',
+  'imp.pull.outcome.unknown_status':   'Status ohne Regel, Tag zurückgehalten',
+  'imp.trips.status.canceledByDriver': 'Storniert (Fahrer)',
+  'imp.trips.status.canceledByRider':  'Storniert (Fahrgast)',
 } as const;

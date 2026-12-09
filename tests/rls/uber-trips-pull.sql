@@ -238,8 +238,9 @@ BEGIN
     PERFORM _utk_ok('validate: a trip without ' || v_k || ' is refused',
       _utk_state(format(v_sql, co, jsonb_build_array(good - v_k))) = '22023');
   END LOOP;
-  PERFORM _utk_ok('validate: an unknown status is stored, not refused (20261209110000)',
-    _utk_state(format(v_sql, co, jsonb_build_array(good || '{"status": "refunded"}'))) = 'ok');
+  PERFORM _utk_ok('validate: a status without a rule is refused, with the hint unknown_status (20261209120000)',
+    _utk_try('service_role', NULL, format(v_sql, co, jsonb_build_array(good || '{"status": "refunded"}')))
+      LIKE 'ERR 22023 unknown_status %');
   PERFORM _utk_ok('validate: a blank status is still refused',
     _utk_state(format(v_sql, co, jsonb_build_array(good || '{"status": "  "}'))) = '22023');
   PERFORM _utk_ok('validate: a negative fare is refused',
@@ -368,12 +369,19 @@ BEGIN
     ('trip_distance', false, '{"distance_km": "7.5"}', NULL),
     ('trip_status', true, '{"status": "rider_cancelled"}', NULL),
     ('trip_status', true, '{"status": "driver_cancelled"}', NULL),
-    ('trip_status', true, '{"status": "refunded"}', NULL),
-    ('trip_status', true, '{"status": "Completed"}', NULL),
-    ('trip_status', true, '{"status": "canceled"}', NULL),
-    ('trip_status', true, '{"status": " x "}', NULL),
-    ('trip_status', true, '{"status": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}', NULL),
-    ('trip_status', true, '{"status": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}', NULL),
+    ('trip_status', true, '{"status": "completed"}', NULL),
+    ('trip_status_word', false, '{"status": "refunded"}', NULL),
+    ('trip_status_word', false, '{"status": "delivery_failed"}', NULL),
+    ('trip_status_word', false, '{"status": "fare_split"}', NULL),
+    ('trip_status_word', false, '{"status": "failed"}', NULL),
+    ('trip_status_word', false, '{"status": "payment_failed"}', NULL),
+    ('trip_status_word', false, '{"status": "reserved"}', NULL),
+    ('trip_status_word', false, '{"status": "Completed"}', NULL),
+    ('trip_status_word', false, '{"status": "canceled"}', NULL),
+    ('trip_status_word', false, '{"status": " x "}', NULL),
+    ('trip_status_word', false, '{"status": "completed "}', NULL),
+    ('trip_status_word', false, '{"status": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}', NULL),
+    ('trip_status_word', false, '{"status": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}', NULL),
     ('trip_status', false, '{"status": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}', NULL),
     ('trip_status', false, '{"status": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}', NULL),
     ('trip_status', false, '{"status": ""}', NULL),
@@ -417,7 +425,7 @@ BEGIN
   END LOOP;
   PERFORM _utk_ok('one rule control: the base trip is accepted', app_private.uber_trip_valid(v_base));
   PERFORM _utk_ok('one rule control: every rule has a refused row',
-    (SELECT count(DISTINCT r) FROM unnest(v_rules) r) = 11);
+    (SELECT count(DISTINCT r) FROM unnest(v_rules) r) = 12);
 END $$;
 
 -- ─── 4. apply ───────────────────────────────────────────────────────────────

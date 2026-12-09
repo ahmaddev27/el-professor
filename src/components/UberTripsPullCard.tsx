@@ -5,13 +5,15 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui';
 import {
-  UBER_TRIPS_HELD_REASON_KEYS, germanDay, isInterruptedRun, uberTripsOutcomeKey, uberTripsOutcomeTone,
+  UBER_TRIPS_HELD_REASON_KEYS, germanDay, isDocumentedUnruledWord, isInterruptedRun, parseUnknownStatusDetail,
+  uberTripsOutcomeKey, uberTripsOutcomeTone,
 } from '../lib/uberTripsOutcomeLabels';
 
 export interface TripsPullRun {
   day_key: string;
   occurrence_day: string;
   outcome: string | null;
+  detail?: string | null;
   claimed_at?: string | null;
   rows_needs_review?: number | null;
   held_back: Array<{ reason?: string }> | null;
@@ -31,7 +33,10 @@ export function summariseRuns(runs: readonly TripsPullRun[]) {
   const held = latest
     ? runs.filter((r) => r.occurrence_day === latest.occurrence_day && (r.held_back?.length ?? 0) > 0)
     : [];
-  return { latest, held };
+  const unknown = latest
+    ? runs.filter((r) => r.occurrence_day === latest.occurrence_day && r.outcome === 'unknown_status')
+    : [];
+  return { latest, held, unknown };
 }
 
 /**
@@ -54,7 +59,7 @@ export function UberTripsPullCard() {
         if (conn.error) throw conn.error;
         if ((conn.data ?? []).length === 0) { if (live) setState({ phase: 'hidden' }); return; }
         const runs = await supabase.from('uber_trip_pull_runs')
-          .select('day_key, occurrence_day, outcome, claimed_at, rows_needs_review, held_back')
+          .select('day_key, occurrence_day, outcome, detail, claimed_at, rows_needs_review, held_back')
           .eq('company_id', companyId)
           .order('occurrence_day', { ascending: false }).order('day_key', { ascending: false })
           .limit(RUN_LIMIT);
@@ -87,7 +92,7 @@ export function UberTripsPullCard() {
 
 function RunSummary({ runs }: { runs: TripsPullRun[] }) {
   const { t, tPlural } = useTranslation();
-  const { latest, held } = summariseRuns(runs);
+  const { latest, held, unknown } = summariseRuns(runs);
   if (!latest) return <p className="text-sm text-fg-muted">{t('imp.pull.card.none')}</p>;
   return (
     <>
@@ -104,9 +109,10 @@ function RunSummary({ runs }: { runs: TripsPullRun[] }) {
               one: 'imp.pull.card.reviewCount.one', other: 'imp.pull.card.reviewCount.other',
             }, latest.rows_needs_review ?? 0)}</span>
           </p>
-          <p className="text-[13px] text-fg-muted">{t('imp.pull.card.reviewHint')}</p>
+          <p className="text-[13px] text-fg-muted">{t('imp.pull.card.reviewHintRuled')}</p>
         </div>
       ) : null}
+      {unknown.length > 0 ? <UnknownDays runs={unknown} /> : null}
       {held.length > 0 ? (
         <div className="grid grid-cols-1 gap-1">
           <p className="text-[13px] font-semibold text-fg-muted">{t('imp.pull.card.heldTitle')}</p>
@@ -121,6 +127,41 @@ function RunSummary({ runs }: { runs: TripsPullRun[] }) {
         </div>
       ) : null}
     </>
+  );
+}
+
+function UnknownDays({ runs }: { runs: TripsPullRun[] }) {
+  const { t, tPlural } = useTranslation();
+  return (
+    <div className="grid grid-cols-1 gap-1">
+      <p className="text-[13px] font-semibold text-fg-muted">{t('imp.pull.card.unknownTitle')}</p>
+      <ul className="grid grid-cols-1 gap-2 text-sm text-fg">
+        {runs.map((r) => {
+          const d = parseUnknownStatusDetail(r.detail);
+          return (
+            <li key={r.day_key} className="grid grid-cols-1 gap-1">
+              <span className="flex flex-wrap items-baseline gap-2">
+                <bdi dir="ltr" className="tabular-nums">{germanDay(r.day_key)}</bdi>
+                {d ? (
+                  <>
+                    <bdi dir="ltr" className="font-mono text-[13px]">{d.word}</bdi>
+                    <bdi dir="ltr" className="tabular-nums">{d.count}</bdi>
+                    <span className="text-fg-muted">{tPlural({
+                      one: 'imp.pull.card.unknownTrips.one', other: 'imp.pull.card.unknownTrips.other',
+                    }, d.count)}</span>
+                  </>
+                ) : null}
+              </span>
+              {d ? (
+                <span className="text-[13px] text-fg-muted">
+                  {t(isDocumentedUnruledWord(d.word) ? 'imp.pull.card.unknownDocumented' : 'imp.pull.card.unknownUndocumented')}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

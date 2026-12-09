@@ -7653,4 +7653,13 @@ export const ar: PartialDictionary = {
   'imp.pull.card.reviewCount.other': 'رحلات للمراجعة',
   'imp.pull.card.reviewHint': 'رحلات عليها ملاحظة مراجعة، مثل حالة من المصدر غير معروفة أو متناقضة أو سائق ناقص. كلها محفوظة ولم يُهمل شيء.',
   'imp.reason.statusSuspect': 'ملغاة، لكن فيها علامات رحلة تمت',
+  'imp.pull.card.reviewHintRuled': 'رحلات عليها ملاحظة مراجعة، مثل إلغاء تظهر عليه آثار رحلة أو سائق ناقص. كلها محفوظة ولم يُهمل شيء.',
+  'imp.pull.card.unknownDocumented': 'تذكر أوبر هذه الحالة في وثائقها، لكن ليست لدينا قاعدة لها بعد. لم يُحفظ شيء، ويُعاد طلب اليوم إلى أن تتوفر قاعدة، سبعة أيام كحد أقصى.',
+  'imp.pull.card.unknownTitle': 'أيام فيها حالة بلا قاعدة',
+  'imp.pull.card.unknownTrips.one': 'رحلة بهذه الحالة',
+  'imp.pull.card.unknownTrips.other': 'رحلات بهذه الحالة',
+  'imp.pull.card.unknownUndocumented': 'هذه الحالة غير مذكورة في وثائق أوبر. لم يُحفظ شيء، ويُعاد طلب اليوم إلى أن تتوفر قاعدة، سبعة أيام كحد أقصى.',
+  'imp.pull.outcome.unknown_status': 'حالة بلا قاعدة، اليوم محجوز',
+  'imp.trips.status.canceledByDriver': 'ملغاة (السائق)',
+  'imp.trips.status.canceledByRider': 'ملغاة (الراكب)',
 };

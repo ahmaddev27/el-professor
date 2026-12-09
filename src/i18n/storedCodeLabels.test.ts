@@ -302,6 +302,12 @@ describe('every stored code has a word', () => {
     expect(missingFrom(Object.keys(copy), domainOf('uber_trip_pull_runs_outcome_check'))).toEqual(['partner_not_ready']);
   });
 
+  it('control: the trips outcome map without unknown_status is caught', () => {
+    const copy: Record<string, string> = { ...UBER_TRIPS_OUTCOME_KEYS };
+    delete copy.unknown_status;
+    expect(missingFrom(Object.keys(copy), domainOf('uber_trip_pull_runs_outcome_check'))).toEqual(['unknown_status']);
+  });
+
   // One map since 06.12.2026: the Notes page's type list and the Fahrtenbuch's
   // "Geschützt: <type>" badge both read it, so the two cannot name a type apart.
   it('driver notes: every note type', () => {
