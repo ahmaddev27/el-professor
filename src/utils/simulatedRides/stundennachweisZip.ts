@@ -13,7 +13,7 @@ import JSZip from 'jszip';
 import type { WorkbookPayload } from '../../lib/workbookContract';
 import type { StundennachweisExportData } from '../stundennachweisPdfExport';
 import type { FullMonthResult } from './fullMonth';
-import { buildMonthReport } from './monthWorkbook';
+import { buildMonthReport, type ReportNaming } from './monthWorkbook';
 import { buildSimulatedStundennachweise, type SimulatedSheetSet } from './stundennachweisFromSim';
 import { simulatedFileName } from './marker';
 import { buildMonthlyHoursSummary, type MonthlyHoursSummary } from '../hoursSummary/monthlyHoursSummary';
@@ -81,8 +81,10 @@ export async function buildFahrtenbuchZip(
   generatedAt: Date,
   deps: ZipDeps,
   context: ZipSummaryContext = { companyName: '', personalnummerByDriverId: new Map() },
+  naming?: ReportNaming | null,
 ): Promise<FahrtenbuchZip> {
-  const report = buildMonthReport(result);
+  // Default verification, as the screen's direct download uses, so both files carry one name.
+  const report = buildMonthReport(result, undefined, naming);
   const set = buildSimulatedStundennachweise(result, generatedAt);
   // First, so a failed service call stops before any PDF is drawn.
   const workbook = await deps.fetchWorkbook(report.payload);

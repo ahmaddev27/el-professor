@@ -69,6 +69,14 @@ describe('calendarMonthInput: the one place the screen and the script build the 
     expect(read?.trips).toEqual([]);
   });
 
+  it('typed rides reach the generator only when there are some, so a month without any is the month it was', () => {
+    const ride = { id: 'nr-1', noteId: 'n-1', driverId: 'd-1', carId: 'c-1', fromAddress: 'A', toAddress: 'B', km: 1, startMs: 1, endMs: 2 };
+    expect('noteRides' in calendarMonthInput(args())).toBe(false);
+    expect('noteRides' in calendarMonthInput(args({ events: events({ noteRides: [] }) }))).toBe(false);
+    expect('noteRides' in calendarMonthInput(args({ events: events({ noteRides: null }) }))).toBe(false);
+    expect(calendarMonthInput(args({ events: events({ noteRides: [ride] }) })).noteRides).toEqual([ride]);
+  });
+
   it('the base keeps its source and label', () => {
     const input = calendarMonthInput(args({ base: { point: { lat: 51.3, lon: 7.2 }, source: 'company_address', label: 'Firmenanschrift' } }));
     expect(input).toMatchObject({ base: { lat: 51.3, lon: 7.2 }, baseSource: 'company_address', baseLabel: 'Firmenanschrift' });

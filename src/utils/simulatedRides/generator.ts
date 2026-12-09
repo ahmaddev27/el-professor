@@ -4,7 +4,7 @@ import { isUniqueWallTime, localHour } from './time';
 import { emptyDriveSeconds, isPreferredLeg, pickupDriveSeconds, type MarginOptions } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, pointKey, type TravelLeg, type TravelModel } from './travelModel';
 import { STANDARD_FARE_TARIFF, type FareTariff } from './fareTariff';
-import type { GeneratedMonth, GeneratorOptions, GeoPoint, PoolAddress, SimDriver, SimRide, SimShift, SimVehicle } from './types';
+import { isNoteRide, type GeneratedMonth, type GeneratorOptions, type GeoPoint, type PoolAddress, type SimDriver, type SimRide, type SimShift, type SimVehicle } from './types';
 
 /**
  * The time between two rides of one vehicle, and why it is never a row.
@@ -263,7 +263,7 @@ function positionDuring(ride: PrevRide, ms: number): GeoPoint {
   return interpolate(ride.pickup, ride.dropoff, span <= 0 ? 1 : (ms - ride.startMs) / span);
 }
 
-function fareFor(rng: Rng, km: number, seconds: number, t: FareTariff = STANDARD_FARE_TARIFF): number {
+export function fareFor(rng: Rng, km: number, seconds: number, t: FareTariff = STANDARD_FARE_TARIFF): number {
   const noise = 0.9 + rng.next() * 0.22;
   // The floor comes before the noise: a ride under the floor spreads over
   // minFare x [0.90; 1.12] instead of piling up on one printed fare.
@@ -285,9 +285,9 @@ function uniqueTransmit(ctx: Context, ms: number): number {
   return t;
 }
 
-type OrderTimes = Pick<SimRide, 'orderReceivedMs' | 'orderTransmittedMs' | 'plannedPickupMs' | 'prebooked'>;
+export type OrderTimes = Pick<SimRide, 'orderReceivedMs' | 'orderTransmittedMs' | 'plannedPickupMs' | 'prebooked'>;
 
-function orderTimes(ctx: Context, transmitMs: number, startMs: number): OrderTimes {
+export function orderTimes(ctx: Context, transmitMs: number, startMs: number): OrderTimes {
   const orderTransmittedMs = uniqueTransmit(ctx, transmitMs);
   const prebooked = ctx.rng.chance(ctx.opts.prebookedShare);
   if (!prebooked) {
@@ -589,6 +589,28 @@ function checkVehicleDays(shifts: readonly SimShift[]): string[] {
 }
 
 /**
+ * A ride typed on a note has no measured places, so nothing about its own route is
+ * checked. What is checked is the boundary the generator promised: a car that
+ * leaves a simulated ride for a typed one is at the base in time, and one that
+ * leaves a typed ride for a simulated one drives from the base. Two typed rides
+ * side by side hold nothing between them but the office's own times.
+ */
+function checkNoteBoundary(travel: TravelModel, margins: MarginOptions, base: GeoPoint, shiftId: string, nth: number, prev: SimRide, next: SimRide, gap: number): string[] {
+  if (isNoteRide(prev) && isNoteRide(next)) return [];
+  const hour = localHour(prev.endMs as number);
+  if (isNoteRide(next)) {
+    const leg = travel.drive(prev.dropoff, base, hour);
+    if (!leg) return [`${shiftId}: no ${travel.source} route from the drop-off to the base before the typed ride ${nth}`];
+    const needed = emptyDriveSeconds(leg.seconds, margins);
+    return gap < needed ? [`${shiftId}: the car is not back at the base ${needed - gap}s before the typed ride ${nth}`] : [];
+  }
+  const leg = travel.drive(base, next.pickup, hour);
+  if (!leg) return [`${shiftId}: no ${travel.source} route from the base to the pickup after the typed ride ${nth - 1}`];
+  const needed = pickupDriveSeconds(leg.seconds, margins);
+  return gap < needed ? [`${shiftId}: ride ${nth} starts ${gap}s after the typed ride, short of the ${needed}s from the base`] : [];
+}
+
+/**
  * The gap between two rides must hold the drive and its safety margin. An
  * order that reached the car after the previous ride ended needs both legs,
  * Zielort to Standort and Standort to Abholort, and cannot have arrived before
@@ -629,7 +651,8 @@ function checkOpeningLegs(shifts: readonly SimShift[], rides: readonly SimRide[]
   }
   return shifts.flatMap(s => {
     const ride = first.get(s.id);
-    if (!ride) return [];
+    // A typed first ride starts where the office says; the duty opens early enough by construction and `layoutDuty` holds that lead.
+    if (!ride || isNoteRide(ride)) return [];
     const leg = travel.drive(base, ride.pickup, localHour(s.startMs));
     if (!leg) return [`${s.id}: no ${travel.source} route from the base to the first pickup`];
     const gap = ((ride.startMs as number) - s.startMs) / 1000;
@@ -652,7 +675,7 @@ function checkClosingLegs(shifts: readonly SimShift[], rides: readonly SimRide[]
   }
   return shifts.flatMap(s => {
     const ride = last.get(s.id);
-    if (!ride) return [];
+    if (!ride || isNoteRide(ride)) return [];
     const endMs = ride.endMs as number;
     const leg = returnDrive(travel, base, ride.dropoff, endMs);
     if (!leg) return [`${s.id}: no ${travel.source} route from the last drop-off back to the base`];
@@ -671,10 +694,12 @@ function checkRideChain(rides: readonly SimRide[], base: GeoPoint, travel: Trave
   const out: string[] = [];
   for (const [shiftId, list] of groupBy(rides.filter(r => r.status === 'completed'), r => r.shiftId)) {
     const sorted = [...list].sort((a, b) => (a.startMs as number) - (b.startMs as number));
-    if (sorted[0].vehiclePosition.lat !== base.lat || sorted[0].vehiclePosition.lon !== base.lon) {
+    if (!isNoteRide(sorted[0]) && (sorted[0].vehiclePosition.lat !== base.lat || sorted[0].vehiclePosition.lon !== base.lon)) {
       out.push(`${shiftId}: the first ride does not start from the base`);
     }
     for (const ride of sorted) {
+      // A typed ride keeps the office's own times: there is no measured route to compare them with.
+      if (isNoteRide(ride)) continue;
       // A ride shorter than its own road is the same lie as a gap shorter than the drive.
       const leg = travel.ride(ride.pickup, ride.dropoff, localHour(ride.startMs as number));
       if (!leg) { out.push(`${shiftId}: no ${travel.source} route for a ride`); continue; }
@@ -686,7 +711,9 @@ function checkRideChain(rides: readonly SimRide[], base: GeoPoint, travel: Trave
       const next = sorted[i];
       const gap = ((next.startMs as number) - (prev.endMs as number)) / 1000;
       if (gap < 0) { out.push(`${shiftId}: rides ${i} and ${i + 1} overlap`); continue; }
-      out.push(...checkApproachLegs(travel, margins, shiftId, i + 1, prev, next, gap));
+      out.push(...(isNoteRide(prev) || isNoteRide(next)
+        ? checkNoteBoundary(travel, margins, base, shiftId, i + 1, prev, next, gap)
+        : checkApproachLegs(travel, margins, shiftId, i + 1, prev, next, gap)));
     }
   }
   return out;

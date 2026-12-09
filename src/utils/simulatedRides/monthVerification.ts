@@ -40,6 +40,7 @@ export interface VerificationCheck {
     | 'base_configured'
     | 'rides_generated'
     | 'real_trips_kept'
+    | 'note_rides_placed'
     | 'tips_backed';
   /** German, for the screen and the workbook. */
   label: string;
@@ -186,6 +187,20 @@ function realTripsKept(result: FullMonthResult): VerificationCheck {
 }
 
 /**
+ * Every ride the office typed on a note is in the file. One that was not placed
+ * leaves the month incomplete (never validated, never silently dropped): the
+ * office fixes the note or the ride, and the generator does not decide for it.
+ */
+function noteRidesPlaced(result: FullMonthResult): VerificationCheck {
+  const label = 'Fahrten laut Notiz in der Datei';
+  const { seen, placed, notPlaced } = result.noteRides;
+  if (notPlaced === 0) return check('note_rides_placed', label, 'passed', `${placed} von ${seen} Fahrten laut Notiz genau wie erfasst platziert`);
+  const rows = result.noteRides.rows.filter(r => !r.placed);
+  const names = rows.slice(0, 3).map(r => `Notiz ${r.ride.noteId} (${r.day ?? 'ohne Tag'}, ${r.driverName || 'Fahrer unbekannt'}): ${r.reason}`).join('; ');
+  return check('note_rides_placed', label, 'not_verified', `${notPlaced} von ${seen} Fahrten laut Notiz nicht platziert - ${names}${rows.length > 3 ? '; ...' : ''}`);
+}
+
+/**
  * Every tip in the Fahrtenbuch is backed by an imported Trinkgeld total, on the
  * same driver and day (or week), and each allocated total is met to the cent.
  * Recomputed from the rides, so a tip written after generation is caught. What
@@ -222,6 +237,8 @@ export function verifyMonth(result: FullMonthResult): MonthVerification {
     baseConfigured(result),
     ridesGenerated(result),
     realTripsKept(result),
+    // Only a month with typed rides carries the check, so a month without any prints the checks it always did.
+    ...(result.noteRides.seen > 0 ? [noteRidesPlaced(result)] : []),
     tipsBacked(result),
   ];
   const verdict: ExportVerdict = checks.some(c => c.outcome === 'failed')

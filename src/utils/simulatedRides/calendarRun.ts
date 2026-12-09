@@ -7,6 +7,7 @@ import type { CalendarFormResult } from './calendarForm';
 import { measureFareTariff, notReadFareTariff, type TariffTripRow } from './fareTariff';
 import type { FullMonthInput, RoutingProvenance, SettingsSource } from './fullMonth';
 import type { ShareSetting } from './monthlyRate';
+import type { NoteRide } from './noteRides';
 import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
 import { resolveSettings } from './tenantSettings';
 import type { TravelModel } from './travelModel';
@@ -48,6 +49,8 @@ export interface CalendarEvents {
   uber: UberMonthImport | null;
   /** The month's real trips and the drivers they name (Round 8, §4). */
   realTrips: { rows: RealTripRow[]; drivers: RealTripDriverRef[] } | null;
+  /** The rides the office typed on notes for the month; absent or empty for a month with none. */
+  noteRides?: NoteRide[] | null;
   /**
    * The company's real, completed trips of the month and the five before it,
    * the only thing the fare tariff is measured from (`loadTariffTripRows`).
@@ -124,6 +127,8 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     }),
     driverNotesMap: a.events.notes, werkstattChecks: a.events.checks,
     vehicleUnavailability: readUnavailability(a.events.unavailability), uber: a.events.uber ?? undefined, realTrips,
+    // Left out entirely when there are none, so a month without typed rides is the input it always was.
+    ...(a.events.noteRides && a.events.noteRides.length > 0 ? { noteRides: a.events.noteRides } : {}),
     // The fare tariff reads the real trips' fares, kilometres and times and
     // nothing else: never the Uber figures above, never the share below.
     fareTariff: a.events.tariffTrips
