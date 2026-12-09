@@ -8043,4 +8043,10 @@ export const en: PartialDictionary = {
   'imp.pull.outcome.unknown_status':   'Status without a rule, day held',
   'imp.trips.status.canceledByDriver': 'Cancelled (driver)',
   'imp.trips.status.canceledByRider':  'Cancelled (rider)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'mplan.docs.hoursSummary':               'One page for the payroll: every driver, total hours and surcharge hours, taken from the Stundennachweise.',
+  'mplan.docs.tab.hoursSummary':           'Monthly hours summary',
+  'simrides.cal.result.downloadZipAll':    'Fahrtenbuch + Stundennachweise + monthly hours summary (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipAllHint': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, one Stundennachweis PDF per driver, and one page of monthly hours summary for all drivers. The hours come from the planned duties, with no rates and no amounts. Every page carries the SIMULIERT notice.',
 };

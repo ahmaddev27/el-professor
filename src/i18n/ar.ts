@@ -7662,4 +7662,8 @@ export const ar: PartialDictionary = {
   'imp.pull.outcome.unknown_status': 'حالة بلا قاعدة، اليوم محجوز',
   'imp.trips.status.canceledByDriver': 'ملغاة (السائق)',
   'imp.trips.status.canceledByRider': 'ملغاة (الراكب)',
+  'mplan.docs.hoursSummary': 'صفحة واحدة للمحاسبة: كل السائقين، مع إجمالي الساعات وساعات العلاوات المأخوذة من سجلات ساعات العمل (Stundennachweis).',
+  'mplan.docs.tab.hoursSummary': 'ملخص ساعات العمل الشهري (Monatsübersicht Arbeitsstunden)',
+  'simrides.cal.result.downloadZipAll': 'تقرير Fahrtenbuch الخاص بالمحاكي + سجلات ساعات العمل (Stundennachweis) + ملخص الساعات الشهري (ZIP، SIMULIERT)',
+  'simrides.cal.result.downloadZipAllHint': 'ملف ZIP يضم تقرير Fahrtenbuch الخاص بالمحاكي كما تعيده خدمة التصدير تماماً، وملف PDF لسجل ساعات العمل (Stundennachweis) لكل سائق، وصفحة واحدة تلخّص ساعات جميع السائقين (Monatsübersicht Arbeitsstunden). الساعات مأخوذة من المناوبات المخططة، بلا أجور بالساعة وبلا مبالغ. تحمل كل صفحة تنبيه SIMULIERT.',
 };
