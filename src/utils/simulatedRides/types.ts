@@ -87,6 +87,12 @@ export interface SimShift {
   breakAfter?: { startMs: number; endMs: number };
   /** The car is back at the base by the planned end, whatever the company's setting (part 1). */
   endsAtBase?: boolean;
+  /**
+   * The duty was built around a ride the office typed on a note, so it exists
+   * whether or not the driver's weekday plan or window would have put one on
+   * that day. Absent on every other shift.
+   */
+  fromNote?: true;
 }
 
 /** One count per duty: a two-part duty counts at its first part only. */
@@ -127,7 +133,18 @@ export interface SimRide {
   km: number;
   payment: 'App' | 'Bar';
   prebooked: boolean;
+  /**
+   * Present only on a ride the office typed on a driver note. Its text, km and
+   * instants are the note's, and it has no measured geography: `pickup` and
+   * `dropoff` carry the typed address as the label on the base's coordinates (the
+   * anchor routing treats it by), and `vehiclePosition` is the base, written as
+   * an empty cell. A check that reads a position must ask `isNoteRide` first.
+   */
+  note?: { noteId: string; noteRideId: string };
 }
+
+/** True for a ride typed on a note: nothing about its places is measured. */
+export const isNoteRide = (ride: Pick<SimRide, 'note'>): boolean => ride.note !== undefined;
 
 export interface GeneratedMonth {
   shifts: SimShift[];

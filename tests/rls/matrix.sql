@@ -1482,7 +1482,18 @@ INSERT INTO _mx_spec VALUES
      VALUES ({id}, {co}, CASE '{s}' WHEN 'a' THEN DATE '2099-01-04' ELSE DATE '2099-01-05' END, DATE '2099-01-10')$q$, NULL,
   $q$INSERT INTO uber_trip_pull_runs (company_id, day_key, occurrence_day)
      VALUES ({co}, DATE '2098-01-06', DATE '2099-01-10')$q$,
-  $q$detail = detail$q$);
+  $q$detail = detail$q$),
+-- 20261209160000: a ride typed on a note. The ride's fixture brings its own note (same id as the
+-- ride) with a vehicle, because the guard refuses a ride on a note with none and the shared note
+-- fixture must stay carless: a car on it would move driver_notes' own M cell.
+(88, 'driver_note_rides', $q$id = {id}$q$,
+  $q$INSERT INTO driver_notes (id, created_by, driver_id, note_text, company_id, car_id)
+     VALUES ({id}, {admin}, {ref:drivers}, 'mx ride note', {co}, {ref:cars});
+     INSERT INTO driver_note_rides (id, company_id, note_id, from_address, to_address, km, start_at, end_at, created_by)
+     VALUES ({id}, {co}, {id}, 'mx from', 'mx to', 5, '2026-05-06 08:00+02', '2026-05-06 08:30+02', {admin})$q$, NULL,
+  $q$INSERT INTO driver_note_rides (company_id, note_id, from_address, to_address, km, start_at, end_at, created_by)
+     VALUES ({co}, {id}, 'mx new', 'mx new to', 6, '2026-05-07 08:00+02', '2026-05-07 08:30+02', coalesce(auth.uid(), {admin}))$q$,
+  $q$km = km$q$);
 
 ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text;
 UPDATE _mx_spec
@@ -1672,7 +1683,8 @@ INSERT INTO _mx_move VALUES
                                          'Y', 'one decision per company and module'),
 ('company_simulation_settings',          $q$company_id = {other_co}$q$,
                                          $q$DELETE FROM company_simulation_settings WHERE company_id = {other_co}$q$, 'Y', 'one settings row per company'),
-('driver_note_trips',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_trips_guard_update refuses it even for the owner');
+('driver_note_trips',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_trips_guard_update refuses it even for the owner'),
+('driver_note_rides',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_rides_guard refuses it even for the owner');
 
 -- Fixtures go in once; the file can be re-run against a kept container.
 DO $$
@@ -2303,6 +2315,14 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('driver_note_trips',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 ('driver_note_trips',                  'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('driver_note_trips',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
+-- 20261209160000: driver_note_trips' shape with a DELETE policy (the page gate, so editor and
+-- supervisor delete as the administrator does), and the same guard: I is T for the other company's
+-- row (the BEFORE INSERT trigger answers ahead of the WITH CHECK) and M is T for every writer.
+('driver_note_rides',                  'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_rides',                  'I', 'PP', 'RT', 'YT', 'YT', 'YT', 'TY', 'TT', NULL),
+('driver_note_rides',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_rides',                  'D', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_rides',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
 ('user_profiles',                      'S', '..', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 -- anon and super: since 20260916110010 the profile guard refuses a JWT putting a
 -- profile into a company before RLS is asked; both were RR
@@ -2548,7 +2568,9 @@ UPDATE _mx_expected x
      -- 20261127200000: the same shape and the same two triggers
      'company_simulation_settings',
      -- 20261206140000: page 'notes', and a trigger that refuses a move for every writer
-     'driver_note_trips');
+     'driver_note_trips',
+     -- 20261209160000: page 'notes', with a DELETE policy, and a guard that refuses a move
+     'driver_note_rides');
 
 -- The account shell, where the rule above does not apply and the column
 -- copied from `super` is wrong: these predicates read get_user_company_id(),

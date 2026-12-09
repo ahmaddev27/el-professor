@@ -2,7 +2,7 @@ import { DEFAULT_OPTIONS } from './generator';
 import { pickupDriveSeconds, safetyMarginSeconds, type MarginOptions } from './repositioning';
 import { localHour } from './time';
 import type { TravelModel } from './travelModel';
-import type { SimRide } from './types';
+import { isNoteRide, type SimRide } from './types';
 
 /**
  * The route check of a generated month, read back from its rides (external
@@ -79,7 +79,10 @@ interface Indexed { ride: SimRide; id: string }
 function pairsOf(list: readonly Indexed[]): [Indexed, Indexed][] {
   const sorted = [...list].sort((a, b) => (a.ride.startMs as number) - (b.ride.startMs as number) || a.id.localeCompare(b.id));
   const out: [Indexed, Indexed][] = [];
-  for (let i = 1; i < sorted.length; i++) out.push([sorted[i - 1], sorted[i]]);
+  // A ride typed on a note has no measured places; the generator's boundary check reads the legs around it.
+  for (let i = 1; i < sorted.length; i++) {
+    if (!isNoteRide(sorted[i - 1].ride) && !isNoteRide(sorted[i].ride)) out.push([sorted[i - 1], sorted[i]]);
+  }
   return out;
 }
 
