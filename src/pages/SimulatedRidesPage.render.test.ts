@@ -567,7 +567,8 @@ describe('SimulatedRidesPage, calendar mode', () => {
   });
 
   it('a typed ride that is not placed is named on the screen, with its note, and the month is not validated', async () => {
-    world.noteRideRows = [typedRow({ id: 'nr-9', note_id: 'note-9', start_at: '2026-03-01T08:00:00Z', end_at: '2026-03-01T08:40:00Z' })];
+    // A genuine not-placed reason: the note has no vehicle. (A ride of 1 March is read by March's run, not February's.)
+    world.noteRideRows = [typedRow({ id: 'nr-9', note_id: 'note-9', driver_notes: { driver_id: 'drv-1', car_id: null, verification_status: null } })];
     const renderer = await mount();
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
@@ -575,8 +576,19 @@ describe('SimulatedRidesPage, calendar mode', () => {
     const text = collect(renderer.root);
     expect(text).toContain('Fahrten laut Notiz genau wie erfasst in der Datei');
     expect(text).toContain('1 von 1 Fahrten laut Notiz nicht platziert');
-    expect(text).toContain('Notiz note-9');
+    expect(text).toContain('Notiz note-9 (11.02.2026,');
+    expect(text).toContain('Die Notiz hat kein Fahrzeug');
     expect(text).not.toContain('VALIDATED FOR EXPORT');
+  });
+
+  it('a typed ride the read cannot use is named on the screen, not behind a generic error', async () => {
+    world.noteRideRows = [typedRow({ id: 'nr-8', driver_notes: { driver_id: null, car_id: 'car-1', verification_status: null } })];
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('nr-8'));
+    expect(collect(renderer.root)).toContain('Fahrt laut Notiz nr-8: die Notiz nennt keinen Fahrer');
+    expect(world.generateCalls).toBe(0);
   });
 
   it('real trips that cannot be read stop the run: an unread Fahrtenbuch is not an empty one', async () => {

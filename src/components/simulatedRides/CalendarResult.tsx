@@ -3,6 +3,8 @@ import { Download } from 'lucide-react';
 import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, KpiCard, formatDate, formatEuroCents, formatNumber } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
+import { engineText } from '../../i18n/engineMessage';
+import { NOTE_RIDE_REASON_TEXT } from '../../utils/simulatedRides/noteRides';
 import type { FareTariffRecord, StandardTariffReason } from '../../utils/simulatedRides/fareTariff';
 import type { FullMonthResult } from '../../utils/simulatedRides/fullMonth';
 import { verifyMonth, type CheckOutcome, type ExportVerdict, type VerificationCheck } from '../../utils/simulatedRides/monthVerification';
@@ -155,6 +157,29 @@ function FinancialBlock({ result }: { result: FullMonthResult }) {
   );
 }
 
+/** A ride typed on a note that is not in the file, with the note's day, the driver and the reason in the UI language. */
+function NoteRidesNotPlaced({ result }: { result: FullMonthResult }) {
+  const { t } = useTranslation();
+  const rows = result.noteRides.rows.filter(r => !r.placed && r.reason !== null);
+  if (rows.length === 0) return null;
+  return (
+    <Alert tone="caution" title={t('simrides.cal.noteRide.notPlaced', { count: rows.length, total: result.noteRides.seen })}>
+      <ul className="mt-2 grid grid-cols-1 gap-1">
+        {rows.map(r => (
+          <li key={r.ride.id}>
+            {t('simrides.cal.noteRide.row', {
+              note: r.ride.noteId,
+              day: r.day === null ? '—' : formatDate(r.day),
+              driver: r.driverName || '—',
+              reason: engineText(t, NOTE_RIDE_REASON_TEXT[r.reason as keyof typeof NOTE_RIDE_REASON_TEXT], `simrides.cal.noteRide.reason.${r.reason}`),
+            })}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
 function VerificationBlock({ result }: { result: FullMonthResult }) {
   const { t } = useTranslation();
   const verification = useMemo(() => verifyMonth(result), [result]);
@@ -210,6 +235,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           </Alert>
         ) : null}
         <VerificationBlock result={result} />
+        <NoteRidesNotPlaced result={result} />
         <FinancialBlock result={result} />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <KpiCard label={t('simrides.cal.result.days')} value={String(result.days.length)}

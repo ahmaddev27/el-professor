@@ -38,6 +38,7 @@ export type NoteRideNotPlacedReason =
   | 'day_cap_exceeded'
   | 'week_cap_exceeded'
   | 'break_impossible'
+  | 'rest_below_minimum'
   | 'note_without_vehicle'
   | 'vehicle_not_in_fleet'
   | 'driver_not_found'
@@ -55,6 +56,7 @@ export const NOTE_RIDE_REASON_TEXT: Record<NoteRideNotPlacedReason, string> = {
   day_cap_exceeded: 'Mit dieser Fahrt wuerden die 480 Minuten Arbeitszeit am Tag ueberschritten',
   week_cap_exceeded: 'Mit dieser Fahrt wuerden die 2880 Minuten Arbeitszeit in der Woche ueberschritten',
   break_impossible: 'Die vorgeschriebene Pause von 30 Minuten passt zwischen die Notiz-Fahrten dieses Tages nicht',
+  rest_below_minimum: 'Zwischen der vorigen Schicht des Fahrers und dieser Fahrt laege weniger als die Mindestruhezeit',
   note_without_vehicle: 'Die Notiz hat kein Fahrzeug',
   vehicle_not_in_fleet: 'Das Fahrzeug der Notiz gehoert nicht zur Flotte dieses Monats',
   driver_not_found: 'Der Fahrer der Notiz ist nicht in der Fahrerliste',
@@ -99,6 +101,8 @@ export interface NoteRideEnv {
   realDays: ReadonlyMap<string, ReadonlySet<string>>;
   /** Plate key to the instants imported trips hold the vehicle. */
   realByPlate: ReadonlyMap<string, readonly Busy[]>;
+  /** Driver id to the instants his imported trips hold him; an extension keeps its rest from them. */
+  realByDriver?: ReadonlyMap<string, readonly Busy[]>;
   plateKey: (plate: string) => string;
   unavailability: readonly UnavailabilityWindow[];
   vehicleGapMs: number;
@@ -156,6 +160,15 @@ export function layoutDuty(rides: readonly NoteRide[], leadMs: number): LayoutRe
     }
   }
   return { ok: false, reason: 'break_impossible' };
+}
+
+/** The notes with the given ids left out: a typed ride's own note must not block the duty built around it. */
+export function notesWithout(
+  notes: ReadonlyMap<string, readonly StructuredNote[]>, ids: ReadonlySet<string>,
+): ReadonlyMap<string, readonly StructuredNote[]> {
+  const out = new Map<string, readonly StructuredNote[]>();
+  for (const [key, list] of notes) out.set(key, list.filter(n => !ids.has(n.id)));
+  return out;
 }
 
 interface Group { driverId: string; day: string; rides: NoteRide[] }
@@ -224,20 +237,30 @@ function classify(rides: readonly NoteRide[], env: NoteRideEnv): Tally {
  */
 function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv): void {
   const lead = pickupDriveSeconds(0, env.ctx.opts) * 1000;
+  const restMs = env.ctx.opts.minDriverRestMinutes * MINUTE;
   const reserved = new Map<string, Busy[]>();
+  const lastEnd = new Map<string, number>();
   const ordered = [...(t.groups?.values() ?? [])].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.driverId < b.driverId ? -1 : 1));
   for (const group of ordered) {
+    const foreign = notesWithout(env.notes, new Set(group.rides.map(r => r.noteId)));
+    const weekKey = `${group.driverId}|${isoWeekStart(group.day)}`;
     const accepted: NoteRide[] = [];
     for (const ride of group.rides) {
       const trial = layoutDuty([...accepted, ride], lead);
-      const week = isoWeekStart(group.day);
-      const others = (t.weekMinutes.get(`${group.driverId}|${week}`) ?? 0);
       if (!trial.ok) { t.reasons.set(ride.id, trial.reason); continue; }
-      if (others + trial.layout.workMinutes > MAX_WEEK_WORK_MINUTES) { t.reasons.set(ride.id, 'week_cap_exceeded'); continue; }
+      // The whole duty, gaps between the rides included, must stay clear of every OTHER blocking note.
+      if (noteVerdict(group.driverId, trial.layout.startMs, trial.layout.endMs, foreign).blocking) { t.reasons.set(ride.id, 'blocked_by_other_note'); continue; }
+      if ((t.weekMinutes.get(weekKey) ?? 0) + trial.layout.workMinutes > MAX_WEEK_WORK_MINUTES) { t.reasons.set(ride.id, 'week_cap_exceeded'); continue; }
       accepted.push(ride);
     }
     if (accepted.length === 0) continue;
     const layout = (layoutDuty(accepted, lead) as { ok: true; layout: Layout }).layout;
+    // The rest is measured duty end to duty start, so a typed duty after another is refused here, never let through.
+    const previous = lastEnd.get(group.driverId);
+    if (previous !== undefined && layout.startMs - previous < restMs) {
+      for (const r of accepted) t.reasons.set(r.id, 'rest_below_minimum');
+      continue;
+    }
     const vehicle = env.vehicles.find(v => v.id === accepted[0].carId) as NoteVehicle;
     const held = [...(env.realByPlate.get(env.plateKey(vehicle.plate)) ?? []), ...(reserved.get(vehicle.plate) ?? [])];
     const busy = held.some(b => layout.startMs < b.end + env.vehicleGapMs && layout.endMs > b.start - env.vehicleGapMs);
@@ -247,7 +270,7 @@ function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv
       continue;
     }
     reserved.set(vehicle.plate, [...(reserved.get(vehicle.plate) ?? []), { start: layout.startMs, end: layout.endMs }]);
-    const weekKey = `${group.driverId}|${isoWeekStart(group.day)}`;
+    lastEnd.set(group.driverId, layout.endMs);
     t.weekMinutes.set(weekKey, (t.weekMinutes.get(weekKey) ?? 0) + layout.workMinutes);
     t.plans.push({ group: { ...group, rides: accepted }, layout, vehicle });
     t.placed.push(...accepted);
@@ -255,10 +278,13 @@ function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv
 }
 
 /** The ride exactly as typed. Only the fare, the payment and the order's clock come from the simulator, and from its own stream. */
-function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver: SimDriver, ctx: Context): SimRide {
+function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver: SimDriver, ctx: Context, partStartMs: number): SimRide {
   const { rng } = ctx;
   const seconds = (ride.endMs - ride.startMs) / 1000;
-  const transmitMs = ride.startMs - rng.int(60, 300) * 1000;
+  // The order is transmitted inside the duty (an ordinary first ride's order never precedes its shift): the
+  // draw is always taken, so the stream is what it was, and only its use is capped by the room before the part opens.
+  const leadSeconds = Math.min(rng.int(60, 300), Math.max(0, Math.floor((ride.startMs - partStartMs) / 1000)));
+  const transmitMs = ride.startMs - leadSeconds * 1000;
   const anchor = (label: string) => ({ label, lat: ctx.base.lat, lon: ctx.base.lon });
   return {
     shiftId,
@@ -279,24 +305,76 @@ function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver:
   };
 }
 
+interface ExtensionLimits {
+  minStart: number;
+  maxEnd: number;
+  budgetMinutes: number;
+  /** Whether the stretch is clear of every other blocking note and of the vehicle's out-of-service windows. */
+  free: (startMs: number, endMs: number) => boolean;
+}
+
 /**
  * How far the duty reaches past its typed rides on a planned day: up to that
- * day's planned minutes, and only inside the driver's own window. A duty of two
- * parts, or one with no plan or window that day, gets no neighbours at its ends.
+ * day's planned minutes, only inside the driver's own window, and never into
+ * another duty of the plate (with the vehicle buffer), another duty or trip of
+ * the driver (with his rest), another blocking note, or past the week's budget.
+ * A duty of two parts, or one with no plan or window that day, gets no neighbours.
  */
-function extend(layout: Layout, plan: DriverDayPlan | undefined, ctx: Context): Layout {
+function extend(layout: Layout, plan: DriverDayPlan | undefined, ctx: Context, limits: ExtensionLimits): Layout {
   if (layout.breakAt !== null || !plan || plan.status !== 'planned' || plan.windowStartMs === null || plan.windowEndMs === null) return layout;
   if (layout.startMs < plan.windowStartMs || layout.endMs > plan.windowEndMs) return layout;
   const target = Math.min(plan.plannedMinutes, MAX_PART_MINUTES) * MINUTE;
-  const extra = Math.floor((target - (layout.endMs - layout.startMs)) / QUARTER_MS) * QUARTER_MS;
+  const wanted = Math.floor((target - (layout.endMs - layout.startMs)) / QUARTER_MS) * QUARTER_MS;
+  const extra = Math.min(wanted, Math.floor((limits.budgetMinutes * MINUTE) / QUARTER_MS) * QUARTER_MS);
   if (extra <= 0) return layout;
-  const headRoom = Math.floor((layout.startMs - plan.windowStartMs) / QUARTER_MS) * QUARTER_MS;
-  const head = Math.min(headRoom, ctx.rng.int(0, extra / QUARTER_MS) * QUARTER_MS);
-  const tailRoom = Math.floor((plan.windowEndMs - layout.endMs) / QUARTER_MS) * QUARTER_MS;
-  const tail = Math.min(tailRoom, extra - head);
+  const headRoom = Math.max(0, Math.floor((layout.startMs - Math.max(plan.windowStartMs, limits.minStart)) / QUARTER_MS) * QUARTER_MS);
+  let head = Math.min(headRoom, ctx.rng.int(0, extra / QUARTER_MS) * QUARTER_MS);
+  if (head > 0 && !limits.free(layout.startMs - head, layout.startMs)) head = 0;
+  const tailRoom = Math.max(0, Math.floor((Math.min(plan.windowEndMs, limits.maxEnd) - layout.endMs) / QUARTER_MS) * QUARTER_MS);
+  let tail = Math.min(tailRoom, extra - head);
+  if (tail > 0 && !limits.free(layout.endMs, layout.endMs + tail)) tail = 0;
   const startMs = layout.startMs - head;
   const endMs = layout.endMs + tail;
   return { ...layout, startMs, endMs, workMinutes: (endMs - startMs) / MINUTE };
+}
+
+/** The nearest fixed neighbours of a duty on one resource: how late the previous one ends and how early the next one starts. */
+function narrow(layout: Layout, windows: readonly Busy[], buffer: number, into: { minStart: number; maxEnd: number }): void {
+  for (const w of windows) {
+    if (w.end <= layout.startMs) into.minStart = Math.max(into.minStart, w.end + buffer);
+    else if (w.start >= layout.endMs) into.maxEnd = Math.min(into.maxEnd, w.start - buffer);
+  }
+}
+
+/**
+ * Extends every placed duty, in plan order, against what is fixed by then: every
+ * other typed duty (earlier ones as extended, later ones as typed), the imported
+ * trips, and the driver's week. Run after all groups are placed, so a duty can
+ * never grow into a window another typed duty reserved.
+ */
+function extendPlans(t: Tally, env: NoteRideEnv): void {
+  const restMs = env.ctx.opts.minDriverRestMinutes * MINUTE;
+  const granted = new Map<string, number>();
+  t.plans.forEach((planned, i) => {
+    const { driverId, day } = planned.group;
+    const others = t.plans.filter((_, j) => j !== i);
+    const into = { minStart: -Infinity, maxEnd: Infinity };
+    const sameDriver = others.filter(o => o.group.driverId === driverId).map(o => ({ start: o.layout.startMs, end: o.layout.endMs }));
+    const samePlate = others.filter(o => o.vehicle.plate === planned.vehicle.plate).map(o => ({ start: o.layout.startMs, end: o.layout.endMs }));
+    narrow(planned.layout, samePlate, env.vehicleGapMs, into);
+    narrow(planned.layout, env.realByPlate.get(env.plateKey(planned.vehicle.plate)) ?? [], env.vehicleGapMs, into);
+    narrow(planned.layout, sameDriver, restMs, into);
+    narrow(planned.layout, env.realByDriver?.get(driverId) ?? [], restMs, into);
+    const weekKey = `${driverId}|${isoWeekStart(day)}`;
+    const foreign = notesWithout(env.notes, new Set(planned.group.rides.map(r => r.noteId)));
+    const next = extend(planned.layout, env.dayPlan(driverId, day), env.ctx, {
+      ...into,
+      budgetMinutes: MAX_WEEK_WORK_MINUTES - (t.weekMinutes.get(weekKey) ?? 0) - (granted.get(weekKey) ?? 0),
+      free: (from, to) => !noteVerdict(driverId, from, to, foreign).blocking && !unavailableDuring(env.unavailability, planned.vehicle.id, from, to),
+    });
+    granted.set(weekKey, (granted.get(weekKey) ?? 0) + next.workMinutes - planned.layout.workMinutes);
+    planned.layout = next;
+  });
 }
 
 /** Simulated neighbours between fixed points: ordinary shifts, each ending at the base because the typed ride starts there. */
@@ -327,7 +405,7 @@ function buildPart(env: NoteRideEnv, planned: Planned, spec: PartSpec, driver: S
   const owner = { shiftId: spec.id, driver };
   for (const typed of spec.typed) {
     const head = fill(env, vehicle, group.day, cursor, typed.startMs, true, owner);
-    rides.push(...head.rides, typedRide(typed, spec.id, vehicle, driver, env.ctx));
+    rides.push(...head.rides, typedRide(typed, spec.id, vehicle, driver, env.ctx, spec.startMs));
     cursor = typed.endMs;
     endMs = typed.endMs;
   }
@@ -339,7 +417,7 @@ function buildPart(env: NoteRideEnv, planned: Planned, spec: PartSpec, driver: S
 function buildDuty(env: NoteRideEnv, planned: Planned, id: string): NoteDuty {
   const { group, vehicle } = planned;
   const driver = env.drivers.find(d => d.id === group.driverId) as SimDriver;
-  const layout = extend(planned.layout, env.dayPlan(group.driverId, group.day), env.ctx);
+  const { layout } = planned;
   const specs = partsOf(planned, layout, id);
   const shifts: SimShift[] = [];
   const rides: SimRide[] = [];
@@ -365,6 +443,7 @@ export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): { d
   if (rides.length === 0) return { duties: [], report: noNoteRides() };
   const t = classify(rides, env);
   planGroups(t, env);
+  extendPlans(t, env);
   const duties = t.plans.map((planned, i) => buildDuty(env, planned, `N${i + 1}`));
   const rows = [...rides].sort(compareRides).map((ride): NoteRideRow => {
     const reason = t.reasons.get(ride.id) ?? null;

@@ -15,6 +15,7 @@ import {
   MAX_DAY_WORK_MINUTES,
   MAX_PART_MINUTES,
   MAX_WEEK_WORK_MINUTES,
+  MIN_DAY_MINUTES,
   planDriverMonth,
   splitDutyMinutes,
   uberActivity,
@@ -23,7 +24,7 @@ import {
   type DriverPlanConfig,
 } from './driverMonthPlan';
 import { buildPeriod, operatingDayIn, type PeriodDay } from './period';
-import { NOTE_RIDE_REASON_TEXT, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
+import { NOTE_RIDE_REASON_TEXT, notesWithout, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
 import { fnv1a, fnv1a32 } from './hash';
 import { createRng } from './rng';
 import { countRevenue, type RevenueBreakdown } from './revenue';
@@ -675,6 +676,7 @@ export function generateFullMonth(
     notes: notesInPeriod,
     realDays: input.realTrips?.days ?? input.realTripDays ?? new Map(),
     realByPlate: realHeld.byPlate,
+    realByDriver: realHeld.byDriver,
     plateKey,
     unavailability,
     vehicleGapMs: opts.minVehicleGapMinutes * 60_000,
@@ -688,6 +690,14 @@ export function generateFullMonth(
     const window = { start: duty.startMs, end: duty.endMs };
     vehicleBusy.set(duty.vehicle.plate, [...(vehicleBusy.get(duty.vehicle.plate) ?? []), window]);
     driverReal.set(duty.driverId, [...(driverReal.get(duty.driverId) ?? []), window]);
+  }
+
+  // Minutes of work a driver already holds in an ISO week, for the weeks that hold a typed duty only.
+  const weekMinutes = new Map<string, number>();
+  for (const duty of noteMonth.duties) {
+    const key = `${duty.driverId}|${isoWeekStart(duty.day)}`;
+    const minutes = duty.shifts.reduce((n, sh) => n + ((sh.plannedEndMs ?? sh.endMs) - sh.startMs) / 60_000, 0);
+    weekMinutes.set(key, (weekMinutes.get(key) ?? 0) + minutes);
   }
 
   for (const day of period) {
@@ -747,9 +757,11 @@ export function generateFullMonth(
     // The day's planned drivers, in an order drawn per day, so the first
     // driver of the list is not always the first to choose a vehicle.
     const planned: { driver: FullMonthDriver; plan: DriverDayPlan }[] = [];
+    // A driver the office typed a ride for has his duty today already (the one built around that ride): no simulated one on top.
+    const noteDrivers = new Set((noteDutiesOn.get(day.day) ?? []).map(d => d.driverId));
     for (const driver of pool) {
       const dayPlan = dayPlanOf.get(`${driver.id}|${day.day}`);
-      if (!dayPlan) continue;
+      if (!dayPlan || noteDrivers.has(driver.id)) continue;
       if (dayPlan.status === 'planned' && dayPlan.plannedMinutes > 0) {
         planned.push({ driver, plan: dayPlan });
         continue;
@@ -769,14 +781,25 @@ export function generateFullMonth(
     }
     for (const [driverId, days] of binds.bindings) {
       const binding = days.get(day.day);
-      if (!binding || planned.some(p => p.driver.id === driverId) || !driverById.has(driverId)) continue;
+      if (!binding || planned.some(p => p.driver.id === driverId) || noteDrivers.has(driverId) || !driverById.has(driverId)) continue;
       // His own plan gives him no duty today: a note never invents one.
       bindingReviews.push({ kind: 'vehicle_bound_no_duty', driverId, day: day.day, binding, cause: noDutyCause(driverId, day.day) });
     }
 
     const shiftsOn = new Map<string, number>();
-    for (const { driver, plan } of planned) {
+    // The typed duties hold their vehicles' shifts for the day like any other duty (one per duty, a break between two parts included).
+    for (const duty of noteDutiesOn.get(day.day) ?? []) shiftsOn.set(duty.vehicle.plate, (shiftsOn.get(duty.vehicle.plate) ?? 0) + 1);
+    for (const { driver, plan: dayPlan } of planned) {
       const binding = boundOf(driver.id);
+      // Simulated duties give way to typed ones in the week: what the week's 2880 minutes have left after the typed duties
+      // and the simulated ones already placed (chronological, so the later days give way). Without typed rides the map is empty.
+      const weekKey = `${driver.id}|${isoWeekStart(day.day)}`;
+      const left = MAX_WEEK_WORK_MINUTES - (weekMinutes.get(weekKey) ?? 0);
+      const plan = weekMinutes.has(weekKey) && left < dayPlan.plannedMinutes ? { ...dayPlan, plannedMinutes: left } : dayPlan;
+      if (plan.plannedMinutes < MIN_DAY_MINUTES) {
+        refusals.push({ day: day.day, reason: 'driver_not_needed', driverId: driver.id });
+        continue;
+      }
       const placed = placeDriverShift({
         binding,
         ctx,
@@ -816,6 +839,9 @@ export function generateFullMonth(
         }
       }
       nextShift += 1;
+      if (weekMinutes.has(weekKey)) {
+        weekMinutes.set(weekKey, (weekMinutes.get(weekKey) ?? 0) + placed.parts.reduce((n, p) => n + (p.plannedEndMs - p.shift.startMs) / 60_000, 0));
+      }
       for (const part of placed.parts) {
         month.shifts.push(part.shift);
         month.rides.push(...part.rides);
@@ -1554,8 +1580,7 @@ export function checkDriverShifts(
       if (days.has(duty.day)) out.push(`driver ${id}: two duties on ${duty.day}`);
       days.add(duty.day);
       const prev = duties[i - 1];
-      // Two typed duties on consecutive days are the office's entry: the generator cannot rest a driver between them.
-      if (prev && !(prev.fromNote && duty.fromNote) && duty.startMs < prev.endMs + restMinutes * 60_000) {
+      if (prev && duty.startMs < prev.endMs + restMinutes * 60_000) {
         out.push(`driver ${id}: ${prev.label} and ${duty.label} leave less than ${restMinutes} minutes of rest`);
       }
     }
@@ -1686,12 +1711,17 @@ export function validateFullMonth(
 
   // 3. No shift sits inside a CONFIRMED blocking note of its driver. The same
   //    rule the generator applies (`noteVerdict`), read back from the output.
+  // The note a typed ride sits on may itself be a blocking type: a duty built around it is judged against every OTHER note,
+  // so its simulated neighbours still respect those.
+  const ownNotes = new Map<string, Set<string>>();
+  for (const ride of month.rides) {
+    if (ride.note) ownNotes.set(ride.shiftId, (ownNotes.get(ride.shiftId) ?? new Set<string>()).add(ride.note.noteId));
+  }
   for (const shift of month.shifts) {
-    // The note a typed ride sits on may itself be a blocking type; placement refuses a ride under any OTHER note.
-    if (shift.fromNote) continue;
     const id = findDriverId(notes, shift);
     if (id === null) continue;
-    const blocking = noteVerdict(id, shift.startMs, shift.endMs, notes).blocking;
+    const judged = shift.fromNote ? notesWithout(notes, ownNotes.get(shift.id) ?? new Set<string>()) : notes;
+    const blocking = noteVerdict(id, shift.startMs, shift.endMs, judged).blocking;
     if (blocking) out.push(`shift ${shift.id} runs inside a confirmed ${blocking.note_type} note of its driver`);
   }
 

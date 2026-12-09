@@ -589,14 +589,6 @@ function checkVehicleDays(shifts: readonly SimShift[]): string[] {
 }
 
 /**
- * The gap between two rides must hold the drive and its safety margin. An
- * order that reached the car after the previous ride ended needs both legs,
- * Zielort to Standort and Standort to Abholort, and cannot have arrived before
- * the first leg was driven; one that came during the previous ride needs
- * Zielort to Abholort. Either way the gap must also hold the direct drive,
- * which is the one a route check of the file asks about.
- */
-/**
  * A ride typed on a note has no measured places, so nothing about its own route is
  * checked. What is checked is the boundary the generator promised: a car that
  * leaves a simulated ride for a typed one is at the base in time, and one that
@@ -618,6 +610,14 @@ function checkNoteBoundary(travel: TravelModel, margins: MarginOptions, base: Ge
   return gap < needed ? [`${shiftId}: ride ${nth} starts ${gap}s after the typed ride, short of the ${needed}s from the base`] : [];
 }
 
+/**
+ * The gap between two rides must hold the drive and its safety margin. An
+ * order that reached the car after the previous ride ended needs both legs,
+ * Zielort to Standort and Standort to Abholort, and cannot have arrived before
+ * the first leg was driven; one that came during the previous ride needs
+ * Zielort to Abholort. Either way the gap must also hold the direct drive,
+ * which is the one a route check of the file asks about.
+ */
 function checkApproachLegs(travel: TravelModel, margins: MarginOptions, shiftId: string, nth: number, prev: SimRide, next: SimRide, gap: number): string[] {
   const hour = localHour(prev.endMs as number);
   const unrouted = `${shiftId}: no ${travel.source} route for the approach before ride ${nth}`;

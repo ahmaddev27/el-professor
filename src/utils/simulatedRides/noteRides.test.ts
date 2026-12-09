@@ -5,6 +5,8 @@ import { verifyMonth } from './monthVerification';
 import { bookRows, buildMonthReport, eventsSheetRows, NOTE_RIDE_HEADERS, ridesSheetRows, sourceSheetRows, checksSheetRows } from './monthWorkbook';
 import { isNoteRide, type GeoPoint, type PoolAddress, type SimRide } from './types';
 import { DEFAULT_OPTIONS, validateRides } from './generator';
+import { pickupDriveSeconds } from './repositioning';
+import { isoWeekStart, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
 import { buildRepositioningLegs } from './repositioningLegs';
 import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
 import type { NoteRide, NoteRideNotPlacedReason } from './noteRides';
@@ -316,5 +318,109 @@ describe('a duty whose only ride is a typed one (every boundary skip, alone)', (
       vehicleIdByPlate: new Map(), seed: 1, runId: 'x', returnToBase: true,
     });
     expect(legs).toEqual([]);
+  });
+});
+
+describe('rest, week budget, extensions and notes around a typed duty (review round of 09.12.2026)', () => {
+  const lead = pickupDriveSeconds(0, DEFAULT_OPTIONS) * 1000;
+  const restMs = DEFAULT_OPTIONS.minDriverRestMinutes * 60_000;
+  const evening = typed({ startMs: Date.parse('2026-09-08T20:00:00Z'), endMs: Date.parse('2026-09-08T21:00:00Z') });
+  const after = (offsetMs: number) => {
+    const start = evening.endMs + restMs + lead + offsetMs;
+    return typed({ startMs: start, endMs: start + 40 * 60_000 });
+  };
+
+  it('two typed duties exactly the minimum rest apart are both placed, and the month holds', () => {
+    const second = after(0);
+    const r = run([evening, second]);
+    expect(r.noteRides.placed).toBe(2);
+    expect(r.violations).toEqual([]);
+  });
+
+  it('a minute short of the rest, the LATER ride is refused with rest_below_minimum and the month is never VALIDATED', () => {
+    const second = after(-60_000);
+    const r = run([evening, second]);
+    const row = r.noteRides.rows.find(x => x.ride.id === second.id)!;
+    expect([row.placed, row.reason]).toEqual([false, 'rest_below_minimum']);
+    expect(r.noteRides.rows.find(x => x.ride.id === evening.id)!.placed).toBe(true);
+    expect(r.violations).toEqual([]);
+    expect(verifyMonth(r).verdict).not.toBe('VALIDATED_FOR_EXPORT');
+  });
+
+  it('an extension never takes the rest to the next typed duty', () => {
+    const early = typed({ startMs: Date.parse('2026-09-08T14:00:00Z'), endMs: Date.parse('2026-09-08T14:40:00Z') });
+    const next = typed({ startMs: Date.parse('2026-09-09T03:00:00Z'), endMs: Date.parse('2026-09-09T03:40:00Z') });
+    const r = run([early, next]);
+    expect(r.noteRides.placed).toBe(2);
+    expect(r.violations).toEqual([]);
+    const [a, b] = [early, next].map(n => r.month.shifts.filter(x => x.id === ridesOf(r).find(y => y.note!.noteRideId === n.id)!.shiftId)[0]);
+    expect(b.startMs - (a.plannedEndMs ?? a.endMs)).toBeGreaterThanOrEqual(restMs);
+  });
+
+  it('an extension never reaches into another driver’s typed window on the plate', () => {
+    const one = typed({ startMs: Date.parse('2026-09-08T08:00:00Z'), endMs: Date.parse('2026-09-08T08:40:00Z') });
+    const two = typed({ driverId: ID_B, startMs: Date.parse('2026-09-08T11:00:00Z'), endMs: Date.parse('2026-09-08T11:40:00Z') });
+    const r = run([one, two]);
+    expect(r.noteRides.placed).toBe(2);
+    expect(r.violations).toEqual([]);
+    const shifts = (id: string) => r.month.shifts.filter(x => x.driver.id === id && x.operatingDay === DAY);
+    const gap = DEFAULT_OPTIONS.minVehicleGapMinutes * 60_000;
+    for (const a of shifts(ID_A)) for (const b of shifts(ID_B)) {
+      expect(a.endMs <= b.startMs - gap || b.endMs <= a.startMs - gap, `${a.id} ${b.id}`).toBe(true);
+    }
+  });
+
+  it('simulated duties give way in the week: typed hours plus simulated hours never pass 2880 minutes', () => {
+    const allDays = { ...FULL_TIME, planning_min_salary: 9000, planning_max_salary: 9500, allowed_weekdays: [1, 2, 3, 4, 5, 6, 7] };
+    const drivers = [{ id: ID_A, name: 'Fahrer Alpha', ...allDays }, DRIVERS[1]];
+    const rides = [8, 9, 10].map(d => {
+      const day = `2026-09-${String(d).padStart(2, '0')}`;
+      return [
+        typed({ startMs: Date.parse(`${day}T06:00:00Z`), endMs: Date.parse(`${day}T09:30:00Z`) }),
+        typed({ startMs: Date.parse(`${day}T10:15:00Z`), endMs: Date.parse(`${day}T13:45:00Z`) }),
+      ];
+    }).flat();
+    const r = run(rides, { drivers });
+    expect(r.violations).toEqual([]);
+    const weeks = new Map<string, number>();
+    for (const sh of r.month.shifts.filter(x => x.driver.id === ID_A)) {
+      const w = isoWeekStart(sh.operatingDay);
+      weeks.set(w, (weeks.get(w) ?? 0) + ((sh.plannedEndMs ?? sh.endMs) - sh.startMs) / 60_000);
+    }
+    for (const [week, minutes] of weeks) expect(minutes, week).toBeLessThanOrEqual(MAX_WEEK_WORK_MINUTES);
+    expect(r.noteRides.placed).toBe(rides.length);
+  });
+
+  it('a driver holds no planned simulated duty on a typed day, and the vehicle counts the duty', () => {
+    const r = run([typed()], { shiftsPerVehicleDay: 1 });
+    const mine = r.month.shifts.filter(x => x.driver.id === ID_A && x.operatingDay === DAY);
+    expect(mine.every(x => x.fromNote)).toBe(true);
+    expect(r.month.shifts.filter(x => x.vehicle.id === CAR2 && x.operatingDay === DAY && !x.fromNote)).toEqual([]);
+  });
+
+  it('another blocking note inside the duty refuses the ride, and a duty around its own note keeps its neighbours clear of it', () => {
+    const blocking = (id: string, from: string, to: string) => ({
+      id, driver_id: ID_A, note_type: 'appointment', note_text: '', note_planning_behavior: 'exclude_from_plan', is_full_day: false,
+      start_date: DAY, end_date: DAY, note_date: null, start_time: from, end_time: to,
+    });
+    const first = typed({ startMs: Date.parse('2026-09-08T08:00:00Z'), endMs: Date.parse('2026-09-08T08:40:00Z') });
+    const second = typed({ startMs: Date.parse('2026-09-08T10:00:00Z'), endMs: Date.parse('2026-09-08T10:40:00Z') });
+    const notes = new Map([[ID_A, [blocking('other-1', '11:00:00', '11:30:00')]]]);
+    const r = run([first, second], { driverNotesMap: notes as FullMonthInput['driverNotesMap'] });
+    const row = r.noteRides.rows.find(x => x.ride.id === second.id)!;
+    expect([row.placed, row.reason]).toEqual([false, 'blocked_by_other_note']);
+    expect(r.violations).toEqual([]);
+  });
+
+  it('the order of a typed ride is transmitted inside its duty, whatever the draw', () => {
+    const many = Array.from({ length: 12 }, (_, i) => {
+      const day = `2026-09-${String(i + 1).padStart(2, '0')}`;
+      return typed({ startMs: Date.parse(`${day}T08:00:00Z`), endMs: Date.parse(`${day}T08:40:00Z`) });
+    });
+    const r = run(many);
+    for (const ride of ridesOf(r)) {
+      const shift = r.month.shifts.find(x => x.id === ride.shiftId)!;
+      expect(ride.orderTransmittedMs, ride.note!.noteRideId).toBeGreaterThanOrEqual(shift.startMs);
+    }
   });
 });

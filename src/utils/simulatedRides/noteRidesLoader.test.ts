@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeSupabase } from '../../test-utils/fakeSupabase';
-import { loadNoteRides, type NoteRidesLoaderClient } from './noteRidesLoader';
+import { loadNoteRides, noteRideReadWindow, type NoteRidesLoaderClient } from './noteRidesLoader';
 
 /** The reads behind a month's typed rides: read-only, paged, company and window, a rejected note left out, a failed read reported. */
 
@@ -17,7 +17,7 @@ function reader(pages: unknown[][], error = false) {
 }
 
 describe('loadNoteRides', () => {
-  it('reads the company, the month and its two-day reach, read-only, and returns the ride as typed', async () => {
+  it('reads the company and the month, read-only, and returns the ride as typed', async () => {
     const { fake, client } = reader([[ROW]]);
     const read = await loadNoteRides('company-1', 2026, 9, client);
     expect(read.problems).toEqual([]);
@@ -26,8 +26,7 @@ describe('loadNoteRides', () => {
       km: 7.35, startMs: Date.parse('2026-09-08T08:00:00Z'), endMs: Date.parse('2026-09-08T08:40:00Z'),
     }]);
     expect(fake.calls.map(c => [c.table, c.op])).toEqual([['driver_note_rides', 'select']]);
-    expect(fake.calls[0].filters).toEqual(expect.arrayContaining(['eq:company_id', 'gte:start_at', 'lte:start_at']));
-    expect(fake.calls[0].filters).toContain('gte:start_at');
+    expect(fake.calls[0].filters).toEqual(expect.arrayContaining(['eq:company_id', 'gte:start_at', 'lt:start_at']));
   });
 
   it('pages past the 1000 rows PostgREST stops at', async () => {
@@ -51,8 +50,9 @@ describe('loadNoteRides', () => {
     const read = await loadNoteRides('company-1', 2026, 9, client);
     expect(read.rides.map(r => r.id)).toEqual(['nr-1']);
     expect(read.problems).toHaveLength(2);
-    expect(read.problems.join(' ')).toContain('nr-4');
-    expect(read.problems.join(' ')).toContain('nr-5');
+    expect(read.problems.map(p => p.text).join(' ')).toContain('nr-4');
+    expect(read.problems.map(p => p.text).join(' ')).toContain('nr-5');
+    expect(read.problems.map(p => p.key)).toEqual(['engine.noteRides.problem.noDriver', 'engine.noteRides.problem.unreadable']);
   });
 
   it('a failed read is a problem and no rides, never an empty month', async () => {
@@ -60,5 +60,41 @@ describe('loadNoteRides', () => {
     const read = await loadNoteRides('company-1', 2026, 9, client);
     expect(read.rides).toEqual([]);
     expect(read.problems).toHaveLength(1);
+  });
+
+  it('asks for exactly the month\'s operating-day span, as instants', async () => {
+    const bounds: Record<string, unknown> = {};
+    const chain: Record<string, unknown> = new Proxy({}, {
+      get: (_t, prop: string) => {
+        if (prop === 'then') return (resolve: (v: unknown) => void) => resolve({ data: [], error: null });
+        return (...args: unknown[]) => { if (prop === 'gte' || prop === 'lt' || prop === 'lte') bounds[prop] = args[1]; return chain; };
+      },
+    });
+    await loadNoteRides('company-1', 2026, 2, { from: () => ({ select: () => chain }) } as unknown as NoteRidesLoaderClient);
+    // 04:00 Berlin on 1 February is 03:00Z (CET); on 1 March the same.
+    expect(bounds).toEqual({ gte: '2026-02-01T03:00:00.000Z', lt: '2026-03-01T03:00:00.000Z' });
+  });
+});
+
+describe('noteRideReadWindow', () => {
+  const inside = (iso: string, w: { from: string; to: string }) => Date.parse(iso) >= Date.parse(w.from) && Date.parse(iso) < Date.parse(w.to);
+
+  it('puts 03:59 on the 1st of the next month in this month and 04:00 in the next', () => {
+    const feb = noteRideReadWindow(2026, 2)!;
+    expect(inside('2026-03-01T02:59:00Z', feb)).toBe(true);
+    expect(inside('2026-03-01T03:00:00Z', feb)).toBe(false);
+    const mar = noteRideReadWindow(2026, 3)!;
+    expect(inside('2026-03-01T03:00:00Z', mar)).toBe(true);
+    expect(inside('2026-03-01T02:59:00Z', mar)).toBe(false);
+  });
+
+  it('takes the hour from the settings, the year from December and the zone offset from the date (summer time)', () => {
+    expect(noteRideReadWindow(2026, 12)).toEqual({ from: '2026-12-01T03:00:00.000Z', to: '2027-01-01T03:00:00.000Z' });
+    expect(noteRideReadWindow(2026, 7)).toEqual({ from: '2026-07-01T02:00:00.000Z', to: '2026-08-01T02:00:00.000Z' });
+    expect(noteRideReadWindow(2026, 7, { operatingDayStartHour: 6 })!.from).toBe('2026-07-01T04:00:00.000Z');
+  });
+
+  it('has no window for a setting the generator refuses', () => {
+    expect(noteRideReadWindow(2026, 7, { timeZone: 'Nowhere/Land' })).toBeNull();
   });
 });
