@@ -240,14 +240,14 @@ describe('storageRowsOf: what rows_json keeps beside the minutes', () => {
 
 describe('the night window the placer avoids is the one the sheet pays (D2)', () => {
   // The two constants that bound 1500/1501 are read by the buckets and handed to
-  // the placer; these figures are worked out by hand from 23:00 to 06:00, so
+  // the placer; these figures are worked out by hand from 20:00 to 06:00 (the table's window since 09.12.2026; it was 23:00), so
   // moving either bound fails here rather than only in the placer's own tests.
-  it('22:00 to 03:30 pays 1500 from 23:00 and 1501 to 03:30; 04:30 to 07:00 pays 1500 to 06:00', () => {
+  it('22:00 to 03:30 pays 1500 from 20:00 and 1501 to 03:30; 04:30 to 07:00 pays 1500 to 06:00', () => {
     const { rows } = buildPdfRows(group([
       shift('n1', '2026-11-05', '22:00', '03:30', 'FZ-1', '2026-11-06'),
       shift('n2', '2026-11-10', '04:30', '07:00'),
     ]), 11, 2026);
-    expect([rows[4].nachtarbeit, rows[4].nachtarbeit04]).toEqual(['01:00', '']);
+    expect([rows[4].nachtarbeit, rows[4].nachtarbeit04]).toEqual(['02:00', '']);
     expect([rows[5].nachtarbeit, rows[5].nachtarbeit04]).toEqual(['', '03:30']);
     expect([rows[9].nachtarbeit, rows[9].nachtarbeit04]).toEqual(['01:30', '']);
   });

@@ -43,8 +43,8 @@ const CASES: Case[] = [
   { name: '24.12. 12:00 to 18:00', y: 2026, m: 12, d: 24, from: '12:00', to: '18:00', holidays: [], handCents: 9000 },
   // 31.12. counts from 14:00 and pays 125 %: 4 h x 15 x 125 %.
   { name: '31.12. 12:00 to 18:00', y: 2026, m: 12, d: 31, from: '12:00', to: '18:00', holidays: [], handCents: 7500 },
-  { name: 'Weekday 01:00 to 05:00', y: 2026, m: 12, d: 9, from: '01:00', to: '05:00', holidays: [], handCents: null },
-  { name: 'Sun 22:00 to Mon 03:00', y: 2026, m: 12, d: 6, from: '22:00', to: '03:00', holidays: [], handCents: null },
+  { name: 'Weekday 01:00 to 05:00', y: 2026, m: 12, d: 9, from: '01:00', to: '05:00', holidays: [], handCents: 1500 },
+  { name: 'Sun 22:00 to Mon 03:00', y: 2026, m: 12, d: 6, from: '22:00', to: '03:00', holidays: [], handCents: 750 + 1800 + 3750 },
   { name: 'Weekday 00:00 to 06:00', y: 2026, m: 12, d: 9, from: '00:00', to: '06:00', holidays: [], handCents: null },
   { name: 'Weekday 04:00 to 06:00', y: 2026, m: 12, d: 9, from: '04:00', to: '06:00', holidays: [], handCents: null },
 ];
