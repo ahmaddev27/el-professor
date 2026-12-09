@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from './fahrtenbuchExport';
-import { tripDay } from '../../supabase/functions/_shared/uber-trips-core';
+import { tripDay, KNOWN_TRIP_STATUSES, TRIP_STATUS_MAX_CODEPOINTS, isStorableTripStatus } from '../../supabase/functions/_shared/uber-trips-core';
 
 // The pull writes the importer's own 18 columns plus eight uber_* keys into
 // raw_data_json, in SQL. This reads the migration and holds that construction
@@ -11,6 +12,21 @@ const MIGRATION = readFileSync(
   fileURLToPath(new URL('../../supabase/migrations/20261209100000_uber_trips_pull.sql', import.meta.url)),
   'utf8',
 );
+
+// The raw record and the status rule are restated by later migrations, so they
+// are read from the newest migration that defines them; the first file stays
+// the one for everything it alone defines (the import, the dispatch-day rule).
+const MIGRATIONS_DIR = fileURLToPath(new URL('../../supabase/migrations/', import.meta.url));
+function newestDefining(needle: string): { file: string; text: string } {
+  const hits = readdirSync(MIGRATIONS_DIR).filter(f => f.endsWith('.sql'))
+    .filter(f => readFileSync(join(MIGRATIONS_DIR, f), 'utf8').includes(needle)).sort();
+  if (hits.length === 0) throw new Error(`no migration defines ${needle}`);
+  const file = hits[hits.length - 1];
+  return { file, text: readFileSync(join(MIGRATIONS_DIR, file), 'utf8') };
+}
+const RAW = newestDefining('FUNCTION app_private.uber_trip_raw');
+const VALID = newestDefining('FUNCTION app_private.uber_trip_valid');
+const SUSPECT = newestDefining('FUNCTION app_private.uber_trip_status_suspect');
 
 const EXTRA_KEYS = [
   'uber_trip_uuid', 'uber_driver_uuid', 'uber_vehicle_uuid', 'uber_service_type',
@@ -26,7 +42,7 @@ function between(text: string, start: string, end: string): string {
 }
 
 const rawBody = (text: string) =>
-  between(text, 'FUNCTION app_private.uber_trip_raw', 'FUNCTION app_private.uber_trip_import_for');
+  between(text, 'FUNCTION app_private.uber_trip_raw', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
 const importBody = (text: string) =>
   between(text, 'FUNCTION app_private.uber_trip_import_for', 'REVOKE ALL ON FUNCTION app_private.uber_trip_day');
 
@@ -46,7 +62,7 @@ function headerList(text: string): string[] {
 
 describe('the Uber trips pull raw record', () => {
   it('names every importer column and the eight uber keys', () => {
-    expect(missingKeys(MIGRATION)).toEqual([]);
+    expect(missingKeys(RAW.text)).toEqual([]);
   });
 
   it('stores the importer\'s 18 headers, in order, as the import\'s source columns', () => {
@@ -82,12 +98,67 @@ describe('the Uber trips pull raw record', () => {
   });
 
   it('control: a copy without one key is caught', () => {
-    const broken = MIGRATION.replace("'Kilometer', CASE", "'Km', CASE");
+    const broken = RAW.text.replace("'Kilometer', CASE", "'Km', CASE");
+    expect(broken).not.toBe(RAW.text);
     expect(missingKeys(broken)).toEqual(['Kilometer']);
   });
 
   it('control: a copy with a header dropped from the import is caught', () => {
     const broken = MIGRATION.replace("'Trinkgeld', 'Kilometer', 'Zahlungsart', 'Abholort'", "'Kilometer', 'Zahlungsart', 'Abholort'");
     expect(headerList(broken)).not.toEqual(FAHRTENBUCH_ORIGINAL_COLUMNS);
+  });
+
+  it('Fahrtstatus is the two German words for the known ones and the source text verbatim otherwise', () => {
+    const body = rawBody(RAW.text);
+    expect(body).toContain("'Abgeschlossen'");
+    expect(body).toContain("'Storniert'");
+    expect(body).toMatch(/ELSE t ->> 'status'/);
+    expect(body).not.toMatch(/ELSE 'Storniert'/);
+    const keys = [...body.matchAll(/^\s+'([^']+)',/gm)].map(m => m[1]);
+    expect(new Set([...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !keys.includes(k)))).toEqual(new Set());
+  });
+
+  it('control: a copy that calls every unknown status Storniert is caught', () => {
+    const broken = rawBody(RAW.text).replace(/ELSE t ->> 'status'/, "ELSE 'Storniert'");
+    expect(broken).toMatch(/ELSE 'Storniert'/);
+  });
+});
+
+describe('the status rule: the writer and the edge job agree', () => {
+  const validBody = between(VALID.text, 'FUNCTION app_private.uber_trip_valid', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
+
+  it('is read from the newest migration that defines each function', () => {
+    expect(VALID.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+    expect(RAW.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+    expect(SUSPECT.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
+  });
+
+  it('the writer takes a string that is not blank and has at most 64 code points', () => {
+    expect(validBody).toContain("!~ '[^ \\t\\n\\r\\f\\v]'");
+    expect(validBody).toContain(`char_length(t ->> 'status') > ${TRIP_STATUS_MAX_CODEPOINTS}`);
+    expect(validBody).not.toMatch(/status'\) (NOT )?IN/);
+    expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS))).toBe(true);
+    expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS + 1))).toBe(false);
+  });
+
+  it('the known statuses are the ones the apply names', () => {
+    const apply = VALID.text.slice(VALID.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
+    expect(apply).toContain("IN ('rider_cancelled', 'driver_cancelled')");
+    expect(apply).toContain("= 'completed'");
+    expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
+  });
+
+  it('the suspect rule is two traces: both times, or a fare and a distance, and nothing else', () => {
+    const body = between(SUSPECT.text, 'FUNCTION app_private.uber_trip_status_suspect', 'REVOKE ALL ON FUNCTION app_private.uber_trip_status_suspect');
+    expect(body).toContain("'started_at'");
+    expect(body).toContain("'arrived_at'");
+    expect(body).toContain("'fare_cents'");
+    expect(body).toContain("'distance_km'");
+    expect(body).not.toMatch(/rider_total_cents|payment_method|plate/);
+  });
+
+  it('control: a copy with the 64 raised is caught', () => {
+    const broken = validBody.replace('> 64', '> 65');
+    expect(broken).not.toContain(`> ${TRIP_STATUS_MAX_CODEPOINTS}`);
   });
 });

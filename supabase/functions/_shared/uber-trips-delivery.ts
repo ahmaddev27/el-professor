@@ -62,7 +62,7 @@ interface Claimed { day: string; runId: string }
 
 interface Settlement {
   outcome: string; detail: string | null; inserted: number; changed: number; unchanged: number;
-  held_back: unknown;
+  held_back: unknown; needsReview: number;
 }
 
 export async function runUberTripsJob(
@@ -189,7 +189,7 @@ async function applyAndSettle(
 
 interface WriterDay {
   day: string; outcome: string; inserted?: number; changed_seen?: number; unchanged?: number;
-  held_back?: unknown;
+  held_back?: unknown; needs_review?: number;
 }
 
 function settlementOf(day: WriterDay | undefined, reason: string | null): Settlement {
@@ -198,12 +198,12 @@ function settlementOf(day: WriterDay | undefined, reason: string | null): Settle
     outcome: day.outcome,
     detail: day.outcome === 'partner_not_ready' ? reason : null,
     inserted: day.inserted ?? 0, changed: day.changed_seen ?? 0, unchanged: day.unchanged ?? 0,
-    held_back: day.held_back ?? null,
+    held_back: day.held_back ?? null, needsReview: day.needs_review ?? 0,
   };
 }
 
 function simple(outcome: string, detail: string | null): Settlement {
-  return { outcome, detail, inserted: 0, changed: 0, unchanged: 0, held_back: null };
+  return { outcome, detail, inserted: 0, changed: 0, unchanged: 0, held_back: null, needsReview: 0 };
 }
 
 async function settleAll(
@@ -218,6 +218,7 @@ async function settleOne(
   const { error } = await admin.rpc('uber_trip_pull_settle', {
     p_run_id: c.runId, p_outcome: s.outcome, p_detail: s.detail,
     p_inserted: s.inserted, p_seen_changed: s.changed, p_unchanged: s.unchanged, p_held_back: s.held_back,
+    p_needs_review: s.needsReview,
   });
   if (error) {
     report.failed += 1;

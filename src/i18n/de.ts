@@ -8100,4 +8100,10 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'imp.pull.card.sharedPause': 'Der Abruf der Fahrten und der Abruf der Umsätze teilen sich eine Pause: Pausiert die Plattform den Uber-Abruf für Ihr Unternehmen, ruhen beide.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.reviewCount.one':   'Fahrt zur Prüfung',
+  'imp.pull.card.reviewCount.other': 'Fahrten zur Prüfung',
+  'imp.pull.card.reviewHint':        'Fahrten mit Prüfhinweis, z. B. Status laut Quelle unbekannt oder widersprüchlich oder Fahrer fehlt. Alle sind gespeichert, nichts wurde verworfen.',
+  'imp.reason.statusSuspect':        'Storniert, aber mit Zeichen einer durchgeführten Fahrt',
 } as const;

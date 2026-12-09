@@ -8026,4 +8026,10 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'imp.pull.card.sharedPause': 'The trips pull and the earnings pull share one pause: when the platform pauses the Uber pull for your company, both stop.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.pull.card.reviewCount.one':   'trip to review',
+  'imp.pull.card.reviewCount.other': 'trips to review',
+  'imp.pull.card.reviewHint':        'Trips with a review note, for example a status the source gave that we do not know, a contradictory one, or a missing driver. All of them are stored; nothing was discarded.',
+  'imp.reason.statusSuspect':        'Cancelled, but with signs of a completed ride',
 };

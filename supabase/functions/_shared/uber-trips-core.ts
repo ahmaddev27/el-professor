@@ -56,7 +56,24 @@ export const DAY_REASONS = [
 ] as const;
 export type DayReason = typeof DAY_REASONS[number];
 
-export const TRIP_STATUSES = ['completed', 'rider_cancelled', 'driver_cancelled'] as const;
+/**
+ * The statuses the pull knows by name. Any other non-blank text is stored for
+ * review as an unknown status (20261209110000), never refused.
+ */
+export const KNOWN_TRIP_STATUSES = ['completed', 'rider_cancelled', 'driver_cancelled'] as const;
+/** A status longer than this, counted in code points as the writer does, breaks the contract. */
+export const TRIP_STATUS_MAX_CODEPOINTS = 64;
+/** The whitespace set the writer's blank test uses: space, tab, newline, return, form feed, vertical tab. */
+const NON_BLANK = /[^ \t\n\r\f\v]/;
+
+export function isKnownTripStatus(status: string): boolean {
+  return (KNOWN_TRIP_STATUSES as readonly string[]).includes(status);
+}
+
+/** A status the writer accepts: a non-blank string of at most 64 code points. */
+export function isStorableTripStatus(v: unknown): v is string {
+  return typeof v === 'string' && NON_BLANK.test(v) && [...v].length <= TRIP_STATUS_MAX_CODEPOINTS;
+}
 
 /** One trip, every key of the contract, as Reidey sent it. */
 export interface UberTrip {
@@ -76,7 +93,7 @@ export interface UberTrip {
   dispatched_at: string | null;
   started_at: string | null;
   distance_km: number | null;
-  status: typeof TRIP_STATUSES[number];
+  status: string;
   vehicle_position_at_dispatch: { lat: number; lon: number } | null;
   fare_cents: number | null;
   rider_total_cents: number | null;
@@ -257,7 +274,7 @@ export const TRIP_CHECKS: readonly TripCheck[] = [
   ['trip_text', (t) => TEXT_KEYS.every((k) => isNullOrText(field(t, k))) && storableInJsonb(t)],
   ['trip_time', (t) => WALL_KEYS.every((k) => isNullOrWall(field(t, k)))],
   ['trip_distance', (t) => isNullOrDistance(field(t, 'distance_km'))],
-  ['trip_status', (t) => typeof t.status === 'string' && (TRIP_STATUSES as readonly string[]).includes(t.status)],
+  ['trip_status', (t) => isStorableTripStatus(t.status)],
   ['trip_position', (t) => isNullOrPosition(field(t, 'vehicle_position_at_dispatch'))],
   ['trip_cents', (t) => CENT_KEYS.every((k) => isNullOrCents(field(t, k)))],
   ['trip_day', (t) => tripDay({
