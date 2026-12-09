@@ -8070,4 +8070,10 @@ export const en: PartialDictionary = {
   'notes.rides.start':            'Start',
   'notes.rides.title':            'Rides on the note',
   'notes.rides.to':               'To',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'notes.deleteWithRides':         'The rides typed on this note are deleted with it.',
+  'notes.rides.problem.denied':    'You do not have the right to do this.',
+  'notes.rides.problem.immutable': 'A ride cannot be moved to another note or company.',
+  'notes.rides.problem.rule':      'The entry breaks a rule: kilometres above 0, end after start, at most 12 hours.',
 };

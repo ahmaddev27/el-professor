@@ -8144,4 +8144,10 @@ export const de = {
   'notes.rides.start':            'Beginn',
   'notes.rides.title':            'Fahrten zur Notiz',
   'notes.rides.to':               'Nach',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'notes.deleteWithRides':         'Die zu dieser Notiz eingetragenen Fahrten werden ebenfalls gelöscht.',
+  'notes.rides.problem.denied':    'Dafür fehlt die Berechtigung.',
+  'notes.rides.problem.immutable': 'Eine Fahrt kann nicht auf eine andere Notiz oder ein anderes Unternehmen verschoben werden.',
+  'notes.rides.problem.rule':      'Die Angaben verstoßen gegen eine Regel: Kilometer über 0, Ende nach Beginn, höchstens 12 Stunden.',
 } as const;
