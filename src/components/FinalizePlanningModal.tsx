@@ -480,9 +480,11 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
        * it does not recover: once the walk is an hour off it stays off for every
        * later day of the shift.
        *
-       * The band hours are unchanged. This file's Nachtarbeit opens at 23:00
-       * while `historicalWorkingHoursCleanEngine` opens at 20:00, and choosing
-       * between the two is a decision about §3b EStG, not about timezones.
+       * The band hours are unchanged. This file's Nachtarbeit still opens at 23:00
+       * while `historicalWorkingHoursCleanEngine` and, since 09.12.2026, the
+       * Stundennachweis preview (`MonatsplanungStundennachweisPreview`) open at
+       * 20:00 (utils/premiumRates.ts). These minutes are the finalization summary's
+       * figure and no money reads them: the expected Brutto comes from the preview.
        */
       function computeBlockNight(sMs: number, eMs: number): { nacht: number; n04: number } {
         let nacht = 0, n04 = 0;

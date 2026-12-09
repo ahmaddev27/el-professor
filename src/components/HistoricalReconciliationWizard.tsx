@@ -30,6 +30,8 @@ import {
   timeToMinutes,
 } from '../utils/shiftBlockEngine';
 import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
+import { PREMIUM_RATES, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
+import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { exportFahrtenbuch } from '../utils/fahrtenbuchExport';
 import {
   exportStundennachweisAsPdf,
@@ -89,15 +91,6 @@ class PreformattedExportError extends Error {}
 const BATCH_SIZE = 1000;
 const AUTOSAVE_DELAY_MS = 800;
 
-// Zuschlag rates applied to hourly rate for gross calculation.
-// Nacht 0-4 is treated as an ADDITIONAL surcharge on top of Nachtarbeit for that window.
-const HIST_ZUSCHLAG_RATES = {
-  nachtarbeit: 0.25,  // 20:00–06:00 window: +25 %
-  nacht04:     0.25,  // 00:00–04:00 additional: +25 % on top of Nachtarbeit
-  sonntag:     0.50,  // Sunday: +50 %
-  feiertag:    1.00,  // Holiday: +100 %
-} as const;
-
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface FbImport {
@@ -154,6 +147,7 @@ interface DriverResult {
   nacht04Cents: number;
   sonntagCents: number;
   feiertagCents: number;
+  weihnachtenCents: number;
   ausgleichMinutes: number;
   finalGrossCents: number;
   overTarget: boolean;
@@ -409,26 +403,50 @@ function computeGrossFromTrips(trips: FahrtenbuchTrip[], driverId: string, hourl
   return Math.round((totalMins / 60) * hourlyCents);
 }
 
-interface GrossBreakdown {
+export interface GrossBreakdown {
   grossCents:       number;
   grundlohnCents:   number;
-  nachtarbeitCents: number;
-  nacht04Cents:     number;
+  nachtarbeitCents: number;   // night 25 (20-24, 04-06)
+  nacht04Cents:     number;   // night 40 (00-04), in total, not on top of the 25
   sonntagCents:     number;
-  feiertagCents:    number;
+  feiertagCents:    number;   // holiday 125
+  weihnachtenCents: number;   // holiday 150
   zuschlaegeCents:  number;
 }
 
-function computeGrossBreakdown(totals: PdfTotals, hourlyCents: number): GrossBreakdown {
-  const zero: GrossBreakdown = { grossCents: 0, grundlohnCents: 0, nachtarbeitCents: 0, nacht04Cents: 0, sonntagCents: 0, feiertagCents: 0, zuschlaegeCents: 0 };
+/**
+ * Gross from the engine's buckets (`computeLohnartSeconds` per shift, summed), every
+ * premium through the one table (premiumRates.ts). The sheet's printed day columns keep
+ * the sheet's own attribution; the money follows the engine, so the night-40, Sunday
+ * and holiday rules (and the midnight condition) are the table's and not a copy.
+ */
+export function computeGrossBreakdown(buckets: HistBuckets, grundlohnMinutes: number, hourlyCents: number): GrossBreakdown {
+  const zero: GrossBreakdown = { grossCents: 0, grundlohnCents: 0, nachtarbeitCents: 0, nacht04Cents: 0, sonntagCents: 0, feiertagCents: 0, weihnachtenCents: 0, zuschlaegeCents: 0 };
   if (hourlyCents <= 0) return zero;
-  const grundlohnCents   = Math.round((totals.grundlohn   / 60) * hourlyCents);
-  const nachtarbeitCents = Math.round((totals.nachtarbeit / 60) * hourlyCents * HIST_ZUSCHLAG_RATES.nachtarbeit);
-  const nacht04Cents     = Math.round((totals.nacht04     / 60) * hourlyCents * HIST_ZUSCHLAG_RATES.nacht04);
-  const sonntagCents     = Math.round((totals.sonntag     / 60) * hourlyCents * HIST_ZUSCHLAG_RATES.sonntag);
-  const feiertagCents    = Math.round((totals.feiertag    / 60) * hourlyCents * HIST_ZUSCHLAG_RATES.feiertag);
-  const zuschlaegeCents  = nachtarbeitCents + nacht04Cents + sonntagCents + feiertagCents;
-  return { grossCents: grundlohnCents + zuschlaegeCents, grundlohnCents, nachtarbeitCents, nacht04Cents, sonntagCents, feiertagCents, zuschlaegeCents };
+  const grundlohnCents = Math.round((grundlohnMinutes / 60) * hourlyCents);
+  const pay = premiumPayFor(buckets, hourlyCents);
+  return {
+    grossCents: grundlohnCents + pay.zuschlaegeCents,
+    grundlohnCents,
+    nachtarbeitCents: pay.night25,
+    nacht04Cents: pay.night40,
+    sonntagCents: pay.sunday,
+    feiertagCents: pay.holiday125,
+    weihnachtenCents: pay.holiday150,
+    zuschlaegeCents: pay.zuschlaegeCents,
+  };
+}
+
+export type HistBuckets = PremiumBucketSeconds;
+
+const emptyBuckets = (): HistBuckets => ({ night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 });
+
+/** One shift of a service day, classified by the engine on its own start and end. */
+export function shiftBuckets(year: number, month: number, day: number, from: string, to: string, holidays: Set<string>): HistBuckets {
+  if (!from || !to) return emptyBuckets();
+  const f = timeToMinutes(from), endMin = timeToMinutes(to);
+  const absTo = endMin >= f ? endMin : endMin + 1440;
+  return computeLohnartSeconds(new Date(year, month - 1, day, 0, f).getTime(), new Date(year, month - 1, day, 0, absTo).getTime(), holidays);
 }
 
 function buildDriverPdfRows(
@@ -437,7 +455,8 @@ function buildDriverPdfRows(
   month: number,
   year: number,
   holidays: Set<string>,
-): { rows: PdfDayRow[]; totals: PdfTotals; grundlohnMinutes: number } {
+): { rows: PdfDayRow[]; totals: PdfTotals; grundlohnMinutes: number; buckets: HistBuckets } {
+  const buckets = emptyBuckets();
   const totals: PdfTotals = {
     grundlohn: 0, nachtarbeit: 0, nacht04: 0, sonntag: 0, feiertag: 0, weihnachten: 0,
   };
@@ -484,6 +503,9 @@ function buildDriverPdfRows(
       na04 += night0to4MinsForSeg(s.von, s.bis);
       if (isSun && !isHol) sun += dur;
       if (isHol) hol += dur;
+      const sb = shiftBuckets(year, month, day, s.von, s.bis, holidays);
+      buckets.night25Sec += sb.night25Sec; buckets.night40Sec += sb.night40Sec;
+      buckets.sundaySec += sb.sundaySec; buckets.holidaySec += sb.holidaySec; buckets.holiday150Sec += sb.holiday150Sec;
     }
 
     const minsToHrs = (m: number) => m === 0 ? '' : (m / 60).toFixed(2).replace('.', ',');
@@ -513,7 +535,7 @@ function buildDriverPdfRows(
     });
   }
 
-  return { rows, totals, grundlohnMinutes };
+  return { rows, totals, grundlohnMinutes, buckets };
 }
 
 // ── Step indicator ────────────────────────────────────────────────────────────
@@ -976,8 +998,8 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
           if (cfg.targetGrossCents <= 0 || cfg.hourlyCents <= 0) continue;
 
           let currentGross = (() => {
-            const { totals } = buildDriverPdfRows(driverTrips.get(cfg.driverId) ?? [], cfg.driverId, month, year, holidays);
-            return computeGrossBreakdown(totals, cfg.hourlyCents).grossCents;
+            const { buckets, grundlohnMinutes } = buildDriverPdfRows(driverTrips.get(cfg.driverId) ?? [], cfg.driverId, month, year, holidays);
+            return computeGrossBreakdown(buckets, grundlohnMinutes, cfg.hourlyCents).grossCents;
           })();
 
           if (currentGross <= cfg.targetGrossCents) continue;
@@ -1036,8 +1058,8 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
             diag.movedMinutes += blockMins;
 
             currentGross = (() => {
-              const { totals } = buildDriverPdfRows(driverTrips.get(cfg.driverId) ?? [], cfg.driverId, month, year, holidays);
-              return computeGrossBreakdown(totals, cfg.hourlyCents).grossCents;
+              const { buckets, grundlohnMinutes } = buildDriverPdfRows(driverTrips.get(cfg.driverId) ?? [], cfg.driverId, month, year, holidays);
+              return computeGrossBreakdown(buckets, grundlohnMinutes, cfg.hourlyCents).grossCents;
             })();
           }
 
@@ -1053,11 +1075,11 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
 
       const buildResult = (cfg: DriverConfig, isOwner: boolean): DriverResult => {
         const trips = driverTrips.get(cfg.driverId) ?? [];
-        const { rows, totals, grundlohnMinutes } = buildDriverPdfRows(
+        const { rows, totals, grundlohnMinutes, buckets } = buildDriverPdfRows(
           trips, cfg.driverId, month, year, holidays,
         );
 
-        const bd = computeGrossBreakdown(totals, cfg.hourlyCents);
+        const bd = computeGrossBreakdown(buckets, grundlohnMinutes, cfg.hourlyCents);
         const grossFromRidesCents = bd.grossCents;
 
         const missingHourlyRate = !isOwner && cfg.hourlyCents <= 0;
@@ -1083,14 +1105,16 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
           (!isOwner || cfg.targetGrossCents > 0) && cfg.hourlyCents > 0 ? {
             grundlohnH:       totals.grundlohn / 60,
             grundlohnCents:   bd.grundlohnCents,
-            nachtarbeitH:     totals.nachtarbeit / 60,
+            nachtarbeitH:     buckets.night25Sec / 3600,
             nachtarbeitCents: bd.nachtarbeitCents,
-            nacht04H:         totals.nacht04 / 60,
+            nacht04H:         buckets.night40Sec / 3600,
             nacht04Cents:     bd.nacht04Cents,
-            sonntagH:         totals.sonntag / 60,
+            sonntagH:         buckets.sundaySec / 3600,
             sonntagCents:     bd.sonntagCents,
-            feiertagH:        totals.feiertag / 60,
+            feiertagH:        (buckets.holidaySec - buckets.holiday150Sec) / 3600,
             feiertagCents:    bd.feiertagCents,
+            weihnachtenH:     buckets.holiday150Sec / 3600,
+            weihnachtenCents: bd.weihnachtenCents,
             ausgleichH:       ausgleichMinutes / 60,
             ausgleichCents,
             finalGrossCents,
@@ -1126,6 +1150,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
           nacht04Cents: bd.nacht04Cents,
           sonntagCents: bd.sonntagCents,
           feiertagCents: bd.feiertagCents,
+          weihnachtenCents: bd.weihnachtenCents,
           ausgleichMinutes,
           finalGrossCents,
           overTarget,
@@ -2197,15 +2222,16 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
                               </div>
                               <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs max-w-xl text-fg-muted">
                                 {([
-                                  ['rec2.breakdownBaseWage',   `${r.historicalGrossReconciliation.grundlohnH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.grundlohnCents)} €`],
-                                  ['rec2.breakdownNight25',    `${r.historicalGrossReconciliation.nachtarbeitH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nachtarbeitCents)} €`],
-                                  ['rec2.breakdownNight04',    `${r.historicalGrossReconciliation.nacht04H.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nacht04Cents)} €`],
-                                  ['rec2.breakdownSunday50',   `${r.historicalGrossReconciliation.sonntagH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.sonntagCents)} €`],
-                                  ['rec2.breakdownHoliday100', `${r.historicalGrossReconciliation.feiertagH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.feiertagCents)} €`],
-                                  ['rec2.breakdownBalancing',  `${r.historicalGrossReconciliation.ausgleichH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.ausgleichCents)} €`],
-                                ] as const).map(([labelKey, hours, amount]) => (
+                                  ['rec2.breakdownBaseWage', null, `${r.historicalGrossReconciliation.grundlohnH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.grundlohnCents)} €`],
+                                  ['rec2.breakdownNight25Rate', 'night25', `${r.historicalGrossReconciliation.nachtarbeitH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nachtarbeitCents)} €`],
+                                  ['rec2.breakdownNight40Rate', 'night40', `${r.historicalGrossReconciliation.nacht04H.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.nacht04Cents)} €`],
+                                  ['rec2.breakdownSundayRate', 'sunday', `${r.historicalGrossReconciliation.sonntagH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.sonntagCents)} €`],
+                                  ['rec2.breakdownHoliday125Rate', 'holiday125', `${r.historicalGrossReconciliation.feiertagH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.feiertagCents)} €`],
+                                  ['rec2.breakdownHoliday150Rate', 'holiday150', `${r.historicalGrossReconciliation.weihnachtenH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.weihnachtenCents)} €`],
+                                  ['rec2.breakdownBalancing', null, `${r.historicalGrossReconciliation.ausgleichH.toFixed(2).replace('.', ',')}h`, `${centsToDisplay(r.historicalGrossReconciliation.ausgleichCents)} €`],
+                                ] as const).map(([labelKey, rateKey, hours, amount]) => (
                                   <React.Fragment key={labelKey}>
-                                    <span>{t(labelKey)}</span>
+                                    <span>{t(labelKey, rateKey ? { percent: String(PREMIUM_RATES[rateKey].percent) } : undefined)}</span>
                                     <span className="font-mono text-end text-fg">
                                       {hours} · {amount}
                                     </span>

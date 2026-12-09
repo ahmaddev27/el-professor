@@ -71,6 +71,7 @@ function group(shifts: Shift[], ausgleichHours?: number): Group {
     dienstzeit_exceptions: 0,
     tageslimit_exceptions: 0,
     monatslimit_exceptions: 0,
+    premium_buckets: { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 },
     hourly_rate: 14,
     target_salary: null,
     min_salary: null,

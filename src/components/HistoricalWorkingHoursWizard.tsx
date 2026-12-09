@@ -51,6 +51,7 @@ import {
   resolveFullDatetime,
   parseFullDatetimeMs,
 } from '../utils/historicalWorkingHoursCleanEngine';
+import { PREMIUM_RATES, premiumFactor, premiumPayFor } from '../utils/premiumRates';
 import * as XLSX from 'xlsx';
 import { hasSimulatedRides, writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import { type StructuredNote } from '../utils/monatsplanungPhase3';
@@ -6108,7 +6109,8 @@ export interface DriverHourSummaryRow {
   night25Sec: number;        // 1500 N25%
   night40Sec: number;        // 1501 N40%
   sundaySec: number;         // 1510 Son
-  holidaySec: number;        // Feiertag
+  holidaySec: number;        // Feiertag (125 and 150 together)
+  holiday150Sec: number;     // subset of holidaySec paid at 150 (absent in plans saved before 09.12.2026)
   totalSec: number;          // Insgesamt
 }
 
@@ -6153,7 +6155,7 @@ function buildDriverHourSummary(
         driverId: cfg?.driverId ?? null,
         driverName: name,
         hourlyCents: cfg?.hourlyCents ?? 0,
-        baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0,
+        baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0, totalSec: 0,
       });
     }
     return acc.get(name)!;
@@ -6168,6 +6170,7 @@ function buildDriverHourSummary(
     row.night40Sec += l.night40Sec;
     row.sundaySec  += l.sundaySec;
     row.holidaySec += l.holidaySec;
+    row.holiday150Sec += l.holiday150Sec;
     row.totalSec   += l.totalSec;
   }
 
@@ -6240,12 +6243,14 @@ export interface SalaryRangeDriverRow {
   hours1500: number;
   hours1501: number;
   hours1510: number;
-  hoursHoliday: number;
+  hoursHoliday: number;      // the 125 part
+  hoursHoliday150: number;
   basePayCents: number;
   night25PayCents: number;
   night40PayCents: number;
   sundayPayCents: number;
   holidayPayCents: number;
+  holiday150PayCents: number;
   finalSalaryCents: number;
   differenceToMinCents: number;   // negative means below min; 0 means at/above min
   differenceToMaxCents: number;   // positive means above max; 0 means at/below max
@@ -6254,24 +6259,30 @@ export interface SalaryRangeDriverRow {
 
 /**
  * Computes the final salary in euro-cents for a single driver from their hour buckets.
- * Formula: basePay + night25Pay (25% surcharge) + night40Pay (40% surcharge) + sundayPay (50% surcharge) + holidayPay (100% surcharge)
+ * Formula: basePay plus every premium of the one table (premiumRates.ts, through
+ * premiumPayFor): holidayPayCents is the 125 part, holiday150PayCents the 150 part.
  */
-function computeFinalSalaryCents(row: DriverHourSummaryRow): {
+export function computeFinalSalaryCents(row: DriverHourSummaryRow): {
   basePayCents: number;
   night25PayCents: number;
   night40PayCents: number;
   sundayPayCents: number;
   holidayPayCents: number;
+  holiday150PayCents: number;
   finalSalaryCents: number;
 } {
-  const r = row.hourlyCents / 3600; // cents per second
-  const basePayCents    = Math.round(row.baseSec    * r);
-  const night25PayCents = Math.round(row.night25Sec * r * 0.25);
-  const night40PayCents = Math.round(row.night40Sec * r * 0.40);
-  const sundayPayCents  = Math.round(row.sundaySec  * r * 0.50);
-  const holidayPayCents = Math.round(row.holidaySec * r * 1.00);
-  const finalSalaryCents = basePayCents + night25PayCents + night40PayCents + sundayPayCents + holidayPayCents;
-  return { basePayCents, night25PayCents, night40PayCents, sundayPayCents, holidayPayCents, finalSalaryCents };
+  const basePayCents = Math.round(row.baseSec * (row.hourlyCents / 3600));
+  const pay = premiumPayFor({ ...row, holiday150Sec: row.holiday150Sec ?? 0 }, row.hourlyCents);
+  const finalSalaryCents = basePayCents + pay.zuschlaegeCents;
+  return {
+    basePayCents,
+    night25PayCents: pay.night25,
+    night40PayCents: pay.night40,
+    sundayPayCents: pay.sunday,
+    holidayPayCents: pay.holiday125,
+    holiday150PayCents: pay.holiday150,
+    finalSalaryCents,
+  };
 }
 
 /**
@@ -6296,7 +6307,7 @@ function buildFinalSalaryRangeSummary(
     if (!cfg) continue; // skip Inhaber and excluded drivers
     if (cfg.isOwner) continue;
 
-    const { basePayCents, night25PayCents, night40PayCents, sundayPayCents, holidayPayCents, finalSalaryCents } = computeFinalSalaryCents(row);
+    const { basePayCents, night25PayCents, night40PayCents, sundayPayCents, holidayPayCents, holiday150PayCents, finalSalaryCents } = computeFinalSalaryCents(row);
 
     const minC = cfg.minSalaryCents;
     const maxC = cfg.maxSalaryCents;
@@ -6318,12 +6329,14 @@ function buildFinalSalaryRangeSummary(
       hours1500:    row.night25Sec / 3600,
       hours1501:    row.night40Sec / 3600,
       hours1510:    row.sundaySec  / 3600,
-      hoursHoliday: row.holidaySec / 3600,
+      hoursHoliday: (row.holidaySec - (row.holiday150Sec ?? 0)) / 3600,
+      hoursHoliday150: (row.holiday150Sec ?? 0) / 3600,
       basePayCents,
       night25PayCents,
       night40PayCents,
       sundayPayCents,
       holidayPayCents,
+      holiday150PayCents,
       finalSalaryCents,
       differenceToMinCents,
       differenceToMaxCents,
@@ -6366,8 +6379,8 @@ function DriverHourSummaryTable({ rows }: DriverHourSummaryTableProps) {
     { key: 'driverName',  label: t('common.driver'),       align: 'left' },
     { key: 'hourlyCents', label: t('hwh.colRatePerHour'),  align: 'right' },
     { key: 'baseSec',     label: t('hwh.colHours1000'),    align: 'right' },
-    { key: 'night25Sec',  label: '1500 N25%',              align: 'right' },
-    { key: 'night40Sec',  label: '1501 N40%',              align: 'right' },
+    { key: 'night25Sec',  label: `1500 N${PREMIUM_RATES.night25.percent}%`,              align: 'right' },
+    { key: 'night40Sec',  label: `1501 N${PREMIUM_RATES.night40.percent}%`,              align: 'right' },
     { key: 'sundaySec',   label: t('hwh.colHours1510'),    align: 'right' },
     { key: 'holidaySec',  label: t('hwh.holiday'),         align: 'right' },
     { key: 'totalSec',    label: t('hwh.colTotal'),        align: 'right' },
@@ -6508,12 +6521,13 @@ function SalaryRangeSummaryTable({ rows, expandedDriver, onToggleExpand }: Salar
                     <tbody>
                       {[
                         { label: `1000 ${t('hwh.baseWage')}`,  hours: row.hours1000, factor: '×1,00', amountCents: row.basePayCents },
-                        { label: '1500 N25%',                 hours: row.hours1500, factor: '×0,25', amountCents: row.night25PayCents },
-                        { label: '1501 N40%',                 hours: row.hours1501, factor: '×0,40', amountCents: row.night40PayCents },
-                        { label: `1510 ${t('hwh.sunday')}`,   hours: row.hours1510, factor: '×0,50', amountCents: row.sundayPayCents },
-                        { label: t('hwh.holiday'),            hours: row.hoursHoliday, factor: '×1,00', amountCents: row.holidayPayCents },
+                        { label: `1500 N${PREMIUM_RATES.night25.percent}%`,                 hours: row.hours1500, factor: premiumFactor('night25'), amountCents: row.night25PayCents },
+                        { label: `1501 N${PREMIUM_RATES.night40.percent}%`,                 hours: row.hours1501, factor: premiumFactor('night40'), amountCents: row.night40PayCents },
+                        { label: `1510 ${t('hwh.sunday')}`,   hours: row.hours1510, factor: premiumFactor('sunday'), amountCents: row.sundayPayCents },
+                        { label: t('hwh.holiday'),            hours: row.hoursHoliday, factor: premiumFactor('holiday125'), amountCents: row.holidayPayCents },
+                        { label: PREMIUM_RATES.holiday150.label, hours: row.hoursHoliday150, factor: premiumFactor('holiday150'), amountCents: row.holiday150PayCents },
                       ].map((item, idx) => (
-                        <tr key={item.label} className={`${idx < 4 ? 'border-b border-edge' : ''}`}>
+                        <tr key={item.label} className={`${idx < 5 ? 'border-b border-edge' : ''}`}>
                           <td className="px-3 py-1.5 font-medium text-fg">{item.label}</td>
                           <td className="px-3 py-1.5 text-end tabular-nums text-fg-muted">{fmtHDecimal(item.hours)} h</td>
                           <td className="px-3 py-1.5 text-end tabular-nums text-fg-muted">{item.factor}</td>

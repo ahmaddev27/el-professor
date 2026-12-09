@@ -67,6 +67,16 @@ export const PREMIUM_RATES: Readonly<Record<PremiumKey, PremiumRate>> = {
   holiday150: { percent: 150, label: 'Weihn. / 1. Mai', window: '24.12. ab 14:00 Uhr, 25.12., 26.12. und 01.05.' },
 };
 
+/** The rate as a German multiplier of the hourly rate, e.g. `×0,25`, `×1,25`. */
+export function premiumFactor(key: PremiumKey): string {
+  return `×${(PREMIUM_RATES[key].percent / 100).toFixed(2).replace('.', ',')}`;
+}
+
+/** The rate as a German percent, e.g. `25 %`, `150 %`. */
+export function premiumPercent(key: PremiumKey): string {
+  return `${PREMIUM_RATES[key].percent} %`;
+}
+
 /** The afternoon the two special days start at (24.12. and 31.12.). */
 export const AFTERNOON_START_HOUR = 14;
 
