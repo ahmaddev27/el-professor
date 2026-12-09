@@ -34,11 +34,7 @@ import {
   formatPlanHours,
   PLAN_STUNDENNACHWEIS_COLUMNS,
 } from './monthlyPlanStundennachweis';
-import {
-  buildPayrollSummary,
-  computePlanDriverHours,
-  PAYROLL_SUMMARY_COLUMNS,
-} from './monthlyPlanPayrollSummary';
+import { HOURS_SUMMARY_COLUMNS } from './hoursSummary/monthlyHoursSummary';
 import {
   buildPlannedFahrtenbuch,
   type PlannedFahrtenbuchSheet,
@@ -320,19 +316,17 @@ function directStundennachweis(plan: StoredMonthlyPlan) {
   return set.drivers[0];
 }
 
-// ── 3. §12 — the payroll adapter ────────────────────────────────────────────
+// ── 3. §12 — the monthly hours summary adapter ──────────────────────────────
 
-describe('the payroll summary adapter', () => {
+describe('the monthly hours summary adapter', () => {
   const builder = MONTHLY_PLAN_DOCUMENT_BUILDERS.payroll_summary!;
 
   /**
-   * Cell for cell against a direct call. The adapter's only job here is to turn
-   * the builder's `(string | number)[]` into preview cells, and the one
-   * substantive choice — an empty string is a blank cell, not the text "" — is
-   * what §12 asks for: a driver with no assigned work gets blanks, never zeros,
-   * because nothing was measured for them.
+   * The summary prints the Stundennachweis set's own totals. The old payroll
+   * summary had its own hour map (Lohnart cut at 06:00–20:00, 26 columns) and was
+   * removed on purpose; its expectations went with it.
    */
-  it('renders the builder\'s own cells, blanks included', () => {
+  it('has the ten columns and a row per driver the plan gave a block', () => {
     const plan = project(
       [trip({ id: 't1', startAt: '2026-10-05T08:00:00+02:00', endAt: '2026-10-05T16:00:00+02:00' })],
       [
@@ -340,55 +334,18 @@ describe('the payroll summary adapter', () => {
         driver({ id: 'd2', name: 'Bert Ohnearbeit' }),
       ],
     );
-
-    const direct = buildPayrollSummary({
-      month: plan.month,
-      year: plan.year,
-      companyName: '',
-      drivers: plan.drivers.map(d => ({
-        driverId: d.driver_id, driverName: d.driver_name, personalnummer: null,
-      })),
-      hoursByDriverId: computePlanDriverHours(plan.blocks.map(b => ({
-        driverId: b.driver_id,
-        startMs: Date.parse(b.starts_at),
-        endMs: Date.parse(b.ends_at),
-        rideMinutes: b.ride_minutes,
-      }))),
-      generatedAtMs: STAMP.getTime(),
-    });
-
-    const section = builder.preview({ plan, generatedAt: STAMP }).sections[0];
-
-    expect(section.columns.map(c => c.header)).toEqual(PAYROLL_SUMMARY_COLUMNS.map(c => c.label));
-    expect(section.rows.map(r => r.id)).toEqual(direct.rows.map(r => r.driverId));
-    expect(section.rows.map(r => r.cells)).toEqual(
-      direct.rows.map(r => r.cells.map(cell => (cell === '' ? null : String(cell)))),
-    );
-    // The driver with no block keeps a row of blanks, and is counted.
-    expect(direct.driversWithoutWork).toBe(1);
-    expect(section.rows).toHaveLength(2);
+    const preview = builder.preview({ plan, generatedAt: STAMP });
+    const section = preview.sections[0];
+    expect(section.columns.map(c => c.header)).toEqual(HOURS_SUMMARY_COLUMNS.map(c => c.header));
+    // The engine gave the one trip to one of them; the other is named under the
+    // table, never a row of zeros.
+    expect(section.rows).toHaveLength(1);
+    const idle = section.rows[0].id === 'd1' ? 'Bert Ohnearbeit' : 'Anna Beispiel';
+    expect((preview.footnotes ?? []).join('\n')).toContain(`Nicht enthalten: ${idle} – Der Planung ist kein Block zugeteilt.`);
   });
 
-  /**
-   * The document's own footer says Samstag, Sonntag, Feiertag and Weihnachten are
-   * surcharge kinds of the same hours and must not be added. A totals row would
-   * state a figure the document explicitly refuses to state.
-   */
-  it('states no totals row, because the columns must not be added', () => {
-    const plan = simplePlan();
-    const section = builder.preview({ plan, generatedAt: STAMP }).sections[0];
-    expect(section.totals).toBeUndefined();
-    expect(builder.preview({ plan, generatedAt: STAMP }).footnotes?.[0])
-      .toContain('dürfen nicht addiert werden');
-  });
-
-  /**
-   * Criterion 22 — the documents' figures come from one plan. The two documents
-   * have *different columns* (the form's Grundlohn is the whole worked day,
-   * Lohnart 1000 is 06:00–20:00), so the figure that must agree is the one both
-   * state: the total hours.
-   */
-  it('agrees with the Stundennachweis about a driver\'s total hours', () => {
+  /** Criterion 22: the row is the total line of the driver's own sheet. */
+  it('prints the Stundennachweis totals of the same plan, to the cell', () => {
     const plan = project(
       [
         trip({ id: 't1', startAt: '2026-10-05T22:00:00+02:00', endAt: '2026-10-06T02:00:00+02:00' }),
@@ -396,18 +353,34 @@ describe('the payroll summary adapter', () => {
       ],
       [driver({ id: 'd1', name: 'Anna Beispiel', maxSalary: 9000 })],
     );
-
     const sheet = directStundennachweis(plan);
-    const section = builder.preview({ plan, generatedAt: STAMP }).sections[0];
-    const at = PAYROLL_SUMMARY_COLUMNS.findIndex(c => c.label === 'Std. Gesamt');
-    expect(at).toBeGreaterThan(0);
-
-    // The Stundennachweis's Grundlohn total is the driver's worked minutes for
-    // the month; the summary's "Std. Gesamt" is the same span in hours. Both
-    // reach it through `computeLohnartSeconds` over the same stored blocks.
-    const expected = (sheet.totals.grundlohn / 60).toFixed(2).replace('.', ',');
-    expect(section.rows[0].cells[at]).toBe(expected);
+    const cells = builder.preview({ plan, generatedAt: STAMP }).sections[0].rows[0].cells;
+    const at = (key: string) => HOURS_SUMMARY_COLUMNS.findIndex(c => c.key === key);
+    const hours = (m: number) => formatPlanHours(m) || '0,00';
+    expect(cells[at('total')]).toBe(hours(sheet.totals.grundlohn));
+    expect(cells[at('night')]).toBe(hours(sheet.totals.nachtarbeit));
+    expect(cells[at('night04')]).toBe(hours(sheet.totals.nacht04));
+    expect(cells[at('sunday')]).toBe(hours(sheet.totals.sonntag));
+    expect(cells[at('workingDays')]).toBe(String(sheet.days.filter(d => d.workedMinutes > 0).length));
   });
+
+  it('prints the number from the driver file, and a blank where there is none', () => {
+    const plan = project(
+      [trip({ id: 't1', startAt: '2026-10-05T08:00:00+02:00', endAt: '2026-10-05T16:00:00+02:00' })],
+      [driver({ id: 'd1', name: 'Anna Beispiel' })],
+    );
+    const at = HOURS_SUMMARY_COLUMNS.findIndex(c => c.key === 'personalnummer');
+    const withNumber = builder.preview({ plan, generatedAt: STAMP, personalnummerByDriverId: new Map([['d1', '1007']]) });
+    expect(withNumber.sections[0].rows[0].cells[at]).toBe('1007');
+    const without = builder.preview({ plan, generatedAt: STAMP });
+    expect(without.sections[0].rows[0].cells[at]).toBeNull();
+  });
+
+  it('is a PDF named Monatsuebersicht_Arbeitsstunden_PLANUNG_<Monat>_<Jahr>', async () => {
+    const plan = simplePlan();
+    const file = await builder.file({ plan, generatedAt: STAMP });
+    expect(file.filename).toMatch(/^Monatsuebersicht_Arbeitsstunden_PLANUNG_.+_\d{4}\.pdf$/);
+  }, 30_000);
 });
 
 // ── 4. §10 — the Fahrtenbuch adapter ────────────────────────────────────────
@@ -512,8 +485,6 @@ describe('simulated rides reach no document unmarked', () => {
   const real = simplePlan();
   const fake: StoredMonthlyPlan = { ...simplePlan(), simulated: true };
   const request = (plan: StoredMonthlyPlan) => ({ plan, generatedAt: new Date('2026-10-20T10:00:00Z') });
-  const words = (wb: import('xlsx').WorkBook) => Object.values(wb.Sheets).flatMap(ws =>
-    Object.values(ws).map(cell => String((cell as { v?: unknown }).v ?? ''))).join('\n');
 
   it('the Stundennachweis PDF is stamped and its file name carries SIMULIERT_', async () => {
     const builder = MONTHLY_PLAN_DOCUMENT_BUILDERS.stundennachweis!;
@@ -525,15 +496,15 @@ describe('simulated rides reach no document unmarked', () => {
     expect(await plain.blob.text()).not.toContain('SIMULIERT');
   }, 30_000);
 
-  it('the payroll summary carries the notice line and the file name', async () => {
+  it('the hours summary PDF is stamped and its file name carries SIMULIERT_', async () => {
     const builder = MONTHLY_PLAN_DOCUMENT_BUILDERS.payroll_summary!;
-    const XLSX = await import('xlsx');
     const marked = await builder.file(request(fake));
     const plain = await builder.file(request(real));
     expect(marked.filename.startsWith('SIMULIERT_')).toBe(true);
-    expect(words(XLSX.read(await marked.blob.arrayBuffer()))).toContain('SIMULIERT');
+    expect(await marked.blob.text()).toContain('SIMULIERT');
     expect(plain.filename.startsWith('SIMULIERT_')).toBe(false);
-    expect(words(XLSX.read(await plain.blob.arrayBuffer()))).not.toContain('SIMULIERT');
+    expect(await plain.blob.text()).not.toContain('SIMULIERT');
+    expect(await plain.blob.text()).toContain('PLANUNG');
   }, 30_000);
 
   it('every preview opens with the notice', () => {

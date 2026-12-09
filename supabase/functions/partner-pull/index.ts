@@ -47,7 +47,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsFor } from '../_shared/http.ts'
 import {
   PARTNER_ENDPOINT_VAR,
+  fleetReadOf,
   partnerEndpoint,
+  partnerFleetUrl,
 } from '../_shared/partner-endpoint.ts'
 import { openPartnerToken } from '../_shared/partner-token-seal.ts'
 import { endpointIsMissing, pullScopeSpec } from '../_shared/partner-pull-scope.ts'
@@ -64,6 +66,30 @@ interface RosterDriver {
   email?: unknown
   phone?: unknown
   roster_removed_at?: unknown
+}
+
+/**
+ * One `GET /fleet` with the same token and the same timeout as a page. It never
+ * throws and never changes the pull's own outcome: any failure, a non-2xx
+ * answer or a body that does not parse is "not read", and the stamp then leaves
+ * the stored Uber organisation uuid as it was.
+ */
+async function readFleet(origin: string, token: string) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), PAGE_TIMEOUT_MS)
+  try {
+    const answer = await fetch(partnerFleetUrl(origin), {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: controller.signal,
+    })
+    if (!answer.ok) return { read: false, uberOrgUuid: null }
+    return fleetReadOf(await answer.json())
+  } catch {
+    return { read: false, uberOrgUuid: null }
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -147,9 +173,15 @@ Deno.serve(async (req: Request) => {
     return respond({ ok: false, reason: 'seal_unreadable' }, 409)
   }
 
+  // Read once per call, before the pages, so every stamp below carries it. The
+  // Uber organisation uuid is how the simulator's Fahrtenbuch report is named;
+  // a company connected before it existed gets it with one click of this button.
+  const fleet = await readFleet(endpoint.origin, token)
+
   /** Whatever happens from here, the connection records it. */
   const stamp = (error?: string) => admin.rpc('partner_pull_record', {
     p_company_id: companyId, p_partner: PARTNER, p_error: error ?? null,
+    p_uber_org_uuid: fleet.uberOrgUuid, p_fleet_read: fleet.read,
   })
 
   const totals = { seen: 0, new: 0, departed: 0, returned: 0 }

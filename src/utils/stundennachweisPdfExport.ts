@@ -352,8 +352,8 @@ function _buildDoc(data: StundennachweisExportData): jsPDF {
   return pdf;
 }
 
-/** The marker on every page, top and bottom, in the margins no table uses. */
-function stampSimulated(pdf: jsPDF): void {
+/** The marker on every page, top and bottom, in the margins no table uses. Shared by the monthly hours summary: one stamp, never a second. */
+export function stampSimulated(pdf: jsPDF): void {
   const pages = pdf.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     pdf.setPage(page);

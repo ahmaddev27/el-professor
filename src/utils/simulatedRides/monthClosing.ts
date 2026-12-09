@@ -177,7 +177,7 @@ function simulatedRideRow(ride: SimRide, result: FullMonthResult): Row {
   const done = ride.status === 'completed';
   const day = dayOfRide(ride, s);
   return [
-    LABEL.simulated, 'Fahrtengenerator', ride.tripId ?? '', '', '', day, day, STATUS_WORD[ride.status],
+    LABEL.simulated, ride.note ? 'Notiz (laut Notiz erfasst)' : 'Fahrtengenerator', ride.tripId ?? '', '', '', day, day, STATUS_WORD[ride.status],
     ride.driver.name, ride.driver.id ?? '', 'simuliert', ride.vehicle.plate, ride.shiftId,
     stamp(ride.startMs), stamp(ride.endMs), done ? ride.fare : 0, done ? ride.tip : 0,
     euro(cancellationFeeOf(ride, s) ?? 0), financialStatus(ride, s), done ? ride.km : 0,
