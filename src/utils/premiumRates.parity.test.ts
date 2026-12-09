@@ -214,3 +214,22 @@ describe('B: printed columns equal the paid buckets', () => {
     expect(out.buckets.holiday150Sec).toBeGreaterThan(0);
   });
 });
+
+/**
+ * B, Brandenburg 31.10.2026 (Reformationstag, a Saturday) 22:00 to 01.11. 03:00: B's holiday set is the
+ * year's whole table, so the day before a 00:00 piece is in it. Carried 00-03 is holiday time (not Sunday,
+ * although 01.11. is a Sunday); the trip's 23:59 cut costs one minute of the 22-24 part, as in the money.
+ */
+describe('B: a holiday carries past midnight as holiday time, not Sunday', () => {
+  it('BB 31.10. 22:00 to 01.11. 03:00', () => {
+    const holidays = new Set(['2026-10-31']);
+    const trip = crossTrip('2026-10-31', '22:00:00', '03:00:00');
+    const sum = (month: number, year: number) => buildDriverPdfRows([trip], 'd1', month, year, holidays).buckets;
+    const a = sum(10, 2026), b = sum(11, 2026);
+    // The trip is normalised to 21:52 to 23:59 and 00:00 to 03:15 (the app's own cut), all of it holiday time.
+    expect(a.holidaySec).toBe(a.night25Sec + a.night40Sec);
+    expect(b.holidaySec).toBe(11700);
+    expect(b.night40Sec).toBe(11700);
+    expect(a.sundaySec + b.sundaySec).toBe(0);
+  });
+});
