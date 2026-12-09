@@ -316,6 +316,40 @@ describe('the Sonntag column yields to Feiertag, and nothing is hidden', () => {
     expect(day.isSunday).toBe(false);
   });
 
+  it('puts the 24.12. afternoon in Feiertag and in Weihn. (from 14:00), and 31.12. in Feiertag only', () => {
+    const set = buildMonthlyPlanStundennachweise(
+      plan([
+        block(at(2026, 12, 24, 12), at(2026, 12, 24, 18)),
+        block(at(2026, 12, 31, 12), at(2026, 12, 31, 18)),
+      ], { month: 12 }),
+      { generatedAt: GENERATED_AT },
+    );
+    const d24 = dayOf(set, '2026-12-24');
+    expect([d24.feiertagMinutes, d24.weihnachtenMinutes]).toEqual([240, 240]);
+    const d31 = dayOf(set, '2026-12-31');
+    expect([d31.feiertagMinutes, d31.weihnachtenMinutes]).toEqual([240, 0]);
+  });
+
+  it('counts in Weihn. only the minutes that are 150 for a shift leaving 26.12. at midnight', () => {
+    // Before 09.12.2026 the whole 240 minutes of the day were Weihn. while Feiertag held 120.
+    const set = buildMonthlyPlanStundennachweise(
+      plan([block(at(2026, 12, 26, 22), at(2026, 12, 27, 2))], { month: 12 }),
+      { generatedAt: GENERATED_AT },
+    );
+    const day = dayOf(set, '2026-12-26');
+    expect([day.feiertagMinutes, day.weihnachtenMinutes]).toEqual([120, 120]);
+  });
+
+  it('keeps the whole Sunday figure for a 24.12. Sunday, and pays Sonntag only before 14:00', () => {
+    const set = buildMonthlyPlanStundennachweise(
+      plan([block(at(2023, 12, 24, 12), at(2023, 12, 24, 18))], { month: 12, year: 2023 }),
+      { generatedAt: GENERATED_AT },
+    );
+    const day = dayOf(set, '2023-12-24');
+    expect([day.sonntagMinutesCumulated, day.sonntagMinutes, day.feiertagMinutes, day.weihnachtenMinutes])
+      .toEqual([360, 120, 240, 240]);
+  });
+
   it('counts Christi Himmelfahrt and Pfingstmontag as Feiertag', () => {
     const set = build(plan([
       block(at(2026, 5, 14, 9), at(2026, 5, 14, 11)),

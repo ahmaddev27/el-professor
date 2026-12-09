@@ -17,6 +17,7 @@ import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 // never resolves one. See src/i18n/engineMessage.ts.
 import type { EngineMessageKey, EngineMessageVars } from '../i18n/engineMessageTypes';
 import { localHourMs } from './localDayWindow';
+import { premiumDaySegments, spanOverlapMs } from './premiumRates';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -81,8 +82,9 @@ export interface LohnartSeconds {
   baseSec: number;       // 1000 Std (06:00–20:00, non-night)
   night25Sec: number;    // 1500 N25% (04:00–06:00 and 20:00–00:00)
   night40Sec: number;    // 1501 N40% (00:00–04:00)
-  sundaySec: number;     // 1510 Son (any time on Sunday)
-  holidaySec: number;    // Feiertag (any time on public holiday)
+  sundaySec: number;     // 1510 Son (any time on Sunday, holiday time excluded)
+  holidaySec: number;    // Feiertag (public holiday; plus 24.12. and 31.12. from 14:00)
+  holiday150Sec: number; // subset of holidaySec: 24.12. from 14:00, 25.12., 26.12., 01.05.
   totalSec: number;      // raw block duration
 }
 
@@ -139,10 +141,10 @@ function msOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): 
  * datetimes are already local-time strings stored in UTC-offset Supabase timestamps).
  */
 export function computeLohnartSeconds(startMs: number, endMs: number, holidaySet: Set<string>): LohnartSeconds {
-  if (endMs <= startMs) return { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0 };
+  if (endMs <= startMs) return { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0, totalSec: 0 };
 
   const totalSec = (endMs - startMs) / 1000;
-  let baseSec = 0, night25Sec = 0, night40Sec = 0, sundaySec = 0, holidaySec = 0;
+  let baseSec = 0, night25Sec = 0, night40Sec = 0, sundaySec = 0, holidaySec = 0, holiday150Sec = 0;
 
   // Walk day-by-day (local time) to classify each segment
   const startDate = new Date(startMs);
@@ -154,9 +156,10 @@ export function computeLohnartSeconds(startMs: number, endMs: number, holidaySet
     const nextDay = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0);
     const nextDayMs = nextDay.getTime();
 
-    const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const isSunday  = d.getDay() === 0;
-    const isHoliday = holidaySet.has(dayKey);
+    // Holiday time (premiumRates.ts): the listed days, plus 24.12. and 31.12. from 14:00.
+    // Holiday replaces Sunday, so Sunday seconds exclude it.
+    const seg = premiumDaySegments(dMs, holidaySet);
 
     // Windows within this local calendar day, as WALL-CLOCK hours.
     //
@@ -189,13 +192,15 @@ export function computeLohnartSeconds(startMs: number, endMs: number, holidaySet
     night40Sec  += msOverlap(startMs, endMs, n40Start, n40End) / 1000;
     night25Sec  += (msOverlap(startMs, endMs, n25eStart, n25eEnd) + msOverlap(startMs, endMs, n25lStart, n25lEnd)) / 1000;
     baseSec     += msOverlap(startMs, endMs, baseStart, baseEnd) / 1000;
-    if (isSunday)  sundaySec  += dayOverlap / 1000;
-    if (isHoliday) holidaySec += dayOverlap / 1000;
+    const holidayMs = spanOverlapMs(startMs, endMs, seg.holiday);
+    if (isSunday)  sundaySec  += (dayOverlap - holidayMs) / 1000;
+    holidaySec    += holidayMs / 1000;
+    holiday150Sec += spanOverlapMs(startMs, endMs, seg.holiday150) / 1000;
 
     d = nextDay;
   }
 
-  return { baseSec, night25Sec, night40Sec, sundaySec, holidaySec, totalSec };
+  return { baseSec, night25Sec, night40Sec, sundaySec, holidaySec, holiday150Sec, totalSec };
 }
 
 export interface VehicleBlock {
@@ -606,7 +611,7 @@ function finalizeBlock(
     longReason,
     lohnart: blockStartMs > 0
       ? computeLohnartSeconds(blockStartMs, blockEndMs, getGermanNationalHolidays(new Date(blockStartMs).getFullYear()))
-      : { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0 },
+      : { baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0, totalSec: 0 },
     ...protectedMarkerOfChain(chain),
   };
 }

@@ -29,6 +29,7 @@ const asHours = (r: ReturnType<typeof computeLohnartSeconds>) => ({
   night40: hours(r.night40Sec),
   sunday: hours(r.sundaySec),
   holiday: hours(r.holidaySec),
+  holiday150: hours(r.holiday150Sec),
   total: hours(r.totalSec),
 });
 
@@ -37,12 +38,12 @@ const NO_HOLIDAYS = new Set<string>();
 describe('computeLohnartSeconds — degenerate input', () => {
   it('returns all zeros when the shift ends before it starts', () => {
     const r = computeLohnartSeconds(at(2026, 3, 10, 12), at(2026, 3, 10, 8), NO_HOLIDAYS);
-    expect(asHours(r)).toEqual({ base: 0, night25: 0, night40: 0, sunday: 0, holiday: 0, total: 0 });
+    expect(asHours(r)).toEqual({ base: 0, night25: 0, night40: 0, sunday: 0, holiday: 0, holiday150: 0, total: 0 });
   });
 
   it('returns all zeros for a zero-length shift', () => {
     const r = computeLohnartSeconds(at(2026, 3, 10, 8), at(2026, 3, 10, 8), NO_HOLIDAYS);
-    expect(asHours(r)).toEqual({ base: 0, night25: 0, night40: 0, sunday: 0, holiday: 0, total: 0 });
+    expect(asHours(r)).toEqual({ base: 0, night25: 0, night40: 0, sunday: 0, holiday: 0, holiday150: 0, total: 0 });
   });
 });
 
@@ -54,6 +55,7 @@ describe('computeLohnartSeconds — a plain weekday shift', () => {
       {
         "base": 8,
         "holiday": 0,
+        "holiday150": 0,
         "night25": 0,
         "night40": 0,
         "sunday": 0,
@@ -68,6 +70,7 @@ describe('computeLohnartSeconds — a plain weekday shift', () => {
       {
         "base": 2,
         "holiday": 0,
+        "holiday150": 0,
         "night25": 3.5,
         "night40": 0,
         "sunday": 0,
@@ -84,6 +87,7 @@ describe('computeLohnartSeconds — crossing midnight', () => {
       {
         "base": 0,
         "holiday": 0,
+        "holiday150": 0,
         "night25": 4,
         "night40": 4,
         "sunday": 0,
@@ -98,6 +102,7 @@ describe('computeLohnartSeconds — crossing midnight', () => {
       {
         "base": 0,
         "holiday": 0,
+        "holiday150": 0,
         "night25": 0,
         "night40": 4,
         "sunday": 0,
@@ -115,6 +120,7 @@ describe('computeLohnartSeconds — Sunday attribution', () => {
       {
         "base": 8,
         "holiday": 0,
+        "holiday150": 0,
         "night25": 0,
         "night40": 0,
         "sunday": 8,
@@ -129,6 +135,7 @@ describe('computeLohnartSeconds — Sunday attribution', () => {
       {
         "base": 0,
         "holiday": 0,
+        "holiday150": 0,
         "night25": 4,
         "night40": 4,
         "sunday": 4,
@@ -147,6 +154,7 @@ describe('computeLohnartSeconds — holidays', () => {
       {
         "base": 8,
         "holiday": 8,
+        "holiday150": 8,
         "night25": 0,
         "night40": 0,
         "sunday": 0,
@@ -164,9 +172,10 @@ describe('computeLohnartSeconds — holidays', () => {
       {
         "base": 8,
         "holiday": 8,
+        "holiday150": 0,
         "night25": 0,
         "night40": 0,
-        "sunday": 8,
+        "sunday": 0,
         "total": 8,
       }
     `);
@@ -178,12 +187,50 @@ describe('computeLohnartSeconds — holidays', () => {
       {
         "base": 0,
         "holiday": 4,
+        "holiday150": 4,
         "night25": 4,
         "night40": 4,
         "sunday": 4,
         "total": 8,
       }
     `);
+  });
+});
+
+describe('computeLohnartSeconds — the premium table of 09.12.2026 (holiday150, the two afternoons)', () => {
+  const holidays2026 = getGermanNationalHolidays(2026);
+
+  it('24.12. 12:00-18:00: the afternoon from 14:00 is holiday time and 150 (Thursday)', () => {
+    const r = computeLohnartSeconds(at(2026, 12, 24, 12), at(2026, 12, 24, 18), holidays2026);
+    expect(asHours(r)).toEqual({ base: 6, night25: 0, night40: 0, sunday: 0, holiday: 4, holiday150: 4, total: 6 });
+  });
+
+  it('31.12. 12:00-18:00: the afternoon from 14:00 is holiday time and not 150 (Thursday)', () => {
+    const r = computeLohnartSeconds(at(2026, 12, 31, 12), at(2026, 12, 31, 18), holidays2026);
+    expect(asHours(r)).toEqual({ base: 6, night25: 0, night40: 0, sunday: 0, holiday: 4, holiday150: 0, total: 6 });
+  });
+
+  it('24.12. and 31.12. are holiday time from 14:00 whether or not the set lists them', () => {
+    const r24 = computeLohnartSeconds(at(2026, 12, 24, 12), at(2026, 12, 24, 18), NO_HOLIDAYS);
+    const r31 = computeLohnartSeconds(at(2026, 12, 31, 12), at(2026, 12, 31, 18), NO_HOLIDAYS);
+    expect([hours(r24.holidaySec), hours(r24.holiday150Sec)]).toEqual([4, 4]);
+    expect([hours(r31.holidaySec), hours(r31.holiday150Sec)]).toEqual([4, 0]);
+  });
+
+  it('25.12. (Friday) is holiday and 150 for the whole shift', () => {
+    const r = computeLohnartSeconds(at(2026, 12, 25, 8), at(2026, 12, 25, 16), holidays2026);
+    expect(asHours(r)).toEqual({ base: 8, night25: 0, night40: 0, sunday: 0, holiday: 8, holiday150: 8, total: 8 });
+  });
+
+  it('25.12. is not a premium day for a set that does not list it', () => {
+    const r = computeLohnartSeconds(at(2026, 12, 25, 8), at(2026, 12, 25, 16), NO_HOLIDAYS);
+    expect(r.holidaySec).toBe(0);
+    expect(r.holiday150Sec).toBe(0);
+  });
+
+  it('24.12.2023 was a Sunday: 12:00-18:00 is Sunday until 14:00, then holiday 150 only', () => {
+    const r = computeLohnartSeconds(at(2023, 12, 24, 12), at(2023, 12, 24, 18), NO_HOLIDAYS);
+    expect(asHours(r)).toEqual({ base: 6, night25: 0, night40: 0, sunday: 2, holiday: 4, holiday150: 4, total: 6 });
   });
 });
 
