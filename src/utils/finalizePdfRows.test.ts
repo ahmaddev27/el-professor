@@ -54,3 +54,12 @@ describe('Finalize: columns are the classifier\'s buckets', () => {
     expect(rows[1].sonntag).toBe('3,00');
   });
 });
+
+describe('Finalize: the holiday carry past midnight is printed', () => {
+  // Mutation control (run by hand): drop the previous day from holidaySetForSpan; this test fails.
+  it('NRW 01.05.2026 22:00 to 02.05. 03:00: Feiertag and Weihn. 2 h then 3 h, Nacht 0-4 3 h', () => {
+    const { rows } = buildDriverDayRows(dateMapOf(piecesOf('d', at('2026-05-01', '22:00:00'), at('2026-05-02', '03:00:00'), 'NW')), 'NW');
+    expect([rows[0].feiertag, rows[0].weihnachten, rows[1].feiertag, rows[1].weihnachten, rows[1].nachtarbeit04])
+      .toEqual(['2,00', '2,00', '3,00', '3,00', '3,00']);
+  });
+});

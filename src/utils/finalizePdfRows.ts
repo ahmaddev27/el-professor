@@ -31,10 +31,18 @@ function localDateKey(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** The holiday dates (YYYY-MM-DD) of the Bundesland that a span touches, for the engine's classifier. */
+/**
+ * The holiday dates (YYYY-MM-DD) of the Bundesland that a span touches, for the engine's classifier,
+ * and the day before the span's start: the engine's Nr. 2 branch asks whether the previous day was a
+ * holiday for a span at 00:00 begun earlier. This cannot change money, because that lookup needs
+ * `begunAtMs` before that day's midnight and a span never begins before its own start.
+ */
 export function holidaySetForSpan(startMs: number, endMs: number, bundesland?: string | null): Set<string> {
   const set = new Set<string>();
-  for (let d = localMidnightMs(startMs); d < endMs; d = nextLocalMidnightMs(d)) {
+  const first = localMidnightMs(startMs);
+  const prev = localMidnightMs(first - 1);
+  if (isPublicHoliday(localDateKey(prev), bundesland)) set.add(localDateKey(prev));
+  for (let d = first; d < endMs; d = nextLocalMidnightMs(d)) {
     const key = localDateKey(d);
     if (isPublicHoliday(key, bundesland)) set.add(key);
   }

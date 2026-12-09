@@ -127,3 +127,24 @@ describe('D: merged and compressed rows keep each block\'s own buckets', () => {
     expect(base).toBeGreaterThan(paidBase);
   });
 });
+
+/**
+ * The holiday carry: NRW, block 01.05.2026 (Friday, holiday + 150 class) 22:00 to 02.05. 03:00.
+ * Paid holiday 5 h and holiday150 5 h; the printed rows must say the same (01.05. 2 h, 02.05. 3 h).
+ * Mutation control (run by hand): drop the previous day from holidaySetForSpan; this test fails.
+ */
+describe('D: the holiday carry past midnight is printed', () => {
+  it('01.05. 22:00 to 02.05. 03:00', () => {
+    const g = group([shift('m', '2026-05-01', '22:00:00', '2026-05-02', '03:00:00')]);
+    const { rows, totals } = buildPdfRows(g, 5, 2026, 'NW');
+    const [r1, r2] = [rows[0], rows[1]];
+    expect([r1.feiertag, r1.weihnachten, r2.feiertag, r2.weihnachten, r2.nachtarbeit04]).toEqual(['02:00', '02:00', '03:00', '03:00', '03:00']);
+    expect([totals.feiertag, totals.weihnachten]).toEqual([300, 300]);
+    const paid = premiumPayFor({
+      night25Sec: totals.nachtarbeit * 60, night40Sec: totals.nacht04 * 60, sundaySec: totals.sonntag * 60,
+      holidaySec: totals.feiertag * 60, holiday150Sec: totals.weihnachten * 60,
+    }, 1500).zuschlaegeCents;
+    const base = (totals.grundlohn * 1500) / 60;
+    expect(Math.round(base + paid) / 100).toBe(calcExpectedBrutto(g.shifts, 15, 'NW'));
+  });
+});
