@@ -9,6 +9,7 @@ import { useTranslation } from '../contexts/LanguageContext';
 import { tripAnalysisLinkShown } from '../components/navVisibility';
 import { ACTIVE_DRIVER_STATUS } from '../utils/driverStatus';
 import { Button, PageHeader } from '../components/ui';
+import { UberTripsPullCard } from '../components/UberTripsPullCard';
 
 // The Fahrtenbuch used to be a sub-view of DocumentsPage; it has its own route
 // now. The two lookups below moved with it unchanged.
@@ -62,6 +63,7 @@ const FahrtenbuchPage: React.FC = () => {
           ) : undefined
         }
       />
+      <div className="mb-4 grid grid-cols-1"><UberTripsPullCard /></div>
       <FahrtenbuchTripsView drivers={drivers} cars={cars} />
     </div>
   );
