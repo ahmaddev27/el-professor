@@ -435,7 +435,7 @@ describe('validateFullMonth step 3: a typed duty is judged against every OTHER b
     const ride = ridesOf(r)[0];
     const shift = r.month.shifts.find(x => x.id === ride.shiftId)!;
     // A simulated neighbour of the same driver, inside the typed duty's window.
-    const neighbour: SimShift = { ...shift, id: 'S-neighbour', fromNote: false, dutyId: undefined, part: undefined };
+    const neighbour: SimShift = { ...shift, id: 'S-neighbour', fromNote: undefined, dutyId: undefined, part: undefined };
     const month = { ...r.month, shifts: [shift, neighbour] };
     const own = note(ride.note!.noteId, '00:00:00', '23:59:00');
     const found = validateFullMonth(month, r.period, new Map([[ID_A, [own, ...extra]]]) as never, r.provenance.settings);
