@@ -227,6 +227,57 @@ describe('6. the page flow never drops a driver', () => {
   });
 });
 
+describe('6b. pagination rules that a long month or a long name could break', () => {
+  const planText = async (count: number, over: Partial<BuildMonthlyHoursSummaryInput> = {}) => {
+    const sheets = Array.from({ length: count }, (_, i) => fakeSheet(i + 1));
+    const summary = buildMonthlyHoursSummary(input({ sheets, ...over }));
+    const doc = buildMonthlyHoursSummaryDoc(summary);
+    return { doc, summary, text: await pdfText(doc.output('blob')) };
+  };
+
+  it('the PLANUNG notice is on every page of a long plan summary', async () => {
+    const { doc, text } = await planText(90);
+    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
+    expect(planningNoticeLine(GENERATED_AT)).toContain('PLANUNG / VORSCHAU');
+    expect((text.match(/\(PLANUNG \/ VORSCHAU /g) ?? []).length).toBe(doc.getNumberOfPages());
+  });
+
+  it.each([60, 90])('a %i-character driver name is printed in full, never cut', async length => {
+    const name = 'Q'.repeat(length);
+    const sheets = [fakeSheet(1), { ...fakeSheet(2), driverName: name } as MonthlyPlanStundennachweis];
+    const doc = buildMonthlyHoursSummaryDoc(buildMonthlyHoursSummary(input({ sheets })));
+    const text = await pdfText(doc.output('blob'));
+    const printed = [...text.matchAll(/\((Q+)\) Tj/g)].map(m => m[1]).join('');
+    expect(printed).toBe(name);
+  });
+
+  it('the Summe row never stands alone on a page, whatever the driver count', async () => {
+    for (let count = 28; count <= 130; count++) {
+      const { doc, text } = await planText(count);
+      const pages = doc.getNumberOfPages();
+      const pageStreams = text.split('endstream').filter(p => p.includes(' Tj'));
+      expect(pageStreams).toHaveLength(pages);
+      const summePage = pageStreams.findIndex(p => p.includes('(Summe \\('));
+      expect(summePage, `count ${count}`).toBeGreaterThanOrEqual(0);
+      const rowsOnSummePage = (pageStreams[summePage].match(/\(Fahrer Nummer \d+\) Tj/g) ?? []).length;
+      expect(rowsOnSummePage, `count ${count} of ${pages}`).toBeGreaterThanOrEqual(Math.min(3, count));
+      const summeY = Number(/ ([\d.-]+) Td\n\(Summe \\\(/.exec(text)?.[1]);
+      expect(summeY, `count ${count}: the Summe row stays above the bottom edge`).toBeGreaterThan(40);
+    }
+  });
+});
+
+describe('6c. an empty set', () => {
+  it('a month whose every driver is withheld prints zero rows and Summe (0 Fahrer)', async () => {
+    const empty = summaryOfSet(result, { ...set, sheets: [], withheld: [{ driverId: 'w1', driverName: 'Zurueckgehalten Eins', reasons: ['Grund'] }] }, GENERATED_AT, { companyName: 'DEMO', personalnummerByDriverId: NUMBERS });
+    expect(empty.rows).toHaveLength(0);
+    expect(empty.summe[idx('driverName')]).toBe('Summe (0 Fahrer)');
+    const text = await pdfText(renderMonthlyHoursSummaryPdf(empty));
+    expect(text).toContain('(Summe \\(0 Fahrer\\)) Tj');
+    expect(text).toContain('Zurueckgehalten Eins');
+  });
+});
+
 describe('7. the ZIP entry is the same summary', () => {
   it('the ZIP renders the summary of the very set it draws the sheets from', async () => {
     let seen: { rows: { driverId: string }[] } | undefined;

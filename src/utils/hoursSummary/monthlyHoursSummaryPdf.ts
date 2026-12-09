@@ -113,8 +113,24 @@ function drawHeaderBlock(pdf: Pdf, summary: MonthlyHoursSummary, y0: number): nu
   return y + 4;
 }
 
-/** A short running title on a continuation page, so a loose page names its month. */
-function drawRunningTitle(pdf: Pdf, summary: MonthlyHoursSummary, y: number): number {
+const NOTICE_LINE_H = 4;
+
+/** The height of a continuation page's top block: the notice lines and the running title. */
+function runningTitleHeight(pdf: Pdf, summary: MonthlyHoursSummary): number {
+  return noticeLinesOf(pdf, summary).length * NOTICE_LINE_H + 5;
+}
+
+/**
+ * The top of a continuation page: the same notice lines as page 1 (a loose page
+ * of a plan preview must not read like a record), then a short running title.
+ */
+function drawRunningTitle(pdf: Pdf, summary: MonthlyHoursSummary, y0: number): number {
+  let y = y0;
+  for (const line of noticeLinesOf(pdf, summary)) {
+    setFont(pdf, 8.5, 'bold');
+    pdf.text(line, MARGIN_X, y + 2.6);
+    y += NOTICE_LINE_H;
+  }
   setFont(pdf, 8.5, 'bold');
   pdf.text(`${summary.title} · ${summary.periodLine}`, MARGIN_X, y + 2.6);
   return y + 5;
@@ -200,46 +216,72 @@ function rowFontFor(height: number): number {
   return ROW_FONT_FLOOR + Math.min(1, Math.max(0, t)) * (ROW_FONT_BASE - ROW_FONT_FLOOR);
 }
 
-/** The text of a left-aligned cell, set smaller and then on two lines, never cut. */
-function drawFittedText(pdf: Pdf, text: string, x: number, y: number, w: number, style: RowStyle): void {
+interface FittedText {
+  size: number;
+  lines: string[];
+  gap: number;
+}
+
+/** A left-aligned cell: smaller first, then on as many lines as it needs. Never cut. */
+function fitText(pdf: Pdf, text: string, w: number, style: RowStyle): FittedText {
   const inner = w - 2 * PAD;
+  const face = style.bold ? 'bold' : 'normal';
   let size = style.font;
-  setFont(pdf, size, style.bold ? 'bold' : 'normal');
+  setFont(pdf, size, face);
   while (pdf.getTextWidth(text) > inner && size > CELL_FONT_MIN) {
     size -= 0.5;
-    setFont(pdf, size, style.bold ? 'bold' : 'normal');
+    setFont(pdf, size, face);
   }
-  if (pdf.getTextWidth(text) <= inner) {
-    pdf.text(text, x + PAD, y + style.height / 2 + mmOf(size) * 0.35);
-    return;
-  }
+  if (pdf.getTextWidth(text) <= inner) return { size, lines: [text], gap: 0 };
   const small = Math.min(size, 6);
-  const lines = wrap(pdf, text, inner, small, style.bold ? 'bold' : 'normal');
-  const gap = mmOf(small) * 1.05;
-  lines.slice(0, 3).forEach((line, n) => {
-    pdf.text(line, x + PAD, y + style.height / 2 + mmOf(small) * 0.35 + (n - (lines.length - 1) / 2) * gap);
+  return { size: small, lines: wrap(pdf, text, inner, small, face), gap: mmOf(small) * 1.05 };
+}
+
+/** The row's height: the style's, or what its longest left-aligned cell needs. */
+function rowHeightOf(pdf: Pdf, cells: readonly string[], style: RowStyle): number {
+  let h = style.height;
+  HOURS_SUMMARY_COLUMNS.forEach((col, i) => {
+    if (col.numeric || !cells[i]) return;
+    const fit = fitText(pdf, cells[i], COLUMN_W[i], style);
+    h = Math.max(h, fit.lines.length * fit.gap + 1.6);
+  });
+  return h;
+}
+
+function drawFittedText(pdf: Pdf, text: string, x: number, y: number, w: number, style: RowStyle, h: number): void {
+  const fit = fitText(pdf, text, w, style);
+  setFont(pdf, fit.size, style.bold ? 'bold' : 'normal');
+  fit.lines.forEach((line, n) => {
+    pdf.text(line, x + PAD, y + h / 2 + mmOf(fit.size) * 0.35 + (n - (fit.lines.length - 1) / 2) * fit.gap);
   });
 }
 
-function drawRow(pdf: Pdf, cells: readonly string[], y: number, style: RowStyle): void {
+function drawRow(pdf: Pdf, cells: readonly string[], y: number, style: RowStyle): number {
+  const h = rowHeightOf(pdf, cells, style);
   HOURS_SUMMARY_COLUMNS.forEach((col, i) => {
     const x = columnX(i);
     const fill = style.fill ?? (col.key === 'total' ? FILL_TOTAL : undefined);
-    cellBox(pdf, x, y, COLUMN_W[i], style.height, fill);
+    cellBox(pdf, x, y, COLUMN_W[i], h, fill);
     setFont(pdf, style.font, style.bold || col.key === 'total' ? 'bold' : 'normal');
     if (col.numeric) {
-      pdf.text(cells[i], x + COLUMN_W[i] - PAD, y + style.height / 2 + mmOf(style.font) * 0.35, { align: 'right' });
+      pdf.text(cells[i], x + COLUMN_W[i] - PAD, y + h / 2 + mmOf(style.font) * 0.35, { align: 'right' });
     } else if (cells[i]) {
-      drawFittedText(pdf, cells[i], x, y, COLUMN_W[i], style);
+      drawFittedText(pdf, cells[i], x, y, COLUMN_W[i], style, h);
     }
   });
+  return h;
 }
 
-function drawSummeRow(pdf: Pdf, cells: readonly string[], y: number, height: number): void {
-  drawRow(pdf, cells, y, { height, font: rowFontFor(height), bold: true, fill: FILL_SUM });
+function summeStyle(height: number): RowStyle {
+  return { height, font: rowFontFor(height), bold: true, fill: FILL_SUM };
+}
+
+function drawSummeRow(pdf: Pdf, cells: readonly string[], y: number, height: number): number {
+  const h = drawRow(pdf, cells, y, summeStyle(height));
   pdf.setDrawColor(17, 17, 17);
   pdf.setLineWidth(0.5);
   pdf.line(MARGIN_X, y, MARGIN_X + CONTENT_W, y);
+  return h;
 }
 
 // ── The "Nicht enthalten" lines and the two boxes ───────────────────────────
@@ -366,20 +408,47 @@ export function rowHeightFor(pdf: Pdf, summary: MonthlyHoursSummary): number {
   return Math.min(ROW_H_BASE, Math.max(ROW_H_FLOOR, fit));
 }
 
-/** Rows kept together with the Summe row when the notes and boxes go to a further page. */
+/** Rows kept together with the Summe row, so it is never alone under a repeated header. */
 const ROWS_WITH_SUMME = 3;
 
 /**
- * The index of the first row that goes to the next page although it would fit
- * this one, or -1. When the rows fit but the boxes after them do not, the table
- * would end a page and leave the Summe row alone with the boxes on the next; the
- * last rows move with it instead, under a repeated table header.
+ * Which rows go on which page. Rows fill a page greedily; the Summe row then
+ * shares its page with at least the last few rows (they move over from the page
+ * before when it would be alone), and when everything fits one page but the
+ * boxes do not, the last rows and the Summe row go over together.
  */
-export function forcedBreakIndex(pdf: Pdf, summary: MonthlyHoursSummary, height: number): number {
-  const used = headerBlockHeight(pdf, summary) + tableHeaderHeight(pdf) + (summary.rows.length + 1) * height;
-  const rowsFit = TOP + used <= BOTTOM;
-  const tailFits = TOP + used + tailHeight(pdf, summary) <= BOTTOM;
-  return rowsFit && !tailFits && summary.rows.length > ROWS_WITH_SUMME ? summary.rows.length - ROWS_WITH_SUMME : -1;
+export function planPages(pdf: Pdf, summary: MonthlyHoursSummary, height: number): number[][] {
+  const style: RowStyle = { height, font: rowFontFor(height), bold: false };
+  const heights = summary.rows.map(r => rowHeightOf(pdf, r.cells, style));
+  const summeH = rowHeightOf(pdf, summary.summe, summeStyle(height));
+  const firstTop = headerBlockHeight(pdf, summary) + tableHeaderHeight(pdf);
+  const nextTop = runningTitleHeight(pdf, summary) + tableHeaderHeight(pdf);
+  const pages: number[][] = [[]];
+  let y = TOP + firstTop;
+  heights.forEach((h, i) => {
+    if (y + h > BOTTOM && pages[pages.length - 1].length > 0) {
+      pages.push([]);
+      y = TOP + nextTop;
+    }
+    pages[pages.length - 1].push(i);
+    y += h;
+  });
+  const last = (): number[] => pages[pages.length - 1];
+  const moveTail = (count: number): void => {
+    const moved = last().splice(Math.max(0, last().length - count));
+    pages.push(moved);
+  };
+  const used = (page: number[]): number => page.reduce((a, i) => a + heights[i], 0);
+  const top = (n: number): number => TOP + (n === 0 ? firstTop : nextTop);
+  if (pages.length > 1 && last().length < ROWS_WITH_SUMME) {
+    const prev = pages[pages.length - 2];
+    const take = Math.min(ROWS_WITH_SUMME - last().length, prev.length - 1);
+    last().unshift(...prev.splice(prev.length - take, take));
+  }
+  if (top(pages.length - 1) + used(last()) + summeH > BOTTOM) moveTail(ROWS_WITH_SUMME);
+  const afterSumme = top(pages.length - 1) + used(last()) + summeH;
+  if (pages.length === 1 && afterSumme + tailHeight(pdf, summary) > BOTTOM && last().length > ROWS_WITH_SUMME) moveTail(ROWS_WITH_SUMME);
+  return pages;
 }
 
 /** The document, as a jsPDF object (tests read its pages). */
@@ -387,20 +456,17 @@ export function buildMonthlyHoursSummaryDoc(summary: MonthlyHoursSummary): jsPDF
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const height = rowHeightFor(pdf, summary);
   const style: RowStyle = { height, font: rowFontFor(height), bold: false };
-  const breakAt = forcedBreakIndex(pdf, summary, height);
-  let y = drawTableHeader(pdf, drawHeaderBlock(pdf, summary, TOP));
-  const nextPage = (): number => {
-    pdf.addPage();
-    return drawTableHeader(pdf, drawRunningTitle(pdf, summary, TOP));
-  };
-  summary.rows.forEach((row, i) => {
-    if (y + height > BOTTOM || i === breakAt) y = nextPage();
-    drawRow(pdf, row.cells, y, style);
-    y += height;
+  const pages = planPages(pdf, summary, height);
+  let y = 0;
+  pages.forEach((page, n) => {
+    if (n === 0) y = drawTableHeader(pdf, drawHeaderBlock(pdf, summary, TOP));
+    else {
+      pdf.addPage();
+      y = drawTableHeader(pdf, drawRunningTitle(pdf, summary, TOP));
+    }
+    for (const i of page) y += drawRow(pdf, summary.rows[i].cells, y, style);
   });
-  if (y + height > BOTTOM) y = nextPage();
-  drawSummeRow(pdf, summary.summe, y, height);
-  y += height;
+  y += drawSummeRow(pdf, summary.summe, y, height);
   if (y + tailHeight(pdf, summary) > BOTTOM) {
     pdf.addPage();
     y = drawRunningTitle(pdf, summary, TOP);
