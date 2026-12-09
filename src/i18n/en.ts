@@ -8079,4 +8079,27 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.check.code.noteRidesPlaced': 'Rides typed on a note are in the file exactly as typed',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.noteRides.problem.noDriver':     'Ride on a note {id}: the note names no driver',
+  'engine.noteRides.problem.readFailed':   'Rides typed on notes could not be read: {message}',
+  'engine.noteRides.problem.unreadable':   'Ride on a note {id}: time or kilometres not readable',
+  'engine.noteRides.problem.window':       'Rides typed on notes could not be read: the operating day has no readable start time',
+  'simrides.cal.noteRide.notPlaced':       '{count} of {total} rides typed on a note not placed',
+  'simrides.cal.noteRide.reason.blocked_by_other_note': 'Another note blocks the driver in this period',
+  'simrides.cal.noteRide.reason.break_impossible': 'The required 30-minute break does not fit between this day\'s rides typed on notes',
+  'simrides.cal.noteRide.reason.day_cap_exceeded': 'With this ride the 480 minutes of work per day would be exceeded',
+  'simrides.cal.noteRide.reason.driver_not_found': 'The note\'s driver is not in the driver list',
+  'simrides.cal.noteRide.reason.imported_trip_on_day': 'The driver has imported trips (IMPORTIERT) on this operating day',
+  'simrides.cal.noteRide.reason.note_without_vehicle': 'The note has no vehicle',
+  'simrides.cal.noteRide.reason.other_vehicle_same_day': 'The same driver has a ride typed on a note on another vehicle on the same operating day',
+  'simrides.cal.noteRide.reason.outside_month': 'The ride lies outside the month',
+  'simrides.cal.noteRide.reason.overlaps_typed_ride': 'The ride overlaps another ride typed on a note for the same driver or vehicle',
+  'simrides.cal.noteRide.reason.rest_below_minimum': 'Less than the minimum rest would lie between the driver\'s previous duty and this ride',
+  'simrides.cal.noteRide.reason.ride_exceeds_caps': 'The ride alone exceeds the 480 minutes of work per day',
+  'simrides.cal.noteRide.reason.vehicle_busy': 'The vehicle is held by imported trips in this period',
+  'simrides.cal.noteRide.reason.vehicle_not_in_fleet': 'The note\'s vehicle is not in this month\'s fleet',
+  'simrides.cal.noteRide.reason.vehicle_unavailable': 'The vehicle is not available on this day (TÜV or an out-of-service period)',
+  'simrides.cal.noteRide.reason.week_cap_exceeded': 'With this ride the 2880 minutes of work per week would be exceeded',
+  'simrides.cal.noteRide.row':             'Note {note} ({day}, {driver}): {reason}',
 };

@@ -8153,4 +8153,27 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.check.code.noteRidesPlaced': 'Fahrten laut Notiz genau wie erfasst in der Datei',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'engine.noteRides.problem.noDriver':     'Fahrt laut Notiz {id}: die Notiz nennt keinen Fahrer',
+  'engine.noteRides.problem.readFailed':   'Fahrten laut Notiz konnten nicht gelesen werden: {message}',
+  'engine.noteRides.problem.unreadable':   'Fahrt laut Notiz {id}: Zeit oder Kilometer nicht lesbar',
+  'engine.noteRides.problem.window':       'Fahrten laut Notiz konnten nicht gelesen werden: der Betriebstag hat keine lesbare Startzeit',
+  'simrides.cal.noteRide.notPlaced':       '{count} von {total} Fahrten laut Notiz nicht platziert',
+  'simrides.cal.noteRide.reason.blocked_by_other_note': 'Eine andere Notiz sperrt den Fahrer in diesem Zeitraum',
+  'simrides.cal.noteRide.reason.break_impossible': 'Die vorgeschriebene Pause von 30 Minuten passt zwischen die Notiz-Fahrten dieses Tages nicht',
+  'simrides.cal.noteRide.reason.day_cap_exceeded': 'Mit dieser Fahrt würden die 480 Minuten Arbeitszeit am Tag überschritten',
+  'simrides.cal.noteRide.reason.driver_not_found': 'Der Fahrer der Notiz ist nicht in der Fahrerliste',
+  'simrides.cal.noteRide.reason.imported_trip_on_day': 'Der Fahrer hat an diesem Betriebstag importierte Fahrten (IMPORTIERT)',
+  'simrides.cal.noteRide.reason.note_without_vehicle': 'Die Notiz hat kein Fahrzeug',
+  'simrides.cal.noteRide.reason.other_vehicle_same_day': 'Derselbe Fahrer hat am selben Betriebstag eine Notiz-Fahrt auf einem anderen Fahrzeug',
+  'simrides.cal.noteRide.reason.outside_month': 'Die Fahrt liegt außerhalb des Monats',
+  'simrides.cal.noteRide.reason.overlaps_typed_ride': 'Die Fahrt überschneidet sich mit einer anderen Notiz-Fahrt von Fahrer oder Fahrzeug',
+  'simrides.cal.noteRide.reason.rest_below_minimum': 'Zwischen der vorigen Schicht des Fahrers und dieser Fahrt läge weniger als die Mindestruhezeit',
+  'simrides.cal.noteRide.reason.ride_exceeds_caps': 'Die Fahrt allein überschreitet die 480 Minuten Arbeitszeit am Tag',
+  'simrides.cal.noteRide.reason.vehicle_busy': 'Das Fahrzeug ist in diesem Zeitraum durch importierte Fahrten belegt',
+  'simrides.cal.noteRide.reason.vehicle_not_in_fleet': 'Das Fahrzeug der Notiz gehört nicht zur Flotte dieses Monats',
+  'simrides.cal.noteRide.reason.vehicle_unavailable': 'Das Fahrzeug ist an diesem Tag nicht verfügbar (TÜV oder Ausfallzeitraum)',
+  'simrides.cal.noteRide.reason.week_cap_exceeded': 'Mit dieser Fahrt würden die 2880 Minuten Arbeitszeit in der Woche überschritten',
+  'simrides.cal.noteRide.row':             'Notiz {note} ({day}, {driver}): {reason}',
 } as const;
