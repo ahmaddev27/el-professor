@@ -84,6 +84,19 @@ describe('the two afternoons', () => {
     expect(d31.holiday?.[0]).toBe(at(2026, 12, 31, 14));
     expect(d31.holiday150).toBeNull();
   });
+
+  it('a set that lists 24.12. or 31.12. still starts their holiday time at 14:00', () => {
+    const listed = new Set(['2026-12-24', '2026-12-31']);
+    const m24 = computeLohnartSeconds(at(2026, 12, 24, 8), at(2026, 12, 24, 12), listed);
+    const m31 = computeLohnartSeconds(at(2026, 12, 31, 8), at(2026, 12, 31, 12), listed);
+    expect([m24.holidaySec, m24.holiday150Sec, m31.holidaySec, m31.holiday150Sec]).toEqual([0, 0, 0, 0]);
+    const d24 = premiumDaySegments(at(2026, 12, 24, 0), listed);
+    const d31 = premiumDaySegments(at(2026, 12, 31, 0), listed);
+    expect(d24.holiday?.[0]).toBe(at(2026, 12, 24, 14));
+    expect(d24.holiday150?.[0]).toBe(at(2026, 12, 24, 14));
+    expect(d31.holiday?.[0]).toBe(at(2026, 12, 31, 14));
+    expect(d31.holiday150).toBeNull();
+  });
 });
 
 describe('cents on a fixed shift', () => {
@@ -106,5 +119,28 @@ describe('cents on a fixed shift', () => {
     const pay = premiumPayFor(r, 1500);
     expect(pay.sunday).toBe(0);
     expect(pay.holiday125).toBe(7500); // 4 h x 1500 x 125 % = 7500
+  });
+});
+
+describe('cents under § 3b Abs. 3 EStG (owner, 09.12.2026)', () => {
+  it('Wed 11.03.2026 00:00:00 -> 04:00 at 15,00 EUR/h: begun at 0 Uhr, not before, so 25 %', () => {
+    const r = computeLohnartSeconds(at(2026, 3, 11, 0), at(2026, 3, 11, 4), NONE);
+    expect([r.night25Sec / H, r.night40Sec / H]).toEqual([4, 0]);
+    const pay = premiumPayFor(r, 1500);
+    expect(pay.night25).toBe(1500);   // 4 h x 1500 x 25 % = 1500
+    expect(pay.night40).toBe(0);      // before 09.12.2026: 4 h x 1500 x 40 % = 2400
+    expect(pay.zuschlaegeCents).toBe(1500);
+  });
+
+  it('Sun 08.03.2026 22:00 -> Mon 09.03.2026 03:00 at 15,00 EUR/h: Monday 00-03 is Sunday work', () => {
+    const r = computeLohnartSeconds(at(2026, 3, 8, 22), at(2026, 3, 9, 3), NONE);
+    // 5 h in all. night25: Sun 22-24 = 2 h. night40: Mon 00-03 = 3 h (begun before 0 Uhr).
+    // sunday: Sun 22-24 (2 h) + Mon 00-03 (3 h) = 5 h.
+    expect([r.night25Sec / H, r.night40Sec / H, r.sundaySec / H]).toEqual([2, 3, 5]);
+    const pay = premiumPayFor(r, 1500);
+    expect(pay.night25).toBe(750);    // 2 h x 1500 x 25 % = 750
+    expect(pay.night40).toBe(1800);   // 3 h x 1500 x 40 % = 1800
+    expect(pay.sunday).toBe(3750);    // 5 h x 1500 x 50 % = 3750 (before 09.12.2026: 2 h = 1500)
+    expect(pay.zuschlaegeCents).toBe(6300);
   });
 });

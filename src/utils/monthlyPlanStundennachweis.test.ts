@@ -215,6 +215,8 @@ describe('a shift across midnight becomes two rows and loses no minute', () => {
   });
 
   it('splits the premium buckets with it — 22:00–24:00 is 25%, 00:00–02:00 is 40%', () => {
+    // The 00:00 row is a piece of work begun at 22:00, before 0 Uhr, so it stays 40 %
+    // under § 3b Abs. 3 Nr. 1: the sheet tells the classifier when the span began.
     expect(dayOf(set, '2026-05-20').nachtarbeitMinutes).toBe(120);
     expect(dayOf(set, '2026-05-20').nacht0bis4Minutes).toBe(0);
     expect(dayOf(set, '2026-05-21').nachtarbeitMinutes).toBe(0);
@@ -269,9 +271,11 @@ describe('DST is measured in elapsed time, not in clock faces', () => {
   });
 
   it('classifies the elapsed time, all of it inside 00:00–04:00', () => {
+    // The work began at 01:00, after 0 Uhr, so § 3b Abs. 3 Nr. 1 makes these two
+    // hours 25 %, not 40 % (owner, 09.12.2026).
     const day = dayOf(set, '2026-03-29');
-    expect(day.nacht0bis4Minutes).toBe(120);
-    expect(day.nachtarbeitMinutes).toBe(0);
+    expect(day.nacht0bis4Minutes).toBe(0);
+    expect(day.nachtarbeitMinutes).toBe(120);
     expect(day.isSunday).toBe(true);
     expect(day.sonntagMinutes).toBe(120);
   });
@@ -338,6 +342,13 @@ describe('the Sonntag column yields to Feiertag, and nothing is hidden', () => {
     );
     const day = dayOf(set, '2026-12-26');
     expect([day.feiertagMinutes, day.weihnachtenMinutes]).toEqual([120, 120]);
+    // 27.12.2026 is a Sunday, and its two hours after midnight belong to work begun on
+    // 26.12. before 0 Uhr: § 3b Abs. 3 Nr. 2 makes them holiday time of a 150 day (owner,
+    // 09.12.2026). Holiday replaces Sunday, so Sonntag is 0 and the whole Sunday stays beside it.
+    const next = dayOf(set, '2026-12-27');
+    expect([next.feiertagMinutes, next.weihnachtenMinutes, next.sonntagMinutes, next.sonntagMinutesCumulated])
+      .toEqual([120, 120, 0, 120]);
+    expect([next.nachtarbeitMinutes, next.nacht0bis4Minutes]).toEqual([0, 120]);
   });
 
   it('keeps the whole Sunday figure for a 24.12. Sunday, and pays Sonntag only before 14:00', () => {

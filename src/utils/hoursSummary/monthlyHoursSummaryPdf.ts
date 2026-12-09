@@ -286,29 +286,33 @@ function drawSummeRow(pdf: Pdf, cells: readonly string[], y: number, height: num
 
 // ── The "Nicht enthalten" lines and the two boxes ───────────────────────────
 
+// The statute box is the wider of the two because its windows carry § 3b Abs. 3's
+// "began before 0 Uhr" (09.12.2026); with equal halves and the old 8 pt text the
+// two boxes no longer left room for 28 drivers on one page.
 const BOX_GAP = 4;
-const BOX_W = (CONTENT_W - BOX_GAP) / 2;
+const STATUTE_W = 96;
+const NOTES_W = CONTENT_W - BOX_GAP - STATUTE_W;
 const BOX_PAD = 2.5;
-const BOX_FONT = 8;
-const BOX_LINE = 3.4;
-const STATUTE_COLUMN_W = [29, 42, 15];
+const BOX_FONT = 7.5;
+const BOX_LINE = 3.2;
+const STATUTE_COLUMN_W = [27, STATUTE_W - 2 * BOX_PAD - 27 - 13, 13];
 
 function notIncludedLines(pdf: Pdf, summary: MonthlyHoursSummary): string[] {
   return summary.notIncluded.flatMap(line => wrap(pdf, line, CONTENT_W, 8.5, 'bold'));
 }
 
 function statuteRowLines(pdf: Pdf, row: readonly string[]): string[][] {
-  return row.map((cell, i) => wrap(pdf, cell, STATUTE_COLUMN_W[i] - 1.5, 8));
+  return row.map((cell, i) => wrap(pdf, cell, STATUTE_COLUMN_W[i] - 1.5, BOX_FONT));
 }
 
 function statuteHeight(pdf: Pdf): number {
   const rows = STATUTE_BOX.rows.map(r => Math.max(...statuteRowLines(pdf, r).map(l => l.length)) * BOX_LINE + 1.4);
-  const closing = wrap(pdf, STATUTE_BOX.closing, BOX_W - 2 * BOX_PAD, BOX_FONT).length * BOX_LINE;
+  const closing = wrap(pdf, STATUTE_BOX.closing, STATUTE_W - 2 * BOX_PAD, BOX_FONT).length * BOX_LINE;
   return BOX_PAD + 5 + 4.6 + rows.reduce((a, b) => a + b, 0) + 2 + closing + BOX_PAD;
 }
 
 function notesLines(pdf: Pdf): string[][] {
-  return READING_NOTES.map((note, i) => wrap(pdf, `${i + 1}. ${note}`, BOX_W - 2 * BOX_PAD - 1, BOX_FONT));
+  return READING_NOTES.map((note, i) => wrap(pdf, `${i + 1}. ${note}`, NOTES_W - 2 * BOX_PAD - 1, BOX_FONT));
 }
 
 function notesHeight(pdf: Pdf): number {
@@ -324,12 +328,12 @@ function tailHeight(pdf: Pdf, summary: MonthlyHoursSummary): number {
 function drawStatuteBox(pdf: Pdf, x: number, y: number, h: number): void {
   pdf.setDrawColor(187);
   pdf.setLineWidth(0.25);
-  pdf.rect(x, y, BOX_W, h, 'S');
+  pdf.rect(x, y, STATUTE_W, h, 'S');
   setFont(pdf, 9.5, 'bold');
   pdf.text(STATUTE_BOX.title, x + BOX_PAD, y + BOX_PAD + 3.2);
   let ry = y + BOX_PAD + 5;
   let cx = x + BOX_PAD;
-  setFont(pdf, 8, 'bold');
+  setFont(pdf, BOX_FONT, 'bold');
   STATUTE_BOX.headers.forEach((head, i) => {
     pdf.text(head, i === 2 ? cx + STATUTE_COLUMN_W[i] - 1.5 : cx, ry + 3, { align: i === 2 ? 'right' : 'left' });
     cx += STATUTE_COLUMN_W[i];
@@ -339,17 +343,17 @@ function drawStatuteBox(pdf: Pdf, x: number, y: number, h: number): void {
     const cells = statuteRowLines(pdf, row);
     const lines = Math.max(...cells.map(l => l.length));
     cx = x + BOX_PAD;
-    setFont(pdf, 8);
+    setFont(pdf, BOX_FONT);
     cells.forEach((cell, i) => {
       cell.forEach((line, n) => pdf.text(line, i === 2 ? cx + STATUTE_COLUMN_W[i] - 1.5 : cx, ry + 2.7 + n * BOX_LINE, { align: i === 2 ? 'right' : 'left' }));
       cx += STATUTE_COLUMN_W[i];
     });
     ry += lines * BOX_LINE + 1.4;
     pdf.setDrawColor(221);
-    pdf.line(x + BOX_PAD, ry - 0.5, x + BOX_W - BOX_PAD, ry - 0.5);
+    pdf.line(x + BOX_PAD, ry - 0.5, x + STATUTE_W - BOX_PAD, ry - 0.5);
   }
   setFont(pdf, BOX_FONT);
-  wrap(pdf, STATUTE_BOX.closing, BOX_W - 2 * BOX_PAD, BOX_FONT).forEach((line, n) => {
+  wrap(pdf, STATUTE_BOX.closing, STATUTE_W - 2 * BOX_PAD, BOX_FONT).forEach((line, n) => {
     pdf.text(line, x + BOX_PAD, ry + 2.5 + n * BOX_LINE);
   });
 }
@@ -357,7 +361,7 @@ function drawStatuteBox(pdf: Pdf, x: number, y: number, h: number): void {
 function drawNotesBox(pdf: Pdf, x: number, y: number, h: number): void {
   pdf.setDrawColor(187);
   pdf.setLineWidth(0.25);
-  pdf.rect(x, y, BOX_W, h, 'S');
+  pdf.rect(x, y, NOTES_W, h, 'S');
   setFont(pdf, 9.5, 'bold');
   pdf.text(READING_NOTES_TITLE, x + BOX_PAD, y + BOX_PAD + 3.2);
   let ry = y + BOX_PAD + 5;
@@ -379,7 +383,7 @@ function drawTail(pdf: Pdf, summary: MonthlyHoursSummary, y0: number): void {
   y += 4;
   const h = Math.max(statuteHeight(pdf), notesHeight(pdf));
   drawStatuteBox(pdf, MARGIN_X, y, h);
-  drawNotesBox(pdf, MARGIN_X + BOX_W + BOX_GAP, y, h);
+  drawNotesBox(pdf, MARGIN_X + STATUTE_W + BOX_GAP, y, h);
 }
 
 // ── Footer ───────────────────────────────────────────────────────────────────
@@ -412,6 +416,15 @@ export function rowHeightFor(pdf: Pdf, summary: MonthlyHoursSummary): number {
 const ROWS_WITH_SUMME = 3;
 
 /**
+ * `rowHeightFor` shrinks the rows to fill the page exactly, and the sum of 29
+ * float row heights can then land a hair past BOTTOM (283.00000000000006 for 28
+ * drivers, measured 09.12.2026), which pushed a page that fits onto two. A
+ * hundredth of a millimetre is invisible on paper.
+ */
+const FIT_TOLERANCE = 0.01;
+const LIMIT = BOTTOM + FIT_TOLERANCE;
+
+/**
  * Which rows go on which page. Rows fill a page greedily; the Summe row then
  * shares its page with at least the last few rows (they move over from the page
  * before when it would be alone), and when everything fits one page but the
@@ -426,7 +439,7 @@ export function planPages(pdf: Pdf, summary: MonthlyHoursSummary, height: number
   const pages: number[][] = [[]];
   let y = TOP + firstTop;
   heights.forEach((h, i) => {
-    if (y + h > BOTTOM && pages[pages.length - 1].length > 0) {
+    if (y + h > LIMIT && pages[pages.length - 1].length > 0) {
       pages.push([]);
       y = TOP + nextTop;
     }
@@ -445,9 +458,9 @@ export function planPages(pdf: Pdf, summary: MonthlyHoursSummary, height: number
     const take = Math.min(ROWS_WITH_SUMME - last().length, prev.length - 1);
     last().unshift(...prev.splice(prev.length - take, take));
   }
-  if (top(pages.length - 1) + used(last()) + summeH > BOTTOM) moveTail(ROWS_WITH_SUMME);
+  if (top(pages.length - 1) + used(last()) + summeH > LIMIT) moveTail(ROWS_WITH_SUMME);
   const afterSumme = top(pages.length - 1) + used(last()) + summeH;
-  if (pages.length === 1 && afterSumme + tailHeight(pdf, summary) > BOTTOM && last().length > ROWS_WITH_SUMME) moveTail(ROWS_WITH_SUMME);
+  if (pages.length === 1 && afterSumme + tailHeight(pdf, summary) > LIMIT && last().length > ROWS_WITH_SUMME) moveTail(ROWS_WITH_SUMME);
   return pages;
 }
 
@@ -467,7 +480,7 @@ export function buildMonthlyHoursSummaryDoc(summary: MonthlyHoursSummary): jsPDF
     for (const i of page) y += drawRow(pdf, summary.rows[i].cells, y, style);
   });
   y += drawSummeRow(pdf, summary.summe, y, height);
-  if (y + tailHeight(pdf, summary) > BOTTOM) {
+  if (y + tailHeight(pdf, summary) > LIMIT) {
     pdf.addPage();
     y = drawRunningTitle(pdf, summary, TOP);
   }

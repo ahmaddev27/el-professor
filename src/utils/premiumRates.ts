@@ -6,10 +6,15 @@
  * ceilings, as whole percents of the Grundlohn:
  *
  *   night25     § 3b Abs. 1 Nr. 1   20:00-24:00 and 04:00-06:00        25 %
- *   night40     § 3b Abs. 1 Nr. 1 + Abs. 3 Nr. 1   00:00-04:00         40 %
+ *                                   (and 00:00-04:00 of work begun at or after 0 Uhr)
+ *   night40     § 3b Abs. 1 Nr. 1 + Abs. 3 Nr. 1   00:00-04:00 of work begun before 0 Uhr   40 %
  *   sunday      § 3b Abs. 1 Nr. 2   Sunday 00:00-24:00                 50 %
  *   holiday125  § 3b Abs. 1 Nr. 3   gesetzliche Feiertage; 31.12. from 14:00   125 %
  *   holiday150  § 3b Abs. 1 Nr. 4   24.12. from 14:00; 25.12., 26.12., 01.05.  150 %
+ *
+ *   § 3b Abs. 3 Nr. 2: 00:00-04:00 of the day after a Sunday or a holiday is
+ *   Sunday or holiday work when it began before 0 Uhr (owner, 09.12.2026).
+ *   `computeLohnartSeconds` applies both halves of Abs. 3; this module prices.
  *
  * Four rules travel with the table (R 3b LStR):
  *   1. A holiday replaces Sunday: a holiday on a Sunday pays the holiday rate only.
@@ -28,13 +33,17 @@
  * Holidays: `premiumDaySegments` takes the caller's holiday set exactly as
  * `computeLohnartSeconds` does, and no third table is added. 31.12. from 14:00
  * is 125 and 24.12. from 14:00 is 150 by statute whether or not the set lists
- * them. 25.12., 26.12. and 01.05. are 150 when the set lists them; both
+ * them, and only from 14:00: neither day is a gesetzlicher Feiertag, so a set
+ * that lists one does not make its morning holiday time. 25.12., 26.12. and
+ * 01.05. are 150 when the set lists them; both
  * existing tables (`getGermanNationalHolidays`, `getHolidaysForYear`) do, a set
  * that does not simply gets no premium on those days. Europe/Berlin wall clock.
  *
+ * Decided 09.12.2026 (owner, «طبق»): § 3b Abs. 3, both halves, as above. "Began"
+ * is the start of the block the classifier receives; a shift split by a break
+ * into two blocks begins again after the break (the conservative reading).
+ *
  * Open points, listed and NOT answered here (owner's, 09.12.2026):
- *   1. § 3b Abs. 3 "night work began before 00:00" for the 40 % bucket and for
- *      Monday 00-04 after Sunday work: every 00-04 hour is 40, Monday 00-04 is Monday.
  *   2. Ostersonntag in `getGermanNationalHolidays` (125 % not owed outside Brandenburg).
  *   3. A company-level rate below the ceilings; this module is where it would feed.
  *   4. The simulator's hours range carries no premium (D1 point 2).
@@ -60,11 +69,26 @@ export interface PremiumRate {
 }
 
 export const PREMIUM_RATES: Readonly<Record<PremiumKey, PremiumRate>> = {
-  night25: { percent: 25, lohnart: '1500', label: 'Nacht 20–06 (LA 1500)', window: '20:00–24:00 und 04:00–06:00 Uhr' },
-  night40: { percent: 40, lohnart: '1501', label: 'Nacht 00–04 (LA 1501)', window: '00:00–04:00 Uhr' },
-  sunday: { percent: 50, lohnart: '1510', label: 'Sonntag (LA 1510)', window: 'Sonntag 00:00–24:00 Uhr' },
-  holiday125: { percent: 125, label: 'Feiertag', window: 'gesetzlicher Feiertag 00:00–24:00 Uhr; 31.12. ab 14:00 Uhr' },
-  holiday150: { percent: 150, label: 'Weihn. / 1. Mai', window: '24.12. ab 14:00 Uhr, 25.12., 26.12. und 01.05.' },
+  night25: {
+    percent: 25, lohnart: '1500', label: 'Nacht 20–06 (LA 1500)',
+    window: '20:00–24:00 und 04:00–06:00 Uhr; 00:00–04:00 Uhr, wenn die Nachtarbeit ab 0 Uhr begann',
+  },
+  night40: {
+    percent: 40, lohnart: '1501', label: 'Nacht 00–04 (LA 1501)',
+    window: '00:00–04:00 Uhr, wenn die Nachtarbeit vor 0 Uhr begann',
+  },
+  sunday: {
+    percent: 50, lohnart: '1510', label: 'Sonntag (LA 1510)',
+    window: 'Sonntag; bis 04:00 Uhr des Folgetags, wenn die Arbeit vor 0 Uhr begann',
+  },
+  holiday125: {
+    percent: 125, label: 'Feiertag',
+    window: 'gesetzlicher Feiertag und 31.12. ab 14:00 Uhr; bis 04:00 Uhr des Folgetags, wenn die Arbeit vor 0 Uhr begann',
+  },
+  holiday150: {
+    percent: 150, label: 'Weihn. / 1. Mai',
+    window: '24.12. ab 14:00 Uhr, 25.12., 26.12. und 01.05.; bis 04:00 Uhr des Folgetags, wenn die Arbeit vor 0 Uhr begann',
+  },
 };
 
 /** The afternoon the two special days start at (24.12. and 31.12.). */
@@ -88,7 +112,9 @@ export function premiumDaySegments(dayMs: number, holidaySet: ReadonlySet<string
   const month = d.getMonth() + 1;
   const date = d.getDate();
   const pad = (n: number) => String(n).padStart(2, '0');
-  const listed = holidaySet.has(`${d.getFullYear()}-${pad(month)}-${pad(date)}`);
+  // 24.12. and 31.12. are holiday time from 14:00 only, listed or not.
+  const afternoonDay = month === 12 && (date === 24 || date === 31);
+  const listed = !afternoonDay && holidaySet.has(`${d.getFullYear()}-${pad(month)}-${pad(date)}`);
   const end = nextLocalMidnightMs(dayMs);
   const afternoon: Span = [localHourMs(dayMs, AFTERNOON_START_HOUR), end];
   const whole: Span = [dayMs, end];
