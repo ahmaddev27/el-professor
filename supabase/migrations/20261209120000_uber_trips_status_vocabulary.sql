@@ -803,6 +803,18 @@ BEGIN
     RAISE EXCEPTION 'uber trips vocabulary self-check 6: the apply still has an unknown arm';
   END IF;
 
+  -- 6b. The order of the two walls: the contract check comes first and carries
+  -- no hint; the vocabulary check comes second and carries the hint.
+  IF position($q$NOT app_private.uber_trip_valid(e)$q$ IN v_def) = 0
+     OR position('uber_trip_contract_valid(e)' IN v_def) = 0
+     OR position('uber_trip_contract_valid(e)' IN v_def) > position($q$NOT app_private.uber_trip_valid(e)$q$ IN v_def)
+     OR position('HINT = ''unknown_status''' IN v_def) < position($q$NOT app_private.uber_trip_valid(e)$q$ IN v_def) THEN
+    RAISE EXCEPTION 'uber trips vocabulary self-check 6: the two walls of the apply are out of order';
+  END IF;
+  IF (SELECT count(*) FROM regexp_matches(v_def, 'HINT = ''unknown_status''', 'g')) <> 1 THEN
+    RAISE EXCEPTION 'uber trips vocabulary self-check 6: the hint is raised in more than one place';
+  END IF;
+
   -- 7. The review reasons are the ten of 20261209110000.
   SELECT pg_get_constraintdef(oid) INTO v_def FROM pg_constraint
    WHERE conrelid = 'public.fahrtenbuch_trips'::regclass AND conname = 'fahrtenbuch_trips_review_check';
