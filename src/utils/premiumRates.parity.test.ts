@@ -5,8 +5,9 @@ vi.mock('../lib/supabase', () => ({ supabase: {} }));
 import { computeLohnartSeconds } from './historicalWorkingHoursCleanEngine';
 import { premiumPayFor, PREMIUM_RATES } from './premiumRates';
 import { computeFinalSalaryCents } from '../components/HistoricalWorkingHoursWizard';
-import { computeGrossBreakdown, shiftBuckets } from '../components/HistoricalReconciliationWizard';
+import { buildDriverPdfRows, computeGrossBreakdown, shiftBuckets } from '../components/HistoricalReconciliationWizard';
 import { calcExpectedBrutto, computeNightBuckets } from '../components/MonatsplanungStundennachweisPreview';
+import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 import { salaryInCents, type DayRow } from '../pages/StundennachweisPage';
 
 /**
@@ -122,5 +123,64 @@ describe('the four money modules pay what the one premium table pays', () => {
 
   it('the table is the one the spec approved', () => {
     expect(['night25', 'night40', 'sunday', 'holiday125', 'holiday150'].map(k => PREMIUM_RATES[k as keyof typeof PREMIUM_RATES].percent)).toEqual([25, 40, 50, 125, 150]);
+  });
+});
+
+/**
+ * B through its real path: a cross-midnight trip is cut into a day-D piece (to 23:59) and a day-D+1
+ * piece (from 00:00), and the D+1 piece is classified as work begun before 0 Uhr (§ 3b Abs. 3 EStG).
+ * The printed von/bis carry deterministic buffers, so the expectation is read off the printed rows.
+ *
+ * Hand formula at 15,00 EUR per hour, one rounding per bucket:
+ *   cents(bucket) = round(seconds / 3600 * 1500 * percent / 100), percents 25 / 40 / 50.
+ * Sat 07.03.2026 -> Sun 08.03.: night25 = Sat piece + Sunday piece after 04:00, night40 = 4 h,
+ * sunday = the Sunday piece, holiday 0.
+ * Sun 08.03.2026 -> Mon 09.03.: night25 = Sunday piece (von to 23:59), night40 = the Monday piece
+ * (00:00 to bis, all of it before 04:00), sunday = Sunday piece + the Monday piece (Nr. 2), holiday 0.
+ *
+ * Mutation control (run by hand): drop the `s.begunAtMs` argument in `buildDriverPdfRows`;
+ * both cases below fail.
+ */
+function crossTrip(date: string, from: string, to: string): FahrtenbuchTrip {
+  return {
+    id: 'demo-trip', company_id: 'c-1', import_id: 'imp-1', trip_date: date, start_time: from, end_time: to,
+    duration_minutes: null, original_driver_id: 'd1', original_driver_name: 'DEMO Fahrer',
+    assigned_driver_id: 'd1', assigned_driver_name: 'DEMO Fahrer', car_id: null, car_identifier: 'DEMO-1',
+    raw_data_json: {}, is_canceled: false, source_row_index: 1,
+  } as unknown as FahrtenbuchTrip;
+}
+const minOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const centsOf = (sec: number, percent: number) => Math.round((sec / 3600) * RATE_CENTS * percent / 100);
+
+describe('B: a cross-midnight trip carries the midnight rule through buildDriverPdfRows', () => {
+  const printed = (date: Date, rows: ReturnType<typeof buildDriverPdfRows>['rows']) => {
+    const r = rows.find(x => x.date.getTime() === date.getTime())!;
+    return { von: minOf(r.von1), bis: minOf(r.bis1) };
+  };
+
+  it('Sat 22:00 to Sun 05:00', () => {
+    const out = buildDriverPdfRows([crossTrip('2026-03-07', '22:00:00', '05:00:00')], 'd1', 3, 2026, new Set());
+    const sat = printed(new Date(2026, 2, 7), out.rows);
+    const sun = printed(new Date(2026, 2, 8), out.rows);
+    expect(sat.von).toBeGreaterThanOrEqual(20 * 60);
+    expect(sun.von).toBe(0);
+    expect(sun.bis).toBeGreaterThan(4 * 60);
+    const S = (1439 - sat.von) * 60, T = sun.bis * 60;
+    expect(out.buckets).toEqual({ night25Sec: S + T - 4 * 3600, night40Sec: 4 * 3600, sundaySec: T, holidaySec: 0, holiday150Sec: 0 });
+    const hand = centsOf(S + T - 4 * 3600, 25) + centsOf(4 * 3600, 40) + centsOf(T, 50);
+    expect(computeGrossBreakdown(out.buckets, out.grundlohnMinutes, RATE_CENTS).zuschlaegeCents).toBe(hand);
+  });
+
+  it('Sun 22:00 to Mon 03:00', () => {
+    const out = buildDriverPdfRows([crossTrip('2026-03-08', '22:00:00', '03:00:00')], 'd1', 3, 2026, new Set());
+    const sun = printed(new Date(2026, 2, 8), out.rows);
+    const mon = printed(new Date(2026, 2, 9), out.rows);
+    expect(sun.von).toBeGreaterThanOrEqual(20 * 60);
+    expect(mon.von).toBe(0);
+    expect(mon.bis).toBeLessThanOrEqual(4 * 60);
+    const S = (1439 - sun.von) * 60, T = mon.bis * 60;
+    expect(out.buckets).toEqual({ night25Sec: S, night40Sec: T, sundaySec: S + T, holidaySec: 0, holiday150Sec: 0 });
+    const hand = centsOf(S, 25) + centsOf(T, 40) + centsOf(S + T, 50);
+    expect(computeGrossBreakdown(out.buckets, out.grundlohnMinutes, RATE_CENTS).zuschlaegeCents).toBe(hand);
   });
 });
