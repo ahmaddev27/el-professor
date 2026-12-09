@@ -309,8 +309,18 @@ function holidaySetFor(startMs: number, endMs: number, bundesland?: string | nul
  * Exported for the parity test.
  */
 export function spanPremiumCents(startMs: number, endMs: number, hourlyRateCents: number, bundesland?: string | null): number {
-  const buckets: PremiumBucketSeconds = computeLohnartSeconds(startMs, endMs, holidaySetFor(startMs, endMs, bundesland));
-  return premiumPayFor(buckets, hourlyRateCents).zuschlaegeCents;
+  return premiumPayFor(spanBuckets(startMs, endMs, bundesland), hourlyRateCents).zuschlaegeCents;
+}
+
+// The engine's buckets of one span; the one place that says which span and which holiday set a shift is classified with.
+function spanBuckets(startMs: number, endMs: number, bundesland?: string | null): PremiumBucketSeconds {
+  return computeLohnartSeconds(startMs, endMs, holidaySetFor(startMs, endMs, bundesland));
+}
+
+function addBuckets(into: PremiumBucketSeconds, add: PremiumBucketSeconds): void {
+  into.night25Sec += add.night25Sec; into.night40Sec += add.night40Sec;
+  into.sundaySec += add.sundaySec; into.holidaySec += add.holidaySec;
+  into.holiday150Sec += add.holiday150Sec;
 }
 
 function buildBlocks(
@@ -578,12 +588,13 @@ export function calcExpectedBrutto(shifts: ShiftBlock[], hourlyRate: number | nu
   if (hourlyRate == null || hourlyRate <= 0) return null;
   const rateCents = hourlyRate * 100;
   let baseCents = 0;
-  let premiumCents = 0;
+  const summed: PremiumBucketSeconds = { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 };
   for (const s of shifts) {
     baseCents += (s.paid_duration_minutes * rateCents) / 60;
-    premiumCents += spanPremiumCents(s.block_start_ms, s.paid_end_ms, rateCents, bundesland);
+    addBuckets(summed, spanBuckets(s.block_start_ms, s.paid_end_ms, bundesland));
   }
-  return Math.round(baseCents + premiumCents) / 100;
+  // Summed seconds priced once, as the Prüfexport prices a driver's premium_buckets; calcShiftBrutto stays per shift (one shift, transfer candidates).
+  return Math.round(baseCents + premiumPayFor(summed, rateCents).zuschlaegeCents) / 100;
 }
 
 function groupByDriver(blocks: ShiftBlock[], wageMap: Map<string, DriverWage>, bundesland?: string | null): DriverGroup[] {
@@ -624,10 +635,7 @@ function groupByDriver(blocks: ShiftBlock[], wageMap: Map<string, DriverWage>, b
     g.night_04_06 += b.night_04_06;
     g.nachtarbeit_minutes += b.nachtarbeit_minutes;
     g.nacht0bis4_minutes  += b.nacht0bis4_minutes;
-    const bk = computeLohnartSeconds(b.block_start_ms, b.paid_end_ms, holidaySetFor(b.block_start_ms, b.paid_end_ms, bundesland));
-    g.premium_buckets.night25Sec += bk.night25Sec; g.premium_buckets.night40Sec += bk.night40Sec;
-    g.premium_buckets.sundaySec += bk.sundaySec; g.premium_buckets.holidaySec += bk.holidaySec;
-    g.premium_buckets.holiday150Sec += bk.holiday150Sec;
+    addBuckets(g.premium_buckets, spanBuckets(b.block_start_ms, b.paid_end_ms, bundesland));
     // Use split segments so sunday/holiday minutes are assigned to the correct date
     for (const seg of splitBlockForDisplay(b)) {
       if (isSundayLocal(seg.display_date)) g.sunday_minutes += seg.seg_minutes;
