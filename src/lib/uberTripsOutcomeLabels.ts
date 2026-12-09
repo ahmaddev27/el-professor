@@ -20,6 +20,7 @@ export const UBER_TRIPS_OUTCOME_KEYS = {
   company_blocked: 'imp.pull.outcome.company_blocked',
   refused: 'imp.pull.outcome.refused',
   failed: 'imp.pull.outcome.failed',
+  unknown_status: 'imp.pull.outcome.unknown_status',
 } as const satisfies Record<string, TranslationKey>;
 
 /** The reasons a day can be held back (`held_back[].reason`). */
@@ -39,7 +40,46 @@ export function uberTripsOutcomeKey(outcome: string): TranslationKey | null {
 
 export function uberTripsOutcomeTone(outcome: string): 'positive' | 'caution' | 'critical' {
   if (NORMAL.has(outcome)) return 'positive';
-  return outcome === 'day_uploaded' || outcome === 'partner_not_ready' ? 'caution' : 'critical';
+  return outcome === 'day_uploaded' || outcome === 'partner_not_ready' || outcome === 'unknown_status'
+    ? 'caution' : 'critical';
+}
+
+/**
+ * The words Uber's documentation lists for a trip's status that the pull has no
+ * rule for (Vehicle Suppliers, Performance Based Reports, trip activity). A held
+ * day names its word; the card says whether Uber documents it.
+ */
+export const DOCUMENTED_UNRULED_WORDS: readonly string[] = [
+  'delivery_failed', 'fare_split', 'failed', 'payment_failed', 'reserved',
+];
+
+export interface UnknownStatusDetail { readonly count: number; readonly word: string }
+
+/**
+ * The detail of a run settled `unknown_status`, `<count>|<word>`, or null for
+ * anything that does not read exactly so: a count of one to six digits without a
+ * leading zero, a bar, a word of at most 64 code points.
+ */
+export function parseUnknownStatusDetail(detail: string | null | undefined): UnknownStatusDetail | null {
+  const m = typeof detail === 'string' ? /^([1-9]\d{0,5})\|([^|]+)$/.exec(detail) : null;
+  if (!m || [...m[2]].length > 64) return null;
+  return { count: Number(m[1]), word: m[2] };
+}
+
+export const isDocumentedUnruledWord = (word: string): boolean => DOCUMENTED_UNRULED_WORDS.includes(word);
+
+/** The pulled trip's cancellation word as the screen needs it. */
+export interface PulledCancellationFacts {
+  readonly is_canceled: boolean;
+  readonly raw_data_json?: Record<string, unknown> | null;
+}
+
+/** `Storniert (Fahrgast|Fahrer)` for a cancelled trip the pull stored, else null. */
+export function pulledCancellationLabelKey(trip: PulledCancellationFacts): TranslationKey | null {
+  if (!trip.is_canceled) return null;
+  const word = trip.raw_data_json?.uber_trip_status;
+  if (word === 'rider_cancelled') return 'imp.trips.status.canceledByRider';
+  return word === 'driver_cancelled' ? 'imp.trips.status.canceledByDriver' : null;
 }
 
 /** `YYYY-MM-DD` as `DD.MM.YYYY`. */
