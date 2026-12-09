@@ -156,6 +156,9 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // Round 8 S6: the month's real Fahrtenbuch trips and the drivers they name,
   // read so the simulator never plans over a real driver-day. Same screen.
   'src/utils/simulatedRides/realTripsLoader.ts': null,
+  // The rides the office typed on a driver note, read so the simulator's
+  // Fahrtenbuch carries them as typed. Same module-less screen.
+  'src/utils/simulatedRides/noteRidesLoader.ts': null,
 
   // components, whose module is the screen that mounts them
   'src/components/AbrechnungScheduleCard.tsx':             'abrechnung',
@@ -338,6 +341,9 @@ describe('the cross-module read set', () => {
       'monatsplan reads driver_notes (owned by notes)',
       'monatsplan reads drivers (owned by fahrer)',
       'no module reads cars (owned by cars)',
+      // The simulator reads the rides typed on a note (20261209160000) for the
+      // same module-less screen; the Notes page writes them.
+      'no module reads driver_note_rides (owned by notes)',
       // Protected trips: the shared reader of the live links serves the Fahrtenbuch's
       // trips list as well as the Notes page, so it belongs to no module. The backup
       // carries the table and the gate reads stay open (owner, 27.10.2026).
@@ -594,8 +600,8 @@ describe('the Overview is no longer one of the blockers', () => {
     // Pinned as a pair so neither can move alone. If the crossing count changes
     // a read was added or removed; if only the blocking count changes, a reader
     // was taught or untaught.
-    expect(crossModuleReads()).toHaveLength(34);
-    expect(blockingCrossings()).toHaveLength(29);
+    expect(crossModuleReads()).toHaveLength(35);
+    expect(blockingCrossings()).toHaveLength(30);
   });
 
   it('`shared reads receipts` and `shared reads drivers` are NOT cleared', () => {
