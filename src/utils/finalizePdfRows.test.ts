@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDriverDayRows, classifyPiece, type FinPiece } from './finalizePdfRows';
+import { buildDriverDayRows, bundeslandFromSettingsRead, classifyPiece, type FinPiece } from './finalizePdfRows';
 import { splitAtLocalMidnight } from './localDayWindow';
 
 /**
@@ -61,5 +61,14 @@ describe('Finalize: the holiday carry past midnight is printed', () => {
     const { rows } = buildDriverDayRows(dateMapOf(piecesOf('d', at('2026-05-01', '22:00:00'), at('2026-05-02', '03:00:00'), 'NW')), 'NW');
     expect([rows[0].feiertag, rows[0].weihnachten, rows[1].feiertag, rows[1].weihnachten, rows[1].nachtarbeit04])
       .toEqual(['2,00', '2,00', '3,00', '3,00', '3,00']);
+  });
+});
+
+describe('Finalize: the settings read', () => {
+  it('an error throws, no row is null, a row is its state', () => {
+    expect(() => bundeslandFromSettingsRead(null, { message: 'boom' })).toThrow('boom');
+    expect(bundeslandFromSettingsRead(null, null)).toBeNull();
+    expect(bundeslandFromSettingsRead({ state: 'NW' }, null)).toBe('NW');
+    expect(bundeslandFromSettingsRead({ state: null }, null)).toBeNull();
   });
 });

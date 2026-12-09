@@ -47,7 +47,7 @@ import type { TranslationKey } from '../i18n';
 import { assessDay, formatShiftDuration, type DayWindow } from '../utils/shiftDayLimits';
 import { Alert, Button } from './ui';
 import { splitAtLocalMidnight } from '../utils/localDayWindow';
-import { buildDriverDayRows, classifyPiece, emptyPremium, type FinPiece } from '../utils/finalizePdfRows';
+import { buildDriverDayRows, bundeslandFromSettingsRead, classifyPiece, emptyPremium, type FinPiece } from '../utils/finalizePdfRows';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -309,8 +309,8 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
       });
 
       // The Bundesland decides which days are public holidays on the sheet and in the premium columns.
-      const { data: settingsRow } = await supabase.from('company_settings').select('state').eq('company_id', companyId).maybeSingle();
-      const bundesland = (settingsRow as { state?: string | null } | null)?.state ?? null;
+      const { data: settingsRow, error: settingsErr } = await supabase.from('company_settings').select('state').eq('company_id', companyId).maybeSingle();
+      const bundesland = bundeslandFromSettingsRead(settingsRow as { state?: string | null } | null, settingsErr);
 
       // 2. Load all trips for this run (batched)
       const BATCH = 1000;

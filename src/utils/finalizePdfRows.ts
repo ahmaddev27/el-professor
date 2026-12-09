@@ -129,3 +129,16 @@ export function buildDriverDayRows(dateMap: Map<string, FinPiece[]>, bundesland?
   rows.sort((a, b) => a.date.getTime() - b.date.getTime());
   return { rows, totals };
 }
+
+/**
+ * The Bundesland from a `company_settings` read. A failed read throws, so the operator sees it and no
+ * row is built: a Land holiday must never print as 0,00 because the read failed. No row and no error
+ * means no state is set, which reads national holidays only (as the preview does).
+ */
+export function bundeslandFromSettingsRead(
+  data: { state?: string | null } | null,
+  error: { message?: string } | null,
+): string | null {
+  if (error) throw new Error(error.message ?? 'company_settings read failed');
+  return data?.state ?? null;
+}
