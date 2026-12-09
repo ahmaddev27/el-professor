@@ -54,6 +54,38 @@ function missingKeys(text: string): string[] {
   return [...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !body.includes(`'${k}'`));
 }
 
+// The status word of the raw record: Storniert only for the two known
+// cancellations, the source's own text for anything else.
+function statusWordProblems(body: string): string[] {
+  const problems: string[] = [];
+  if (!body.includes("'Abgeschlossen'")) problems.push('no Abgeschlossen');
+  if (!body.includes("'Storniert'")) problems.push('no Storniert');
+  if (!/ELSE t ->> 'status'/.test(body)) problems.push('the unknown status is not verbatim');
+  if (/ELSE 'Storniert'/.test(body)) problems.push('every unknown status is called Storniert');
+  return problems;
+}
+
+// The writer's status length rule against the shared constant.
+function statusLimitProblems(validBody: string): string[] {
+  return validBody.includes(`char_length(t ->> 'status') > ${TRIP_STATUS_MAX_CODEPOINTS}`)
+    ? [] : ['the status length limit is not the shared constant'];
+}
+
+// The suspect rule is exactly two traces, each a pairing: both clock times, or
+// a fare and a distance above zero. Operands are read as the migration writes
+// them, through t ->> 'key' with an optional coalesce and cast.
+function suspectProblems(body: string): string[] {
+  const norm = body.replace(/\s+/g, ' ');
+  const times = /\(t ->> 'started_at'\) IS NOT NULL AND \(t ->> 'arrived_at'\) IS NOT NULL/;
+  const money = /coalesce\(\(t ->> 'fare_cents'\)::numeric, 0\) > 0 AND coalesce\(\(t ->> 'distance_km'\)::numeric, 0\) > 0/;
+  const problems: string[] = [];
+  if (!times.test(norm)) problems.push('the clock-time trace is not started_at AND arrived_at');
+  if (!money.test(norm)) problems.push('the money trace is not fare_cents > 0 AND distance_km > 0');
+  if (!/IS NOT NULL\) OR \(?\s*coalesce|IS NOT NULL\) OR coalesce/.test(norm)) problems.push('the two traces are not alternatives');
+  if (/rider_total_cents|payment_method|plate/.test(norm)) problems.push('a non-trace operand is read');
+  return problems;
+}
+
 function headerList(text: string): string[] {
   const body = importBody(text);
   const list = between(body, "jsonb_build_array('Datum/Uhrzeit", "'uber_pull')");
@@ -110,17 +142,17 @@ describe('the Uber trips pull raw record', () => {
 
   it('Fahrtstatus is the two German words for the known ones and the source text verbatim otherwise', () => {
     const body = rawBody(RAW.text);
-    expect(body).toContain("'Abgeschlossen'");
-    expect(body).toContain("'Storniert'");
-    expect(body).toMatch(/ELSE t ->> 'status'/);
-    expect(body).not.toMatch(/ELSE 'Storniert'/);
+    expect(statusWordProblems(body)).toEqual([]);
     const keys = [...body.matchAll(/^\s+'([^']+)',/gm)].map(m => m[1]);
     expect(new Set([...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !keys.includes(k)))).toEqual(new Set());
   });
 
   it('control: a copy that calls every unknown status Storniert is caught', () => {
-    const broken = rawBody(RAW.text).replace(/ELSE t ->> 'status'/, "ELSE 'Storniert'");
-    expect(broken).toMatch(/ELSE 'Storniert'/);
+    const body = rawBody(RAW.text);
+    const broken = body.replace(/ELSE t ->> 'status'/, "ELSE 'Storniert'");
+    expect(broken).not.toBe(body);
+    expect(statusWordProblems(broken)).toContain('every unknown status is called Storniert');
+    expect(statusWordProblems(broken)).toContain('the unknown status is not verbatim');
   });
 });
 
@@ -135,7 +167,7 @@ describe('the status rule: the writer and the edge job agree', () => {
 
   it('the writer takes a string that is not blank and has at most 64 code points', () => {
     expect(validBody).toContain("!~ '[^ \\t\\n\\r\\f\\v]'");
-    expect(validBody).toContain(`char_length(t ->> 'status') > ${TRIP_STATUS_MAX_CODEPOINTS}`);
+    expect(statusLimitProblems(validBody)).toEqual([]);
     expect(validBody).not.toMatch(/status'\) (NOT )?IN/);
     expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS))).toBe(true);
     expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS + 1))).toBe(false);
@@ -148,17 +180,28 @@ describe('the status rule: the writer and the edge job agree', () => {
     expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
   });
 
+  const suspectBody = between(SUSPECT.text, 'FUNCTION app_private.uber_trip_status_suspect', 'REVOKE ALL ON FUNCTION app_private.uber_trip_status_suspect');
+
   it('the suspect rule is two traces: both times, or a fare and a distance, and nothing else', () => {
-    const body = between(SUSPECT.text, 'FUNCTION app_private.uber_trip_status_suspect', 'REVOKE ALL ON FUNCTION app_private.uber_trip_status_suspect');
-    expect(body).toContain("'started_at'");
-    expect(body).toContain("'arrived_at'");
-    expect(body).toContain("'fare_cents'");
-    expect(body).toContain("'distance_km'");
-    expect(body).not.toMatch(/rider_total_cents|payment_method|plate/);
+    expect(suspectProblems(suspectBody)).toEqual([]);
+  });
+
+  it('control: the suspect checker rejects each mutated copy of the rule', () => {
+    const mutate = (from: string | RegExp, to: string) => {
+      const out = suspectBody.replace(from, to);
+      expect(out).not.toBe(suspectBody);
+      return suspectProblems(out);
+    };
+    expect(mutate(" AND (t ->> 'arrived_at') IS NOT NULL", '')).not.toEqual([]);
+    expect(mutate("(t ->> 'arrived_at') IS NOT NULL", "(t ->> 'fare_cents') IS NOT NULL")).not.toEqual([]);
+    expect(mutate("(t ->> 'distance_km')::numeric, 0) > 0", "(t ->> 'distance_km')::numeric, 0) >= 0")).not.toEqual([]);
+    expect(mutate("coalesce((t ->> 'fare_cents')::numeric, 0) > 0\n        AND", "(t ->> 'started_at') IS NOT NULL AND")).not.toEqual([]);
+    expect(mutate("'distance_km'", "'rider_total_cents'")).not.toEqual([]);
   });
 
   it('control: a copy with the 64 raised is caught', () => {
     const broken = validBody.replace('> 64', '> 65');
-    expect(broken).not.toContain(`> ${TRIP_STATUS_MAX_CODEPOINTS}`);
+    expect(broken).not.toBe(validBody);
+    expect(statusLimitProblems(broken)).not.toEqual([]);
   });
 });

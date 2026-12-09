@@ -346,9 +346,13 @@ BEGIN
     (SELECT array_agg(polcmd::text ORDER BY polcmd::text) FROM pg_policy WHERE polrelid = 'public.fahrtenbuch_trips'::regclass)
       = ARRAY['a', 'd', 'r']::text[]);
   PERFORM _utk_ok('append-only: the review reasons of a stored trip cannot change, even for the owner',
-    _utk_state('UPDATE fahrtenbuch_trips SET review_reasons = ARRAY[]::text[], needs_review = false WHERE uber_trip_uuid IS NOT NULL') <> 'ok');
+    _utk_state('UPDATE fahrtenbuch_trips SET review_reasons = ARRAY[]::text[], needs_review = false WHERE uber_trip_uuid IS NOT NULL') = 'P0001');
+  PERFORM _utk_ok('append-only: a client updating the review reasons changes no row (no update policy)',
+    _utk_try('authenticated', adm, 'UPDATE fahrtenbuch_trips SET review_reasons = ARRAY[]::text[], needs_review = false WHERE uber_trip_uuid IS NOT NULL') = 'rows 0');
   PERFORM _utk_ok('append-only: the trip status of a stored trip cannot change, even for the owner',
-    _utk_state('UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''unknown'' AND uber_trip_uuid IS NOT NULL') <> 'ok');
+    _utk_state('UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''unknown'' AND uber_trip_uuid IS NOT NULL') = 'P0001');
+  PERFORM _utk_ok('append-only: a client updating the trip status changes no row (no update policy)',
+    _utk_try('authenticated', adm, 'UPDATE fahrtenbuch_trips SET trip_status = ''completed'' WHERE trip_status = ''unknown'' AND uber_trip_uuid IS NOT NULL') = 'rows 0');
   PERFORM _utk_ok('append-only: a client still cannot insert a pulled trip',
     _utk_try('authenticated', adm, format(
       'INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, uber_trip_uuid) VALUES (%L, %L, DATE ''2026-09-01'', ''x'', ''x'', gen_random_uuid())',
@@ -358,6 +362,9 @@ BEGIN
 
   PERFORM _utk_ok('review check: ten reasons are admitted, status_suspect among them',
     v_cd LIKE '%status_suspect%' AND (SELECT count(*) FROM regexp_matches(v_cd, '''[a-z_]+''::text', 'g')) = 10);
+  PERFORM _utk_ok('review check: needs_review true with an empty list is refused, by name',
+    _utk_try('authenticated', adm, format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, needs_review, review_reasons) VALUES (%L, %L, DATE ''2026-09-03'', ''x'', ''x'', true, ARRAY[]::text[])', co, v_up))
+      LIKE 'ERR 23514 % violates check constraint "fahrtenbuch_trips_review_check"');
   PERFORM _utk_ok('review check: an unknown reason is refused',
     _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, needs_review, review_reasons) VALUES (%L, %L, DATE ''2026-09-03'', ''x'', ''x'', true, ARRAY[''bogus''])', co, v_up)) = '23514');
 END $$;

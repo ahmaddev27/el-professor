@@ -100,6 +100,7 @@ CREATE OR REPLACE FUNCTION app_private.uber_trip_status_suspect(t jsonb)
 RETURNS boolean
 LANGUAGE plpgsql
 IMMUTABLE
+SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
@@ -646,8 +647,9 @@ BEGIN
     END IF;
   END LOOP;
   IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn)
+                   AND p.prosecdef
                    AND p.proconfig @> ARRAY['search_path=pg_catalog, public']) THEN
-    RAISE EXCEPTION 'uber trips status self-check 1: % has no fixed search_path', v_fn;
+    RAISE EXCEPTION 'uber trips status self-check 1: % is not SECURITY DEFINER with a fixed search_path', v_fn;
   END IF;
   FOREACH v_fn IN ARRAY ARRAY['app_private.uber_trip_valid(jsonb)', 'app_private.uber_trip_raw(jsonb, date)'] LOOP
     FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
@@ -762,15 +764,93 @@ BEGIN
   END IF;
   SELECT pg_get_constraintdef(oid) INTO v_def FROM pg_constraint
    WHERE conrelid = 'public.uber_trip_pull_runs'::regclass AND conname = 'uber_trip_pull_runs_outcome_check';
-  IF (SELECT count(*) FROM regexp_matches(v_def, '''[a-z_]+''::text', 'g')) <> 14 THEN
+  IF (SELECT array_agg(m[1] ORDER BY m[1]) FROM regexp_matches(v_def, '''([a-z_]+)''::text', 'g') AS m)
+     IS DISTINCT FROM (SELECT array_agg(o ORDER BY o) FROM unnest(ARRAY[
+          'imported', 'unchanged', 'nothing_to_import', 'day_uploaded', 'partner_not_ready',
+          'not_connected', 'seal_unreadable', 'token_rejected', 'partner_refused',
+          'partner_unavailable', 'partner_malformed', 'company_blocked', 'refused', 'failed']) AS o) THEN
     RAISE EXCEPTION 'uber trips status self-check 7: the outcome list is not the fourteen of 20261209100000';
   END IF;
 
   -- 8. The driver delete guard's json exclusions are 20261209100000's: this
   --    migration adds no json column.
-  IF (SELECT count(*) FROM app_private.driver_reference_json_exclusions()) <> 16
-     OR NOT EXISTS (SELECT 1 FROM app_private.driver_reference_json_exclusions() e
-                     WHERE e.tbl = 'uber_trip_pull_runs' AND e.col = 'held_back') THEN
+  IF EXISTS (
+       (SELECT e.tbl::text, e.col::text, e.reason FROM app_private.driver_reference_json_exclusions() e
+        EXCEPT
+        SELECT * FROM (VALUES
+        ('fahrtenbuch_trips', 'raw_data_json',
+         'the imported file''s own content; the trip names its drivers in columns, which are searched'),
+        ('fahrtenbuch_imports', 'source_columns_json',
+         'the file''s header names'),
+        ('import_column_mappings', 'field_map',
+         'a mapping of header names to fields'),
+        ('documents', 'content',
+         'authored document text; holds no driver id'),
+        ('document_blocks', 'content',
+         'authored document text; holds no driver id'),
+        ('subscription_plans', 'features_json',
+         'the platform''s plan catalogue; no company, no driver'),
+        ('partner_note_submissions', 'raw_payload',
+         'the partner''s own payload; the submission names our driver in its driver_id column'),
+        ('partner_receipt_submissions', 'raw_payload',
+         'the partner''s own payload; the submission names our driver in its driver_id column'),
+        ('uber_pull_runs', 'placed_drivers',
+         'the names and the action taken, never an id (20261126110000)'),
+        ('uber_pull_runs', 'held_back',
+         'the names of the drivers or earners a daily sync left untouched and why, never an id; a CHECK closes its shape (20261202100000)'),
+        ('uber_pull_runs', 'unlinked',
+         'the names of the earners a daily sync could not attribute to a driver and why, never an id; a CHECK closes its shape (20261130110000)'),
+        ('vehicle_day_plans', 'summary',
+         'a closed object of fourteen numeric keys (20261022140000); it cannot name a driver'),
+        ('historical_reconciliation_results', 'rows_json',
+         'no company column and large; the row owns its driver in driver_id, which is a foreign key'),
+        ('historical_reconciliation_results', 'corrections_json',
+         'as rows_json'),
+        ('historical_reconciliation_results', 'totals_json',
+         'as rows_json'),
+        ('uber_trip_pull_runs', 'held_back',
+         'a closed list of reasons (day_uploaded, partner_not_ready, simulated_week), never a name or an id; a CHECK closes its shape (20261209100000)')
+  
+        ) AS x(tbl, col, reason))
+       UNION ALL
+       (SELECT * FROM (VALUES
+        ('fahrtenbuch_trips', 'raw_data_json',
+         'the imported file''s own content; the trip names its drivers in columns, which are searched'),
+        ('fahrtenbuch_imports', 'source_columns_json',
+         'the file''s header names'),
+        ('import_column_mappings', 'field_map',
+         'a mapping of header names to fields'),
+        ('documents', 'content',
+         'authored document text; holds no driver id'),
+        ('document_blocks', 'content',
+         'authored document text; holds no driver id'),
+        ('subscription_plans', 'features_json',
+         'the platform''s plan catalogue; no company, no driver'),
+        ('partner_note_submissions', 'raw_payload',
+         'the partner''s own payload; the submission names our driver in its driver_id column'),
+        ('partner_receipt_submissions', 'raw_payload',
+         'the partner''s own payload; the submission names our driver in its driver_id column'),
+        ('uber_pull_runs', 'placed_drivers',
+         'the names and the action taken, never an id (20261126110000)'),
+        ('uber_pull_runs', 'held_back',
+         'the names of the drivers or earners a daily sync left untouched and why, never an id; a CHECK closes its shape (20261202100000)'),
+        ('uber_pull_runs', 'unlinked',
+         'the names of the earners a daily sync could not attribute to a driver and why, never an id; a CHECK closes its shape (20261130110000)'),
+        ('vehicle_day_plans', 'summary',
+         'a closed object of fourteen numeric keys (20261022140000); it cannot name a driver'),
+        ('historical_reconciliation_results', 'rows_json',
+         'no company column and large; the row owns its driver in driver_id, which is a foreign key'),
+        ('historical_reconciliation_results', 'corrections_json',
+         'as rows_json'),
+        ('historical_reconciliation_results', 'totals_json',
+         'as rows_json'),
+        ('uber_trip_pull_runs', 'held_back',
+         'a closed list of reasons (day_uploaded, partner_not_ready, simulated_week), never a name or an id; a CHECK closes its shape (20261209100000)')
+  
+        ) AS x(tbl, col, reason)
+        EXCEPT
+        SELECT e.tbl::text, e.col::text, e.reason FROM app_private.driver_reference_json_exclusions() e)
+     ) THEN
     RAISE EXCEPTION 'uber trips status self-check 8: the driver reference exclusions changed';
   END IF;
 END

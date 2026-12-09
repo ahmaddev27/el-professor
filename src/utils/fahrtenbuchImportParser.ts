@@ -109,7 +109,7 @@ export type ReviewReason =
  *
  * `fahrtenbuch_trips_review_check` admits exactly this set, and
  * `20261209110000` is the newest migration that defines it — the test that
- * compares the two reads whichever migration is newest, so a tenth reason
+ * compares the two reads whichever migration is newest, so an eleventh reason
  * means widening the CHECK in the same release or the build fails.
  */
 export const REVIEW_REASONS: readonly ReviewReason[] = [

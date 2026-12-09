@@ -1,5 +1,7 @@
 /*
   A ninth review reason: an order time the importer cannot read (20261023170000).
+  (20261209110000 later added a tenth, status_suspect, so the set this file
+  holds the CHECK to is ten values; the file's subject stays the ninth.)
 
   `Uhrzeit der Auftragsuebermittlung` is parsed into no column of
   `fahrtenbuch_trips`. It reaches `source_row_key`, which hashes it as TEXT,
@@ -21,7 +23,7 @@
   ## What each section says, and why it is not obvious
 
   0. The catalogue. The constraint exists under its own name, is a VALIDATED
-     CHECK, admits exactly the nine values in the parser's canonical order, and
+     CHECK, admits exactly the ten values in the parser's canonical order, and
      still carries the `needs_review` pairing. Read out of
      `pg_get_constraintdef`, so a migration that widened the set by dropping
      the pairing — which would let the flag be false on a row that names a
@@ -41,7 +43,7 @@
 
   3. What the widening did NOT loosen. `needs_review = false` beside a reason
      is still refused, `needs_review = true` beside an empty array is still
-     refused, and a tenth value nobody writes is still refused — all by the
+     refused, and an eleventh value nobody writes is still refused — all by the
      same named constraint. The set is a contract in both directions:
      `src/utils/fahrtenbuchImportParser.test.ts` compares it with
      `REVIEW_REASONS` key for key, and a value the parser cannot produce is as
@@ -266,13 +268,15 @@ BEGIN
         AND conname = 'fahrtenbuch_trips_review_check'),
     'c/true');
 
-  -- Exactly nine, in the parser's canonical order. A tenth value nobody writes
-  -- is as much a defect as a missing ninth: the set is the contract
+  -- Exactly ten, in the parser's canonical order (20261209110000 added
+  -- status_suspect after the ninth reason this file is about). An eleventh value
+  -- nobody writes is as much a defect as a missing one: the set is the contract
   -- fahrtenbuchImportParser.test.ts compares with REVIEW_REASONS.
-  PERFORM _rr_rec(2, 'it admits exactly the nine reasons, in the parser''s order',
+  PERFORM _rr_rec(2, 'it admits exactly the ten reasons, in the parser''s order',
     _rr_admitted(),
     'missing_trip_date,missing_start,unreadable_start,missing_end,unreadable_end,'
-    || 'end_before_start,missing_driver,unknown_status,unreadable_order_transmission');
+    || 'end_before_start,missing_driver,unknown_status,unreadable_order_transmission,'
+    || 'status_suspect');
 
   -- The widening must not have cost the pairing. Without it needs_review could
   -- be false on a row that names a reason, which is the state the whole family
@@ -371,7 +375,7 @@ BEGIN
     _rr_insert(NULL, ARRAY['unreadable_order_transmission']),
     'ERR 23514 fahrtenbuch_trips_review_check');
 
-  -- Restore what was SAVED, not a hard-coded nine. Measured in the negative
+  -- Restore what was SAVED, not a hard-coded set. Measured in the negative
   -- control: with the migration's widening skipped, a hard-coded restore put
   -- the ninth value back that the migration never added, so probe 13 reported
   -- a drift of the probe's own making alongside the three real failures. A
@@ -395,10 +399,10 @@ BEGIN
     _rr_insert(co_admin, ARRAY[]::text[], true),
     'ERR 23514 fahrtenbuch_trips_review_check');
 
-  -- A tenth value nobody writes. The set is a contract in both directions, and
+  -- A value no parser produces. The set is a contract in both directions, and
   -- this is the probe that fails if a future migration replaces the array with
   -- something open-ended to "make room".
-  PERFORM _rr_rec(16, 'and a tenth value no parser produces',
+  PERFORM _rr_rec(16, 'and a value no parser produces',
     _rr_insert(co_admin, ARRAY['unreadable_order_transmission', 'unreadable_pickup']),
     'ERR 23514 fahrtenbuch_trips_review_check');
 
@@ -531,7 +535,8 @@ BEGIN
   -- the catalogue claim
   IF _rr_admitted() IS DISTINCT FROM
      'missing_trip_date,missing_start,unreadable_start,missing_end,unreadable_end,'
-     || 'end_before_start,missing_driver,unknown_status,unreadable_order_transmission' THEN
+     || 'end_before_start,missing_driver,unknown_status,unreadable_order_transmission,'
+     || 'status_suspect' THEN
     v_bad := v_bad + 1;
   END IF;
 
@@ -551,7 +556,7 @@ BEGIN
     v_bad := v_bad + 1;
   END IF;
 
-  -- and a tenth value is still refused
+  -- and a value no parser produces is still refused
   IF _rr_insert(co_admin, ARRAY['unreadable_pickup'])
        IS DISTINCT FROM 'ERR 23514 fahrtenbuch_trips_review_check' THEN
     v_bad := v_bad + 1;
@@ -590,7 +595,7 @@ BEGIN
 
   -- M1. back to the eight values of 20260922100000 — the defect. Two move: the
   --     catalogue, and the insert of the ninth value. The old value, the
-  --     pairing, the tenth value and the viewer are all unaffected, which is
+  --     pairing, the unknown value and the viewer are all unaffected, which is
   --     the point of having them in the battery.
   BEGIN
     PERFORM _rr_set_admitted(ARRAY['missing_trip_date', 'missing_start', 'unreadable_start',
@@ -603,14 +608,14 @@ BEGIN
   PERFORM _rr_rec(26, 'mutation M1 (the eight-value CHECK, the original defect) moves two of six probes',
     v_m1::text, '2');
 
-  -- M2. the pairing dropped, the nine values kept. Only the pairing probe
+  -- M2. the pairing dropped, the ten values kept. Only the pairing probe
   --     moves — to `rows 1` — so a widening that cost the pairing cannot pass
   --     unnoticed, which is what self-check 3 of the migration also guards.
   BEGIN
     PERFORM _rr_set_admitted(ARRAY['missing_trip_date', 'missing_start', 'unreadable_start',
                                    'missing_end', 'unreadable_end', 'end_before_start',
                                    'missing_driver', 'unknown_status',
-                                   'unreadable_order_transmission'], false);
+                                   'unreadable_order_transmission', 'status_suspect'], false);
     v_m2 := _rr_battery();
     RAISE EXCEPTION USING ERRCODE = 'ZZ011', MESSAGE = 'rollback M2';
   EXCEPTION WHEN SQLSTATE 'ZZ011' THEN NULL;
@@ -618,19 +623,20 @@ BEGIN
   PERFORM _rr_rec(27, 'mutation M2 (the needs_review pairing dropped) moves one of six probes',
     v_m2::text, '1');
 
-  -- M3. a TENTH value admitted. Two move: the catalogue, and the probe that
-  --     requires an unknown reason to be refused. This is the control that
-  --     stops the set being read as "at least these nine".
+  -- M3. an ELEVENTH value admitted (one beyond the real ten). Two move: the
+  --     catalogue, and the probe that requires an unknown reason to be refused.
+  --     This is the control that stops the set being read as "at least these ten".
   BEGIN
     PERFORM _rr_set_admitted(ARRAY['missing_trip_date', 'missing_start', 'unreadable_start',
                                    'missing_end', 'unreadable_end', 'end_before_start',
                                    'missing_driver', 'unknown_status',
-                                   'unreadable_order_transmission', 'unreadable_pickup']);
+                                   'unreadable_order_transmission', 'status_suspect',
+                                   'unreadable_pickup']);
     v_m3 := _rr_battery();
     RAISE EXCEPTION USING ERRCODE = 'ZZ011', MESSAGE = 'rollback M3';
   EXCEPTION WHEN SQLSTATE 'ZZ011' THEN NULL;
   END;
-  PERFORM _rr_rec(28, 'mutation M3 (a tenth value admitted) moves two of six probes',
+  PERFORM _rr_rec(28, 'mutation M3 (an eleventh value admitted) moves two of six probes',
     v_m3::text, '2');
 
   -- M4. the documents page gate removed from fahrtenbuch_trips_insert. Only
