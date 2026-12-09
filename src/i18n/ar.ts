@@ -7666,4 +7666,5 @@ export const ar: PartialDictionary = {
   'partner.connect.orgUuid.missing': 'لم يتم أخذ معرّف مؤسسة Uber بعد. اضغط «Fahrer aus Reidey aktualisieren» في صفحة Fahrer.',
   'simrides.cal.fileName.notValidated': 'الشهر ليس في حالة «VALIDATED FOR EXPORT»، لذلك يحتفظ ملف Fahrtenbuch باسمه السابق وليس بالاسم على طريقة Uber.',
   'simrides.cal.fileName.orgUuidMissing': 'معرّف مؤسسة Uber غير موجود، لذلك يحتفظ ملف Fahrtenbuch باسمه السابق. اضغط «Fahrer aus Reidey aktualisieren» في صفحة Fahrer.',
+  'simrides.cal.fileName.orgUuidUnreadable': 'تعذّرت قراءة معرّف مؤسسة Uber، لذلك يحتفظ ملف Fahrtenbuch باسمه السابق. أعد تحميل الصفحة وحاول مرة أخرى.',
 };
