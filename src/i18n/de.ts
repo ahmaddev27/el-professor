@@ -8119,6 +8119,13 @@ export const de = {
   'imp.trips.status.canceledByRider':  'Storniert (Fahrgast)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'partner.connect.orgUuid.label':        'Uber-Organisation:',
+  'partner.connect.orgUuid.missing':      'Uber-Organisations-ID noch nicht übernommen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
+  'simrides.cal.fileName.notValidated':   'Der Monat ist nicht „VALIDATED FOR EXPORT“, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen und nicht den Namen wie bei Uber.',
+  'simrides.cal.fileName.orgUuidMissing': 'Die Uber-Organisations-ID fehlt, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.fileName.orgUuidUnreadable': 'Die Uber-Organisations-ID konnte nicht gelesen werden, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen. Seite neu laden und erneut versuchen.',
   'notes.rides.add':              'Fahrt hinzufügen',
   'notes.rides.addFailed':        'Die Fahrt konnte nicht gespeichert werden.',
   'notes.rides.added':            'Fahrt hinzugefügt',

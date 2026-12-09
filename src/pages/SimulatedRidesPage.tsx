@@ -37,7 +37,9 @@ import { loadRealTripRows } from '../utils/simulatedRides/realTripsLoader';
 import { loadTariffTripRows } from '../utils/simulatedRides/fareTariffLoader';
 import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAvailability';
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
-import { buildMonthReport } from '../utils/simulatedRides/monthWorkbook';
+import { buildMonthReport, reportNameBasis, type ReportNameBasis } from '../utils/simulatedRides/monthWorkbook';
+import { verifyMonth } from '../utils/simulatedRides/monthVerification';
+import { loadUberOrgUuid, type UberOrgUuidRead } from '../lib/partnerOrgUuid';
 import { buildOperationalReport } from '../utils/simulatedRides/operationalReport';
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
@@ -151,6 +153,8 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
+  // null while the read is under way: no note about the id is drawn until it has answered.
+  const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
   const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
@@ -193,6 +197,15 @@ export default function SimulatedRidesPage() {
         if (live) setLoadFailed(true);
       }
     })();
+    return () => { live = false; };
+  }, [companyId]);
+
+  // Read once per page load (and company): the Fahrtenbuch report takes Uber's file name with it.
+  useEffect(() => {
+    setUberOrgUuidRead(null);
+    if (!companyId) return;
+    let live = true;
+    void loadUberOrgUuid(companyId, supabase).then(read => { if (live) setUberOrgUuidRead(read); });
     return () => { live = false; };
   }, [companyId]);
 
@@ -352,7 +365,16 @@ export default function SimulatedRidesPage() {
     }
   };
 
-  const downloadReport = (build: typeof buildMonthReport | typeof buildOperationalReport | typeof buildMonthClosing) => {
+  const uberOrgUuid = uberOrgUuidRead?.read ? uberOrgUuidRead.value : null;
+  const naming = { uberOrgUuid };
+  const nameBasis: ReportNameBasis | null = useMemo(
+    () => (calendarResult ? reportNameBasis(verifyMonth(calendarResult), naming) : null),
+    // `naming` is rebuilt every render; its one field is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [calendarResult, uberOrgUuid],
+  );
+
+  const downloadReport = (build: (result: FullMonthResult) => { fileName: string; payload: Parameters<typeof deliverWorkbookPayload>[0] }) => {
     if (!calendarResult) return;
     try {
       const { fileName, payload } = build(calendarResult);
@@ -372,7 +394,7 @@ export default function SimulatedRidesPage() {
       const built = await buildFahrtenbuchZip(calendarResult, new Date(), {
         fetchWorkbook: payload => fetchWorkbook(payload),
         renderPdf: getStundennachweisBlob,
-      });
+      }, naming);
       triggerDownload(built.blob, built.fileName);
       setZipNotice({
         withheld: built.set.withheld.map(w => w.driverName),
@@ -456,10 +478,17 @@ export default function SimulatedRidesPage() {
       </Card>
 
       {calendarResult ? (
-        <CalendarResult result={calendarResult} onDownload={() => downloadReport(buildMonthReport)}
+        <CalendarResult result={calendarResult} onDownload={() => downloadReport(r => buildMonthReport(r, undefined, naming))}
           onDownloadOperational={() => downloadReport(buildOperationalReport)}
           onDownloadClosing={() => downloadReport(buildMonthClosing)}
           onDownloadZip={() => { void downloadZip(); }} />
+      ) : null}
+      {calendarResult && nameBasis && nameBasis !== 'uber' && !(nameBasis === 'org_uuid_missing' && uberOrgUuidRead === null) ? (
+        <Alert tone="neutral" role="note">
+          {t(nameBasis === 'not_validated' ? 'simrides.cal.fileName.notValidated'
+            : uberOrgUuidRead?.read === false ? 'simrides.cal.fileName.orgUuidUnreadable'
+              : 'simrides.cal.fileName.orgUuidMissing')}
+        </Alert>
       ) : null}
       {calendarResult && zipNotice ? (
         <div className="grid grid-cols-1 gap-3">

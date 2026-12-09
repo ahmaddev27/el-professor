@@ -8045,6 +8045,13 @@ export const en: PartialDictionary = {
   'imp.trips.status.canceledByRider':  'Cancelled (rider)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'partner.connect.orgUuid.label':        'Uber organisation:',
+  'partner.connect.orgUuid.missing':      'Uber organisation ID not taken over yet. Press “Fahrer aus Reidey aktualisieren” on the Fahrer page.',
+  'simrides.cal.fileName.notValidated':   'The month is not “VALIDATED FOR EXPORT”, so the Fahrtenbuch file keeps its earlier name and not the Uber-style one.',
+  'simrides.cal.fileName.orgUuidMissing': 'The Uber organisation ID is missing, so the Fahrtenbuch file keeps its earlier name. Press “Fahrer aus Reidey aktualisieren” on the Fahrer page.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.fileName.orgUuidUnreadable': 'The Uber organisation ID could not be read, so the Fahrtenbuch file keeps its previous name. Reload the page and try again.',
   'notes.rides.add':              'Add ride',
   'notes.rides.addFailed':        'The ride could not be saved.',
   'notes.rides.added':            'Ride added',

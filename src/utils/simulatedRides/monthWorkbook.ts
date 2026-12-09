@@ -671,6 +671,46 @@ export function reportFileName(kind: string, result: FullMonthResult, verificati
   return simulatedFileName(`${kind}_${p.year}-${mm}_${p.seed}_${verification.verdict}${routing}.xlsx`);
 }
 
+/** What the simulator's Fahrtenbuch report needs from the company to be named like Uber's file. */
+export interface ReportNaming {
+  /** The company's Uber organisation uuid as Reidey reported it, or null when none is known. */
+  uberOrgUuid: string | null;
+}
+
+/** The shape the database's CHECK holds the stored value to: lower case, 8-4-4-4-12. */
+const UBER_ORG_UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export type ReportNameBasis = 'uber' | 'org_uuid_missing' | 'not_validated';
+
+/**
+ * Why the report carries the name it does. Uber's name needs both a uuid of the
+ * stored shape and a month that passed every mandatory check; a missing id is
+ * named first because the operator can fix it and the verdict is the month's.
+ */
+export function reportNameBasis(verification: MonthVerification, naming?: ReportNaming | null): ReportNameBasis {
+  const uuid = naming?.uberOrgUuid ?? null;
+  if (uuid === null || !UBER_ORG_UUID_SHAPE.test(uuid)) return 'org_uuid_missing';
+  return verification.verdict === 'VALIDATED_FOR_EXPORT' ? 'uber' : 'not_validated';
+}
+
+/** `<YYYY-MM-01>_<YYYY-MM-DD last day>_Fahrtenbuch_<uuid>.xlsx`, from the month's own year and month only. */
+export function uberStyleFileName(year: number, month: number, uberOrgUuid: string): string {
+  const mm = String(month).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${year}-${mm}-01_${year}-${mm}-${String(lastDay).padStart(2, '0')}_Fahrtenbuch_${uberOrgUuid}.xlsx`;
+}
+
+/** The Fahrtenbuch report's name: Uber's when `reportNameBasis` allows it, else `reportFileName`'s, unchanged. */
+export function fahrtenbuchReportFileName(
+  result: FullMonthResult,
+  verification: MonthVerification,
+  naming?: ReportNaming | null,
+): string {
+  if (reportNameBasis(verification, naming) !== 'uber') return reportFileName('Monatsbericht', result, verification);
+  const p = result.provenance;
+  return uberStyleFileName(p.year, p.month, naming!.uberOrgUuid!);
+}
+
 /** The tables of the checks, in `CHECK_SHEET_ORDER`; the operational report adds its own and the source sheet. */
 export function checkTables(
   result: FullMonthResult,
@@ -774,9 +814,13 @@ export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = fal
  * sheet, the decisions) is in the operational report. Throws a German message
  * when the month is larger than the contract carries.
  */
-export function buildMonthReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
+export function buildMonthReport(
+  result: FullMonthResult,
+  verification: MonthVerification = verifyMonth(result),
+  naming?: ReportNaming | null,
+): MonthReport {
   return {
-    fileName: reportFileName('Monatsbericht', result, verification),
+    fileName: fahrtenbuchReportFileName(result, verification, naming),
     payload: assembleBookPayload(bookRows(result), result.provenance.studyMode?.enabled ?? false),
   };
 }
