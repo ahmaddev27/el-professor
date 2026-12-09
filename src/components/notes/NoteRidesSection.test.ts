@@ -9,7 +9,8 @@ import { callsOf } from '../../test-utils/fakeSupabase';
 
 const world = vi.hoisted(() => ({
   deleteReaches: true,
-  insertError: null as null | { hint?: string; message: string },
+  insertError: null as null | { hint?: string; code?: string; message: string },
+  ridesAnswer: null as null | (() => Promise<unknown>),
   showToast: vi.fn(),
   fake: null as null | ReturnType<typeof import('../../test-utils/fakeSupabase').createFakeSupabase>,
 }));
@@ -28,6 +29,14 @@ vi.mock('../../lib/supabase', async () => {
     return { data: [], error: null };
   });
   return { supabase: world.fake.client };
+});
+vi.mock('../../lib/noteRidesClient', async importOriginal => {
+  const original = await importOriginal<typeof import('../../lib/noteRidesClient')>();
+  return {
+    ...original,
+    loadNoteRides: (...args: Parameters<typeof original.loadNoteRides>) =>
+      (world.ridesAnswer ? world.ridesAnswer() : original.loadNoteRides(...args)),
+  };
 });
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ showToast: world.showToast }) }));
 vi.mock('../../contexts/LanguageContext', () => ({
@@ -64,6 +73,7 @@ const FULL = ['Hauptstr. 1', 'Flughafen', '12,5', '2026-05-06T08:00', '2026-05-0
 beforeEach(() => {
   world.deleteReaches = true;
   world.insertError = null;
+  world.ridesAnswer = null;
   world.showToast.mockReset();
   world.fake!.calls.length = 0;
 });
@@ -128,11 +138,54 @@ describe('NoteRidesSection', () => {
     expect(buttonsWithIcon(tree, 'trash')).toHaveLength(0);
   });
 
-  it('a note with no vehicle shows the line and no form, and reads nothing', async () => {
+  it('a carless note still lists its rides and can delete one, with no add form and the line in its place', async () => {
     const tree = await mount({ hasVehicle: false });
+    expect(textOf(tree)).toContain('Hauptstr. 1');
     expect(textOf(tree)).toContain('notes.rides.needVehicle');
     expect(fields(tree)).toHaveLength(0);
-    expect(world.fake!.calls).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'notes.rides.add')).toHaveLength(0);
+    await press(buttonsWithIcon(tree, 'trash')[0]);
+    expect(callsOf(world.fake!.calls, 'driver_note_rides', 'delete')).toHaveLength(1);
+    expect(toasts()).toEqual(['success:notes.rides.removed']);
+  });
+
+  it('shows the year in the list, as DD.MM.YYYY HH:mm in Berlin time', async () => {
+    const tree = await mount();
+    expect(textOf(tree)).toContain('06.05.2026 08:00');
+    expect(textOf(tree)).toContain('06.05.2026 08:45');
+  });
+
+  it('maps a check violation and a privilege error to sentences, and anything else to the generic one', async () => {
+    const cases: Array<[{ hint?: string; code?: string; message: string }, string]> = [
+      [{ code: '23514', message: 'new row violates check constraint "driver_note_rides_km_check"' }, 'notes.rides.problem.rule'],
+      [{ code: '42501', message: 'permission denied for table x' }, 'notes.rides.problem.denied'],
+      [{ hint: 'note_ride_immutable_link', message: 'raw' }, 'notes.rides.problem.immutable'],
+      [{ hint: 'company_mismatch', message: 'raw' }, 'notes.rides.problem.company'],
+      [{ message: 'duplicate key value violates something' }, 'notes.rides.addFailed'],
+    ];
+    for (const [error, key] of cases) {
+      world.showToast.mockReset();
+      world.insertError = error;
+      const tree = await mount();
+      await type(tree, FULL);
+      await press(buttonsLabelled(tree, 'notes.rides.add')[0]);
+      expect(toasts()).toEqual([`error:${key}`]);
+    }
+  });
+
+  it('a slow answer for a note that was left does not overwrite the list of the note now shown', async () => {
+    let release!: () => void;
+    world.ridesAnswer = () => new Promise(res => { release = () => res([{ ...RIDE, id: 'old', from_address: 'Alter Ort' }]); });
+    const tree = await mount();
+    world.ridesAnswer = null;
+    await act(async () => {
+      tree.update(createElement(NoteRidesSection, { noteId: 'n2', companyId: 'c1', hasVehicle: true, mayEdit: true, onChanged: () => {} }));
+    });
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+    expect(textOf(tree)).toContain('Hauptstr. 1');
+    expect(textOf(tree)).not.toContain('Alter Ort');
   });
 
   it('names the database refusal for a note that lost its vehicle', async () => {

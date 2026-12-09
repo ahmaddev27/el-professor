@@ -20,6 +20,7 @@ const world = vi.hoisted(() => ({
   /** Whether UPDATE and DELETE reach the row (the role holds the right). */
   writeReaches: true,
   showToast: vi.fn(),
+  exported: [] as Array<{ columns: Array<{ key: string }>; rows: Array<Record<string, unknown>> }[]>,
   fake: null as null | ReturnType<typeof import('../test-utils/fakeSupabase').createFakeSupabase>,
   translation: {
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}(${JSON.stringify(vars)})` : key),
@@ -51,6 +52,9 @@ vi.mock('../lib/supabase', async () => {
 });
 vi.mock('../hooks/useCompanyScope', () => ({ useCompanyScope: () => ({ can: () => world.mayEdit }) }));
 vi.mock('../contexts/SuperAdminContext', () => ({ useSuperAdmin: () => ({ effectiveCompanyId: 'company-1' }) }));
+vi.mock('../contexts/ExportPickerContext', () => ({
+  useColumnPickerExport: () => ({ sheets: (_k: string, _f: string, sheets: never) => { world.exported.push(sheets); } }),
+}));
 vi.mock('../contexts/ToastContext', () => ({ useToast: () => ({ showToast: world.showToast }) }));
 vi.mock('../contexts/LanguageContext', () => ({ useTranslation: () => world.translation }));
 vi.mock('../hooks/usePartnerCatchUp', () => ({
@@ -68,9 +72,10 @@ vi.mock('../components/ui', async importOriginal => {
     DialogContent: pass, DialogHeader: pass, DialogFooter: pass, DialogTitle: pass, DialogDescription: pass,
     // ConfirmDialog's contract, kept: confirm calls onConfirm() then onClose(),
     // cancel calls onClose() alone.
-    ConfirmDialog: (p: { open: boolean; onConfirm: () => void; onClose: () => void; confirmLabel: string; cancelLabel?: string }) =>
+    ConfirmDialog: (p: { open: boolean; onConfirm: () => void; onClose: () => void; confirmLabel: string; cancelLabel?: string; description?: string }) =>
       p.open
         ? createElement('div', null,
+            createElement('p', null, p.description),
             createElement('button', { onClick: p.onClose }, p.cancelLabel ?? 'common.cancel'),
             createElement('button', { onClick: () => { p.onConfirm(); p.onClose(); } }, p.confirmLabel))
         : null,
@@ -96,6 +101,8 @@ const toasts = () => world.showToast.mock.calls.map(c => `${c[0]}:${c[1]}`);
 beforeEach(() => {
   world.mayEdit = true;
   world.rides = [];
+  world.failRides = false;
+  world.exported.length = 0;
   world.showToast.mockReset();
   world.fake!.calls.length = 0;
 });
@@ -128,5 +135,37 @@ describe('NotesPage: rides typed on a note', () => {
     const tree = await mount();
     expect(textOf(tree)).not.toContain('notes.rides.count');
     expect(toasts()).toEqual([]);
+  });
+
+  const exportRides = async (): Promise<unknown> => {
+    const tree = await mount();
+    await press(buttonsWithIcon(tree, 'download')[0]);
+    await settle();
+    return world.exported[0][0].rows[0].rides;
+  };
+
+  it('exports the count of a note, and 0 for a note with none when the read worked', async () => {
+    world.rides = [{ id: 'r1', note_id: 'n1' }, { id: 'r2', note_id: 'n1' }];
+    expect(await exportRides()).toBe(2);
+    world.rides = [];
+    world.exported.length = 0;
+    expect(await exportRides()).toBe(0);
+  });
+
+  it('exports an empty cell, not 0, for every note when the counts read failed', async () => {
+    world.failRides = true;
+    expect(await exportRides()).toBeNull();
+  });
+
+  it('warns in the delete confirmation that the rides of the note go with it, and only when it has any', async () => {
+    world.rides = [{ id: 'r1', note_id: 'n1' }];
+    const withRides = await mount();
+    await press(buttonsWithIcon(withRides, 'trash')[0]);
+    expect(textOf(withRides)).toContain('notes.deleteWithRides');
+    world.rides = [];
+    const without = await mount();
+    await press(buttonsWithIcon(without, 'trash')[0]);
+    expect(textOf(without)).toContain('notes.deleteConfirm');
+    expect(textOf(without)).not.toContain('notes.deleteWithRides');
   });
 });

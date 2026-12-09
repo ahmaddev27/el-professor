@@ -614,6 +614,9 @@ export function NotesPage() {
     setDeleteConfirm({ open: true, noteId: id });
   };
 
+  // Unknown counts (a failed read) warn too: the dialog cannot promise there are none.
+  const deleteHasRides = rideCounts === null || (rideCounts.get(deleteConfirm.noteId) ?? 0) > 0;
+
   const confirmDeleteNote = async () => {
     const id = deleteConfirm.noteId;
     const evidence = notes.find(note => note.id === id)?.evidence_path;
@@ -802,7 +805,8 @@ export function NotesPage() {
           source: t(`notes.prov.source.${entrySourceOf(note)}`),
           review: t(`notes.prov.status.${verificationOf(note)}`),
           evidence: yesNo(Boolean(note.evidence_path)),
-          rides: rideCounts?.get(note.id) ?? 0,
+          // A failed count read is an empty cell, never a 0: a 0 claims the note has no rides.
+          rides: rideCounts ? (rideCounts.get(note.id) ?? 0) : null,
         })),
       };
 
@@ -1335,6 +1339,7 @@ export function NotesPage() {
 
             {editingNote && companyId && (
               <NoteRidesSection
+                key={editingNote.id}
                 noteId={editingNote.id}
                 companyId={companyId}
                 hasVehicle={Boolean(editingNote.car_id)}
@@ -1387,7 +1392,9 @@ export function NotesPage() {
         onClose={() => setDeleteConfirm({ open: false, noteId: '' })}
         onConfirm={confirmDeleteNote}
         title={t('notes.deleteTitle')}
-        description={t('notes.deleteConfirm')}
+        description={deleteHasRides
+          ? `${t('notes.deleteConfirm')} ${t('notes.deleteWithRides')}`
+          : t('notes.deleteConfirm')}
         confirmLabel={t('common.delete')}
         cancelLabel={t('common.cancel')}
       />

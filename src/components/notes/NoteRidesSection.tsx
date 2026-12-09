@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useTranslation } from '../../contexts/LanguageContext';
@@ -12,8 +12,14 @@ import {
 } from '../../utils/noteRideInput';
 
 const BERLIN_CLOCK = new Intl.DateTimeFormat('de-DE', {
-  timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+
+/** DD.MM.YYYY HH:mm in Berlin time, written from the parts so no locale adds a comma. */
+function berlinStamp(iso: string): string {
+  const p = Object.fromEntries(BERLIN_CLOCK.formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+  return `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}`;
+}
 const KM = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 
 interface Props {
@@ -29,7 +35,17 @@ interface Props {
 const GUARD_HINT_KEYS: Record<string, string> = {
   note_without_vehicle: 'notes.rides.needVehicle',
   company_mismatch: 'notes.rides.problem.company',
+  note_ride_immutable_link: 'notes.rides.problem.immutable',
 };
+
+/** The sentence for a refused write: the guard's hint, a check or a privilege error, else the generic one. Never the raw message. */
+function refusalKey(error: { hint?: string; code?: string } | null | undefined): string {
+  const hinted = GUARD_HINT_KEYS[error?.hint ?? ''];
+  if (hinted) return hinted;
+  if (error?.code === '23514') return 'notes.rides.problem.rule';
+  if (error?.code === '42501') return 'notes.rides.problem.denied';
+  return 'notes.rides.addFailed';
+}
 
 /** "Fahrten zur Notiz": the rides the office types on a note. The simulator's Fahrtenbuch reads them; nothing else does. */
 export function NoteRidesSection({ noteId, companyId, hasVehicle, mayEdit, onChanged }: Props) {
@@ -40,25 +56,24 @@ export function NoteRidesSection({ noteId, companyId, hasVehicle, mayEdit, onCha
   const [form, setForm] = useState<NoteRideForm>(EMPTY_NOTE_RIDE_FORM);
   const [busy, setBusy] = useState(false);
 
+  // Only the newest read may install its answer, so a slow one cannot overwrite a later list.
+  const latest = useRef(0);
   const reload = useCallback(async () => {
+    const mine = ++latest.current;
     try {
-      setRides(await loadNoteRides(supabase, companyId, noteId));
+      const loaded = await loadNoteRides(supabase, companyId, noteId);
+      if (mine !== latest.current) return;
+      setRides(loaded);
       setLoadFailed(false);
     } catch {
-      setLoadFailed(true);
+      if (mine === latest.current) setLoadFailed(true);
     }
   }, [companyId, noteId]);
 
-  useEffect(() => { if (hasVehicle) void reload(); }, [hasVehicle, reload]);
-
-  if (!hasVehicle) {
-    return (
-      <section className="rounded-control border border-line p-3">
-        <h3 className="text-sm font-medium text-fg-muted">{t('notes.rides.title')}</h3>
-        <p className="mt-1 text-xs text-fg-subtle">{t('notes.rides.needVehicle')}</p>
-      </section>
-    );
-  }
+  useEffect(() => {
+    void reload();
+    return () => { latest.current += 1; };
+  }, [reload]);
 
   const submit = async () => {
     const read = readNoteRideForm(form);
@@ -71,8 +86,7 @@ export function NoteRidesSection({ noteId, companyId, hasVehicle, mayEdit, onCha
       await reload();
       onChanged();
     } catch (error: any) {
-      const hintKey = GUARD_HINT_KEYS[error?.hint ?? ''];
-      showToast('error', hintKey ? t(hintKey as never) : error?.message || t('notes.rides.addFailed'));
+      showToast('error', t(refusalKey(error) as never));
     } finally {
       setBusy(false);
     }
@@ -118,7 +132,7 @@ export function NoteRidesSection({ noteId, companyId, hasVehicle, mayEdit, onCha
                 </p>
                 <p className="text-xs tabular-nums text-fg-subtle">
                   {ltrFigureText(`${KM.format(ride.km)} km`)}{' · '}
-                  {ltrFigureText(`${BERLIN_CLOCK.format(new Date(ride.start_at))} – ${BERLIN_CLOCK.format(new Date(ride.end_at))}`)}
+                  {ltrFigureText(`${berlinStamp(ride.start_at)} – ${berlinStamp(ride.end_at)}`)}
                   {' · '}{ltrFigureText(`${rideDurationLabel(ride.start_at, ride.end_at)} h`)}
                 </p>
               </div>
@@ -132,7 +146,8 @@ export function NoteRidesSection({ noteId, companyId, hasVehicle, mayEdit, onCha
           ))}
         </ul>
       )}
-      {mayEdit && (
+      {mayEdit && !hasVehicle && <p className="text-xs text-fg-subtle">{t('notes.rides.needVehicle')}</p>}
+      {mayEdit && hasVehicle && (
         <div className="grid gap-3" role="group" aria-label={t('notes.rides.add')}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={t('notes.rides.from')} required>
