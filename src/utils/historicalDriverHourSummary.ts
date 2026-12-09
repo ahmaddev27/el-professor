@@ -60,7 +60,14 @@ function validDriverName(raw: string | null | undefined): string | null {
   return raw.trim();
 }
 
-/** The ride's imported start and end; an end before the start rolls one day. */
+/**
+ * The ride's imported start and end, read by COLUMN NAME through the clean engine's
+ * reader. Never by position: in 96.8% of the 13959 imported rides measured on staging
+ * (27.09.2026) raw_data_json lists "Uhrzeit des Fahrtendes" before "Uhrzeit des
+ * Fahrtbeginns", and reading the first ISO value as the start once dropped nearly every
+ * ride from this summary. An end before the start rolls one day, as the fallback to
+ * trip_date + start_time / end_time needs for a ride past midnight.
+ */
 function importedTimes(trip: FahrtenbuchTrip): { startMs: number; endMs: number } {
   const startMs = parseFullDatetimeMs(resolveFullDatetime(trip, 'start'));
   let endMs = parseFullDatetimeMs(resolveFullDatetime(trip, 'end'));

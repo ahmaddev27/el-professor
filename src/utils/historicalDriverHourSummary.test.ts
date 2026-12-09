@@ -38,7 +38,8 @@ function trip(driver: string, date: string, from: string, to: string, extra: Par
     end_time: to,
     assigned_driver_name: driver,
     original_driver_name: driver,
-    raw_data_json: { 'Uhrzeit des Fahrtbeginns': `${date}T${from}:00`, 'Uhrzeit des Fahrtendes': `${endDate}T${to}:00` },
+    // The end column first, as most imported rows carry it: the times are read by name.
+    raw_data_json: { 'Uhrzeit des Fahrtendes': `${endDate}T${to}:00`, 'Uhrzeit des Fahrtbeginns': `${date}T${from}:00` },
     ...extra,
   } as unknown as FahrtenbuchTrip;
 }
@@ -176,7 +177,9 @@ describe('totals invariant', () => {
       const o = old.get(t.assigned_driver_name!) ?? { total: 0, base: 0 };
       old.set(t.assigned_driver_name!, { total: o.total + l.totalSec, base: o.base + l.baseSec });
     }
-    for (const row of summarize(trips)) {
+    const rows = summarize(trips);
+    expect(rows.map(r => r.driverName).sort()).toEqual([A, B].sort());
+    for (const row of rows) {
       expect(row.totalSec).toBe(old.get(row.driverName)!.total);
       expect(row.baseSec).toBe(old.get(row.driverName)!.base);
     }
