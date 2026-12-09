@@ -3,7 +3,7 @@ import { CALENDAR_SHIFT_LIMITS, generateFullMonth, validateFullMonth, type FullM
 import { noRealTrips, readRealTrips, type RealTripRow } from './realTrips';
 import { verifyMonth } from './monthVerification';
 import { bookRows, buildMonthReport, eventsSheetRows, NOTE_RIDE_HEADERS, ridesSheetRows, sourceSheetRows, checksSheetRows } from './monthWorkbook';
-import { isNoteRide, type GeoPoint, type PoolAddress, type SimRide } from './types';
+import { isNoteRide, type GeoPoint, type PoolAddress, type SimRide, type SimShift } from './types';
 import { DEFAULT_OPTIONS, validateRides } from './generator';
 import { pickupDriveSeconds } from './repositioning';
 import { isoWeekStart, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
@@ -435,7 +435,7 @@ describe('validateFullMonth step 3: a typed duty is judged against every OTHER b
     const ride = ridesOf(r)[0];
     const shift = r.month.shifts.find(x => x.id === ride.shiftId)!;
     // A simulated neighbour of the same driver, inside the typed duty's window.
-    const neighbour = { ...shift, id: 'S-neighbour', fromNote: false, dutyId: undefined, part: undefined };
+    const neighbour: SimShift = { ...shift, id: 'S-neighbour', fromNote: false, dutyId: undefined, part: undefined };
     const month = { ...r.month, shifts: [shift, neighbour] };
     const own = note(ride.note!.noteId, '00:00:00', '23:59:00');
     const found = validateFullMonth(month, r.period, new Map([[ID_A, [own, ...extra]]]) as never, r.provenance.settings);
