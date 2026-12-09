@@ -7722,4 +7722,10 @@ export const ar: PartialDictionary = {
   'simrides.cal.noteRide.reason.vehicle_unavailable': 'المركبة غير متاحة في هذا اليوم (فحص TÜV أو فترة تعطّل)',
   'simrides.cal.noteRide.reason.week_cap_exceeded': 'مع هذه الرحلة يتجاوز العمل 2880 دقيقة في الأسبوع',
   'simrides.cal.noteRide.row': 'الملاحظة (Notiz) {note} ({day}، {driver}): {reason}',
+  'rec2.breakdownHoliday125Rate': 'علاوة العطلة الرسمية (\u2066{percent}%\u2069)',
+  'rec2.breakdownHoliday150Rate': 'علاوة عيد الميلاد و1 مايو (\u2066{percent}%\u2069)',
+  'rec2.breakdownNight25Rate': 'علاوة العمل الليلي 20–24 و4–6 (\u2066{percent}%\u2069)',
+  'rec2.breakdownNight40Rate': 'علاوة الليل 0–4 (\u2066{percent}%\u2069 في المجموع)',
+  'rec2.breakdownSundayRate': 'علاوة يوم الأحد (\u2066{percent}%\u2069)',
+  'stn.step2.premiumHintRates': 'العلاوات (تراكمية): العمل الليلي 20–24 و4–6: \u2066+{night25}%\u2069 | الليل 0–4: \u2066+{night40}%\u2069 | الأحد: \u2066+{sunday}%\u2069 | العطلة الرسمية: \u2066+{holiday125}%\u2069 | 24 ديسمبر من الساعة 14 و25 و26 ديسمبر و1 مايو: \u2066+{holiday150}%\u2069 | السبت: بلا علاوة',
 };

@@ -8187,4 +8187,12 @@ export const de = {
   'simrides.cal.noteRide.reason.vehicle_unavailable': 'Das Fahrzeug ist an diesem Tag nicht verfügbar (TÜV oder Ausfallzeitraum)',
   'simrides.cal.noteRide.reason.week_cap_exceeded': 'Mit dieser Fahrt würden die 2880 Minuten Arbeitszeit in der Woche überschritten',
   'simrides.cal.noteRide.row':             'Notiz {note} ({day}, {driver}): {reason}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'rec2.breakdownHoliday125Rate': 'Feiertag-Zuschlag ({percent}%)',
+  'rec2.breakdownHoliday150Rate': 'Zuschlag Weihnachten und 1. Mai ({percent}%)',
+  'rec2.breakdownNight25Rate':    'Nachtarbeit-Zuschlag 20–24 und 4–6 Uhr ({percent}%)',
+  'rec2.breakdownNight40Rate':    'Nacht 0–4-Zuschlag ({percent}%, insgesamt)',
+  'rec2.breakdownSundayRate':     'Sonntag-Zuschlag ({percent}%)',
+  'stn.step2.premiumHintRates':   'Zuschläge (additiv): Nachtarbeit 20–24 und 4–6 Uhr: +{night25}% | Nacht 0–4 Uhr: +{night40}% | Sonntag: +{sunday}% | Feiertag: +{holiday125}% | 24.12. ab 14 Uhr, 25.12., 26.12., 1. Mai: +{holiday150}% | Samstag: kein Zuschlag',
 } as const;

@@ -8113,4 +8113,12 @@ export const en: PartialDictionary = {
   'simrides.cal.noteRide.reason.vehicle_unavailable': 'The vehicle is not available on this day (TÜV or an out-of-service period)',
   'simrides.cal.noteRide.reason.week_cap_exceeded': 'With this ride the 2880 minutes of work per week would be exceeded',
   'simrides.cal.noteRide.row':             'Note {note} ({day}, {driver}): {reason}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'rec2.breakdownHoliday125Rate': 'Public holiday premium ({percent}%)',
+  'rec2.breakdownHoliday150Rate': 'Christmas and 1 May premium ({percent}%)',
+  'rec2.breakdownNight25Rate':    'Night work premium 20:00–24:00 and 04:00–06:00 ({percent}%)',
+  'rec2.breakdownNight40Rate':    'Night 0–4 premium ({percent}% in total)',
+  'rec2.breakdownSundayRate':     'Sunday premium ({percent}%)',
+  'stn.step2.premiumHintRates':   'Premiums (additive): night work 20:00–24:00 and 04:00–06:00: +{night25}% | night 00:00–04:00: +{night40}% | Sunday: +{sunday}% | public holiday: +{holiday125}% | 24 Dec from 14:00, 25 Dec, 26 Dec, 1 May: +{holiday150}% | Saturday: no premium',
 };
