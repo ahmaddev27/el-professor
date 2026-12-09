@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   getWithinTimeout, mayReachNextCompany, refusalReasonOf, RUN_BUDGET_MS, MAX_UNAVAILABLE,
   berlinToday, windowDays, parseTripsBody, tripDay, daysOfRange, tripsOfDays, readyAmong, dayReason,
-  tripProblem, TRIP_CHECKS, type UberTrip,
+  tripProblem, TRIP_CHECKS, KNOWN_TRIP_STATUSES, isKnownTripStatus, type UberTrip,
 } from './uber-trips-core.ts';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -122,8 +122,13 @@ describe('parseTripsBody', () => {
     ['text not string', body([trip({ service_type: 3 })])],
     ['wall text with T', body([trip({ ordered_at: '2026-12-01T10:00:00' })])],
     ['wall text with millis', body([trip({ started_at: '2026-12-01 10:05:00.000' })])],
-    ['status unknown', body([trip({ status: 'refunded' })])],
     ['status null', body([trip({ status: null })])],
+    ['status empty', body([trip({ status: '' })])],
+    ['status blank', body([trip({ status: ' \t\n ' })])],
+    ['status number', body([trip({ status: 7 })])],
+    ['status of 65 code points', body([trip({ status: 'x'.repeat(65) })])],
+    ['status of 65 emoji', body([trip({ status: '\u{1F600}'.repeat(65) })])],
+    ['status with U+0000 (TS only: jsonb cannot hold it)', body([trip({ status: 'bad\u0000status' })])],
     ['distance negative', body([trip({ distance_km: -1 })])],
     ['distance string', body([trip({ distance_km: '4.2' })])],
     ['cents negative', body([trip({ fare_cents: -1 })])],
@@ -161,6 +166,24 @@ describe('parseTripsBody', () => {
     const nulls = Object.fromEntries(Object.keys(trip()).filter((k) => k !== 'uber_trip_uuid' && k !== 'status').map((k) => [k, null]));
     expect(parse(body([trip({ ...nulls, ordered_at: '2026-12-01 10:00:00' })])).ok).toBe(true);
     expect(parse(body([trip({ status: 'driver_cancelled' })])).ok).toBe(true);
+  });
+
+  it('an unknown status is accepted and the trip kept, beside a valid one', () => {
+    const r = parse(body([trip({ status: 'refunded' }), trip({ uber_trip_uuid: U2, status: 'completed' })]));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.trips).toHaveLength(2);
+  });
+
+  it('a status of exactly 64 code points is accepted, 65 is not', () => {
+    expect(parse(body([trip({ status: 'x'.repeat(64) })])).ok).toBe(true);
+    expect(parse(body([trip({ status: '\u{1F600}'.repeat(64) })])).ok).toBe(true);
+    expect(parse(body([trip({ status: 'x'.repeat(65) })])).ok).toBe(false);
+  });
+
+  it('knows the three named statuses and no other', () => {
+    expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
+    expect(isKnownTripStatus('completed')).toBe(true);
+    expect(isKnownTripStatus('canceled')).toBe(false);
   });
 
   it('a problem never carries row content', () => {

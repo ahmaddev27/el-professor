@@ -676,7 +676,7 @@ describe('the migration derives what the browser derives', () => {
     const newest = newestDefining('review_reasons <@ ARRAY[');
     // Named, so a failure says which file was read rather than leaving the
     // next reader to guess whether the list moved or the parser did.
-    expect(newest.file).toBe('20261023170000_review_reason_order_transmission.sql');
+    expect(newest.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
     const reasons = newest.text.match(/review_reasons <@ ARRAY\[([^\]]*)\]/);
     expect(quoted((reasons as RegExpMatchArray)[1])).toEqual([...REVIEW_REASONS]);
     // And the migration that INTRODUCED the set still names the eight it knew,
@@ -684,7 +684,7 @@ describe('the migration derives what the browser derives', () => {
     // rewrite of history: 20260922100000 ran once on every live database.
     const first = migration.match(/review_reasons <@ ARRAY\[([^\]]*)\]/);
     expect(quoted((first as RegExpMatchArray)[1])).toEqual(
-      REVIEW_REASONS.filter(r => r !== 'unreadable_order_transmission'),
+      REVIEW_REASONS.filter(r => r !== 'unreadable_order_transmission' && r !== 'status_suspect'),
     );
   });
 

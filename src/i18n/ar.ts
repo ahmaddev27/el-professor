@@ -7649,4 +7649,8 @@ export const ar: PartialDictionary = {
   'imp.pull.card.interrupted': 'توقف قبل الاكتمال',
   'imp.pull.reason.simulated_week': 'توجد رحلات محاكاة في أسبوع هذا السائق، لذلك لم تُحمَّل رحلات هذا اليوم.',
   'imp.pull.card.sharedPause': 'سحب الرحلات وسحب الأرباح يتشاركان إيقافًا واحدًا: إذا أوقفت المنصة سحب أوبر (Uber-Abruf) لشركتكم مؤقتًا، يتوقف الاثنان معًا.',
+  'imp.pull.card.reviewCount.one': 'رحلة للمراجعة',
+  'imp.pull.card.reviewCount.other': 'رحلات للمراجعة',
+  'imp.pull.card.reviewHint': 'رحلات عليها ملاحظة مراجعة، مثل حالة من المصدر غير معروفة أو متناقضة أو سائق ناقص. كلها محفوظة ولم يُهمل شيء.',
+  'imp.reason.statusSuspect': 'ملغاة، لكن فيها علامات رحلة تمت',
 };

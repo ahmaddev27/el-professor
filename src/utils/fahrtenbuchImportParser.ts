@@ -101,14 +101,15 @@ export type ReviewReason =
   | 'end_before_start'
   | 'missing_driver'
   | 'unknown_status'
-  | 'unreadable_order_transmission';
+  | 'unreadable_order_transmission'
+  | 'status_suspect';
 
 /**
  * Canonical order: review_reasons is always written in this order.
  *
  * `fahrtenbuch_trips_review_check` admits exactly this set, and
- * `20261023170000` is the newest migration that defines it — the test that
- * compares the two reads whichever migration is newest, so a tenth reason
+ * `20261209110000` is the newest migration that defines it — the test that
+ * compares the two reads whichever migration is newest, so an eleventh reason
  * means widening the CHECK in the same release or the build fails.
  */
 export const REVIEW_REASONS: readonly ReviewReason[] = [
@@ -121,6 +122,7 @@ export const REVIEW_REASONS: readonly ReviewReason[] = [
   'missing_driver',
   'unknown_status',
   'unreadable_order_transmission',
+  'status_suspect',
 ];
 
 export type SourceRowKeyBasis = 'derived_order_transmission' | 'derived_driver_start_plate';
