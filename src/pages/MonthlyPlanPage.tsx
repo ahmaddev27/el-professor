@@ -258,9 +258,10 @@ interface PlanTripRow {
   is_simulated?: boolean;
 }
 
-/** The two planning columns `mapDriverRow` in the pool does not carry. */
+/** The two planning columns `mapDriverRow` in the pool does not carry, and the staff number the hours summary prints. */
 interface DriverPlanExtras {
   id: string;
+  personalnummer: string | null;
   planning_priority: number | null;
   can_cover_other_drivers: boolean | null;
 }
@@ -709,6 +710,8 @@ export default function MonthlyPlanPage() {
   const [generating, setGenerating] = useState(false);
   const [notesFailed, setNotesFailed] = useState(false);
   const [extrasFailed, setExtrasFailed] = useState(false);
+  // Driver id to the number from the driver file; the monthly hours summary prints it and never an id.
+  const [personalnummerByDriverId, setPersonalnummerByDriverId] = useState<ReadonlyMap<string, string>>(new Map());
 
   // Any change to the inputs a plan was built from invalidates it, so screen 3
   // can never show a summary of a selection or a switch duration other than the
@@ -770,7 +773,7 @@ export default function MonthlyPlanPage() {
         extras = await fetchAll<DriverPlanExtras>(async (from, to) =>
           await supabase
             .from('drivers')
-            .select('id, planning_priority, can_cover_other_drivers')
+            .select('id, personalnummer, planning_priority, can_cover_other_drivers')
             .eq('company_id', companyId)
             .order('id', { ascending: true })
             .range(from, to),
@@ -780,6 +783,7 @@ export default function MonthlyPlanPage() {
         return;
       }
       const extraById = new Map(extras.map(e => [e.id, e]));
+      setPersonalnummerByDriverId(new Map(extras.flatMap(e => (e.personalnummer?.trim() ? [[e.id, e.personalnummer.trim()] as [string, string]] : []))));
 
       const engineTrips: PlanTripInput[] = trips.map(r => ({
         id: r.id,
@@ -2227,6 +2231,7 @@ export default function MonthlyPlanPage() {
         <MonthlyPlanDocumentsStep
           plan={storedPlan}
           companyName={companyName}
+          personalnummerByDriverId={personalnummerByDriverId}
           confirmable={plan?.validation?.confirmable === true}
           loadFailed={anyReadFailed}
           onBack={() => setStep(7)}

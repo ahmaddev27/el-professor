@@ -74,7 +74,7 @@ export async function loadTripRows(companyId: string, importId: string): Promise
 export async function loadCompanyDrivers(companyId: string): Promise<CompanyDriver[]> {
   const { data, error } = await supabase
     .from('drivers')
-    .select('id, name, status, planning_min_salary, planning_max_salary, planning_hourly_rate')
+    .select('id, name, personalnummer, status, planning_min_salary, planning_max_salary, planning_hourly_rate')
     .eq('company_id', companyId)
     .order('name', { ascending: true });
   fail(error);

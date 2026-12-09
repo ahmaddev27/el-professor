@@ -112,7 +112,8 @@ describe('the ZIP carries exactly the direct download\'s name', () => {
     const built = await buildFahrtenbuchZip(r, new Date('2026-12-01T10:00:00Z'), {
       fetchWorkbook: async () => new Blob([new Uint8Array([1, 2, 3])]),
       renderPdf: () => new Blob(['pdf']),
-    }, naming);
+      renderSummaryPdf: () => new Blob(['summary']),
+    }, undefined, naming);
     const names = Object.keys((await JSZip.loadAsync(await built.blob.arrayBuffer())).files).filter(n => n.endsWith('.xlsx'));
     expect(names).toEqual([`2026-11-01_2026-11-30_Fahrtenbuch_${UUID}.xlsx`]);
     expect(names).toEqual([build(r, undefined, naming).fileName]);

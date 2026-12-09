@@ -8045,6 +8045,10 @@ export const en: PartialDictionary = {
   'imp.trips.status.canceledByRider':  'Cancelled (rider)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'mplan.docs.hoursSummary':               'One page for the payroll: every driver, total hours and surcharge hours, taken from the Stundennachweise.',
+  'mplan.docs.tab.hoursSummary':           'Monthly hours summary',
+  'simrides.cal.result.downloadZipAll':    'Fahrtenbuch + Stundennachweise + monthly hours summary (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipAllHint': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, one Stundennachweis PDF per driver, and one page of monthly hours summary for all drivers. The hours come from the planned duties, with no rates and no amounts. Every page carries the SIMULIERT notice.',
   'partner.connect.orgUuid.label':        'Uber organisation:',
   'partner.connect.orgUuid.missing':      'Uber organisation ID not taken over yet. Press “Fahrer aus Reidey aktualisieren” on the Fahrer page.',
   'simrides.cal.fileName.notValidated':   'The month is not “VALIDATED FOR EXPORT”, so the Fahrtenbuch file keeps its earlier name and not the Uber-style one.',

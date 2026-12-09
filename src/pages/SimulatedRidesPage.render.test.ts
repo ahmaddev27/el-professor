@@ -360,15 +360,19 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    const label = 'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)';
+    const label = 'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)';
     world.zipServiceFails = true;
     await act(async () => { button(renderer.root, label).props.onClick(); });
     await settle(() => world.zipFailures.length > 0);
     expect(world.zipFailures).toEqual(['SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_' + world.runSeeds[0] + '.zip']);
     expect(world.zipDownloads).toEqual([]);
     world.zipServiceFails = false;
+    const callsBefore = fake.calls.length;
     await act(async () => { button(renderer.root, label).props.onClick(); });
     await settle(() => world.zipDownloads.length > 0);
+    // A download writes nothing: no insert, upsert, update, delete or rpc caused by the click.
+    const caused = fake.calls.slice(callsBefore).filter(c => c.table.startsWith('rpc:') || ['insert', 'upsert', 'update', 'delete'].includes(c.op));
+    expect(caused).toEqual([]);
     expect(world.zipDownloads[0]).toMatch(/^SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_.*\.zip$/);
     // The three existing downloads are untouched by the fourth.
     expect(world.delivered).toEqual([]);

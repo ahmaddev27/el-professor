@@ -27,6 +27,8 @@ const DOCUMENT_MODULES = [
   'utils/monatsplanungXlsxExport.ts',
   'utils/monthlyPlanFahrtenbuchExport.ts',
   'utils/monthlyPlanDocumentBuilders.ts',
+  'utils/hoursSummary/monthlyHoursSummary.ts',
+  'utils/hoursSummary/monthlyHoursSummaryPdf.ts',
   'utils/fahreruebersichtExport.ts',
   'utils/driverSalaryPdf.ts',
   'utils/salaryCashReceiptDocument.ts',

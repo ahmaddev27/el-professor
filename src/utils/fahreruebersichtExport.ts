@@ -1,10 +1,9 @@
 import * as XLSX from 'xlsx';
 import { writeMarkedWorkbook } from './simulatedRides/marker';
 import { downloadStyledWorkbook } from './styledWorkbookDownload';
-// The column list, the hour formatter and the month names are shared with §12's
-// payroll summary (`monthlyPlanPayrollSummary.ts`), which prints the same seven
-// Lohnart columns for the same recipient from a different source. They were
-// moved out of this file unchanged; see that module's header for why.
+// The column list, the hour formatter and the month names live in
+// `fahreruebersichtColumns.ts`; the monthly hours summary reads its month names
+// from there too. They were moved out of this file unchanged.
 import {
   FAHRERUEBERSICHT_COLUMNS,
   MONTHS_DE,
@@ -123,7 +122,7 @@ const S = {
 
 // ── Column definitions ────────────────────────────────────────────────────────
 // The list itself is `FAHRERUEBERSICHT_COLUMNS` in `fahreruebersichtColumns.ts`,
-// shared with §12's payroll summary so the two sheets cannot drift apart. The
+// kept apart from this export so the month names can be shared. The
 // local alias keeps every use below character-identical.
 
 // One column more than the shared list, right after Std. Grundlohn: the

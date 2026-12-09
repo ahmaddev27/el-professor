@@ -62,7 +62,6 @@ const INVENTORY: Record<string, Disposition> = {
   'utils/monthlyPlan/blocks.ts': 'counts', // pure block engine, no document
   'utils/monthlyPlanDocuments.ts': 'marks',
   'utils/monthlyPlanFahrtenbuchExport.ts': 'marks',
-  'utils/monthlyPlanPayrollSummary.ts': 'counts', // pure figures; the payroll builder that prints them is wrapped by markSimulated
   'utils/monthlyPlanStundennachweis.ts': 'marks',
   'utils/returnCheck/parse.ts': 'counts', // pure row reader, no document
   'utils/shiftRecommendation/types.ts': 'counts', // types only; ShiftRecommendationPage drops simulated rides before learning

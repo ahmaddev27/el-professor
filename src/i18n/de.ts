@@ -8119,6 +8119,10 @@ export const de = {
   'imp.trips.status.canceledByRider':  'Storniert (Fahrgast)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'mplan.docs.hoursSummary':               'Eine Seite für die Lohnabrechnung: alle Fahrer, Gesamtstunden und Zuschlagsstunden aus den Stundennachweisen.',
+  'mplan.docs.tab.hoursSummary':           'Monatsübersicht Arbeitsstunden',
+  'simrides.cal.result.downloadZipAll':    'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipAllHint': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, je Fahrer einem Stundennachweis als PDF und einer Seite Monatsübersicht Arbeitsstunden für alle Fahrer. Die Stunden stammen aus den geplanten Diensten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
   'partner.connect.orgUuid.label':        'Uber-Organisation:',
   'partner.connect.orgUuid.missing':      'Uber-Organisations-ID noch nicht übernommen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
   'simrides.cal.fileName.notValidated':   'Der Monat ist nicht „VALIDATED FOR EXPORT“, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen und nicht den Namen wie bei Uber.',
