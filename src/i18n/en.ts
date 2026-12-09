@@ -6860,7 +6860,7 @@ export const en: PartialDictionary = {
   'simrides.action.generate':          'Generate rides',
   'simrides.badge':                    'Simulated',
   'simrides.badge.title':              'This ride was made by the ride generator and is not a real ride.',
-  'simrides.banner.body':              'The generated rides are not real rides. Every one of them is permanently marked SIMULIERT (simulated): in the database, in the ride list and in every Fahrtenbuch file made from them. The marking cannot be removed. Never use these rides as evidence, as a Fahrtenbuch or as a basis for pay.',
+  'simrides.banner.body':              'The generated rides are not real rides. Never use them as evidence, as a Fahrtenbuch or as a basis for pay.',
   'simrides.banner.title':             'For practice, demos and testing only',
   'simrides.entry.link':               'Generate simulated rides',
   'simrides.error.generic':            'The rides could not be generated.',
@@ -7161,7 +7161,6 @@ export const en: PartialDictionary = {
   'passkey.unnamed':                  'Unnamed passkey',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.error.simulatedFile': 'This file is marked SIMULATED (ride generator). Simulated rides are not real rides and are not imported as a Fahrtenbuch.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.advanced':                 'Advanced: time zone, operating day, shifts, safety margin',
@@ -7419,7 +7418,7 @@ export const en: PartialDictionary = {
   'simrides.settings.title':            'Company simulation settings',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadClosing': 'Download month closing (SIMULIERT, with the real trips)',
+  'simrides.cal.result.downloadClosing': 'Download month closing with the real trips',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.reason.simulated_without_uber': 'Simulated rides on days for which Uber reports no row for the driver',
@@ -7594,9 +7593,9 @@ export const en: PartialDictionary = {
   'simrides.settings.seedRefused':         'The settings were not saved: the stored random value is not valid. Choose the share again and save once more.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadBook':     'Download Fahrtenbuch (1 sheet, SIMULIERT)',
-  'simrides.cal.result.downloadBookHint': 'One sheet in the 18 columns of the Uber export. It stays marked SIMULIERT (sheet name, label column, notice under the data) and the Fahrtenbuch import refuses it.',
-  'simrides.cal.result.downloadSupport':  'Download operational report (check sheets, internal, SIMULIERT)',
+  'simrides.cal.result.downloadBook':     'Download Fahrtenbuch',
+  'simrides.cal.result.downloadBookHint': 'One sheet in the 18 columns of the Uber export.',
+  'simrides.cal.result.downloadSupport':  'Download operational report (check sheets, internal)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.tariffImplausible': 'Tariff: standard (measurement not plausible)',

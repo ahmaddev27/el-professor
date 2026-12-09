@@ -414,7 +414,6 @@ export default function TripAnalysisPage() {
       year: period.year,
       fileName: selectedImport.file_name,
       generatedAtMs: Date.now(),
-      simulated: selectedImport.is_simulated === true,
     });
     showToast('success', t('ta.exported'));
   }, [result, period, selectedImport, effective, driverRows, showToast, t]);

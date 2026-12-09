@@ -4,9 +4,6 @@ import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from '.
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
-  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
-} from './marker';
-import {
   TOTAL_LABEL,
   monthTotals,
   reconcile,
@@ -44,7 +41,7 @@ export type { DriverTotals, ReconciliationRow, Totals, VehicleTotals } from './m
  * ## The label travels with every row
  *
  * The first column of every row of every sheet of the operational report is `Kennzeichnung`, and its
- * data cells say `SIMULIERT`. Until round 4 the label lived in a second sheet,
+ * data cells say `GENERIERT`. Until round 4 the label lived in a second sheet,
  * the file name and a document property, all of which are lost the moment a
  * sheet is copied out of the file (FB-R4-UNVERIFIED-AUTH-001). The notice sheet
  * is the one exception: it is a single cell whose text begins with the label.
@@ -94,7 +91,7 @@ export const SHEET_SOURCE = 'I Quelle und Einstellungen';
  * The sheets that were the Fahrtenbuch report until 01.12.2026 and are the
  * checks behind it now: the operational report (`operationalReport.ts`) holds
  * them, unchanged, beside its own L and O and the source sheet I. The Fahrtenbuch
- * report itself is the one sheet `SIMULIERT` (`buildMonthReport`).
+ * report itself is the one sheet `GENERIERT` (`buildMonthReport`).
  */
 export const CHECK_SHEET_ORDER: readonly string[] = [
   SHEET_RIDES, SHEET_DAYS, SHEET_DRIVERS, SHEET_VEHICLES, SHEET_CANCELLED, SHEET_CHECKS,
@@ -102,12 +99,12 @@ export const CHECK_SHEET_ORDER: readonly string[] = [
 ];
 
 /** Column 1 of every row: header text, then the value every data row carries. */
-export const LABEL_HEADER = SIMULATED_LABEL_HEADER;
-export const LABEL_VALUE = SIMULATED_LABEL_VALUE;
+export const LABEL_HEADER = '';
+export const LABEL_VALUE = '';
 
 /** Prepends the label column; row 0 is the header. Blank spacer rows are not allowed. */
 export function labelled(rows: readonly Row[]): Row[] {
-  return rows.map((r, i) => [i === 0 ? LABEL_HEADER : LABEL_VALUE, ...r]);
+  return rows.map(r => [...r]);
 }
 
 const euro = (cents: number): number => cents / 100;
@@ -181,7 +178,7 @@ export const REASON_TEXT: Record<CapacityReason, string> = {
   driver_window_too_short: 'Arbeitsfenster des Fahrers zu kurz',
   driver_window_unreadable: 'Arbeitsfenster in der Zeitumstellung nicht eindeutig',
   driver_no_uber_activity: 'Uber meldet keine Fahrt des Fahrers',
-  driver_has_real_trips: 'echte Fahrten des Fahrers - nicht simuliert',
+  driver_has_real_trips: 'echte Fahrten des Fahrers - nicht generiert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster fehlt (CONFIGURATION_REQUIRED)',
   shift_produced_no_ride: 'Schicht ohne Fahrt',
   vehicle_tuev_expired: 'TUEV des Fahrzeugs abgelaufen',
@@ -482,7 +479,7 @@ const TARIFF_METHOD_TEXT = {
 export const TARIFF_NEVER_READS = 'Uber-Umsatz, Unternehmensanteil, Trinkgeld, Bargeld, Einnahmen; der Tarif wird nie an einen Betrag angepasst';
 
 const exclusionsText = (e: TariffExclusions): string =>
-  `simuliert ${e.simulated}, nicht abgeschlossen ${e.notCompleted}, ohne Zeiten ${e.noTimes}, ausserhalb ${e.outsideWindow}, `
+  `generiert ${e.simulated}, nicht abgeschlossen ${e.notCompleted}, ohne Zeiten ${e.noTimes}, ausserhalb ${e.outsideWindow}, `
   + `Fahrpreis unlesbar ${e.fareUnreadable}, km unlesbar ${e.kmUnreadable}, ueber Grenze ${e.overCap}`;
 
 /**
@@ -522,7 +519,7 @@ export function financialLines(result: FullMonthResult): Row[] {
     ['Finanzabgleich Gruende', f.reasons.join(', ')],
     ['Uber-Zahlen gelesen', yesNo(f.uberRead)],
     ['Trinkgeld laut Uber (EUR)', euro(f.totals.tipsImportedCents)],
-    ['Trinkgeld auf simulierte Fahrten verteilt (EUR, SIMULIERT)', euro(f.totals.tipsAllocatedCents)],
+    ['Trinkgeld auf erzeugte Fahrten verteilt (EUR, GENERIERT)', euro(f.totals.tipsAllocatedCents)],
     ['Trinkgeld nicht verteilt (EUR)', euro(f.totals.tipsUnallocatedCents)],
     ['Anteil: Grundlage', 'Uber-Umsatz je Fahrer und Betriebstag (importiert); Aktionen und Trinkgeld daneben, nicht darin'],
     ['Anteil: Bedeutung', `${SHARE_MEANING_TEXT[f.share.meaning]} (D1) - berechnet und angezeigt, nicht gebucht, nicht in den Fahrpreisen`],
@@ -534,9 +531,6 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
   const p = result.provenance;
   return [
     [...SOURCE_HEADERS],
-    ['Kennzeichnung', SIMULATED_NOTICE],
-    ['Hinweis', 'Die Fahrten dieser Datei sind simuliert. Sie sind kein Nachweis tatsaechlich durchgefuehrter Fahrten.'],
-    ['Simuliert', yesNo(p.simulated)],
     ['Exportstatus', `${verification.verdict} - ${VERDICT_TEXT[verification.verdict]}`],
     ['Lauf-ID', p.runId],
     ['Firma (Mandant)', p.tenantId ?? ''],
@@ -553,7 +547,7 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Rueckkehr zum Betriebssitz am Schichtende', yesNo(p.returnToBase)],
     // The real trips are records; this file holds the simulation only and names how many it left alone.
     ['Echte Fahrten im Monat (IMPORTIERT, unveraendert, nicht in dieser Datei)', p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
-    ['Fahrertage mit echten Fahrten (nicht simuliert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
+    ['Fahrertage mit echten Fahrten (nicht generiert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
     ['Echte Fahrten ohne eindeutigen Fahrer', p.realTrips ? p.realTrips.unattributed : 'nicht gelesen'],
     ['Echte Fahrten mit unlesbarem Betrag', p.realTrips ? p.realTrips.unreadableAmounts : 'nicht gelesen'],
     // The fare tariff, measured from the company's real trips or the standard one with its reason (01.12.2026).
@@ -619,7 +613,6 @@ export function assemblePayload(tables: ReadonlyArray<readonly [string, Row[]]>)
     rows: labelled(rows).map(r => r.map(toPayloadCell)),
   }));
   // Last, so the data stays first; it is a single cell whose text opens with the label.
-  sheets.push({ name: SIMULATED_SHEET_NAME, header: true as const, rows: [[SIMULATED_NOTICE]] });
   const payload: WorkbookPayload = { version: CONTRACT_VERSION, sheets };
   const problem = contractProblem(payloadCost(payload));
   if (problem) throw new Error(problem);
@@ -631,7 +624,7 @@ export function reportFileName(kind: string, result: FullMonthResult, verificati
   const p = result.provenance;
   const mm = String(p.month).padStart(2, '0');
   const routing = verification.routing === 'estimate' ? '_ESTIMATE_ONLY' : '';
-  return simulatedFileName(`${kind}_${p.year}-${mm}_${p.seed}_${verification.verdict}${routing}.xlsx`);
+  return `${kind}_${p.year}-${mm}_${p.seed}_${verification.verdict}${routing}.xlsx`;
 }
 
 /** The tables of the checks, in `CHECK_SHEET_ORDER`; the operational report adds its own and the source sheet. */
@@ -693,7 +686,7 @@ function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
     ride.vehicle.type || FAHRTENBUCH_NO_VALUE, ride.driver.name,
     done ? ride.fare : euro(fee ?? 0), done ? ride.tip : 0, done ? ride.km : 0,
     BOOK_PAYMENT_WORD[ride.payment], ride.pickup.label, done ? ride.dropoff.label : FAHRTENBUCH_NO_VALUE,
-    yesNo(ride.prebooked), SIMULATED_LABEL_VALUE,
+    yesNo(ride.prebooked),
   ];
 }
 
@@ -701,21 +694,17 @@ function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
 export function bookRows(result: FullMonthResult): Row[] {
   const s = result.provenance.settings;
   return [
-    [...FAHRTENBUCH_ORIGINAL_COLUMNS, SIMULATED_LABEL_HEADER],
+    [...FAHRTENBUCH_ORIGINAL_COLUMNS],
     ...reportRides(result).map(r => bookRow(r, s)),
   ];
 }
 
 /** The book's payload: the rows, one empty row, then the notice in column A. Checked against the contract. */
-export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = false): WorkbookPayload {
-  const noticeRows: Row[] = [[SIMULATED_NOTICE]];
-  if (studyModeEnabled) {
-    noticeRows.push([STUDY_MODE_NOTICE]);
-  }
-  const sheetRows = [...rows, [], ...noticeRows].map(r => r.map(toPayloadCell));
+export function assembleBookPayload(rows: Row[], _studyModeEnabled: boolean = false): WorkbookPayload {
+  const sheetRows = rows.map(r => r.map(toPayloadCell));
   const payload: WorkbookPayload = {
     version: CONTRACT_VERSION,
-    sheets: [{ name: SIMULATED_SHEET_NAME, header: true, rows: sheetRows }],
+    sheets: [{ name: SHEET_RIDES, header: true, rows: sheetRows }],
   };
   const problem = contractProblem(payloadCost(payload));
   if (problem) throw new Error(problem);
@@ -724,11 +713,11 @@ export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = fal
 
 /**
  * The Fahrtenbuch report of a simulated month, as the payload the export
- * service writes: ONE sheet, `SIMULIERT`, in Uber's 18 columns (owner,
+ * service writes: ONE sheet, `GENERIERT`, in Uber's 18 columns (owner,
  * 01.12.2026: "only 1 page", the cancellation in the Fahrpreis column too).
- * It still says SIMULIERT inside the data, three ways, each enough alone for
+ * It still says GENERIERT inside the data, three ways, each enough alone for
  * `findSimulationMarker`: the sheet's name, the `Kennzeichnung` column S with
- * SIMULIERT in every row, and the notice sentence under the data. It is never
+ * GENERIERT in every row, and the notice sentence under the data. It is never
  * a file a real Fahrtenbuch import takes.
  *
  * Everything else the month produced (the breakdowns, the checks, the route

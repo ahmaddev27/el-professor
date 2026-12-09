@@ -2,7 +2,6 @@ import * as XLSX from 'xlsx';
 import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 import { validateDriverNotesForPlanStep, type NoteViolation } from './driverNoteValidation';
 import type { StructuredNote } from './monatsplanungPhase3';
-import { addSimulatedNotice, appendSimulatedNoticeRows, hasSimulatedRides, simulatedFileName } from './simulatedRides/marker';
 
 export type { NoteViolation };
 
@@ -385,11 +384,6 @@ export function exportFahrtenbuch({ trips, month, year, importFileName, sourceCo
   });
 
   const data: unknown[][] = [headers, ...rows];
-  // A file built from simulated rides says so: a sheet in front of the rides (an
-  // importer reads the first sheet and finds no ride columns), a line under them,
-  // and the file name. Not optional; see simulatedRides/marker.ts.
-  const simulated = hasSimulatedRides(trips);
-  if (simulated) appendSimulatedNoticeRows(data);
   const ws = XLSX.utils.aoa_to_sheet(data);
   applySourceCellFormats(ws, columns, rows);
 
@@ -403,11 +397,9 @@ export function exportFahrtenbuch({ trips, month, year, importFileName, sourceCo
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  if (simulated) addSimulatedNotice(wb, 'first');
 
   const plainName = importFileName || `Fahrtenbuch_${year}-${String(month).padStart(2, '0')}.xlsx`;
-  const filename = simulated ? simulatedFileName(plainName) : plainName;
-  XLSX.writeFile(wb, filename);
+  XLSX.writeFile(wb, plainName);
 }
 
 const MONTHS = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
@@ -482,8 +474,6 @@ export function exportFahrtenbuchAudit({ trips, month, year, importFileName, isA
   ]);
 
   const data: unknown[][] = [headers, ...rows];
-  const simulated = hasSimulatedRides(trips);
-  if (simulated) appendSimulatedNoticeRows(data);
   const ws = XLSX.utils.aoa_to_sheet(data);
 
   ws['!cols'] = [
@@ -578,6 +568,5 @@ export function exportFahrtenbuchAudit({ trips, month, year, importFileName, isA
   const prefix = isApplied ? 'Audit_angewendet' : 'Audit_Vorschau';
   const monthStr = String(month).padStart(2, '0');
   const plainName = `${prefix}_${year}-${monthStr}_${MONTHS[month - 1]}.xlsx`;
-  if (simulated) addSimulatedNotice(wb, 'first');
-  XLSX.writeFile(wb, simulated ? simulatedFileName(plainName) : plainName);
+  XLSX.writeFile(wb, plainName);
 }

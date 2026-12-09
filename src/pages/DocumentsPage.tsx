@@ -124,7 +124,7 @@ function exportSavedPDF(rec: SavedRecord): void {
   };
   const warnings = Array.isArray(rec.warnings_json) ? rec.warnings_json : [];
   exportStundennachweisAsPdf(
-    { driver: { name: driver_name, personalnummer }, month, year, rows, totals, warnings, simulated: rec.is_simulated === true },
+    { driver: { name: driver_name, personalnummer }, month, year, rows, totals, warnings },
     `Stundennachweis_${driver_name.replace(/\s+/g, '_')}_${MONTH_NAMES_DE[month - 1]}_${year}`,
   );
 }

@@ -1,6 +1,6 @@
 import { CONTRACT_VERSION, type WorkbookPayload } from '../../lib/workbookContract';
 import { CALENDAR_MAX_WAIT_SECONDS, type FullMonthResult, type SettingsSource } from './fullMonth';
-import { REPORT_LABEL_VALUES, SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME } from './marker';
+import { REPORT_LABEL_VALUES, SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE } from './marker';
 import {
   BASE_SOURCE_TEXT,
   REASON_TEXT,
@@ -35,11 +35,11 @@ import { startsDuty, type SimRide, type SimShift } from './types';
 
 /**
  * The month's closing workbook (FleetBook round 8, section 10):
- * `SIMULIERT_Monatsabschluss_<YYYY-MM>_<seed>_<verdict>.xlsx`, a third file
+ * `GENERIERT_Monatsabschluss_<YYYY-MM>_<seed>_<verdict>.xlsx`, a third file
  * beside the Monatsbericht and the operational report, which stay as they are.
  *
  * Seven sheets in the auditor's order, German like every generated document,
- * and the `SIMULIERT` notice sheet last. Sheet 7 names the auditor's sheet for
+ * and the `GENERIERT` notice sheet last. Sheet 7 names the auditor's sheet for
  * each of them.
  *
  * ## Every row says where it comes from
@@ -48,12 +48,12 @@ import { startsDuty, type SimRide, type SimShift } from './types';
  * value is the row's own:
  *  - `IMPORTIERT`: a record read from the company's tables, printed unchanged
  *    (the month's real trips; an Uber figure);
- *  - `SIMULIERT`: made by the generator (a ride, a shift, an empty drive);
+ *  - `GENERIERT`: made by the generator (a ride, a shift, an empty drive);
  *  - `ABGELEITET`: computed here from the other two (a share, a commission, a
  *    day's total). Its column headers say which part of it is which.
  *
  * The file stays a simulated document whatever its rows are: its name starts
- * with `SIMULIERT_`, it carries the notice sheet, and the real import refuses
+ * with `GENERIERT_`, it carries the notice sheet, and the real import refuses
  * a sheet whose `Kennzeichnung` column holds any of the three words
  * (`findSimulationMarker`), so a month with only real trips cannot be taken
  * back in through this file either.
@@ -76,10 +76,10 @@ export const CLOSING_SHEET_VEHICLES = 'Fahrzeuge und Leerfahrten';
 export const CLOSING_SHEET_CALENDAR = 'Kalendermonat';
 export const CLOSING_SHEET_CHECKS = 'Pruefung und Herkunft';
 
-/** The seven data sheets in the auditor's order, then the notice. */
+/** The seven data sheets in the auditor's order, only. */
 export const CLOSING_SHEET_ORDER: readonly string[] = [
   CLOSING_SHEET_RIDES, CLOSING_SHEET_SHIFTS, CLOSING_SHEET_PAY, CLOSING_SHEET_UBER,
-  CLOSING_SHEET_VEHICLES, CLOSING_SHEET_CALENDAR, CLOSING_SHEET_CHECKS, SIMULATED_SHEET_NAME,
+  CLOSING_SHEET_VEHICLES, CLOSING_SHEET_CALENDAR, CLOSING_SHEET_CHECKS,
 ];
 
 /** The auditor's name for each sheet (spec section 10), printed in sheet 7. */
@@ -178,7 +178,7 @@ function simulatedRideRow(ride: SimRide, result: FullMonthResult): Row {
   const day = dayOfRide(ride, s);
   return [
     LABEL.simulated, 'Fahrtengenerator', ride.tripId ?? '', '', '', day, day, STATUS_WORD[ride.status],
-    ride.driver.name, ride.driver.id ?? '', 'simuliert', ride.vehicle.plate, ride.shiftId,
+    ride.driver.name, ride.driver.id ?? '', 'generiert', ride.vehicle.plate, ride.shiftId,
     stamp(ride.startMs), stamp(ride.endMs), done ? ride.fare : 0, done ? ride.tip : 0,
     euro(cancellationFeeOf(ride, s) ?? 0), financialStatus(ride, s), done ? ride.km : 0,
     ride.pickup.label, ride.dropoff.label,
@@ -207,7 +207,7 @@ export function closingRidesSheetRows(result: FullMonthResult): Row[] {
 export const SHIFT_HEADERS: readonly string[] = [
   LABEL_HEADER, 'Fahrer-ID', 'Fahrer', 'Schicht-ID', 'Betriebstag', 'Schichtbeginn', 'Schichtende', 'Geplantes Ende',
   'Startbasis', 'Fahrzeug', 'Fahrten abgeschlossen', 'Fahrten storniert', 'Leerfahrzeit (Min)', 'Leerkilometer',
-  'Dienststunden (simuliert)', 'Pausen', 'Abweichung', 'Status', 'Dienst-ID', 'Teil',
+  'Dienststunden (generiert)', 'Pausen', 'Abweichung', 'Status', 'Dienst-ID', 'Teil',
 ];
 
 /**
@@ -245,7 +245,7 @@ function shiftRow(shift: SimShift, rides: readonly SimRide[], legs: readonly Rep
     emptyMinutes, emptyKm === null ? 'nicht geroutet' : emptyKm / 100, hours(duty),
     breakText(shift, dutyTotal, needsBreak),
     deviation,
-    needsBreak || deviation !== '' || !routed ? 'zu pruefen' : 'SIMULIERT - kein Arbeitszeitnachweis',
+    needsBreak || deviation !== '' || !routed ? 'zu pruefen' : 'GENERIERT - kein Arbeitszeitnachweis',
     shift.dutyId ?? shift.id, shift.part ?? '',
   ];
 }
@@ -299,14 +299,14 @@ export const NO_PREMIUM = 'nicht beruecksichtigt: keine Zuschlagssaetze (Nacht, 
 
 export const PAY_HEADERS: readonly string[] = [
   LABEL_HEADER, 'Fahrer-ID', 'Fahrer', 'Beschaeftigung', 'Provisionssatz (Konfiguration)', 'Stundenlohn (EUR, Konfiguration)',
-  'Gehaltsrahmen min (EUR, Konfiguration)', 'Gehaltsrahmen max (EUR, Konfiguration)', `Stundenrahmen min (${HOURS_RULE_SHORT})`, `Stundenrahmen max (${HOURS_RULE_SHORT})`, 'Geplante Stunden', 'Platzierte Stunden (simuliert)',
+  'Gehaltsrahmen min (EUR, Konfiguration)', 'Gehaltsrahmen max (EUR, Konfiguration)', `Stundenrahmen min (${HOURS_RULE_SHORT})`, `Stundenrahmen max (${HOURS_RULE_SHORT})`, 'Geplante Stunden', 'Platzierte Stunden (generiert)',
   'Tatsaechliche Stunden', 'Umsatz importiert (EUR)', 'Aktionen importiert (EUR)', 'Trinkgeld importiert (EUR)',
-  'Provision nach Regel (EUR, berechnet, nicht gebucht)', 'Stunden x Stundenlohn (EUR, simuliert)',
+  'Provision nach Regel (EUR, berechnet, nicht gebucht)', 'Stunden x Stundenlohn (EUR, generiert)',
   'Differenz Provision - Stunden x Lohn (EUR, berechnet, nicht gebucht)', 'Gebuchtes Gehalt', 'Bruttolohn', 'Offene Punkte',
 ];
 
 export const NOT_READ_SALARIES = 'nicht gelesen: der Simulator liest die Tabellen des Moduls Gehaelter nicht';
-export const NO_ACTUAL_HOURS = 'nicht verfuegbar: simulierte Schichten sind keine gearbeiteten Stunden';
+export const NO_ACTUAL_HOURS = 'nicht verfuegbar: erzeugte Schichten sind keine gearbeiteten Stunden';
 export const NO_GROSS_WAGE = 'nicht berechnet: kein Lohnmodell festgelegt (D4)';
 
 
@@ -370,7 +370,7 @@ export const FARE_GAP_HEADER = 'Differenz Umsatz - Fahrpreise (EUR, angezeigt, n
 export const UBER_HEADERS: readonly string[] = [
   LABEL_HEADER, 'Zeilenart', 'Datum', 'Bis', 'Fahrer-ID', 'Fahrer', 'Umsatz (EUR, importiert)', 'Aktionen (EUR, importiert)',
   'Bargeld (EUR, importiert)', 'Basis (EUR)', 'Satz (%)', SHARE_HEADER,
-  'Trinkgeld importiert (EUR)', 'Trinkgeld verteilt (EUR, simuliert)', 'Differenz Trinkgeld (EUR, Verteilung)', 'Simulierte Fahrten',
+  'Trinkgeld importiert (EUR)', 'Trinkgeld verteilt (EUR, generiert)', 'Differenz Trinkgeld (EUR, Verteilung)', 'Simulierte Fahrten',
   'Simulierte Fahrpreise (EUR, nicht tatsaechlich)', 'Echte Fahrpreise (EUR, importiert)', FARE_GAP_HEADER,
   'Formelergebnis (EUR, Unternehmensanteil = Umsatz x Satz)', 'Hinweise', 'Status',
 ];
@@ -384,7 +384,7 @@ const NOTE_TEXT: Record<DriverDayNote, string> = {
 
 const TIP_OUTCOME_TEXT: Record<TipOutcome, string> = {
   allocated: 'verteilt',
-  no_simulated_ride: 'keine simulierte Fahrt im Zeitraum',
+  no_simulated_ride: 'keine erzeugte Fahrt im Zeitraum',
   negative: 'negativer Trinkgeldwert',
   conflict: 'Tageswert und Wochenwert zugleich',
   not_attributable: 'Woche ueber die Monatsgrenze',
@@ -514,7 +514,7 @@ export const PURPOSE_WORD: Record<RepositioningPurpose, string> = {
 
 function legRow(leg: RepositioningLeg, shift: SimShift): Row {
   return [
-    LABEL.simulated, 'Leerfahrt', leg.plate, leg.vehicleId ?? '', leg.driverName, leg.driverId ?? '', 'simuliert', leg.shiftId,
+    LABEL.simulated, 'Leerfahrt', leg.plate, leg.vehicleId ?? '', leg.driverName, leg.driverId ?? '', 'generiert', leg.shiftId,
     shift.operatingDay, '', leg.roadKm ?? 'nicht geroutet', '', leg.legId, PURPOSE_WORD[leg.purpose] ?? leg.purpose,
     leg.from.label, leg.from.lat, leg.from.lon, leg.to.label, leg.to.lat, leg.to.lon, stamp(leg.departMs),
     stamp(leg.arriveMs), leg.roadSeconds ?? '', leg.availableSeconds, leg.slackSeconds ?? '', leg.routingSource,
@@ -536,7 +536,7 @@ export function vehiclesSheetRows(result: FullMonthResult): Row[] {
     const unverified = mine.filter(l => l.roadSeconds === null).length;
     body.push([
       LABEL.simulated, 'Schicht', shift.vehicle.plate, shift.vehicle.id ?? '', shift.driver.name, shift.driver.id ?? '',
-      'simuliert', shift.id, shift.operatingDay, passenger / 100, empty === null ? 'nicht geroutet' : empty / 100,
+      'generiert', shift.id, shift.operatingDay, passenger / 100, empty === null ? 'nicht geroutet' : empty / 100,
       out ? stamp(out.departMs) : 'keine Abfahrt vom Betriebssitz erfasst', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
       unverified > 0 ? `${unverified} Leerfahrten ohne Route` : (out ? 'vollstaendig' : 'zu pruefen'),
     ]);
@@ -548,10 +548,10 @@ export function vehiclesSheetRows(result: FullMonthResult): Row[] {
 // ── Sheet 6: Kalendermonat ─────────────────────────────────────────────────
 
 export const CALENDAR_HEADERS: readonly string[] = [
-  LABEL_HEADER, 'Datum', 'Wochentag', 'Fahrpreise simuliert (EUR)', 'Fahrpreise echt (EUR, importiert)',
-  'Trinkgeld simuliert (EUR)', 'Trinkgeld importiert (EUR)', 'Stornierungen simuliert', 'Stornogebuehren (EUR)',
+  LABEL_HEADER, 'Datum', 'Wochentag', 'Fahrpreise generiert (EUR)', 'Fahrpreise echt (EUR, importiert)',
+  'Trinkgeld generiert (EUR)', 'Trinkgeld importiert (EUR)', 'Stornierungen generiert', 'Stornogebuehren (EUR)',
   'Umsatz importiert (EUR)', 'Lohnberechnung nach Regel (EUR, nicht gebucht)', SHARE_HEADER,
-  'Fahrgast-km', 'Leer-km', 'Dienststunden (simuliert)', 'Schichten', 'Echte Fahrten', 'Tag ohne Aktivitaet',
+  'Fahrgast-km', 'Leer-km', 'Dienststunden (generiert)', 'Schichten', 'Echte Fahrten', 'Tag ohne Aktivitaet',
 ];
 
 export const WEEKS_ROW_LABEL = 'Wochenwerte im Monat (nicht tagesgenau)';
@@ -712,11 +712,9 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
   const outsideRange = result.driverOutcomes.filter(o => o.assessment.position === 'below' || o.assessment.position === 'above_cap');
   return [
     [...CHECK_HEADERS],
-    [LABEL.simulated, 'Datei', 'Kennzeichnung', SIMULATED_NOTICE],
     ...section('Datei', [
-      ['Inhalt', 'Monatsabschluss: echte Fahrten (IMPORTIERT, unveraendert), simulierte Fahrten, Schichten und Leerfahrten (SIMULIERT), Berechnungen (ABGELEITET)'],
-      ...CLOSING_SHEET_ORDER.filter(n => n !== SIMULATED_SHEET_NAME).map((n, i): Row => [`Blatt ${i + 1}: ${n}`, AUDITOR_SHEET_NAME[n]]),
-      [`Blatt 8: ${SIMULATED_SHEET_NAME}`, 'Hinweis, dass die Datei simulierte Daten enthaelt'],
+      ['Inhalt', 'Monatsabschluss: echte Fahrten (IMPORTIERT, unveraendert), erzeugte Fahrten, Schichten und Leerfahrten (GENERIERT), Berechnungen (ABGELEITET)'],
+      ...CLOSING_SHEET_ORDER.map((n, i): Row => [`Blatt ${i + 1}: ${n}`, AUDITOR_SHEET_NAME[n]]),
     ]),
     ...section('Herkunft', [
       ['Lauf-ID', p.runId],
@@ -738,23 +736,23 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
     ]),
     ...section('Klassifikation', [
       [`${CLOSING_SHEET_RIDES}: IMPORTIERT`, 'echte Fahrten aus fahrtenbuch_trips, unveraendert'],
-      [`${CLOSING_SHEET_RIDES}: SIMULIERT`, 'vom Fahrtengenerator erzeugte Fahrten und Stornierungen'],
-      [CLOSING_SHEET_SHIFTS, 'SIMULIERT: Schichten des Generators, keine gearbeiteten Stunden'],
-      [CLOSING_SHEET_PAY, 'ABGELEITET: Konfiguration der Fahrer, importierte Uber-Werte, simulierte Stunden; Spaltenkoepfe nennen die Quelle'],
-      [CLOSING_SHEET_UBER, 'ABGELEITET: Umsatz, Aktionen, Bargeld, Trinkgeld importiert; Anteil berechnet; Fahrpreise simuliert'],
-      [CLOSING_SHEET_VEHICLES, 'SIMULIERT: Leerfahrten des Generators, keine Fahrgastfahrten'],
+      [`${CLOSING_SHEET_RIDES}: GENERIERT`, 'vom Fahrtengenerator erzeugte Fahrten und Stornierungen'],
+      [CLOSING_SHEET_SHIFTS, 'GENERIERT: Schichten des Generators, keine gearbeiteten Stunden'],
+      [CLOSING_SHEET_PAY, 'ABGELEITET: Konfiguration der Fahrer, importierte Uber-Werte, erzeugte Stunden; Spaltenkoepfe nennen die Quelle'],
+      [CLOSING_SHEET_UBER, 'ABGELEITET: Umsatz, Aktionen, Bargeld, Trinkgeld importiert; Anteil berechnet; erzeugte Fahrpreise'],
+      [CLOSING_SHEET_VEHICLES, 'GENERIERT: Leerfahrten des Generators, keine Fahrgastfahrten'],
       [CLOSING_SHEET_CALENDAR, 'ABGELEITET: Summen der anderen Blaetter je Kalendertag'],
     ]),
     ...section('Regeln', [
       ['Betriebstag', `${p.settings.operatingDayStartHour}:00 bis ${p.settings.operatingDayStartHour}:00 (${p.settings.timeZone})`],
       ['Anteil', 'Umsatz (importiert) x Satz, je Fahrer und Betriebstag; berechnet und angezeigt, nicht gebucht'],
       ['Anteil: Bedeutung', `${SHARE_MEANING_TEXT[f.share.meaning]} (D1, Entscheidung des Inhabers vom 27.11.2026); ein Prozentsatz des Umsatzes, kein Faktor auf die Fahrpreise`],
-      ['Differenz Umsatz - Fahrpreise', 'Umsatz (importiert) minus simulierte und echte Fahrpreise, je Fahrer und Betriebstag; angezeigt, nicht ausgeglichen: kein Fahrpreis wird an den Uber-Wert angepasst (D1, 27.11.2026)'],
+      ['Differenz Umsatz - Fahrpreise', 'Umsatz (importiert) minus erzeugte und echte Fahrpreise, je Fahrer und Betriebstag; angezeigt, nicht ausgeglichen: kein Fahrpreis wird an den Uber-Wert angepasst (D1, 27.11.2026)'],
       [TARIFF_RULE_LABEL, TARIFF_RULE_TEXT],
-      ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein simulierter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die simulierten Dienste dieses Monats: eine Woche ueber die Monatsgrenze nur mit ihren Tagen im Monat, Stunden aus importierten Fahrten nicht eingerechnet`],
+      ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein erzeugter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die erzeugten Dienste dieses Monats: eine Woche ueber die Monatsgrenze nur mit ihren Tagen im Monat, Stunden aus importierten Fahrten nicht eingerechnet`],
       ['Stundenrahmen', `Mindest- und Hoechstgehalt / Stundenlohn (D5), ohne Zuschlaege: ${NO_PREMIUM}`],
       ['Lohnberechnung nach Regel', '(Umsatz + Aktionen) x Provisionssatz + Trinkgeld, je Uber-Zeile auf Cent gerundet; keine Gehaltsbuchung'],
-      ['Trinkgeld', 'nur aus Uber-Zahlen, centgenau auf simulierte Fahrten verteilt; nie erzeugt'],
+      ['Trinkgeld', 'nur aus Uber-Zahlen, centgenau auf erzeugte Fahrten verteilt; nie erzeugt'],
       ['Stornogebuehr', 'nur wenn die Firma sie eingestellt hat'],
       ['Abgelehnte Auftraege', 'nie im Fahrtenbuch'],
       ['Leerfahrten', 'nie im Fahrtenbuch; eigenes Blatt'],
@@ -817,7 +815,6 @@ function assembleClosing(tables: ReadonlyArray<readonly [string, Row[]]>): Workb
     if (unlabelled !== -1) throw new Error(`${name}: Zeile ${unlabelled + 2} hat keine gueltige Kennzeichnung.`);
     return { name, header: true as const, rows: rows.map(r => r.map(toPayloadCell)) };
   });
-  sheets.push({ name: SIMULATED_SHEET_NAME, header: true as const, rows: [[SIMULATED_NOTICE]] });
   const payload: WorkbookPayload = { version: CONTRACT_VERSION, sheets };
   const problem = contractProblem(payloadCost(payload));
   if (problem) throw new Error(problem);

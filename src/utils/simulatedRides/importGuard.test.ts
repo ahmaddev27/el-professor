@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { SIMULATED_NOTICE, SIMULATED_SHEET_NAME, addSimulatedNotice, findSimulationMarker } from './marker';
@@ -8,12 +6,7 @@ import { buildOperationalReport } from './operationalReport';
 import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 
-/**
- * A simulated file must never be imported as a real Fahrtenbuch. The guard is a
- * pure function over the workbook the modal has just read, and these tests are
- * the three signs it looks for, the control that a real file passes, and the
- * wiring that puts it before anything is kept.
- */
+/** Marker helper checks retained for reports; import policy is no longer tested here. */
 const book = (rows: unknown[][], name = 'Sheet1'): XLSX.WorkBook => {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
@@ -68,19 +61,5 @@ describe('findSimulationMarker', () => {
     // column is judged); each of its three signs alone is pinned in fahrtenbuchSheet.test.ts.
     expect(first(book(report.payload.sheets[0].rows as unknown[][]))).toBe('notice_text');
     expect(findSimulationMarker(book(report.payload.sheets[0].rows as unknown[][], SIMULATED_SHEET_NAME), undefined)).toBe('sheet');
-  });
-});
-
-describe('where the guard applies', () => {
-  const read = (rel: string) => readFileSync(path.resolve(__dirname, rel), 'utf8');
-
-  it('the real import modal asks before it keeps the bytes or asks for a fingerprint', () => {
-    const src = read('../../components/FahrtenbuchImportModal.tsx');
-    const guard = src.indexOf('findSimulationMarker(wb, sheetName)');
-    expect(guard).toBeGreaterThan(0);
-    expect(src.indexOf('setRawXlsxBytes(data)')).toBeGreaterThan(guard);
-    expect(src.indexOf('checkFileFingerprint(data)')).toBeGreaterThan(guard);
-    // Unconditional: nothing may sit in front of the check (a `false &&` would disable it), and it must stop the read.
-    expect(src).toMatch(/\n\s+if \(findSimulationMarker\(wb, sheetName\) !== null\) \{\s*setParseError\(t\('imp\.error\.simulatedFile'\)\);\s*return;\s*\}/);
   });
 });

@@ -6934,7 +6934,7 @@ export const de = {
   'simrides.action.generate':          'Fahrten erzeugen',
   'simrides.badge':                    'Simuliert',
   'simrides.badge.title':              'Diese Fahrt wurde vom Fahrtengenerator erzeugt und ist keine echte Fahrt.',
-  'simrides.banner.body':              'Die erzeugten Fahrten sind keine echten Fahrten. Jede einzelne ist dauerhaft als SIMULIERT gekennzeichnet: in der Datenbank, in der Fahrtenliste und in jeder Fahrtenbuch-Datei, die daraus entsteht. Die Kennzeichnung lässt sich nicht entfernen. Verwenden Sie diese Fahrten nie als Nachweis, Fahrtenbuch oder Lohngrundlage.',
+  'simrides.banner.body':              'Die erzeugten Fahrten sind keine echten Fahrten. Verwenden Sie diese Fahrten nie als Nachweis, Fahrtenbuch oder Lohngrundlage.',
   'simrides.banner.title':             'Nur zum Üben, Vorführen und Testen',
   'simrides.entry.link':               'Simulierte Fahrten erzeugen',
   'simrides.error.generic':            'Die Fahrten konnten nicht erzeugt werden.',
@@ -7235,7 +7235,6 @@ export const de = {
   'passkey.unnamed':                  'Unbenannter Passkey',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.error.simulatedFile': 'Diese Datei ist als SIMULIERT gekennzeichnet (Fahrtengenerator). Simulierte Fahrten sind keine echten Fahrten und werden nicht als Fahrtenbuch importiert.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.advanced':                 'Erweitert: Zeitzone, Betriebstag, Schichten, Sicherheitsreserve',
@@ -7493,7 +7492,7 @@ export const de = {
   'simrides.settings.title':            'Simulationseinstellungen des Unternehmens',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadClosing': 'Monatsabschluss herunterladen (SIMULIERT, mit echten Fahrten)',
+  'simrides.cal.result.downloadClosing': 'Monatsabschluss mit echten Fahrten herunterladen',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.reason.simulated_without_uber': 'Simulierte Fahrten an Tagen, für die Uber keine Zeile des Fahrers meldet',
@@ -7668,9 +7667,9 @@ export const de = {
   'simrides.settings.seedRefused':         'Die Einstellungen wurden nicht gespeichert: Der gespeicherte Zufallswert ist ungültig. Wählen Sie den Anteil erneut aus und speichern Sie noch einmal.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadBook':     'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)',
-  'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Blattname, Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt.',
-  'simrides.cal.result.downloadSupport':  'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)',
+  'simrides.cal.result.downloadBook':     'Fahrtenbuch herunterladen',
+  'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports.',
+  'simrides.cal.result.downloadSupport':  'Betriebsbericht herunterladen (Prüfblätter, intern)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.tariffImplausible': 'Tarif: Standard (Messung nicht plausibel)',
