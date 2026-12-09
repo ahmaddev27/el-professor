@@ -9,7 +9,7 @@ import {
 import type { RouteVerificationStatus } from './routeCheck';
 import { localHour } from './time';
 import { pointKey, type TravelModel } from './travelModel';
-import type { GeoPoint, PoolAddress, SimRide, SimShift } from './types';
+import { isNoteRide, type GeoPoint, type PoolAddress, type SimRide, type SimShift } from './types';
 
 /**
  * The empty drives of a generated month, as records of their own (external
@@ -191,7 +191,8 @@ export function buildRepositioningLegs(
   for (const shift of [...shifts].sort((a, b) => a.startMs - b.startMs || a.id.localeCompare(b.id))) {
     const list = (byShift.get(shift.id) ?? []).sort((a, b) => (a.startMs as number) - (b.startMs as number));
     if (list.length === 0) continue;
-    specs.push({
+    // A typed ride has no measured places: nothing is driven to or from it but the base, which the cases below say.
+    if (!isNoteRide(list[0])) specs.push({
       purpose: 'from_base', shift, previous: null, next: list[0],
       from: placeOf(ctx.base, ctx.baseLabel), to: placeOf(list[0].pickup, 'Abholort'),
       departMs: shift.startMs, dueMs: list[0].startMs as number, hourMs: shift.startMs,
@@ -200,6 +201,16 @@ export function buildRepositioningLegs(
       const prev = list[i - 1];
       const next = list[i];
       const prevEnd = prev.endMs as number;
+      if (isNoteRide(prev) || isNoteRide(next)) {
+        // The car goes to the base before a typed ride and leaves from it after one: the only legs there are.
+        const home = placeOf(ctx.base, ctx.baseLabel);
+        if (isNoteRide(next) && !isNoteRide(prev)) {
+          specs.push({ purpose: 'to_base', shift, previous: prev, next, from: placeOf(prev.dropoff, 'Zielort'), to: home, departMs: prevEnd, dueMs: next.startMs as number, hourMs: prevEnd });
+        } else if (!isNoteRide(next)) {
+          specs.push({ purpose: 'from_base', shift, previous: prev, next, from: home, to: placeOf(next.pickup, 'Abholort'), departMs: prevEnd, dueMs: next.startMs as number, hourMs: prevEnd });
+        }
+        continue;
+      }
       const dropoff = placeOf(prev.dropoff, 'Zielort');
       const pickup = placeOf(next.pickup, 'Abholort');
       if (next.orderTransmittedMs < prevEnd) {
@@ -214,7 +225,7 @@ export function buildRepositioningLegs(
     }
     const last = list[list.length - 1];
     const home = placeOf(ctx.base, ctx.baseLabel);
-    if (ctx.returnToBase || shift.endsAtBase) {
+    if ((ctx.returnToBase || shift.endsAtBase) && !isNoteRide(last)) {
       const lastEnd = last.endMs as number;
       specs.push({
         purpose: 'to_base', shift, previous: last, next: null,
