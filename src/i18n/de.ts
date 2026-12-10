@@ -7197,7 +7197,7 @@ export const de = {
   'passkey.subtitle':                 'Mit einem Passkey melden Sie sich ohne Passwort an � mit Fingerabdruck, Gesichtserkennung oder der PIN Ihres Ger?ts.',
   'passkey.unnamed':                  'Unbenannter Passkey',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
 
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'simrides.cal.advanced':                 'Erweitert: Zeitzone, Betriebstag, Schichten, Sicherheitsreserve',
@@ -7454,7 +7454,7 @@ export const de = {
   'simrides.settings.scope.month':      'Monat',
   'simrides.settings.title':            'Simulationseinstellungen des Unternehmens',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.downloadClosing': 'Monatsabschluss mit echten Fahrten herunterladen',
 
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
@@ -7629,10 +7629,10 @@ export const de = {
   'simrides.settings.preview.monthRandom': 'Jeder Lauf zieht einen neuen Satz aus 30�33 % f�r den Monat; der Bericht nennt ihn.',
   'simrides.settings.seedRefused':         'Die Einstellungen wurden nicht gespeichert: Der gespeicherte Zufallswert ist ung�ltig. W?hlen Sie den Anteil erneut aus und speichern Sie noch einmal.',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
-  'simrides.cal.result.downloadBook':     'Fahrtenbuch herunterladen',
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadBook': 'Fahrtenbuch herunterladen',
   'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports.',
-  'simrides.cal.result.downloadSupport':  'Betriebsbericht herunterladen (Pr�fbl?tter, intern)',
+  'simrides.cal.result.downloadSupport': 'Betriebsbericht herunterladen (Pr\u00fcfbl\u00e4tter, intern)',
 
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'simrides.cal.result.tariffImplausible': 'Tarif: Standard (Messung nicht plausibel)',
@@ -8040,16 +8040,16 @@ export const de = {
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'abr.handover.replacesWeekly': 'Bereits erfasste Betr?ge einzelner Wochen werden beim Speichern ersetzt.',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.downloadZip': 'Fahrtenbuch + Stundennachweise (ZIP)',
-  'simrides.cal.result.downloadZipHint': 'ZIP with Fahrtenbuch and one Stundennachweis per driver.',
-  'simrides.cal.zip.noSheets':           'Kein Fahrer hat einen geplanten Dienst in diesem Monat: Das ZIP enth?lt nur das Fahrtenbuch.',
-  'simrides.cal.zip.withheld':           'F�r diese Fahrer wurde kein Stundennachweis erstellt, weil ihre Zeiten nicht verwendbar sind: {names}',
-  'simrides.cal.zip.zone':               'Dieser Browser l?uft nicht in der Zeitzone Europe/Berlin. Uhrzeiten und Zuschlagsstunden (Nacht, Sonntag, Feiertag) der Stundennachweise k?nnen verschoben sein. Bitte mit einem Browser in deutscher Zeit herunterladen.',
-  'imp.autoLink.failed':          'Notizen nicht verkn�pft',
-  'imp.autoLink.failedDetail':    'Der Import ist gespeichert. Die Notizen konnten nicht automatisch mit Fahrten verkn�pft werden; sie lassen sich in den Notizen von Hand zuordnen.',
-  'imp.autoLink.linked':          '{count} Notizen automatisch mit Fahrten verkn�pft.',
-  'imp.autoLink.title':           'Notizen verkn�pft',
+  'simrides.cal.result.downloadZipHint': 'Ein ZIP mit dem Fahrtenbuch und je Fahrer einem Stundennachweis als PDF.',
+  'simrides.cal.zip.noSheets':           'Kein Fahrer hat einen geplanten Dienst in diesem Monat: Das ZIP enthält nur das Fahrtenbuch.',
+  'simrides.cal.zip.withheld':           'Für diese Fahrer wurde kein Stundennachweis erstellt, weil ihre Zeiten nicht verwendbar sind: {names}',
+  'simrides.cal.zip.zone':               'Dieser Browser läuft nicht in der Zeitzone Europe/Berlin. Uhrzeiten und Zuschlagsstunden (Nacht, Sonntag, Feiertag) der Stundennachweise können verschoben sein. Bitte mit einem Browser in deutscher Zeit herunterladen.',
+  'imp.autoLink.failed':          'Notizen nicht verknüpft',
+  'imp.autoLink.failedDetail':    'Der Import ist gespeichert. Die Notizen konnten nicht automatisch mit Fahrten verknüpft werden; sie lassen sich in den Notizen von Hand zuordnen.',
+  'imp.autoLink.linked':          '{count} Notizen automatisch mit Fahrten verknüpft.',
+  'imp.autoLink.title':           'Notizen verknüpft',
   'noteTrips.state.automatic':    'automatisch',
   'notes.trips.rideReidey':       'Fahrt laut Reidey: {time}',
   'notes.trips.rideReidey.route': 'Fahrt laut Reidey: {time} � {route}',
@@ -8112,11 +8112,11 @@ export const de = {
   'imp.trips.status.canceledByDriver': 'Storniert (Fahrer)',
   'imp.trips.status.canceledByRider':  'Storniert (Fahrgast)',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
-  'mplan.docs.hoursSummary':               'Eine Seite f�r die Lohnabrechnung: alle Fahrer, Gesamtstunden und Zuschlagsstunden aus den Stundennachweisen.',
-  'mplan.docs.tab.hoursSummary':           'Monats�bersicht Arbeitsstunden',
-  'simrides.cal.result.downloadZipAll': 'Fahrtenbuch + Stundennachweise + monthly hours summary (ZIP)',
-  'simrides.cal.result.downloadZipAllHint': 'ZIP with Fahrtenbuch, Stundennachweise and the monthly hours summary.',
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'mplan.docs.hoursSummary':               'Eine Seite für die Lohnabrechnung: alle Fahrer, Gesamtstunden und Zuschlagsstunden aus den Stundennachweisen.',
+  'mplan.docs.tab.hoursSummary':           'Monatsübersicht Arbeitsstunden',
+  'simrides.cal.result.downloadZipAll': 'Fahrtenbuch + Stundennachweise + Monats\u00fcbersicht (ZIP)',
+  'simrides.cal.result.downloadZipAllHint': 'Ein ZIP mit dem Fahrtenbuch, je Fahrer einem Stundennachweis und der Monats\u00fcbersicht der Arbeitsstunden.',
   'partner.connect.orgUuid.label':        'Uber-Organisation:',
   'partner.connect.orgUuid.missing':      'Uber-Organisations-ID noch nicht �bernommen. Auf der Fahrer-Seite �Fahrer aus Reidey aktualisieren� dr�cken.',
   'simrides.cal.fileName.notValidated':   'Der Monat ist nicht �VALIDATED FOR EXPORT�, deshalb tr?gt die Fahrtenbuch-Datei den bisherigen Namen und nicht den Namen wie bei Uber.',

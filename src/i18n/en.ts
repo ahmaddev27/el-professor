@@ -7123,7 +7123,7 @@ export const en: PartialDictionary = {
   'passkey.subtitle':                 'A passkey signs you in without a password � with your fingerprint, your face or your device PIN.',
   'passkey.unnamed':                  'Unnamed passkey',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
 
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'simrides.cal.advanced':                 'Advanced: time zone, operating day, shifts, safety margin',
@@ -7380,8 +7380,8 @@ export const en: PartialDictionary = {
   'simrides.settings.scope.month':      'Month',
   'simrides.settings.title':            'Company simulation settings',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
-  'simrides.cal.result.downloadClosing': 'Download month closing with the real trips',
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadClosing': 'Monatsabschluss mit echten Fahrten herunterladen',
 
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'simrides.cal.fin.reason.simulated_without_uber': 'Simulated rides on days for which Uber reports no row for the driver',
@@ -7555,10 +7555,10 @@ export const en: PartialDictionary = {
   'simrides.settings.preview.monthRandom': 'Each run draws a new rate from 30�33 % for the month; the report names it.',
   'simrides.settings.seedRefused':         'The settings were not saved: the stored random value is not valid. Choose the share again and save once more.',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
-  'simrides.cal.result.downloadBook':     'Download Fahrtenbuch',
-  'simrides.cal.result.downloadBookHint': 'One sheet in the 18 columns of the Uber export.',
-  'simrides.cal.result.downloadSupport':  'Download operational report (check sheets, internal)',
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadBook': 'Fahrtenbuch herunterladen',
+  'simrides.cal.result.downloadBookHint': 'A table in the 18 columns of the Uber export.',
+  'simrides.cal.result.downloadSupport': 'Betriebsbericht herunterladen (Pr\u00fcfbl\u00e4tter, intern)',
 
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'simrides.cal.result.tariffImplausible': 'Tariff: standard (measurement not plausible)',
@@ -7966,9 +7966,9 @@ export const en: PartialDictionary = {
   // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
   'abr.handover.replacesWeekly': 'Amounts already recorded for individual weeks are replaced when you save.',
 
-  // ?? Added by scripts/i18n-merge.mjs ??????????????????????????????????????
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.downloadZip': 'Fahrtenbuch + Stundennachweise (ZIP)',
-  'simrides.cal.result.downloadZipHint': 'ZIP with Fahrtenbuch and one Stundennachweis per driver.',
+  'simrides.cal.result.downloadZipHint': 'A ZIP with the Fahrtenbuch and one Stundennachweis PDF per driver.',
   'simrides.cal.zip.noSheets':           'No driver has a planned duty this month: the ZIP holds the Fahrtenbuch only.',
   'simrides.cal.zip.withheld':           'No Stundennachweis was created for these drivers because their times are not usable: {names}',
   'simrides.cal.zip.zone':               'This browser is not in the Europe/Berlin time zone. Clock times and premium hours (night, Sunday, holiday) on the Stundennachweise may be shifted. Please download from a browser set to German time.',
@@ -8042,7 +8042,7 @@ export const en: PartialDictionary = {
   'mplan.docs.hoursSummary':               'One page for the payroll: every driver, total hours and surcharge hours, taken from the Stundennachweise.',
   'mplan.docs.tab.hoursSummary':           'Monthly hours summary',
   'simrides.cal.result.downloadZipAll': 'Fahrtenbuch + Stundennachweise + monthly hours summary (ZIP)',
-  'simrides.cal.result.downloadZipAllHint': 'ZIP with Fahrtenbuch, Stundennachweise and the monthly hours summary.',
+  'simrides.cal.result.downloadZipAllHint': 'A ZIP with the Fahrtenbuch, one Stundennachweis PDF per driver, and the monthly hours summary.',
   'partner.connect.orgUuid.label':        'Uber organisation:',
   'partner.connect.orgUuid.missing':      'Uber organisation ID not taken over yet. Press �Fahrer aus Reidey aktualisieren� on the Fahrer page.',
   'simrides.cal.fileName.notValidated':   'The month is not �VALIDATED FOR EXPORT�, so the Fahrtenbuch file keeps its earlier name and not the Uber-style one.',

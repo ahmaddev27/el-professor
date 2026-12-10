@@ -370,7 +370,7 @@ export const FARE_GAP_HEADER = 'Differenz Umsatz - Fahrpreise (EUR, angezeigt, n
 export const UBER_HEADERS: readonly string[] = [
   LABEL_HEADER, 'Zeilenart', 'Datum', 'Bis', 'Fahrer-ID', 'Fahrer', 'Umsatz (EUR, importiert)', 'Aktionen (EUR, importiert)',
   'Bargeld (EUR, importiert)', 'Basis (EUR)', 'Satz (%)', SHARE_HEADER,
-  'Trinkgeld importiert (EUR)', 'Trinkgeld verteilt (EUR, generiert)', 'Differenz Trinkgeld (EUR, Verteilung)', 'Simulierte Fahrten',
+  'Trinkgeld importiert (EUR)', 'Trinkgeld verteilt (EUR, generiert)', 'Differenz Trinkgeld (EUR, Verteilung)', 'Generierte Fahrten',
   'Simulierte Fahrpreise (EUR, nicht tatsaechlich)', 'Echte Fahrpreise (EUR, importiert)', FARE_GAP_HEADER,
   'Formelergebnis (EUR, Unternehmensanteil = Umsatz x Satz)', 'Hinweise', 'Status',
 ];

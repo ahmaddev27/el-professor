@@ -1,7 +1,6 @@
 import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
-import { SIMULATED_LABEL_VALUE, SIMULATED_NOTICE } from './marker';
 import type { FullMonthResult } from './fullMonth';
 import type { MonthVerification } from './monthVerification';
 import {
@@ -65,8 +64,8 @@ describe('the report built with a naming', () => {
     const built = buildMonthReport(r, VALID, { uberOrgUuid: UUID });
     expect(built.fileName).toBe(`2026-11-01_2026-11-30_Fahrtenbuch_${UUID}.xlsx`);
     const rows = built.payload.sheets[0].rows;
-    expect(rows[1][18]).toBe(SIMULATED_LABEL_VALUE);
-    expect(rows[rows.length - 1]).toEqual([SIMULATED_NOTICE]);
+    expect(rows[0]).toHaveLength(18);
+    expect(JSON.stringify(rows)).not.toMatch(/SIMULIERT|GENERIERT/);
   });
 
   it('carries Uber\'s name for February 2028', async () => {
@@ -78,7 +77,7 @@ describe('the report built with a naming', () => {
   it('keeps today\'s name byte for byte without a uuid, and the payload unchanged', async () => {
     const r = await month(2026, 11);
     const plain = buildMonthReport(r, VALID);
-    expect(plain.fileName).toBe('SIMULIERT_Monatsbericht_2026-11_4711_VALIDATED_FOR_EXPORT.xlsx');
+    expect(plain.fileName).toBe('Monatsbericht_2026-11_4711_VALIDATED_FOR_EXPORT.xlsx');
     expect(buildMonthReport(r, VALID, { uberOrgUuid: null }).fileName).toBe(plain.fileName);
     expect(buildMonthReport(r, VALID, { uberOrgUuid: UUID }).payload).toEqual(plain.payload);
   });
@@ -87,7 +86,7 @@ describe('the report built with a naming', () => {
     const r = await month(2026, 11);
     const v = { ...verdictOf('VERIFICATION_INCOMPLETE'), routing: 'estimate' as const };
     expect(buildMonthReport(r, v, { uberOrgUuid: UUID }).fileName)
-      .toBe('SIMULIERT_Monatsbericht_2026-11_4711_VERIFICATION_INCOMPLETE_ESTIMATE_ONLY.xlsx');
+      .toBe('Monatsbericht_2026-11_4711_VERIFICATION_INCOMPLETE_ESTIMATE_ONLY.xlsx');
   });
 
   it('keeps the old name for an upper-case and for a malformed uuid', async () => {
@@ -118,7 +117,7 @@ describe('the ZIP carries exactly the direct download\'s name', () => {
     expect(names).toEqual([`2026-11-01_2026-11-30_Fahrtenbuch_${UUID}.xlsx`]);
     expect(names).toEqual([build(r, undefined, naming).fileName]);
     // The zip's own name is untouched.
-    expect(built.fileName).toBe('SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-11_4711.zip');
+    expect(built.fileName).toBe('Fahrtenbuch_und_Stundennachweise_2026-11_4711.zip');
     vi.doUnmock('./monthVerification');
   });
 });

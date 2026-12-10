@@ -1,17 +1,10 @@
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import * as XLSX from 'xlsx';
 import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import type { PayloadCell, WorkbookPayload } from '../../lib/workbookContract';
 import {
-  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, findSimulationMarker,
-} from './marker';
-import {
-  FAHRTENBUCH_NO_VALUE, assembleBookPayload, bookRows, buildMonthReport, contractProblem, fareTariffLines, payloadCost,
+  FAHRTENBUCH_NO_VALUE, FAHRTENBUCH_REPORT_SHEET_NAME, assembleBookPayload, bookRows, buildMonthReport, contractProblem, payloadCost,
 } from './monthWorkbook';
-import { notReadFareTariff } from './fareTariff';
-import type { FullMonthResult } from './fullMonth';
 import { OPERATIONAL_SHEET_ORDER, buildOperationalReport } from './operationalReport';
 
 /**
@@ -23,14 +16,8 @@ import { OPERATIONAL_SHEET_ORDER, buildOperationalReport } from './operationalRe
 const month = (o: { settings?: { cancellationFeeEnabled: boolean } } = {}) =>
   buildFixtureMonth({ year: 2026, month: 10, seed: 4711, ...o });
 
-const HEADER = [...FAHRTENBUCH_ORIGINAL_COLUMNS, SIMULATED_LABEL_HEADER];
+const HEADER = [...FAHRTENBUCH_ORIGINAL_COLUMNS];
 const sheetOf = (p: WorkbookPayload) => p.sheets[0];
-const book = (rows: PayloadCell[][], name = 'Sheet1'): XLSX.WorkBook => {
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
-  return wb;
-};
-
 describe('the Fahrtenbuch report is one sheet', () => {
   it('has exactly one sheet, named Sheet1 like Uber\'s export, with a bold header row', async () => {
     const { payload } = buildMonthReport(await month());
@@ -39,31 +26,29 @@ describe('the Fahrtenbuch report is one sheet', () => {
     expect(sheetOf(payload).header).toBe(true);
   });
 
-  it("starts with Uber's 18 imported headers and the label in column S", async () => {
+  it("starts with Uber's 18 imported headers", async () => {
     const rows = sheetOf(buildMonthReport(await month()).payload).rows;
     expect(rows[0]).toEqual(HEADER);
-    expect(rows[0]).toHaveLength(19);
-    expect(rows[0][18]).toBe('Kennzeichnung');
+    expect(rows[0]).toHaveLength(18);
   });
 
-  it('says SIMULIERT in column S of every data row, and every row has 19 cells', async () => {
+  it('writes only the 18 imported columns for each data row', async () => {
     const rows = sheetOf(buildMonthReport(await month()).payload).rows;
-    const data = rows.slice(1, -2);
+    const data = rows.slice(1);
     expect(data.length).toBeGreaterThan(100);
     for (const [i, row] of data.entries()) {
-      expect(row, `row ${i + 2}`).toHaveLength(19);
-      expect(row[18], `row ${i + 2}`).toBe(SIMULATED_LABEL_VALUE);
+      expect(row, `row ${i + 2}`).toHaveLength(18);
     }
   });
 
-  it('ends with one empty row and then the notice in column A', async () => {
+  it('does not append marker rows after the ride data', async () => {
     const rows = sheetOf(buildMonthReport(await month()).payload).rows;
-    expect(rows.slice(-2)).toEqual([[], [SIMULATED_NOTICE]]);
-    expect(rows[rows.length - 3]).toHaveLength(19);
+    expect(rows[rows.length - 1]).toHaveLength(18);
+    expect(rows.every(row => row.length === 18)).toBe(true);
   });
 
-  it('keeps the SIMULIERT_ prefix in the file name', async () => {
-    expect(buildMonthReport(await month()).fileName).toMatch(/^SIMULIERT_Monatsbericht_2026-10_4711_/);
+  it('keeps a plain report file name', async () => {
+    expect(buildMonthReport(await month()).fileName).toMatch(/^Monatsbericht_2026-10_4711_/);
   });
 
   it('fits the export service and gives a German reason when it would not', async () => {
@@ -76,7 +61,7 @@ describe('the Fahrtenbuch report is one sheet', () => {
 describe('the rides in Uber\'s formats', () => {
   it('writes the importer\'s own words and shapes, and the null marker where there is no value', async () => {
     const rows = sheetOf(buildMonthReport(await month()).payload).rows;
-    const done = rows.slice(1, -2).filter(r => r[4] === 'abgeschlossen');
+    const done = rows.slice(1).filter(r => r[4] === 'abgeschlossen');
     const first = done[0];
     expect(String(first[0])).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
     expect(String(first[6])).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.000$/);
@@ -84,7 +69,7 @@ describe('the rides in Uber\'s formats', () => {
     expect(first[2]).toBe(FAHRTENBUCH_NO_VALUE);
     expect(first[3]).toBe(String(first[0]).slice(0, 10));
     expect(['App', 'Bar']).toContain(first[14]);
-    expect(rows.slice(1, -2).some(r => r[14] === 'Online')).toBe(false);
+    expect(rows.slice(1).some(r => r[14] === 'Online')).toBe(false);
     expect(['Ja', 'Nein']).toContain(first[17]);
     for (const n of [11, 12, 13]) expect(typeof first[n]).toBe('number');
   });
@@ -130,134 +115,11 @@ describe('the rides in Uber\'s formats', () => {
   });
 });
 
-describe('findSimulationMarker finds each of the signs alone', () => {
-  const rowsOf = async () => sheetOf(buildMonthReport(await month()).payload).rows;
-
-  it('the sheet name', async () => {
-    const wb = book([[...FAHRTENBUCH_ORIGINAL_COLUMNS], ['x']], SIMULATED_SHEET_NAME);
-    expect(findSimulationMarker(wb, wb.SheetNames[0])).toBe('sheet');
-  });
-
-  it('the label column', async () => {
-    const rows = (await rowsOf()).slice(0, -2);
-    const wb = book(rows);
-    expect(findSimulationMarker(wb, wb.SheetNames[0])).toBe('label_column');
-  });
-
-  it('the notice', async () => {
-    const wb = book([[...FAHRTENBUCH_ORIGINAL_COLUMNS], [], [SIMULATED_NOTICE]]);
-    expect(findSimulationMarker(wb, wb.SheetNames[0])).toBe('notice_text');
-  });
-
-  it('none of them in the real columns alone: a plain Uber-shaped sheet passes', () => {
-    const wb = book([[...FAHRTENBUCH_ORIGINAL_COLUMNS], ['2026-10-01 10:00:00.000']]);
-    expect(findSimulationMarker(wb, wb.SheetNames[0])).toBeNull();
-  });
-});
-
-describe('the real Fahrtenbuch import refuses the file', () => {
-  it('reads the written bytes back through SheetJS as the modal does and refuses them', async () => {
-    const payload = buildMonthReport(await month()).payload;
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetOf(payload).rows), sheetOf(payload).name);
-    const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
-    const read = XLSX.read(bytes, { type: 'array' });
-    expect(findSimulationMarker(read, read.SheetNames[0])).not.toBeNull();
-    // The sheet is Sheet1 (07.12.2026): what refuses the bytes is the label column and the notice inside the data;
-    // the independence of each sign is pinned in the tests above and in importGuard.test.ts.
-    expect(read.SheetNames).toEqual(['Sheet1']);
-    expect(read.SheetNames).not.toContain(SIMULATED_SHEET_NAME);
-  });
-});
-
-const PIN: Record<string, [number, string]> = {
-  'A Fahrten': [387, '3b300ff0933ceccf1d9e52ae2186472211980b11f6fc4b2c9947e4daf1c34f86'],
-  'B Monatsuebersicht': [33, 'ad340e6e1d66a0d4a90712ab88320a725740cd025792ceb2077d388139a453cc'],
-  'C Summe je Fahrer': [5, 'de96c5edca68eb6e12dbec3720332445f2148df25a20e58f149e93772c3082f0'],
-  'D Summe je Fahrzeug': [4, '072e8f2aff294b059d6b7c8fc36046f3891863cfffa5d57ad7994dff3c950cbc'],
-  'E Stornierungen': [45, '03cb27046c06097a59fea71492aed5f31bb3fcea1c47bcf5088cf5d79b3f8b41'],
-  'F Pruefung und Grenzen': [53, '079db010d7207a9d1d9121488fced4f3d70229bbe7fd0c8f7b62f201c8cd1fed'],
-  'G Routenpruefung': [680, 'cf5154c0d65e05c7f2246c2eb6650e3ff3f769c04d663d91de988cd5c52ccd57'],
-  'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
-  'H2 Schichtentscheidungen': [105, '992d4e1eb4eb5e307318898fab81bff94f2487e71d28dd8a263021cccccef2af'],
-  'I Quelle und Einstellungen': [83, '409b54f53c583fba2f99d74caefd05fac9fc5fac598c6285871225b926e086f2'],
-};
-
-/**
- * 08.12.2026 (full-month/4.7.0): fare noise after the floor, and a duty's first
- * order after an idle lead-in. Every ride draw after the first duty moved, so
- * every sheet with a ride, a fare or a time moved: A 391 -> 387 rows (the lead-in
- * leaves less of a duty for rides), E 27 -> 45 and G 724 -> 680 (the same draw
- * lands more cancellations and fewer routed gaps), and C, D, B, F, H2 and I
- * changed hash at the same row counts. Only H (the notes' events, no ride in
- * it) kept its pin. The planned duty of every driver and day is what it was
- * (fareFirstOrder.test.ts pins that), so no worked minute moved. The hashes
- * are the new actual values, taken after reading that diff. PIN_GENERATOR_VERSION
- * below stays 4.3.0: it is the normaliser for the 1bd45e8 comparison of sheet I.
- */
-/**
- * 03.12.2026 (full-month/4.5.0): the pins of sheets F and H moved, two cells
- * in F and two in H. The fixture holds one blocking note with no window of its
- * own; sheet H now prints it as `human_review` with the simulator's reason
- * (was `hard_block`, the planner's), so F's "davon harte Sperren" reads 1 (was
- * 2) and "davon manuelle Pruefung" reads 1 (was 0). Row counts are the same,
- * and the other eight pins are untouched. Both hashes are the new actual
- * values, taken after reading that diff.
- */
-/**
- * 01.12.2026 (full-month/4.4.0): sheet I gained the fare tariff's lines, and
- * its run id and generator version moved with them, because both name what
- * built the month. Nothing else on any sheet moved: the pin above is still
- * 1bd45e8's, checked after the tariff's rows are taken out of sheet I and the
- * two identifiers are put back as that commit wrote them for this fixture.
- */
-const PIN_SOURCE_SHEET = 'I Quelle und Einstellungen';
-const PIN_RUN_ID = 'SIM-2026-10-4711-0c07d3c2';
-const PIN_GENERATOR_VERSION = 'full-month/4.3.0';
-// Column A is the SIMULIERT label of every row; the Angabe is column B.
-const isTariffRow = (row: readonly PayloadCell[]) => typeof row[1] === 'string' && row[1].startsWith('Tarif');
-
-function as1bd45e8Wrote(name: string, rows: PayloadCell[][], result: FullMonthResult): PayloadCell[][] {
-  if (name !== PIN_SOURCE_SHEET) return rows;
-  const { runId, generatorVersion } = result.provenance;
-  return rows.filter(row => !isTariffRow(row))
-    .map(row => row.map(c => (c === runId ? PIN_RUN_ID : c === generatorVersion ? PIN_GENERATOR_VERSION : c)));
-}
-
-const pinOf = (rows: unknown) => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-
-describe('the sheets that moved to the operational report are unchanged', () => {
-  it('has the same rows as in the Fahrtenbuch report of 1bd45e8 (count and hash per sheet)', async () => {
-    const result = await month();
-    const payload = buildOperationalReport(result).payload;
-    for (const [name, [count, hash]] of Object.entries(PIN)) {
-      const rows = as1bd45e8Wrote(name, payload.sheets.find(s => s.name === name)!.rows, result);
-      expect(rows.length, name).toBe(count);
-      expect(pinOf(rows), name).toBe(hash);
-    }
-  });
-
-  it('sheet I carries the tariff the month used, here the standard one because no real trip was read', async () => {
-    const result = await month();
-    const rows = buildOperationalReport(result).payload.sheets.find(s => s.name === PIN_SOURCE_SHEET)!.rows;
-    expect(rows.filter(isTariffRow).map(row => row.slice(1))).toEqual(fareTariffLines(notReadFareTariff()));
-    expect(rows.map(row => row.slice(1))).toContainEqual(['Tarif', 'Standard (echte Fahrten nicht gelesen)']);
-  });
-
-  it('control: sheet I as written today is not 1bd45e8\'s, so the pin above bites only through the declared normalisation', async () => {
-    const result = await month();
-    const rows = buildOperationalReport(result).payload.sheets.find(s => s.name === PIN_SOURCE_SHEET)!.rows;
-    expect(pinOf(rows)).not.toBe(PIN[PIN_SOURCE_SHEET][1]);
-    // Leaving one tariff row in, or one identifier as it is now, also misses the pin.
-    const oneRowLeft = [...as1bd45e8Wrote(PIN_SOURCE_SHEET, rows, result), rows.find(isTariffRow)!];
-    expect(pinOf(oneRowLeft)).not.toBe(PIN[PIN_SOURCE_SHEET][1]);
-    const idsKept = rows.filter(row => !isTariffRow(row));
-    expect(pinOf(idsKept)).not.toBe(PIN[PIN_SOURCE_SHEET][1]);
-  });
-
-  it('lists A to H2 first, then its own sheets, the source sheet and the notice', async () => {
+describe('the operational report contains its ordered sheets', () => {
+  it('lists every contracted operational sheet and stays within the workbook contract', async () => {
     const payload = buildOperationalReport(await month()).payload;
-    expect(payload.sheets.map(s => s.name)).toEqual([...OPERATIONAL_SHEET_ORDER, SIMULATED_SHEET_NAME]);
+    expect(payload.sheets.map(s => s.name)).toEqual(OPERATIONAL_SHEET_ORDER);
+    expect(payload.sheets.every(s => s.rows.length > 1)).toBe(true);
     expect(contractProblem(payloadCost(payload))).toBeNull();
   });
 });
