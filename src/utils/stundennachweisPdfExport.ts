@@ -15,6 +15,7 @@ import { format } from 'date-fns';
 import { categorizeWarnings, formatDateDE } from './warningCategories';
 import { SIMULATED_SHORT_NOTICE, simulatedFileName } from './simulatedRides/marker';
 import { formatCentsDe } from './money';
+import { PREMIUM_RATES, type PremiumKey } from './premiumRates';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -93,8 +94,10 @@ export interface HistoricalGrossReconciliation {
   nacht04Cents:     number;
   sonntagH:         number;
   sonntagCents:     number;
-  feiertagH:        number;
+  feiertagH:        number;   // holiday 125 hours
   feiertagCents:    number;
+  weihnachtenH:     number;   // holiday 150 hours
+  weihnachtenCents: number;
   ausgleichH:       number;
   ausgleichCents:   number;
   finalGrossCents:  number;
@@ -816,14 +819,16 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
 
         drawGrossRow(['Grundlohn aus Fahrten', fmtH(gr.grundlohnH), fmtEur(gr.grundlohnCents)], ny, tblRowH2, false);
         ny += tblRowH2;
-        drawGrossRow(['Nachtarbeit-Zuschlag (20–06 Uhr, 25%)', fmtH(gr.nachtarbeitH), fmtEur(gr.nachtarbeitCents)], ny, tblRowH2, false);
-        ny += tblRowH2;
-        drawGrossRow(['Nacht 0–4-Zuschlag (00–04 Uhr, +25%)', fmtH(gr.nacht04H), fmtEur(gr.nacht04Cents)], ny, tblRowH2, false);
-        ny += tblRowH2;
-        drawGrossRow(['Sonntag-Zuschlag (50%)', fmtH(gr.sonntagH), fmtEur(gr.sonntagCents)], ny, tblRowH2, false);
-        ny += tblRowH2;
-        drawGrossRow(['Feiertag-Zuschlag (100%)', fmtH(gr.feiertagH), fmtEur(gr.feiertagCents)], ny, tblRowH2, false);
-        ny += tblRowH2;
+        // Labels read the one table (premiumRates.ts); the document stays German.
+        const rateRow = (k: PremiumKey, h: number, cents: number, name: string) => {
+          drawGrossRow([`${name} (${PREMIUM_RATES[k].percent} %)`, fmtH(h), fmtEur(cents)], ny, tblRowH2, false);
+          ny += tblRowH2;
+        };
+        rateRow('night25', gr.nachtarbeitH, gr.nachtarbeitCents, 'Nachtarbeit-Zuschlag 20–06 Uhr, ohne LA 1501');
+        rateRow('night40', gr.nacht04H, gr.nacht04Cents, 'Nacht-Zuschlag 00–04 Uhr, Beginn vor 0 Uhr');
+        rateRow('sunday', gr.sonntagH, gr.sonntagCents, 'Sonntag-Zuschlag');
+        rateRow('holiday125', gr.feiertagH, gr.feiertagCents, 'Feiertag-Zuschlag');
+        rateRow('holiday150', gr.weihnachtenH, gr.weihnachtenCents, 'Weihnachten/1. Mai-Zuschlag');
 
         if (gr.ausgleichCents > 0) {
           drawGrossRow(['Ausgleich (Basisstunden)', fmtH(gr.ausgleichH), fmtEur(gr.ausgleichCents)], ny, tblRowH2, false, [245, 240, 255]);

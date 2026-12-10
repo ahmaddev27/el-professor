@@ -4421,10 +4421,6 @@ export const de = {
   'rec2.blockedOverTarget':                'Über Ziel-Brutto: {names}.',
   'rec2.breakdownBalancing':               'Ausgleichsstunden',
   'rec2.breakdownBaseWage':                'Grundlohn aus Fahrten',
-  'rec2.breakdownHoliday100':              'Feiertag-Zuschlag (100%)',
-  'rec2.breakdownNight04':                 'Nacht 0–4-Zuschlag (+25%)',
-  'rec2.breakdownNight25':                 'Nachtarbeit-Zuschlag (25%)',
-  'rec2.breakdownSunday50':                'Sonntag-Zuschlag (50%)',
   'rec2.calculateNow':                     'Abgleich jetzt berechnen',
   'rec2.calculating':                      'Berechne…',
   'rec2.checkCanceledRows':                'Stornierte (unverändert)',
@@ -4730,7 +4726,6 @@ export const de = {
   'stn.step2.noWorkWindowHint':            'Bitte im Fahrerprofil ergänzen, bevor ein Stundennachweis erstellt wird.',
   'stn.step2.noWorkWindowTitle':           'Kein Arbeitszeitfenster im Fahrerprofil hinterlegt.',
   'stn.step2.noWorkdaysStored':            'Keine Arbeitstage hinterlegt',
-  'stn.step2.premiumHint':                 'Zuschläge (additiv): Nachtarbeit 20–06 Uhr: +40 % | Sonntag: +50 % | Feiertag: +125 % | Samstag: kein Zuschlag',
   'stn.step2.salaryIntro':                 'Generiert einen realistischen Monatsplan — der Gesamtlohn (Grundlohn + Zuschläge) trifft genau den eingegebenen Zielbetrag.',
   'stn.step2.sundayHoursLabel':            'Sonntag (Std.)',
   'stn.step2.tabSalary':                   'Aus Gehalt',
@@ -8187,4 +8182,14 @@ export const de = {
   'simrides.cal.noteRide.reason.vehicle_unavailable': 'Das Fahrzeug ist an diesem Tag nicht verfügbar (TÜV oder Ausfallzeitraum)',
   'simrides.cal.noteRide.reason.week_cap_exceeded': 'Mit dieser Fahrt würden die 2880 Minuten Arbeitszeit in der Woche überschritten',
   'simrides.cal.noteRide.row':             'Notiz {note} ({day}, {driver}): {reason}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'rec2.breakdownHoliday125Rate': 'Feiertag-Zuschlag ({percent}%)',
+  'rec2.breakdownHoliday150Rate': 'Zuschlag Weihnachten und 1. Mai ({percent}%)',
+  'rec2.breakdownSundayRate':     'Sonntag-Zuschlag ({percent}%)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'rec2.breakdownNightLa1500Rate': 'Nachtarbeit-Zuschlag 20–6 Uhr ohne LA 1501 ({percent}%)',
+  'rec2.breakdownNightLa1501Rate': 'Nacht-Zuschlag 0–4 Uhr bei Arbeitsbeginn vor 0 Uhr ({percent}%)',
+  'stn.step2.premiumHintAbs3':     'Zuschläge: Nachtarbeit 20–6 Uhr: +{night25}%, davon 0–4 Uhr bei Arbeitsbeginn vor 0 Uhr: +{night40}% | Sonntag: +{sunday}% | Feiertag statt Sonntag: +{holiday125}% | 24.12. ab 14 Uhr, 25.12., 26.12., 1. Mai: +{holiday150}% | Nachtzuschlag zusätzlich zu Sonntag und Feiertag | Samstag: kein Zuschlag',
 } as const;

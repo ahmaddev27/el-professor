@@ -34,6 +34,13 @@ const utc = (y: number, m: number, d: number, h = 0, min = 0) =>
  * were not). Holidays are left out — no transition day is one, and the Sunday
  * and holiday buckets read the whole day-overlap either way, so they cannot
  * move.
+ *
+ * Since 09.12.2026 (owner, § 3b Abs. 3 EStG) the engine applies two rules that
+ * have nothing to do with DST: 00:00–04:00 is 40 % only for work begun before
+ * 0 Uhr (Nr. 1), and work begun on a Sunday before 0 Uhr is Sunday work until
+ * 04:00 of the next day (Nr. 2). The reference carries both, in its own
+ * fixed-offset bands, so that what it is compared on stays the band arithmetic
+ * alone.
  */
 function oldLohnart(startMs: number, endMs: number) {
   const overlap = (aS: number, aE: number, bS: number, bE: number) =>
@@ -48,11 +55,14 @@ function oldLohnart(startMs: number, endMs: number) {
     const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
     const nextMs = next.getTime();
 
-    night40Sec += overlap(startMs, endMs, dMs, dMs + 4 * H) / 1000;
+    const begunBefore = startMs < dMs;
+    const early = overlap(startMs, endMs, dMs, dMs + 4 * H) / 1000;
+    if (begunBefore) night40Sec += early; else night25Sec += early;
     night25Sec += (overlap(startMs, endMs, dMs + 4 * H, dMs + 6 * H)
                  + overlap(startMs, endMs, dMs + 20 * H, nextMs)) / 1000;
     baseSec    += overlap(startMs, endMs, dMs + 6 * H, dMs + 20 * H) / 1000;
     if (d.getDay() === 0) sundaySec += overlap(startMs, endMs, dMs, nextMs) / 1000;
+    else if (begunBefore && d.getDay() === 1) sundaySec += early;
 
     d = next;
   }

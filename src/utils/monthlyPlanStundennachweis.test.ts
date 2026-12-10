@@ -215,6 +215,8 @@ describe('a shift across midnight becomes two rows and loses no minute', () => {
   });
 
   it('splits the premium buckets with it — 22:00–24:00 is 25%, 00:00–02:00 is 40%', () => {
+    // The 00:00 row is a piece of work begun at 22:00, before 0 Uhr, so it stays 40 %
+    // under § 3b Abs. 3 Nr. 1: the sheet tells the classifier when the span began.
     expect(dayOf(set, '2026-05-20').nachtarbeitMinutes).toBe(120);
     expect(dayOf(set, '2026-05-20').nacht0bis4Minutes).toBe(0);
     expect(dayOf(set, '2026-05-21').nachtarbeitMinutes).toBe(0);
@@ -269,9 +271,11 @@ describe('DST is measured in elapsed time, not in clock faces', () => {
   });
 
   it('classifies the elapsed time, all of it inside 00:00–04:00', () => {
+    // The work began at 01:00, after 0 Uhr, so § 3b Abs. 3 Nr. 1 makes these two
+    // hours 25 %, not 40 % (owner, 09.12.2026).
     const day = dayOf(set, '2026-03-29');
-    expect(day.nacht0bis4Minutes).toBe(120);
-    expect(day.nachtarbeitMinutes).toBe(0);
+    expect(day.nacht0bis4Minutes).toBe(0);
+    expect(day.nachtarbeitMinutes).toBe(120);
     expect(day.isSunday).toBe(true);
     expect(day.sonntagMinutes).toBe(120);
   });
@@ -314,6 +318,47 @@ describe('the Sonntag column yields to Feiertag, and nothing is hidden', () => {
     expect(day.feiertagMinutes).toBe(480);
     expect(day.weihnachtenMinutes).toBe(480);
     expect(day.isSunday).toBe(false);
+  });
+
+  it('puts the 24.12. afternoon in Feiertag and in Weihn. (from 14:00), and 31.12. in Feiertag only', () => {
+    const set = buildMonthlyPlanStundennachweise(
+      plan([
+        block(at(2026, 12, 24, 12), at(2026, 12, 24, 18)),
+        block(at(2026, 12, 31, 12), at(2026, 12, 31, 18)),
+      ], { month: 12 }),
+      { generatedAt: GENERATED_AT },
+    );
+    const d24 = dayOf(set, '2026-12-24');
+    expect([d24.feiertagMinutes, d24.weihnachtenMinutes]).toEqual([240, 240]);
+    const d31 = dayOf(set, '2026-12-31');
+    expect([d31.feiertagMinutes, d31.weihnachtenMinutes]).toEqual([240, 0]);
+  });
+
+  it('counts in Weihn. only the minutes that are 150 for a shift leaving 26.12. at midnight', () => {
+    // Before 09.12.2026 the whole 240 minutes of the day were Weihn. while Feiertag held 120.
+    const set = buildMonthlyPlanStundennachweise(
+      plan([block(at(2026, 12, 26, 22), at(2026, 12, 27, 2))], { month: 12 }),
+      { generatedAt: GENERATED_AT },
+    );
+    const day = dayOf(set, '2026-12-26');
+    expect([day.feiertagMinutes, day.weihnachtenMinutes]).toEqual([120, 120]);
+    // 27.12.2026 is a Sunday, and its two hours after midnight belong to work begun on
+    // 26.12. before 0 Uhr: § 3b Abs. 3 Nr. 2 makes them holiday time of a 150 day (owner,
+    // 09.12.2026). Holiday replaces Sunday, so Sonntag is 0 and the whole Sunday stays beside it.
+    const next = dayOf(set, '2026-12-27');
+    expect([next.feiertagMinutes, next.weihnachtenMinutes, next.sonntagMinutes, next.sonntagMinutesCumulated])
+      .toEqual([120, 120, 0, 120]);
+    expect([next.nachtarbeitMinutes, next.nacht0bis4Minutes]).toEqual([0, 120]);
+  });
+
+  it('keeps the whole Sunday figure for a 24.12. Sunday, and pays Sonntag only before 14:00', () => {
+    const set = buildMonthlyPlanStundennachweise(
+      plan([block(at(2023, 12, 24, 12), at(2023, 12, 24, 18))], { month: 12, year: 2023 }),
+      { generatedAt: GENERATED_AT },
+    );
+    const day = dayOf(set, '2023-12-24');
+    expect([day.sonntagMinutesCumulated, day.sonntagMinutes, day.feiertagMinutes, day.weihnachtenMinutes])
+      .toEqual([360, 120, 240, 240]);
   });
 
   it('counts Christi Himmelfahrt and Pfingstmontag as Feiertag', () => {

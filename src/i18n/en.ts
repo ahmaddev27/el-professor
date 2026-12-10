@@ -4367,10 +4367,6 @@ export const en: PartialDictionary = {
   'rec2.blockedOverTarget':                'Over target Brutto: {names}.',
   'rec2.breakdownBalancing':               'Balancing hours',
   'rec2.breakdownBaseWage':                'Base wage from trips',
-  'rec2.breakdownHoliday100':              'Public holiday premium (100%)',
-  'rec2.breakdownNight04':                 'Night 0–4 premium (+25%)',
-  'rec2.breakdownNight25':                 'Night work premium (25%)',
-  'rec2.breakdownSunday50':                'Sunday premium (50%)',
   'rec2.calculateNow':                     'Calculate the Abgleich now',
   'rec2.calculating':                      'Calculating…',
   'rec2.checkCanceledRows':                'Canceled (unchanged)',
@@ -4676,7 +4672,6 @@ export const en: PartialDictionary = {
   'stn.step2.noWorkWindowHint':            'Please add it to the driver profile before creating a Stundennachweis.',
   'stn.step2.noWorkWindowTitle':           'No working-time window is stored in the driver profile.',
   'stn.step2.noWorkdaysStored':            'No working days stored',
-  'stn.step2.premiumHint':                 'Premiums (additive): night work 20:00–06:00: +40 % | Sunday: +50 % | public holiday: +125 % | Saturday: no premium',
   'stn.step2.salaryIntro':                 'Generates a realistic monthly plan — total pay (base wage + premiums) matches the target amount exactly.',
   'stn.step2.sundayHoursLabel':            'Sunday (hrs)',
   'stn.step2.tabSalary':                   'From salary',
@@ -8113,4 +8108,14 @@ export const en: PartialDictionary = {
   'simrides.cal.noteRide.reason.vehicle_unavailable': 'The vehicle is not available on this day (TÜV or an out-of-service period)',
   'simrides.cal.noteRide.reason.week_cap_exceeded': 'With this ride the 2880 minutes of work per week would be exceeded',
   'simrides.cal.noteRide.row':             'Note {note} ({day}, {driver}): {reason}',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'rec2.breakdownHoliday125Rate': 'Public holiday premium ({percent}%)',
+  'rec2.breakdownHoliday150Rate': 'Christmas and 1 May premium ({percent}%)',
+  'rec2.breakdownSundayRate':     'Sunday premium ({percent}%)',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'rec2.breakdownNightLa1500Rate': 'Night work premium 20:00–06:00 without LA 1501 ({percent}%)',
+  'rec2.breakdownNightLa1501Rate': 'Night premium 00:00–04:00 when work began before midnight ({percent}%)',
+  'stn.step2.premiumHintAbs3':     'Premiums: night work 20:00–06:00: +{night25}%, of which 00:00–04:00 when work began before midnight: +{night40}% | Sunday: +{sunday}% | public holiday instead of Sunday: +{holiday125}% | 24 Dec from 14:00, 25 Dec, 26 Dec, 1 May: +{holiday150}% | night premium on top of Sunday and holiday | Saturday: no premium',
 };

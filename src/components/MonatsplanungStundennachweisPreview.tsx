@@ -2,8 +2,8 @@
 // Loads an APPLIED planning run from DB, reconstructs the assigned blocks from
 // fahrtenbuch_trips (grouped by assignment_block_id), and renders compact,
 // collapsible per-driver summaries with German night-hour buckets
-// (23-00, 00-04, 04-06) and expected Brutto using existing Stundennachweis
-// Generator salary logic (planning_hourly_rate + 40% night premium + 50% sunday).
+// (20-24, 00-04, 04-06) and expected Brutto from the one premium table
+// (utils/premiumRates.ts) priced on the clean engine's buckets.
 // No PDF export, no DB writes.
 
 import { SimulatedNotice } from './simulatedRides/SimulatedBadge';
@@ -33,6 +33,9 @@ import { checkTripTransfer, isTripTransferable } from '../utils/tripTransferGuar
 import { deleteChecked, type WriteOutcome } from '../lib/writeOutcome';
 import { resolveActualRideWindow } from '../utils/planningQualityChecks';
 import { isPublicHoliday } from '../utils/germanHolidays';
+import { holidaySetForSpan as holidaySetFor } from '../utils/finalizePdfRows';
+import { PREMIUM_RATES, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
+import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import {
   ausgleichSettingsOf,
@@ -181,6 +184,8 @@ interface DriverGroup {
   min_salary: number | null;
   max_salary: number | null;
   expected_brutto: number | null;
+  /** The engine's buckets over the driver's paid spans, summed (premiumRates.ts prices them). */
+  premium_buckets: PremiumBucketSeconds;
   ausgleich_hours?: number;
   ausgleich_amount?: number;
 }
@@ -216,9 +221,6 @@ interface ValidationIssue {
 }
 
 const BATCH = 1000;
-const PREM_NIGHT = 0.40;
-const PREM_SUN = 0.50;
-const PREM_HOLIDAY = 1.25;
 // Minimum paid duration per Stundennachweis shift (payroll rule — not a planning rule).
 const MIN_STUNDENNACHWEIS_SHIFT_MINUTES = 30;
 
@@ -268,23 +270,21 @@ function minutesInBucket(startMs: number, endMs: number, bucketStartHour: number
   return Math.floor(total / 60000);
 }
 
-// The window of this sheet's Lohnart 1500 and 1501 (23:00 to 24:00 and 00:00 to
-// 06:00), read by `computeNightBuckets` below and by the Ausgleich placer, which
-// avoids it (rule d), so the two cannot part. The values are the ones the
-// buckets always used. The clean engine's band opens at 20:00 instead, see the
-// comment above.
-const NIGHT_PREMIUM_START_HOUR = 23;
+// The window of this sheet's Lohnart 1500 and 1501: 20:00 to 24:00 and 04:00 to 06:00 are
+// night-25, 00:00 to 04:00 is night-40 (premiumRates.ts). Since 09.12.2026 this is the clean
+// engine's band; until then it opened at 23:00 and the money lost the 20:00-23:00 hours.
+// Read by `computeNightBuckets` below and by the Ausgleich placer, which avoids it (rule d),
+// so the two cannot part.
+const NIGHT_PREMIUM_START_HOUR = 20;
 const NIGHT_PREMIUM_END_HOUR = 6;
 
-function computeNightBuckets(startMs: number, endMs: number) {
+export function computeNightBuckets(startMs: number, endMs: number) {
   const n23 = minutesInBucket(startMs, endMs, NIGHT_PREMIUM_START_HOUR, 24);
   const n00 = minutesInBucket(startMs, endMs, 0, 4);
   const n04 = minutesInBucket(startMs, endMs, 4, NIGHT_PREMIUM_END_HOUR);
-  // Nachtarbeit = 23:00–00:00 plus 04:00–06:00 only.
-  // Nacht 0–4 Uhr = 00:00–04:00 exclusively.
-  // The two columns must be mutually exclusive — the same minute must not
-  // appear in both Nachtarbeit and Nacht 0–4 Uhr.
-  const nNachtarbeit = n23 + n04;  // excludes the 00:00–04:00 bucket
+  // Nachtarbeit = 20:00-24:00 plus 04:00-06:00 only; Nacht 0-4 Uhr = 00:00-04:00 exclusively.
+  // The two columns are mutually exclusive: the same minute is never in both.
+  const nNachtarbeit = n23 + n04;
   return {
     n23_00: n23,
     n00_04: n00,
@@ -292,6 +292,30 @@ function computeNightBuckets(startMs: number, endMs: number) {
     n_total: nNachtarbeit + n00,
     n_nachtarbeit: nNachtarbeit,
   };
+}
+
+/**
+ * The premium cents of one span, every figure from the one table (premiumRates.ts): the
+ * engine's buckets (`computeLohnartSeconds`, split at local midnight) priced by `premiumPayFor`.
+ * Exported for the parity test.
+ */
+export function spanPremiumCents(startMs: number, endMs: number, hourlyRateCents: number, bundesland?: string | null): number {
+  return premiumPayFor(spanBuckets(startMs, endMs, bundesland), hourlyRateCents).zuschlaegeCents;
+}
+
+// The engine's buckets of one span; the one place that says which span and which holiday set a shift is classified with.
+function spanBuckets(startMs: number, endMs: number, bundesland?: string | null): PremiumBucketSeconds {
+  return computeLohnartSeconds(startMs, endMs, holidaySetFor(startMs, endMs, bundesland));
+}
+
+function emptyPremium(): PremiumBucketSeconds {
+  return { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 };
+}
+
+function addBuckets(into: PremiumBucketSeconds, add: PremiumBucketSeconds): void {
+  into.night25Sec += add.night25Sec; into.night40Sec += add.night40Sec;
+  into.sundaySec += add.sundaySec; into.holidaySec += add.holidaySec;
+  into.holiday150Sec += add.holiday150Sec;
 }
 
 function buildBlocks(
@@ -557,21 +581,15 @@ function isSundayLocal(serviceDate: string): boolean {
 // Exported for its parity test with the Ausgleich placement, which must not move it.
 export function calcExpectedBrutto(shifts: ShiftBlock[], hourlyRate: number | null, bundesland?: string | null): number | null {
   if (hourlyRate == null || hourlyRate <= 0) return null;
-  let cents = 0;
+  const rateCents = hourlyRate * 100;
+  let baseCents = 0;
+  const summed: PremiumBucketSeconds = { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 };
   for (const s of shifts) {
-    // Split at midnight so sunday/holiday premiums apply to the correct date
-    for (const seg of splitBlockForDisplay(s)) {
-      cents += (seg.seg_minutes * hourlyRate * 100) / 60;
-      cents += (seg.nachtarbeit_minutes * hourlyRate * 100 * PREM_NIGHT) / 60;
-      if (isSundayLocal(seg.display_date)) {
-        cents += (seg.seg_minutes * hourlyRate * 100 * PREM_SUN) / 60;
-      }
-      if (isHoliday(seg.display_date, bundesland)) {
-        cents += (seg.seg_minutes * hourlyRate * 100 * PREM_HOLIDAY) / 60;
-      }
-    }
+    baseCents += (s.paid_duration_minutes * rateCents) / 60;
+    addBuckets(summed, spanBuckets(s.block_start_ms, s.paid_end_ms, bundesland));
   }
-  return Math.round(cents) / 100;
+  // Summed seconds priced once, as the Prüfexport prices a driver's premium_buckets; calcShiftBrutto stays per shift (one shift, transfer candidates).
+  return Math.round(baseCents + premiumPayFor(summed, rateCents).zuschlaegeCents) / 100;
 }
 
 function groupByDriver(blocks: ShiftBlock[], wageMap: Map<string, DriverWage>, bundesland?: string | null): DriverGroup[] {
@@ -601,6 +619,7 @@ function groupByDriver(blocks: ShiftBlock[], wageMap: Map<string, DriverWage>, b
       min_salary: null,
       max_salary: null,
       expected_brutto: null,
+      premium_buckets: { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 },
       personalnummer: null as string | null,
     };
     g.shifts.push(b);
@@ -611,8 +630,9 @@ function groupByDriver(blocks: ShiftBlock[], wageMap: Map<string, DriverWage>, b
     g.night_04_06 += b.night_04_06;
     g.nachtarbeit_minutes += b.nachtarbeit_minutes;
     g.nacht0bis4_minutes  += b.nacht0bis4_minutes;
+    addBuckets(g.premium_buckets, spanBuckets(b.block_start_ms, b.paid_end_ms, bundesland));
     // Use split segments so sunday/holiday minutes are assigned to the correct date
-    for (const seg of splitBlockForDisplay(b)) {
+    for (const seg of splitBlockForDisplay(b, bundesland)) {
       if (isSundayLocal(seg.display_date)) g.sunday_minutes += seg.seg_minutes;
       if (isHoliday(seg.display_date, bundesland)) g.holiday_minutes += seg.seg_minutes;
     }
@@ -688,6 +708,9 @@ interface DisplaySegment {
   seg_end_ms: number;
   // Duration of this slice in minutes
   seg_minutes: number;
+  // The engine's buckets of this slice, classified once with its own block's start (§ 3b Abs. 3 EStG);
+  // a merged slice carries the sum of its constituents', so a bridged gap and a neighbour's start never reclassify.
+  premium_buckets?: PremiumBucketSeconds;
   // Night buckets for this slice only
   nachtarbeit_minutes: number;
   nacht0bis4_minutes: number;
@@ -720,7 +743,7 @@ function localMidnightOf(ms: number): number {
 // Returns one DisplaySegment per calendar day touched by [startMs, endMs).
 // The minimum-shift rule is applied to the FIRST segment only (same as the
 // original behavior — the paid extension is always on the start day).
-function splitBlockForDisplay(block: ShiftBlock): DisplaySegment[] {
+function splitBlockForDisplay(block: ShiftBlock, bundesland?: string | null): DisplaySegment[] {
   const startMs = block.block_start_ms;
   const endMs   = block.paid_end_ms;   // use paid end so minimum-rule is respected
 
@@ -736,6 +759,7 @@ function splitBlockForDisplay(block: ShiftBlock): DisplaySegment[] {
 
     // Night buckets for this slice only
     const nb = computeNightBuckets(cursor, sliceEnd);
+    const premium = computeLohnartSeconds(cursor, sliceEnd, holidaySetFor(cursor, sliceEnd, bundesland), block.block_start_ms);
 
     // Display end: if the slice ends exactly at midnight, show 23:59 for the
     // previous day (the actual midnight minute is assigned to the next day's
@@ -752,6 +776,7 @@ function splitBlockForDisplay(block: ShiftBlock): DisplaySegment[] {
       seg_start_ms:         cursor,
       seg_end_ms:           sliceEnd,
       seg_minutes:          segMinutes,
+      premium_buckets:      premium,
       nachtarbeit_minutes:  nb.n_nachtarbeit,
       nacht0bis4_minutes:   nb.n00_04,
       minimum_applied:      block.minimum_applied,
@@ -788,6 +813,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
   interface MergedSeg {
     startMs: number;
     endMs: number;
+    premium: PremiumBucketSeconds;
     // carry over metadata from first constituent segment
     block_id: string;
     driver_id: string;
@@ -806,6 +832,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
       merged.push({
         startMs: seg.seg_start_ms,
         endMs: seg.seg_end_ms,
+        premium: { ...seg.premium_buckets ?? emptyPremium() },
         block_id: seg.block_id,
         driver_id: seg.driver_id,
         vehicle: seg.vehicle,
@@ -818,6 +845,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
       });
     } else {
       last.endMs = Math.max(last.endMs, seg.seg_end_ms);
+      addBuckets(last.premium, seg.premium_buckets ?? emptyPremium());
       last.minimum_applied = last.minimum_applied || seg.minimum_applied;
       last.manual_exception = last.manual_exception || seg.manual_exception;
       last.dienstzeit_exception = last.dienstzeit_exception || seg.dienstzeit_exception;
@@ -840,6 +868,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
     merged[bestIdx] = {
       ...a,
       endMs: Math.max(a.endMs, b.endMs),
+      premium: (() => { const sum = { ...a.premium }; addBuckets(sum, b.premium); return sum; })(),
       minimum_applied: a.minimum_applied || b.minimum_applied,
       manual_exception: a.manual_exception || b.manual_exception,
       dienstzeit_exception: a.dienstzeit_exception || b.dienstzeit_exception,
@@ -864,6 +893,7 @@ function mergeAndCompressDisplaySegments(segments: DisplaySegment[]): DisplaySeg
       seg_start_ms:         m.startMs,
       seg_end_ms:           m.endMs,
       seg_minutes:          Math.floor((m.endMs - m.startMs) / 60000),
+      premium_buckets:      m.premium,
       nachtarbeit_minutes:  night.n_nachtarbeit,
       nacht0bis4_minutes:   night.n00_04,
       minimum_applied:      m.minimum_applied,
@@ -901,15 +931,17 @@ function buildPdfDayRow(date: Date, segments: DisplaySegment[], bundesland?: str
   const von3 = sorted[2] ? sorted[2].display_start : '';
   const bis3 = sorted[2] ? sorted[2].display_end   : '';
 
-  const totalMin       = segments.reduce((s, x) => s + x.seg_minutes, 0);
-  const nachtarbeitMin = segments.reduce((s, x) => s + x.nachtarbeit_minutes, 0);
-  const nacht0bis4Min  = segments.reduce((s, x) => s + x.nacht0bis4_minutes, 0);
-  const sunMin  = isSun && !isHol ? totalMin : 0;
-  const holMin  = isHol ? totalMin : 0;
-  const isXmas =
-    (date.getMonth() === 11 && (date.getDate() === 25 || date.getDate() === 26)) ||
-    (date.getMonth() === 4  && date.getDate() === 1);
-  const xmasMin = isXmas && totalMin > 0 ? totalMin : 0;
+  const totalMin = segments.reduce((s, x) => s + x.seg_minutes, 0);
+  // The five premium columns are the engine's buckets of the spans the Grundlohn counts, each
+  // classified with the start of its own block, so § 3b Abs. 3 lives in the classifier only.
+  const bk = emptyPremium();
+  for (const x of segments) addBuckets(bk, x.premium_buckets ?? emptyPremium());
+  const asMin = (sec: number) => Math.round(sec / 60);
+  const nachtarbeitMin = asMin(bk.night25Sec);
+  const nacht0bis4Min  = asMin(bk.night40Sec);
+  const sunMin  = asMin(bk.sundaySec);
+  const holMin  = asMin(bk.holidaySec);
+  const xmasMin = asMin(bk.holiday150Sec);
   const hasMinimumAdjustment = segments.some(s => s.minimum_applied);
 
   return {
@@ -1004,7 +1036,7 @@ export function buildPdfRows(
   // Split every ShiftBlock at calendar-day boundaries and group by display_date.
   const byDate = new Map<string, DisplaySegment[]>();
   for (const s of group.shifts) {
-    for (const seg of splitBlockForDisplay(s)) {
+    for (const seg of splitBlockForDisplay(s, bundesland)) {
       const arr = byDate.get(seg.display_date) ?? [];
       arr.push(seg);
       byDate.set(seg.display_date, arr);
@@ -1088,6 +1120,26 @@ function exportDriverPdf(group: DriverGroup, month: number, year: number, bundes
 }
 
 /**
+ * The Prüfexport's two PDF night columns: the engine's buckets of the block's paid span, classified with
+ * the block's own start as `begunAtMs` and the same holiday set as the printed row (§ 3b Abs. 3 EStG:
+ * night25 holds 00-04 of work begun at or after 0 Uhr, night40 only 00-04 of work begun before 0 Uhr).
+ * The two flags compare them with the clock windows: night25 + night40 must equal 20-24 + 00-04 + 04-06,
+ * and night40 can never exceed the 00-04 window.
+ */
+export function pruefPdfNight(
+  s: Pick<ShiftBlock, 'block_start_ms' | 'paid_end_ms' | 'night_23_00' | 'night_00_04' | 'night_04_06'>,
+  bundesland?: string | null,
+): { nachtarbeitMin: number; nacht0bis4Min: number; sumMismatch: boolean; night40TooLarge: boolean } {
+  const b = computeLohnartSeconds(s.block_start_ms, s.paid_end_ms, holidaySetFor(s.block_start_ms, s.paid_end_ms, bundesland), s.block_start_ms);
+  const nachtarbeitMin = b.night25Sec / 60, nacht0bis4Min = b.night40Sec / 60;
+  return {
+    nachtarbeitMin, nacht0bis4Min,
+    sumMismatch: nachtarbeitMin + nacht0bis4Min !== s.night_23_00 + s.night_00_04 + s.night_04_06,
+    night40TooLarge: nacht0bis4Min > s.night_00_04,
+  };
+}
+
+/**
  * Audit-trail workbook for the Steuerberater. Every sheet name, header and
  * warning label in here stays German in both UI languages — the export is a
  * record, not a screen, and it has to read the same whoever produced it.
@@ -1098,6 +1150,7 @@ function buildPruefExportXlsx(
   month: number,
   year: number,
   simulated: boolean,
+  bundesland?: string | null,
 ): void {
   const wb = XLSX.utils.book_new();
   const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -1118,7 +1171,7 @@ function buildPruefExportXlsx(
     'Bezahlter Start', 'Bezahltes Ende', 'Bezahlte Dauer Min',
     'Mindest-Schichtdauer angewendet', 'Zusätzliche Minuten durch Mindest-Schichtdauer',
     'Kennzeichen', 'Fahrten', 'Quelle',
-    'Nacht 23–00 Min', 'Nacht 00–04 Min', 'Nacht 04–06 Min',
+    'Nacht 20–24 Min', 'Nacht 00–04 Min', 'Nacht 04–06 Min',
     'PDF Nachtarbeit Min', 'PDF Nacht 0–4 Min',
     'Nachtarbeit Anzeige', 'Nacht 0–4 Anzeige',
     'Ausnahme',
@@ -1136,8 +1189,9 @@ function buildPruefExportXlsx(
         s.monatslimit_exception ? 'Monatslimit' : '',
       ].filter(Boolean).join(', ') || (s.manual_exception ? 'Manuell' : '—');
 
-      const pdfNachtarbeitMin = s.nachtarbeit_minutes;
-      const pdfNacht0bis4Min  = s.nacht0bis4_minutes;
+      const night = pruefPdfNight(s, bundesland);
+      const pdfNachtarbeitMin = night.nachtarbeitMin;
+      const pdfNacht0bis4Min  = night.nacht0bis4Min;
       const nachtarbeitAnz    = minsToHHMM(pdfNachtarbeitMin);
       const nacht0bis4Anz     = minsToHHMM(pdfNacht0bis4Min);
 
@@ -1188,17 +1242,16 @@ function buildPruefExportXlsx(
         warnings.push(['Kennzeichen fehlt', g.driver_name, s.service_date, `Block ${s.block_id}`]);
       }
       if (s.night_23_00 < 0 || s.night_00_04 < 0 || s.night_04_06 < 0) {
-        warnings.push(['Negatives Nachtbucket', g.driver_name, s.service_date, `Block ${s.block_id}: 23–00=${s.night_23_00} 00–04=${s.night_00_04} 04–06=${s.night_04_06}`]);
+        warnings.push(['Negatives Nachtbucket', g.driver_name, s.service_date, `Block ${s.block_id}: 20–24=${s.night_23_00} 00–04=${s.night_00_04} 04–06=${s.night_04_06}`]);
       }
-      const bucketSum = s.night_23_00 + s.night_00_04 + s.night_04_06;
-      if (pdfNachtarbeitMin !== bucketSum) {
-        warnings.push(['Nachtarbeit Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nachtarbeit ${pdfNachtarbeitMin} ≠ 23–00+00–04+04–06 ${bucketSum}`]);
+      if (night.sumMismatch) {
+        warnings.push(['Nachtarbeit Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nachtarbeit ${pdfNachtarbeitMin} + PDF Nacht 0–4 ${pdfNacht0bis4Min} ≠ 20–24+00–04+04–06 ${s.night_23_00 + s.night_00_04 + s.night_04_06}`]);
       }
-      if (pdfNacht0bis4Min !== s.night_00_04) {
-        warnings.push(['Nacht 0–4 Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nacht0–4 ${pdfNacht0bis4Min} ≠ 00–04 ${s.night_00_04}`]);
+      if (night.night40TooLarge) {
+        warnings.push(['Nacht 0–4 Inkonsistenz', g.driver_name, s.service_date, `Block ${s.block_id}: PDF Nacht 0–4 ${pdfNacht0bis4Min} > 00–04 ${s.night_00_04}`]);
       }
-      if (pdfNachtarbeitMin > s.paid_duration_minutes) {
-        warnings.push(['Nachtarbeit > Schichtdauer', g.driver_name, s.service_date, `Block ${s.block_id}: ${pdfNachtarbeitMin} Min > ${s.paid_duration_minutes} Min`]);
+      if (pdfNachtarbeitMin + pdfNacht0bis4Min > s.paid_duration_minutes) {
+        warnings.push(['Nachtarbeit > Schichtdauer', g.driver_name, s.service_date, `Block ${s.block_id}: ${pdfNachtarbeitMin + pdfNacht0bis4Min} Min > ${s.paid_duration_minutes} Min`]);
       }
       if (s.minimum_added_minutes < 0) {
         warnings.push(['Negative Mindest-Minuten', g.driver_name, s.service_date, `Block ${s.block_id}: minimum_added_minutes=${s.minimum_added_minutes}`]);
@@ -1263,9 +1316,9 @@ function buildPruefExportXlsx(
     'Fahrer', 'Schichten', 'Fahrten', 'Arbeitstage',
     'Arbeitsstunden', 'Stundensatz',
     'Grundlohn €',
-    'Nachtarbeit h', 'Nachtzuschlag 40% €',
-    'Sonntag h', 'Sonntagszuschlag 50% €',
-    'Feiertag/1. Mai h', 'Feiertagszuschlag 125% €',
+    'Nachtarbeit h', `Nachtzuschlag ${PREMIUM_RATES.night25.percent}%/${PREMIUM_RATES.night40.percent}% €`,
+    'Sonntag h', `Sonntagszuschlag ${PREMIUM_RATES.sunday.percent}% €`,
+    'Feiertag/1. Mai h', `Feiertagszuschlag ${PREMIUM_RATES.holiday125.percent}%/${PREMIUM_RATES.holiday150.percent}% €`,
     'Brutto (ohne Ausgleich) €', 'Ausgleich €', 'Brutto erwartet €',
     'Mindestgehalt €', 'Maximalgehalt €',
   ];
@@ -1274,12 +1327,14 @@ function buildPruefExportXlsx(
     const rate = g.hourly_rate ?? null;
     const arbStd = Math.round(g.total_minutes / 60 * 100) / 100;
     const grundlohnEur  = rate != null ? Math.round(g.total_minutes / 60 * rate * 100) / 100 : null;
-    const nachtStd      = Math.round(g.nachtarbeit_minutes / 60 * 100) / 100;
-    const nachtZuschlag = rate != null ? Math.round(g.nachtarbeit_minutes / 60 * rate * PREM_NIGHT * 100) / 100 : null;
-    const sonntagStd    = Math.round(g.sunday_minutes / 60 * 100) / 100;
-    const sonnZuschlag  = rate != null ? Math.round(g.sunday_minutes / 60 * rate * PREM_SUN * 100) / 100 : null;
-    const feierStd      = Math.round(g.holiday_minutes / 60 * 100) / 100;
-    const feierZuschlag = rate != null ? Math.round(g.holiday_minutes / 60 * rate * PREM_HOLIDAY * 100) / 100 : null;
+    const bk = g.premium_buckets;
+    const pay = rate != null ? premiumPayFor(bk, rate * 100) : null;
+    const nachtStd      = Math.round((bk.night25Sec + bk.night40Sec) / 3600 * 100) / 100;
+    const nachtZuschlag = pay ? (pay.night25 + pay.night40) / 100 : null;
+    const sonntagStd    = Math.round(bk.sundaySec / 3600 * 100) / 100;
+    const sonnZuschlag  = pay ? pay.sunday / 100 : null;
+    const feierStd      = Math.round(bk.holidaySec / 3600 * 100) / 100;
+    const feierZuschlag = pay ? (pay.holiday125 + pay.holiday150) / 100 : null;
     const bruttoBase    = grundlohnEur != null && nachtZuschlag != null && sonnZuschlag != null && feierZuschlag != null
       ? Math.round((grundlohnEur + nachtZuschlag + sonnZuschlag + feierZuschlag) * 100) / 100
       : null;
@@ -1287,7 +1342,7 @@ function buildPruefExportXlsx(
     const bruttoTotal   = bruttoBase != null ? Math.round((bruttoBase + ausgleich) * 100) / 100 : null;
 
     // Warnings for salary calculation issues
-    if (g.holiday_minutes > 0 && feierZuschlag === 0) {
+    if (bk.holidaySec > 0 && feierZuschlag === 0) {
       warnings.push(['Feiertagszuschlag fehlt', g.driver_name, '', `${feierStd} h Feiertagsarbeit aber Zuschlag = 0`]);
     }
     if (bruttoTotal != null && g.expected_brutto != null && Math.abs(bruttoTotal - g.expected_brutto) > 0.05) {
@@ -1948,7 +2003,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     setExportError('');
     try {
       setXlsxExporting(true);
-      buildPruefExportXlsx(driverGroups, trips, run.month, run.year, simulated);
+      buildPruefExportXlsx(driverGroups, trips, run.month, run.year, simulated, companyBundesland);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.xlsxExportFailed'));
     } finally {
@@ -2482,7 +2537,7 @@ function DriverCard({
             </div>
             <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-3 text-fg-subtle">
               <span>{t('stn.card.nightTotal')} <strong className="text-fg-muted">{fmtHours(group.night_total)}</strong></span>
-              <span>23–00: <strong className="text-fg-muted">{fmtHours(group.night_23_00)}</strong></span>
+              <span>20–24: <strong className="text-fg-muted">{fmtHours(group.night_23_00)}</strong></span>
               <span>00–04: <strong className="text-fg-muted">{fmtHours(group.night_00_04)}</strong></span>
               <span>04–06: <strong className="text-fg-muted">{fmtHours(group.night_04_06)}</strong></span>
               {group.hourly_rate != null && (
@@ -2560,7 +2615,7 @@ function DriverCard({
             <span>{group.shifts.length} {t('stn.label.shifts')}</span>
             <span>{group.work_days} {t('stn.label.workingDays')}</span>
             <span>{t('stn.card.nightShort')} {fmtHours(group.night_total)}</span>
-            <span>23–00: {fmtHours(group.night_23_00)}</span>
+            <span>20–24: {fmtHours(group.night_23_00)}</span>
             <span>00–04: {fmtHours(group.night_00_04)}</span>
             <span>04–06: {fmtHours(group.night_04_06)}</span>
             <span className={group.expected_brutto != null ? 'text-positive' : 'text-fg-subtle'}>
@@ -2659,7 +2714,7 @@ function DayBlock({
                 <th className="px-2 py-1 text-start">{t('stn.day.col.plate')}</th>
                 <th className="px-2 py-1 text-end">{t('stn.label.trips')}</th>
                 <th className="px-2 py-1 text-start">{t('stn.day.col.source')}</th>
-                <th className="px-2 py-1 text-end">23–00</th>
+                <th className="px-2 py-1 text-end">20–24</th>
                 <th className="px-2 py-1 text-end">00–04</th>
                 <th className="px-2 py-1 text-end">04–06</th>
                 <th className="px-2 py-1 text-start">{t('stn.day.col.exception')}</th>
@@ -2892,15 +2947,10 @@ function isNoteBlockingTransfer(
 }
 
 function calcShiftBrutto(shift: ShiftBlock, hourlyRate: number, bundesland?: string | null): number {
-  let cents = (shift.duration_minutes * hourlyRate * 100) / 60;
-  cents += (shift.nachtarbeit_minutes * hourlyRate * 100 * PREM_NIGHT) / 60;
-  if (isSundayLocal(shift.service_date)) {
-    cents += (shift.duration_minutes * hourlyRate * 100 * PREM_SUN) / 60;
-  }
-  if (isHoliday(shift.service_date, bundesland)) {
-    cents += (shift.duration_minutes * hourlyRate * 100 * PREM_HOLIDAY) / 60;
-  }
-  return Math.round(cents) / 100;
+  const rateCents = hourlyRate * 100;
+  const base = (shift.duration_minutes * rateCents) / 60;
+  const endMs = shift.block_start_ms + shift.duration_minutes * 60000;
+  return Math.round(base + spanPremiumCents(shift.block_start_ms, endMs, rateCents, bundesland)) / 100;
 }
 
 function calcCandidateBrutto(candidate: TransferCandidate, hourlyRate: number, bundesland?: string | null): number {

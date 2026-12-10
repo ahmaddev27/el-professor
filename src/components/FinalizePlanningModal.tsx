@@ -46,7 +46,8 @@ import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import { assessDay, formatShiftDuration, type DayWindow } from '../utils/shiftDayLimits';
 import { Alert, Button } from './ui';
-import { localHourMs, localMidnightMs, nextLocalMidnightMs, splitAtLocalMidnight } from '../utils/localDayWindow';
+import { splitAtLocalMidnight } from '../utils/localDayWindow';
+import { buildDriverDayRows, bundeslandFromSettingsRead, classifyPiece, emptyPremium, type FinPiece } from '../utils/finalizePdfRows';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -307,6 +308,10 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
         detail: runRow.status === 'applied' ? 'applied' : tr('fin.detail.runStatusMismatch', { status: String(runRow.status) }),
       });
 
+      // The Bundesland decides which days are public holidays on the sheet and in the premium columns.
+      const { data: settingsRow, error: settingsErr } = await supabase.from('company_settings').select('state').eq('company_id', companyId).maybeSingle();
+      const bundesland = bundeslandFromSettingsRead(settingsRow as { state?: string | null } | null, settingsErr);
+
       // 2. Load all trips for this run (batched)
       const BATCH = 1000;
       const allTrips: Array<{
@@ -459,48 +464,9 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
         const d = new Date(ms);
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       }
-      function overlapMs(sMs: number, eMs: number, rS: number, rE: number): number {
-        const lo = Math.max(sMs, rS), hi = Math.min(eMs, rE);
-        return lo < hi ? hi - lo : 0;
-      }
-      /*
-       * The bands are LOCAL wall-clock hours on LOCAL calendar days, and this
-       * function measured neither.
-       *
-       * `Math.floor(sMs / 86400000) * 86400000` is midnight **UTC**. In
-       * Europe/Berlin that boundary is local 01:00 in winter and local 02:00 in
-       * summer, so `day + 4 * 3600000` was local 05:00 or 06:00 and the band
-       * labelled 00:00-04:00 actually measured 01:00-05:00 or 02:00-06:00 —
-       * **every day of the year**, not only on a transition day. The 23:00-24:00
-       * band measured 00:00-01:00 or 01:00-02:00, which is inside the 00:00-04:00
-       * band, so the two stopped being the mutually exclusive split the comment
-       * below claims and the same minute could be paid twice.
-       *
-       * `day += 86400000` is the smaller, DST-only half of the same mistake, and
-       * it does not recover: once the walk is an hour off it stays off for every
-       * later day of the shift.
-       *
-       * The band hours are unchanged. This file's Nachtarbeit opens at 23:00
-       * while `historicalWorkingHoursCleanEngine` opens at 20:00, and choosing
-       * between the two is a decision about §3b EStG, not about timezones.
-       */
-      function computeBlockNight(sMs: number, eMs: number): { nacht: number; n04: number } {
-        let nacht = 0, n04 = 0;
-        for (let day = localMidnightMs(sMs); day < eMs; day = nextLocalMidnightMs(day)) {
-          // 04:00–06:00 and 23:00–00:00 are Nachtarbeit (mutually exclusive with 0–4)
-          nacht += Math.floor(overlapMs(sMs, eMs, localHourMs(day, 4), localHourMs(day, 6)) / 60000);
-          nacht += Math.floor(overlapMs(sMs, eMs, localHourMs(day, 23), localHourMs(day, 24)) / 60000);
-          // 00:00–04:00 is Nacht 0–4 exclusively
-          n04   += Math.floor(overlapMs(sMs, eMs, day, localHourMs(day, 4)) / 60000);
-        }
-        return { nacht, n04 };
-      }
       function msToHHMM(ms: number): string {
         const d = new Date(ms);
         return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      }
-      function minsToDecStr(m: number): string {
-        return (Math.round((m / 60) * 100) / 100).toFixed(2).replace('.', ',');
       }
 
       // 9. Fahrzeugwechsel zu kurz — same driver, different car, 0 ≤ gap < 30 min
@@ -638,12 +604,7 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
       // 11. Build blocks from trips (time-interval based — no assignment_block_id dependency).
       // Group every non-canceled trip by (driver_id, trip_date), sort by start,
       // merge overlapping/touching intervals so every trip is covered.
-      type FinBlock = {
-        block_id: string; driver_id: string; driver_name: string;
-        service_date: string;
-        block_start_ms: number; block_end_ms: number;
-        duration_minutes: number; nachtarbeit: number; nacht04: number;
-      };
+      type FinBlock = FinPiece;
 
       // Collect absolute intervals per (driverId, serviceDate)
       interface FinInterval {
@@ -696,14 +657,13 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
         }
         for (const span of spans) {
           if (span.eMs <= span.sMs) continue;
-          const night = computeBlockNight(span.sMs, span.eMs);
           finBlocks.push({
             block_id: `fin_${finBlockSeq++}`,
             driver_id: span.driverId, driver_name: span.driverName,
             service_date: span.serviceDate,
             block_start_ms: span.sMs, block_end_ms: span.eMs,
             duration_minutes: Math.floor((span.eMs - span.sMs) / 60000),
-            nachtarbeit: night.nacht, nacht04: night.n04,
+            premium: emptyPremium(),
           });
         }
       }
@@ -801,7 +761,8 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
        */
       const finDayBlocks: FinBlock[] = finBlocks.flatMap(b =>
         splitAtLocalMidnight(b.block_start_ms, b.block_end_ms).map((piece, i) => {
-          const night = computeBlockNight(piece.startMs, piece.endMs);
+          // Classified once, with the start of the block the piece was cut from (§ 3b Abs. 3).
+          const premium = classifyPiece(piece.startMs, piece.endMs, b.block_start_ms, bundesland);
           return {
             block_id: i === 0 ? b.block_id : `${b.block_id}_d${i}`,
             driver_id: b.driver_id,
@@ -815,8 +776,7 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
             // floors per local day inside its own loop, so calling it per piece
             // floors exactly the same overlaps as calling it on the whole block.
             duration_minutes: piece.minutes,
-            nachtarbeit: night.nacht,
-            nacht04: night.n04,
+            premium,
           };
         }),
       );
@@ -832,18 +792,15 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
         d.trips++;
         if (trip.assignment_block_id) d.blockSet.add(trip.assignment_block_id);
       }
-      // Accumulate block-level time data from the day-split pieces: `workMinutes`
-      // and `nightMinutes` are unchanged by the split (it tiles the block), and
-      // `sundayMinutes` is the figure it corrects — it now counts the minutes that
-      // are actually on a Sunday rather than every minute of a block whose file
-      // date happened to be one.
+      // Accumulate the summary from the day-split pieces: `workMinutes` is the pieces' minutes;
+      // `nightMinutes` and `sundayMinutes` are the classifier's buckets (night25 + night40, the table's
+      // 20:00 window, and Sunday without holiday time), so the modal and both PDFs agree.
       for (const b of finDayBlocks) {
         const d = driverMap.get(b.driver_id);
         if (!d) continue;
         d.workMinutes  += b.duration_minutes;
-        d.nightMinutes += b.nachtarbeit;
-        const [by, bm, bd] = b.service_date.split('-').map(Number);
-        if (new Date(by, bm - 1, bd).getDay() === 0) d.sundayMinutes += b.duration_minutes;
+        d.nightMinutes += Math.round((b.premium.night25Sec + b.premium.night40Sec) / 60);
+        d.sundayMinutes += Math.round(b.premium.sundaySec / 60);
       }
 
       // Build per-driver per-day PDF rows (used for Stundennachweis download in done state)
@@ -855,78 +812,9 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
         arr.push(b);
         dateMap.set(b.service_date, arr);
       }
-      // Weekday column of the Stundennachweis PDF — statutory German, never translated.
-      const WDAY_SHORT = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
       const driverPdfMap = new Map<string, { rows: PdfDayRow[]; totals: PdfTotals }>();
       for (const [driverId, dateMap] of driverDateBlocks) {
-        const totals: PdfTotals = { grundlohn: 0, nachtarbeit: 0, nacht04: 0, sonntag: 0, feiertag: 0, weihnachten: 0 };
-        const rows: PdfDayRow[] = [];
-        for (const [serviceDate, dayBlocks] of dateMap) {
-          dayBlocks.sort((a, b2) => a.block_start_ms - b2.block_start_ms);
-          // Compress to max 3 blocks per day (same rule as Stundennachweis Preview)
-          while (dayBlocks.length > 3) {
-            let bestIdx = -1, bestGap = Infinity;
-            for (let i = 0; i < dayBlocks.length - 1; i++) {
-              const g = dayBlocks[i + 1].block_start_ms - dayBlocks[i].block_end_ms;
-              if (g < bestGap) { bestGap = g; bestIdx = i; }
-            }
-            if (bestIdx === -1) break;
-            const a2 = dayBlocks[bestIdx], b2 = dayBlocks[bestIdx + 1];
-            dayBlocks.splice(bestIdx, 2, {
-              block_id: `${a2.block_id}+${b2.block_id}`,
-              driver_id: a2.driver_id, driver_name: a2.driver_name,
-              service_date: a2.service_date,
-              block_start_ms: a2.block_start_ms,
-              block_end_ms: Math.max(a2.block_end_ms, b2.block_end_ms),
-              duration_minutes: a2.duration_minutes + b2.duration_minutes,
-              nachtarbeit: a2.nachtarbeit + b2.nachtarbeit,
-              nacht04: a2.nacht04 + b2.nacht04,
-            });
-          }
-          const [sy, sm, sd] = serviceDate.split('-').map(Number);
-          const date = new Date(sy, sm - 1, sd);
-          const dow = date.getDay();
-          /*
-           * A piece that runs to local midnight prints its end as `23:59`, which
-           * is `MonatsplanungStundennachweisPreview`'s own convention for the same
-           * column and not a new one invented here: before the day split a
-           * cross-midnight block was one row whose Bis read *earlier* than its
-           * Von, and after it a row reading `23:30 - 00:00` says the shift ended
-           * as the day began. Display only — every figure in the row comes from
-           * `duration_minutes`, never from these strings.
-           */
-          const endLabel = (b2: FinBlock) =>
-            b2.block_end_ms === nextLocalMidnightMs(localMidnightMs(b2.block_start_ms))
-              ? '23:59'
-              : msToHHMM(b2.block_end_ms);
-          const isSun = dow === 0;
-          const dayGrund = dayBlocks.reduce((s, b2) => s + b2.duration_minutes, 0);
-          const dayNacht = dayBlocks.reduce((s, b2) => s + b2.nachtarbeit, 0);
-          const dayN04  = dayBlocks.reduce((s, b2) => s + b2.nacht04, 0);
-          const daySon  = isSun ? dayGrund : 0;
-          rows.push({
-            date, weekday: WDAY_SHORT[dow],
-            isSat: dow === 6, isSun, isHol: false,
-            von1: dayBlocks[0] ? msToHHMM(dayBlocks[0].block_start_ms) : '',
-            bis1: dayBlocks[0] ? endLabel(dayBlocks[0])                : '',
-            von2: dayBlocks[1] ? msToHHMM(dayBlocks[1].block_start_ms) : '',
-            bis2: dayBlocks[1] ? endLabel(dayBlocks[1])                : '',
-            von3: dayBlocks[2] ? msToHHMM(dayBlocks[2].block_start_ms) : '',
-            bis3: dayBlocks[2] ? endLabel(dayBlocks[2])                : '',
-            grundlohn:     minsToDecStr(dayGrund),
-            nachtarbeit:   minsToDecStr(dayNacht),
-            nachtarbeit04: minsToDecStr(dayN04),
-            sonntag:       minsToDecStr(daySon),
-            feiertag:      '0,00',
-            weihnachten:   '0,00',
-          });
-          totals.grundlohn   += dayGrund;
-          totals.nachtarbeit += dayNacht;
-          totals.nacht04     += dayN04;
-          totals.sonntag     += daySon;
-        }
-        rows.sort((a, b2) => a.date.getTime() - b2.date.getTime());
-        driverPdfMap.set(driverId, { rows, totals });
+        driverPdfMap.set(driverId, buildDriverDayRows(dateMap, bundesland));
       }
 
       const drivers: DriverSummary[] = [...driverMap.values()].map(d => ({

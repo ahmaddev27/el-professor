@@ -41,6 +41,7 @@ function group(shifts: Shift[], ausgleichHours?: number): Group {
     night_23_00: 0, night_00_04: 0, night_04_06: 0, night_total: 0, nachtarbeit_minutes: 0, nacht0bis4_minutes: 0,
     sunday_minutes: 0, holiday_minutes: 0, manual_exceptions: 0, dienstzeit_exceptions: 0, tageslimit_exceptions: 0,
     monatslimit_exceptions: 0, hourly_rate: 14, target_salary: null, min_salary: null, max_salary: null, expected_brutto: null,
+    premium_buckets: { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 },
     ...(ausgleichHours != null ? { ausgleich_hours: ausgleichHours, ausgleich_amount: ausgleichHours * 14 } : {}),
   };
 }
