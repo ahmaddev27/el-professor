@@ -124,6 +124,8 @@
     <a href="#m4">M4 · الفاتورة وصورتها</a>
     <a href="#m5">M5 · تطبيق السائق</a>
     <a href="#m6">M6 · لايف</a>
+    <a href="#m7">M7 · وقت الرحلة بالملاحظة</a>
+    <a href="#m8">M8 · الرحلة من Reidey</a>
     <a href="#open">٥ · قرارات مستنياك</a>
     <a href="#out">٦ · خارج النطاق</a>
     <a href="#audit">٧ · سجل التدقيق</a>
@@ -223,6 +225,8 @@
         <tr><td class="n">M4</td><td><strong>الفاتورة وبياناتها</strong></td><td><span class="pill ok">مبني · 12.10 · بلا مراجعة 13.10</span></td><td>القبول صار تلقائي 13.10. انقلب 10.10: السائق يصوّر، التطبيق يقرا، <strong>والصورة ما تسافر</strong>. والقبول يكتب <code>receipts</code> بسبعة حقول زيادة — المكان والوقت واللترات وسعر اللتر (11.10) والعدّاد والمدى المتبقّي (12.10). سلسلة الصورة تبع 08.10 ما انحذفت: بناء قديم من التطبيق لسا بيبعت صورة وبتُقبل زي ما كانت</td></tr>
         <tr><td class="n">M5</td><td><strong>تطبيق السائق</strong></td><td><span class="pill ok">APK جاهز من main · 13.10</span></td><td>بناء EAS <code>a16c6f71</code> (preview، الإصدار 1.0.5، الكوميت <code>64b130a</code> = main عند Reidey) — <strong>ما في حاجة لبناء جديد</strong>. التغييرات بالـJS بتوصل OTA لأنّ بصمة Expo (١٦١ مصدر) ما فيها ولا ملف تحت <code>app/</code> أو <code>src/</code>. التوزيع على المتاجر لسا قرارك.</td></tr>
         <tr><td class="n">M6</td><td><strong>لايف</strong></td><td><span class="pill">لسا</span></td><td>رهيرسل كامل، وسطور الـcron بإذنك، وإنتاج الطرفين</td></tr>
+        <tr><td class="n">M7</td><td><strong>وقت الرحلة بالملاحظة</strong></td><td><span class="pill info">نصّنا PR · 06.12</span></td><td>الحقل <code>ride_start_at</code> واقتراح الرحلات عنّا (<a href="https://github.com/ahmaddev27/el-professor/pull/460">#460</a>)؛ نموذج الملاحظة عند Reidey لسا</td></tr>
+        <tr><td class="n">M8</td><td><strong>الرحلة من Reidey بالملاحظة</strong></td><td><span class="pill info">نصّنا PR · 08.12</span></td><td>الاستيراد بيربط الملاحظة بالرحلة لما يتطابق وقت الأوردر ضمن 120 ثانية (<a href="https://github.com/ahmaddev27/el-professor/pull/470">#470</a>)؛ نصّ Reidey بفرع لحاله</td></tr>
       </tbody>
     </table>
   </div>
@@ -414,6 +418,46 @@
   </ul>
 </section>
 
+<section class="phase" id="m7">
+  <header class="phase-head"><span class="phase-num">M7</span><h2>وقت الرحلة بالملاحظة <span class="pill info">06.12.2026</span></h2></header>
+  <p>السائق اللي بيكتب ملاحظة حادث بيقدر يذكر <strong>وقت بداية الرحلة</strong>. التطبيق ما بيعرف رقم رحلة الـFahrtenbuch، فالوقت هو الجسر بين الملاحظة والرحلة. نحنا ما منربط إشي لحالو: منقترح، والمكتب بيأكّد.</p>
+  <ul class="list">
+    <li><strong>عنّا (<a href="https://github.com/ahmaddev27/el-professor/pull/460">#460</a>):</strong>
+      <ul>
+        <li>المفتاح <code>ride_start_at</code> بجواب الملاحظة اللي منسحبو: وقت ISO مع منطقة زمنية.</li>
+        <li>القيمة اللي ما بتنقرا، أو اللي برّا أيام الملاحظة، بتنشال، والملاحظة <strong>ما بتنرفض</strong>.</li>
+        <li>بعد الاستيراد، صفحة الملاحظات بتقترح لحدّ 10 رحلات لنفس السائق والسيارة، ضمن 90 دقيقة.</li>
+      </ul></li>
+    <li><strong>عند Reidey (فرع <code>feat/elprofessor-note-ride-start</code> من <code>origin/main</code>، بلا دمج):</strong>
+      <ul>
+        <li>حقل اختياري «Fahrtbeginn (Uhrzeit)» بأنواع الحوادث الخمسة.</li>
+        <li>الوقت بينبنى مع منطقة التلفون الزمنية، بدالة صافية وفحص للتوقيت الصيفي.</li>
+        <li>الحقل بينفحص ضمن يوم الملاحظة ±1 ومش بالمستقبل.</li>
+        <li><code>record()</code> ما بيشيل المفتاح.</li>
+      </ul>
+      <strong>نشرو بإذنك.</strong></li>
+    <li><strong>التوافق:</strong>
+      <ul>
+        <li>تطبيق قديم مع استقبال جديد: بلا اقتراحات.</li>
+        <li>تطبيق جديد مع استقبال قديم: المفتاح بيتجاهل، والملاحظة بتوصل، والـ<code>raw_payload</code> بيحفظو.</li>
+      </ul></li>
+  </ul>
+</section>
+
+<section class="phase" id="m8">
+  <header class="phase-head"><span class="phase-num">M8</span><h2>الرحلة من Reidey بالملاحظة <span class="pill info">08.12.2026</span></h2></header>
+  <p>الملاحظة بتحمل مرجع الرحلة من Reidey، والاستيراد بيربطها بالرحلة لما يكون التطابق مؤكد.</p>
+  <ul class="list">
+    <li><strong>عنّا (<a href="https://github.com/ahmaddev27/el-professor/pull/470">#470</a>):</strong>
+      <ul>
+        <li>كل رحلة بتخزّن وقت «Uhrzeit der Auftragsübermittlung».</li>
+        <li>الملاحظة بتحتفظ برقم العرض، الوقتين، والعنوانين، كلها أو ولا شي.</li>
+        <li>الربط التلقائي: نفس السائق، ضمن 120 ثانية، رحلة وحدة بس، وما انشالت قبل. مكتوب عليه «تلقائي».</li>
+      </ul></li>
+    <li><strong>أسئلة مفتوحة:</strong> أي وقت من Reidey هو وقت الأوردر، أي شركات عندها جلسة الـdispatch، ومدة احتفاظ Reidey بالعناوين.</li>
+  </ul>
+</section>
+
 <section class="block" id="open">
   <h2>٥ · القرارات الأربعة — انجابوا <span class="pill ok">06.10.2026</span></h2>
   <p class="muted">المالك وافق على التوصيات الأربعة كلها. مسجّلة فوق بجدول القرارات الثابتة؛ هذا الجدول محفوظ لأنه بيوثّق <strong>شو انسأل وليش</strong>، مش بس شو انتقرر.</p>
@@ -458,7 +502,7 @@
 </section>
 
 <p class="muted" style="text-align:center;margin-top:28px;font-size:.88rem">
-  آخر تحديث: 13.10.2026 · بينحدّث بنفس الـPR مع <code>PROGRESS.md</code> و<code>HANDOFF.md</code>
+  آخر تحديث: 06.12.2026 · بينحدّث بنفس الـPR مع <code>PROGRESS.md</code> و<code>HANDOFF.md</code>
 </p>
 
 </div>

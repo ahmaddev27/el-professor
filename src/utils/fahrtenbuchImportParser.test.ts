@@ -25,6 +25,7 @@ import {
   normalise,
   normaliseDriverName,
   normalisePlate,
+  orderTransmissionInstant,
   durationMinutes,
   parseDate,
   parseTime,
@@ -37,6 +38,7 @@ import {
   wallTimeToInstant,
   withoutStoredKeys,
   type BuildContext,
+  type CellValue,
   type ColMap,
   type RawRow,
 } from './fahrtenbuchImportParser';
@@ -674,7 +676,7 @@ describe('the migration derives what the browser derives', () => {
     const newest = newestDefining('review_reasons <@ ARRAY[');
     // Named, so a failure says which file was read rather than leaving the
     // next reader to guess whether the list moved or the parser did.
-    expect(newest.file).toBe('20261023170000_review_reason_order_transmission.sql');
+    expect(newest.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
     const reasons = newest.text.match(/review_reasons <@ ARRAY\[([^\]]*)\]/);
     expect(quoted((reasons as RegExpMatchArray)[1])).toEqual([...REVIEW_REASONS]);
     // And the migration that INTRODUCED the set still names the eight it knew,
@@ -682,7 +684,7 @@ describe('the migration derives what the browser derives', () => {
     // rewrite of history: 20260922100000 ran once on every live database.
     const first = migration.match(/review_reasons <@ ARRAY\[([^\]]*)\]/);
     expect(quoted((first as RegExpMatchArray)[1])).toEqual(
-      REVIEW_REASONS.filter(r => r !== 'unreadable_order_transmission'),
+      REVIEW_REASONS.filter(r => r !== 'unreadable_order_transmission' && r !== 'status_suspect'),
     );
   });
 
@@ -972,5 +974,64 @@ describe('an order-transmission cell that is not a timestamp (FB-HIGH-001)', () 
     const noColumn = buildTripRows(context([uberRow({ order: MALFORMED })], { orderTransmissionCol: '' }));
     expect(noColumn.built[0].row.review_reasons).toEqual([]);
     expect(noColumn.built[0].row.needs_review).toBe(false);
+  });
+});
+
+/*
+  `fahrtenbuch_trips.order_transmitted_at` (20261208100000): the one derivation
+  the import and the Rueckkehrpflicht tab share, and its SQL twin. The case
+  table below is read back out of the migration's own parity block, so the day
+  one side's list changes and the other's does not, this fails.
+*/
+describe('orderTransmissionInstant and the order_transmitted_at column', () => {
+  const migrationText = readFileSync(
+    fileURLToPath(new URL('../../supabase/migrations/20261208100000_fahrtenbuch_order_time.sql', import.meta.url)), 'utf8');
+  const cases = JSON.parse(/c_cases CONSTANT jsonb := '(\[[\s\S]*?\])';/.exec(migrationText)![1]) as [CellValue, string | null][];
+  const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+
+  it('reads a full date and time in both spellings and an Excel date and time, in Europe/Berlin', () => {
+    expect(iso(orderTransmissionInstant('2026-08-01 09:00:01.000').ms)).toBe('2026-08-01T07:00:01.000Z');
+    expect(iso(orderTransmissionInstant('01.08.2026 09:00:01').ms)).toBe('2026-08-01T07:00:01.000Z');
+    expect(iso(orderTransmissionInstant(46235.5).ms)).toBe('2026-08-01T10:00:00.000Z');
+    expect(iso(orderTransmissionInstant('2026-01-15 23:50:00').ms)).toBe('2026-01-15T22:50:00.000Z');
+  });
+
+  it('answers NULL for a time of day alone, even after midnight: it names no day', () => {
+    expect(orderTransmissionInstant('00:09:00')).toEqual({ ms: null, problem: 'unparsed' });
+    expect(orderTransmissionInstant('23:50:00')).toEqual({ ms: null, problem: 'unparsed' });
+  });
+
+  it('answers NULL for the autumn hour that repeats and the spring hour that is skipped', () => {
+    expect(orderTransmissionInstant('2026-10-25 02:30:00')).toEqual({ ms: null, problem: 'unparsed' });
+    expect(orderTransmissionInstant('2026-03-29 02:30:00')).toEqual({ ms: null, problem: 'unparsed' });
+  });
+
+  it('says missing for nothing and unparsed for text', () => {
+    expect(orderTransmissionInstant('\\N')).toEqual({ ms: null, problem: 'missing' });
+    expect(orderTransmissionInstant(null)).toEqual({ ms: null, problem: 'missing' });
+    expect(orderTransmissionInstant('not a time')).toEqual({ ms: null, problem: 'unparsed' });
+  });
+
+  it('gives the migration\'s parity cases the same answers', () => {
+    expect(cases.length).toBeGreaterThanOrEqual(10);
+    for (const [cell, want] of cases) {
+      const got = iso(orderTransmissionInstant(cell).ms);
+      expect(got === null ? null : got.replace('.000Z', '+00:00'), JSON.stringify(cell)).toBe(want);
+    }
+  });
+
+  it('writes the column on a built trip, NULL when the cell is unreadable, and never from start_at', () => {
+    const ok = buildOne({ order: '2026-08-01 09:00:01.000', start: '2026-08-01 10:05:31.000' });
+    expect(ok.row.order_transmitted_at).toBe('2026-08-01T07:00:01.000Z');
+    const bad = buildOne({ order: 'x.y.z', start: '2026-08-01 10:05:31.000' });
+    expect(bad.row.order_transmitted_at).toBeNull();
+    const none = buildTripRows(context([uberRow({})], { orderTransmissionCol: '' }));
+    expect(none.built[0].row.order_transmitted_at).toBeNull();
+  });
+
+  it('is the helper the migration twins: header spellings and the normalisation agree', () => {
+    expect(migrationText).toContain("'uhrzeitderauftragsuebermittlung', 'uhrzeitderauftragsbermittlung'");
+    expect(findOrderTransmissionColumn(['Uhrzeit der Auftragsübermittlung'])).toBe('Uhrzeit der Auftragsübermittlung');
+    expect(findOrderTransmissionColumn(['Standort des Fahrzeugs bei Auftragsuebermittlung'])).toBe('');
   });
 });

@@ -3,6 +3,7 @@ import { Play, AlertTriangle, CheckCircle2, Car as CarIcon, Clock, FileSearch, I
 import { Link } from 'react-router-dom';
 import { Alert, Badge, Button, Card, CardContent, CardTitle, cn, Field, Input, NativeSelect, PageHeader } from '../components/ui';
 import { supabase } from '../lib/supabase';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
 import { useFahrtenbuch, type FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 import {
   buildPhase1VehicleBlocks,
@@ -68,6 +69,7 @@ function splitReasonLabel(
     return t('mp.planner.splitMaxMinutes', { minutes: maxBlockMin });
   }
   if (reason === 'end_of_vehicle_day') return t('mp.planner.splitEndOfDay');
+  if (reason === 'protected_driver_change') return t('mp.planner.splitProtectedDriver');
   return reason;
 }
 
@@ -174,6 +176,10 @@ export default function CompanyPlannerPage() {
       const rawTrips = await fetchAllTripsForImport(companyId, selectedImportId);
       setRawTrips(rawTrips);
 
+      // A trip a driver note refers to keeps its driver. A failed read must stop the
+      // run: planning without the links would hand such a trip to someone else.
+      const protectedIndex = await loadProtectedTripIndex(supabase, companyId);
+
       // Pre-compute actual ride timestamps from raw_data_json so Phase 1 can
       // sort and group by real calendar dates instead of service date + HH:MM.
       const phase1Trips: Phase1Trip[] = rawTrips.map(trip => {
@@ -201,6 +207,7 @@ export default function CompanyPlannerPage() {
           source_row_index: trip.source_row_index,
           actual_start_ms: rw.actualStartMs > 0 ? rw.actualStartMs : undefined,
           actual_end_ms:   rw.actualEndMs   > 0 ? rw.actualEndMs   : undefined,
+          ...(protectedIndex.has(trip.id) ? { protectedOriginalDriverId: trip.original_driver_id ?? null } : {}),
         };
       });
       const res = buildPhase1VehicleBlocks(phase1Trips, {
@@ -565,6 +572,7 @@ export default function CompanyPlannerPage() {
             vehicleSwitchBufferMinutes={vehicleSwitchBuffer}
             sourceFileName={filteredImports.find(i => i.id === selectedImportId)?.file_name ?? ''}
             companyId={companyId}
+            protectedDriverPool={poolDrivers}
             onApplied={() => setAppliedRunsReloadToken(token => token + 1)}
           />
         </div>

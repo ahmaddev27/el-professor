@@ -1464,7 +1464,36 @@ INSERT INTO _mx_spec VALUES
   $q$INSERT INTO company_simulation_settings (id, company_id, share_mode, share_percent) VALUES ({id}, {co}, 'fixed', 32)$q$,
   $q$DELETE FROM company_simulation_settings WHERE company_id = {co}$q$,
   $q$INSERT INTO company_simulation_settings (company_id, share_mode, share_scope, seed) VALUES ({co}, 'random', 'month', 7)$q$,
-  $q$return_to_base = return_to_base$q$);
+  $q$return_to_base = return_to_base$q$),
+-- 20261206140000: the fixture is a REMOVED link (made live, then removed, because the insert
+-- trigger refuses a row that arrives removed), so the INSERT probe's live link on the same note
+-- and trip meets no live-unique collision and the cell measures the policy.
+(86, 'driver_note_trips', $q$id = {id}$q$,
+  $q$INSERT INTO driver_note_trips (id, company_id, note_id, trip_id, created_by) VALUES ({id}, {co}, {ref:driver_notes}, {ref:fahrtenbuch_trips}, {admin});
+     UPDATE driver_note_trips SET removed_at = now(), removed_reason = 'mx' WHERE id = {id}$q$, NULL,
+  $q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by) VALUES ({co}, {ref:driver_notes}, {ref:fahrtenbuch_trips}, coalesce(auth.uid(), {admin}))$q$,
+  $q$removed_reason = removed_reason$q$),
+-- The Uber trips pull's run table (20261209100000): uber_pull_runs' shape. The
+-- day differs per side, as for uber_pull_runs, because the key is UNIQUE on
+-- (company_id, day_key, occurrence_day) and the MOVE probe would otherwise
+-- collide for the owner too.
+(87, 'uber_trip_pull_runs', $q$id = {id}$q$,
+  $q$INSERT INTO uber_trip_pull_runs (id, company_id, day_key, occurrence_day)
+     VALUES ({id}, {co}, CASE '{s}' WHEN 'a' THEN DATE '2099-01-04' ELSE DATE '2099-01-05' END, DATE '2099-01-10')$q$, NULL,
+  $q$INSERT INTO uber_trip_pull_runs (company_id, day_key, occurrence_day)
+     VALUES ({co}, DATE '2098-01-06', DATE '2099-01-10')$q$,
+  $q$detail = detail$q$),
+-- 20261209160000: a ride typed on a note. The ride's fixture brings its own note (same id as the
+-- ride) with a vehicle, because the guard refuses a ride on a note with none and the shared note
+-- fixture must stay carless: a car on it would move driver_notes' own M cell.
+(88, 'driver_note_rides', $q$id = {id}$q$,
+  $q$INSERT INTO driver_notes (id, created_by, driver_id, note_text, company_id, car_id)
+     VALUES ({id}, {admin}, {ref:drivers}, 'mx ride note', {co}, {ref:cars});
+     INSERT INTO driver_note_rides (id, company_id, note_id, from_address, to_address, km, start_at, end_at, created_by)
+     VALUES ({id}, {co}, {id}, 'mx from', 'mx to', 5, '2026-05-06 08:00+02', '2026-05-06 08:30+02', {admin})$q$, NULL,
+  $q$INSERT INTO driver_note_rides (company_id, note_id, from_address, to_address, km, start_at, end_at, created_by)
+     VALUES ({co}, {id}, 'mx new', 'mx new to', 6, '2026-05-07 08:00+02', '2026-05-07 08:30+02', coalesce(auth.uid(), {admin}))$q$,
+  $q$km = km$q$);
 
 ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text;
 UPDATE _mx_spec
@@ -1545,6 +1574,7 @@ INSERT INTO _mx_move VALUES
 ('uber_pull_schedules',                  $q$company_id = {other_co}$q$,
                                          $q$DELETE FROM uber_pull_schedules WHERE company_id = {other_co}$q$, 'Y', 'one schedule per company'),
 ('uber_pull_runs',                       $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
+('uber_trip_pull_runs',                  $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 -- The side's own address differs, so A's row moved into B collides with nothing.
 ('notification_recipients',              $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 -- The side's own driver name differs, so A's row moved into B collides with nothing.
@@ -1652,7 +1682,9 @@ INSERT INTO _mx_move VALUES
                                          $q$DELETE FROM company_modules WHERE company_id = {other_co} AND module_key = 'werkstatt'$q$,
                                          'Y', 'one decision per company and module'),
 ('company_simulation_settings',          $q$company_id = {other_co}$q$,
-                                         $q$DELETE FROM company_simulation_settings WHERE company_id = {other_co}$q$, 'Y', 'one settings row per company');
+                                         $q$DELETE FROM company_simulation_settings WHERE company_id = {other_co}$q$, 'Y', 'one settings row per company'),
+('driver_note_trips',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_trips_guard_update refuses it even for the owner'),
+('driver_note_rides',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_rides_guard refuses it even for the owner');
 
 -- Fixtures go in once; the file can be re-run against a kept container.
 DO $$
@@ -2269,6 +2301,28 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('company_simulation_settings',        'U', 'PP', '..', '..', '..', 'Y.', '.Y', '..', NULL),
 ('company_simulation_settings',        'D', 'PP', '..', '..', '..', 'Y.', '.Y', '..', NULL),
 ('company_simulation_settings',        'M', 'PP', '..', '..', '..', 'R.', '.R', '..', NULL),
+-- 20261206140000: page 'notes' like driver_notes, plus the created_by term on INSERT. No DELETE
+-- policy and no DELETE grant, so every delete cell is a privilege refusal. The guard refuses a
+-- move (and any change of company_id) for every writer, the owner included.
+-- I: the other company's row is T, not R. The INSERT trigger checks the caller's company
+-- first (review F4: a SECURITY DEFINER trigger must not tell a caller anything about another
+-- company's trip), and a BEFORE INSERT trigger runs ahead of the policy's WITH CHECK, so the
+-- trigger refuses that row (42501 company_mismatch) before the policy would. The boundary is
+-- unchanged: the same rows are refused, by an earlier wall. viewer's own row is still the
+-- page gate (R), and staff_view still the read-only context (TT).
+('driver_note_trips',                  'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_trips',                  'I', 'PP', 'RT', 'YT', 'YT', 'YT', 'TY', 'TT', NULL),
+('driver_note_trips',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_trips',                  'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('driver_note_trips',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
+-- 20261209160000: driver_note_trips' shape with a DELETE policy (the page gate, so editor and
+-- supervisor delete as the administrator does), and the same guard: I is T for the other company's
+-- row (the BEFORE INSERT trigger answers ahead of the WITH CHECK) and M is T for every writer.
+('driver_note_rides',                  'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_rides',                  'I', 'PP', 'RT', 'YT', 'YT', 'YT', 'TY', 'TT', NULL),
+('driver_note_rides',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_rides',                  'D', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('driver_note_rides',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
 ('user_profiles',                      'S', '..', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 -- anon and super: since 20260916110010 the profile guard refuses a JWT putting a
 -- profile into a company before RLS is asked; both were RR
@@ -2366,6 +2420,11 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('uber_pull_runs',                 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_trip_pull_runs',            'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('uber_trip_pull_runs',            'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_trip_pull_runs',            'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_trip_pull_runs',            'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('uber_trip_pull_runs',            'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 -- 20261015140000. abrechnung_schedules' cells exactly: an administrator writes,
 -- every member reads, anon's column is a missing GRANT.
 ('notification_recipients',        'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
@@ -2481,6 +2540,8 @@ UPDATE _mx_expected x
      'abrechnung_schedules', 'abrechnung_deliveries',
      -- 20261015100000: the same shape and the same two triggers
      'uber_pull_schedules', 'uber_pull_runs',
+     -- 20261209100000: the same shape and the same two triggers
+     'uber_trip_pull_runs',
      -- 20261015140000: the same shape and the same two triggers
      'notification_recipients',
      -- 20261019110000: the same shape and the same two triggers
@@ -2505,7 +2566,11 @@ UPDATE _mx_expected x
      -- context, the supported company's own in a support session.
      'receipt_edits',
      -- 20261127200000: the same shape and the same two triggers
-     'company_simulation_settings');
+     'company_simulation_settings',
+     -- 20261206140000: page 'notes', and a trigger that refuses a move for every writer
+     'driver_note_trips',
+     -- 20261209160000: page 'notes', with a DELETE policy, and a guard that refuses a move
+     'driver_note_rides');
 
 -- The account shell, where the rule above does not apply and the column
 -- copied from `super` is wrong: these predicates read get_user_company_id(),
@@ -3343,6 +3408,14 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO salaries (id, driver_id, period_start, period_end, created_by, company_id, netto_salary)
 VALUES (_mx_id('rpc_salary', 'a'), _mx_id('drivers2', 'a'), '2026-04-01', '2026-04-30',
         'a0000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-00000000000a', 100)
+ON CONFLICT (id) DO NOTHING;
+
+-- A manual cash payment on that salary, for salary_payment_till_set
+-- (20261207130000). Every probe runs inside a rolled-back transaction, so the
+-- row the toggle books never persists between principals.
+INSERT INTO salary_payments (id, salary_id, company_id, payment_type, amount, payment_date, description, payment_category, source_type, created_by)
+VALUES (_mx_id('rpc_salary_payment', 'a'), _mx_id('rpc_salary', 'a'), 'c0000000-0000-4000-8000-00000000000a',
+        'cash', 10.00, '2026-04-20', 'MX', 'Bargehalt', 'manual', 'a0000000-0000-4000-8000-000000000001')
 ON CONFLICT (id) DO NOTHING;
 
 -- A CONFIRMED partner link of company A, for partner_submission_claim_driver.
@@ -4350,6 +4423,21 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('income_import_uber_system(no run)',
      $q$SELECT income_import_uber_system(gen_random_uuid(), '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
+    -- The Uber trips pull (20261209100000): the job's alone. A client that could
+    -- call the claim would mark a day as pulled; the writer would put trips into
+    -- a company's Fahrtenbuch with no person looking. Behaviour:
+    -- tests/rls/uber-trips-pull.sql.
+    ('uber_trip_pull_claim(company A, yesterday)',
+     $q$SELECT uber_trip_pull_claim({co},
+          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 1,
+          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date)::text$q$,
+     'PPPPPPP', NULL),
+    ('uber_trip_pull_settle(no run)',
+     $q$SELECT uber_trip_pull_settle(gen_random_uuid(), 'failed', NULL, 0, 0, 0, NULL)::text$q$,
+     'PPPPPPP', NULL),
+    ('fahrtenbuch_uber_trips_apply(no trips)',
+     $q$SELECT fahrtenbuch_uber_trips_apply({co}, DATE '2026-12-01', DATE '2026-12-01', ARRAY[]::date[], '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
     -- active drivers with no person looking. Behaviour: tests/rls/driver-defaults.sql.
@@ -4445,6 +4533,15 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('issue_salary_cash_receipt(no payment)',
      $q$SELECT issue_salary_cash_receipt(gen_random_uuid(), gen_random_uuid(), 'mx')::text$q$,
      'PTTTTTT', NULL),
+    -- The toggle books a cash payment into the till (20261207130000). It asks
+    -- current_role_permits('salaries', true) like the Gehaltsquittung RPCs and
+    -- answers a refusal as a value ({ok: false}), so a refused principal reads N
+    -- and not T: the viewer lacks the right, company B's admin does not find the
+    -- payment, and the super admin has no company. A platform context is
+    -- refused with an exception, in the TT block below.
+    ('salary_payment_till_set(cash payment of A)',
+     $q$SELECT salary_payment_till_set({ref:rpc_salary_payment}, true) ->> 'ok'$q$,
+     'PNYYYNN', NULL),
     -- The Uber earnings import (20261013120000). Probed on the confirmed link
     -- above, so an authorised caller of company A succeeds and the cell measures
     -- the gate. The viewer is refused by the gate (42501, T) and company B's
@@ -4483,7 +4580,26 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     -- no EXECUTE. tests/rls/driver-delete-guard.sql reads the whole answer.
     ('driver_delete_check(driver of A)',
      $q$SELECT (driver_delete_check({ref:drivers}) ->> 'ok')$q$,
-     'PNNNYNN', NULL);
+     'PNNNYNN', NULL),
+    -- 20261206160000, the trips a driver note's ride start proposes. SECURITY
+    -- INVOKER and authenticated only: anon has no EXECUTE, every signed-in
+    -- principal may ask and gets what its own policies show. An empty list is
+    -- the shape probe; what it proposes, and to whom, is
+    -- tests/rls/partner-note-ride-start.sql.
+    ('note_trip_proposals(empty list)',
+     $q$SELECT count(*)::text FROM note_trip_proposals('{}'::uuid[])$q$,
+     'PYYYYYY', NULL),
+    -- 20261208110000, link the waiting notes of an import by the order time.
+    -- SECURITY DEFINER, authenticated only. It answers {ok, ...} and the probe
+    -- projects `ok`: true only for a member whose role may edit the documents
+    -- page (the supervisor and the administrator; the editor holds no
+    -- can_edit there) and whose company owns the import. The import is of
+    -- company A, so the other company's administrator and a platform account
+    -- with no context get not_found. tests/rls/note-trip-autolink.sql reads
+    -- the whole answer, the context cases included.
+    ('note_trip_autolink_import(import of A)',
+     $q$SELECT (note_trip_autolink_import({ref:fahrtenbuch_imports}) ->> 'ok')$q$,
+     'PNNYYNN', NULL);
 
 -- What an open context changes, RPC by RPC. Everything not named here answers
 -- the same with a context as without one, so it takes `super`'s character
@@ -4500,6 +4616,7 @@ UPDATE _mx_rpc r SET staff = o.staff
     ('platform_support_company_id() is company A',                  '0Y'),
     ('is_company_admin()',                                          'NY'),
     ('driver_delete_check(driver of A)',                           'NY'),
+    ('note_trip_autolink_import(import of A)',                      'NY'),
     ('current_role_permits(drivers, edit)',                          'NY'),
     -- both principals carry the text role `viewer`, not `admin`
     ('is_role(admin)',                                              'NN'),
@@ -4578,6 +4695,7 @@ UPDATE _mx_rpc r SET staff = o.staff
     -- write-audit triggers do not reopen it.
     ('record_cash_movement(company A)',                              'TT'),
     ('issue_salary_cash_receipt(no payment)',                        'TT'),
+    ('salary_payment_till_set(cash payment of A)',                   'TT'),
     -- The preview is the screen's and STABLE: a view context reads the opened
     -- company through get_active_company_id() like any other read, and a
     -- support session is that company's administrator.
@@ -4635,6 +4753,7 @@ BEGIN
       ('partner_driver_link_unlink(confirmed link of A)'),
       ('record_cash_movement(company A)'),
       ('issue_salary_cash_receipt(no payment)'),
+      ('salary_payment_till_set(cash payment of A)'),
       ('abrechnung_schedule_preview(a week)'),
       ('income_import_uber(confirmed link of A)'),
       ('partner_drivers_import(administrator)'),

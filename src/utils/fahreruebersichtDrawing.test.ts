@@ -167,3 +167,40 @@ describe('the Fahrerübersicht reaches the file drawn', () => {
     expect(frozen, 'the freeze pane did not reach the file').toBe(true);
   });
 });
+
+describe('the Fahrerübersicht carries the Ausgleich rest beside Grundlohn', () => {
+  const withRest = (over: Record<string, unknown> = {}) => saved({
+    generation_settings_json: { ausgleich: { total_min: 150, amount_cents: 3500, placed_min: 120, days: 5, remainder_min: 30 } },
+    ...over,
+  });
+
+  it('reads total minus placed, 0 without a summary, and keeps Grundlohn as stored', async () => {
+    const { ausgleichRestMin } = await import('./fahreruebersichtExport');
+    expect(ausgleichRestMin(withRest() as never)).toBe(30);
+    expect(ausgleichRestMin(saved() as never)).toBe(0);
+  });
+
+  it('writes the column after Std. Grundlohn and a totals row that sums both', { timeout: 60_000 }, async () => {
+    captured.length = 0;
+    const drivers: DriverSummary[] = [
+      { driver_id: 'd1', driver_name: 'Testfahrer Eins', personalnummer: 'P-001', saved: withRest({ grundlohn_min: 600 }) },
+      { driver_id: 'd2', driver_name: 'Testfahrer Zwei', personalnummer: 'P-002', saved: withRest({ grundlohn_min: 600 }) },
+      { driver_id: 'd3', driver_name: 'Testfahrer Drei', personalnummer: 'P-003', saved: null },
+    ];
+    exportFahreruebersichtToExcel({ month: 11, year: 2026, companyName: 'Test GmbH', drivers });
+    const sheet = (await written(captured[0].workbook as XLSX.WorkBook)).worksheets[0];
+    const header = sheet.getRow(4);
+    expect(header.getCell(5).value).toBe('Std. Grundlohn');
+    expect(String(header.getCell(6).value)).toContain('Ausgleich-Rest');
+    expect(sheet.getRow(5).getCell(5).value).toBe('10,00');
+    expect(sheet.getRow(5).getCell(6).value).toBe('0,50');
+    const totals = sheet.getRow(8);
+    expect(totals.getCell(3).value).toBe('Summe');
+    expect(totals.getCell(5).value).toBe('20,00');
+    expect(totals.getCell(6).value).toBe('1,00');
+    // The other hour columns are summed too, so the line is a whole totals line.
+    expect(totals.getCell(4).value).toBe(40);
+    expect(totals.getCell(7).value).toBe('40,00');
+    expect(totals.getCell(9).value).toBe('16,00');
+  });
+});

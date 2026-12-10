@@ -83,19 +83,30 @@
  *     night0to4Sec` is the clean engine's `night25Sec`, and `1501 =
  *     night0to4Sec` its `night40Sec`. Nothing is added or subtracted here, so
  *     the two can never double-count.
+ *   · **§ 3b Abs. 3 EStG is applied since 09.12.2026 (owner)**: 00:00–04:00 is
+ *     40 % only for work begun before 0 Uhr, and 00:00–04:00 after a Sunday or a
+ *     holiday counts for that day when the work began before 0 Uhr. A span cut
+ *     at midnight here keeps the instant it began (`PlanPiece.begunAtMs`), so
+ *     the 00:00 row of a shift begun at 22:00 is still 40 %.
  *
- * `sundaySec` and `holidaySec` are **not** a partition — each is the whole
- * overlap with a Sunday or a holiday calendar day, so on a holiday that is also
- * a Sunday both carry the day (FINDINGS.md H19). The form has one column each,
- * and all three existing builders print Sonntag as `isSun && !isHol`. That
- * column rule is kept — Feiertag wins — and the clean engine's unsuppressed
- * figure is carried on the day as `sonntagMinutesCumulated`, so nothing is
- * hidden from a reviewer. This is a column mapping, not a fourth premium engine.
+ * Since the premium table of 09.12.2026 (`premiumRates.ts`) the clean engine's
+ * `sundaySec` **excludes holiday time** (holiday replaces Sunday) and
+ * `holidaySec` also holds 24.12. and 31.12. from 14:00; `holiday150Sec` is the
+ * part of it that is 150 % (24.12. from 14:00, 25.12., 26.12., 01.05.). The form
+ * has one column each. Sonntag is the engine's `sundaySec` (holiday time
+ * removed by time, so a shift wholly on a holiday has none), Feiertag is
+ * `holidaySec`, Weihn. / 1. Mai is `holiday150Sec`, so it stays inside
+ * Feiertag. `sonntagMinutesCumulated` keeps its old meaning, the
+ * whole overlap with Sunday calendar days whatever else the time is (FINDINGS.md
+ * H19), and is measured in this module (`sundayOverlapSec`), because the engine
+ * no longer carries that figure. This is a column mapping, not a fourth premium
+ * engine.
  *
  * `getGermanNationalHolidays` is **national only and counts Ostersonntag**,
  * which is a statutory holiday nowhere in Germany but Brandenburg. So a shift on
- * Easter Sunday reads as Feiertag here (and Sonntag reads 0, by the column
- * rule), and a Bavarian company's Fronleichnam does not read as Feiertag at all.
+ * Easter Sunday reads as Feiertag here (and Sonntag reads 0, because holiday
+ * time replaces Sunday), and a Bavarian company's Fronleichnam does not read as
+ * Feiertag at all.
  * `germanHolidays.ts` has the Bundesland table and excludes Ostersonntag; the
  * two disagree every year and the golden masters pin the difference. Swapping
  * tables is a payroll decision, not a documents one.
@@ -112,6 +123,7 @@ import {
   computeLohnartSeconds,
   getGermanNationalHolidays,
 } from './historicalWorkingHoursCleanEngine';
+import { localMidnightMs, nextLocalMidnightMs } from './localDayWindow';
 import type {
   PdfDayRow,
   PdfNote,
@@ -406,11 +418,20 @@ function minutesFromSeconds(seconds: number): number {
 }
 
 /**
+ * One piece of a merged span, cut at midnight, with the instant its span began:
+ * § 3b Abs. 3 EStG asks whether the work began before 0 Uhr, and a piece that
+ * starts at 00:00 does not say so on its own.
+ */
+interface PlanPiece extends DayWindow {
+  begunAtMs: number;
+}
+
+/**
  * Cuts a span at every local midnight it crosses, so one period never lands on
  * two rows of a monthly form.
  */
-function splitAtLocalMidnight(span: DayWindow): DayWindow[] {
-  const out: DayWindow[] = [];
+function splitAtLocalMidnight(span: DayWindow): PlanPiece[] {
+  const out: PlanPiece[] = [];
   let cursor = span.startMs;
   while (cursor < span.endMs) {
     const boundary = nextLocalMidnightOf(cursor);
@@ -418,7 +439,7 @@ function splitAtLocalMidnight(span: DayWindow): DayWindow[] {
     // a real instant, and the guard costs nothing.
     if (boundary <= cursor) break;
     const end = Math.min(boundary, span.endMs);
-    out.push({ startMs: cursor, endMs: end });
+    out.push({ startMs: cursor, endMs: end, begunAtMs: span.startMs });
     cursor = end;
   }
   return out;
@@ -447,11 +468,14 @@ function countCovered(compressed: DayWindow, merged: readonly DayWindow[]): numb
   return n === 0 ? 1 : n;
 }
 
-function isWeihnachtenOrErsterMai(ms: number): boolean {
-  const d = new Date(ms);
-  const month = d.getMonth();
-  const day = d.getDate();
-  return (month === 11 && (day === 25 || day === 26)) || (month === 4 && day === 1);
+/** Seconds of [startMs, endMs) that lie on a Sunday calendar day, holidays not removed. */
+function sundayOverlapSec(startMs: number, endMs: number): number {
+  let sec = 0;
+  for (let d = localMidnightMs(startMs); d < endMs; d = nextLocalMidnightMs(d)) {
+    if (new Date(d).getDay() !== 0) continue;
+    sec += Math.max(0, Math.min(endMs, nextLocalMidnightMs(d)) - Math.max(startMs, d)) / 1000;
+  }
+  return sec;
 }
 
 // ── The build ────────────────────────────────────────────────────────────────
@@ -501,7 +525,7 @@ interface DriverWork {
  */
 function measureDay(
   dayMs: number,
-  windows: readonly DayWindow[],
+  windows: readonly PlanPiece[],
   holidays: Set<string>,
 ): PlanDayHours {
   const dateKey = dateKeyOf(dayMs);
@@ -517,16 +541,24 @@ function measureDay(
   let night40Sec = 0;
   let sundaySec = 0;
   let holidaySec = 0;
+  let holiday150Sec = 0;
+  let sundayWholeSec = 0;
   for (const m of merged) {
-    const lohnart = computeLohnartSeconds(m.startMs, m.endMs, holidays);
+    // A merged window keeps the start of its first piece, and the pieces of one
+    // day never touch (the month was merged before the split), so the piece
+    // that starts where the window starts carries the instant its work began.
+    const begunAtMs = windows.find(w => w.startMs === m.startMs)?.begunAtMs ?? m.startMs;
+    const lohnart = computeLohnartSeconds(m.startMs, m.endMs, holidays, begunAtMs);
     night25Sec += lohnart.night25Sec;
     night40Sec += lohnart.night40Sec;
     sundaySec += lohnart.sundaySec;
     holidaySec += lohnart.holidaySec;
+    holiday150Sec += lohnart.holiday150Sec;
+    sundayWholeSec += sundayOverlapSec(m.startMs, m.endMs);
   }
 
   const workedMinutes = Math.round(assessed.dayMinutes);
-  const sonntagMinutesCumulated = minutesFromSeconds(sundaySec);
+  const sonntagMinutesCumulated = minutesFromSeconds(sundayWholeSec);
   const feiertagMinutes = minutesFromSeconds(holidaySec);
 
   const compressedWindows = compressToThree(merged);
@@ -543,13 +575,14 @@ function measureDay(
     workedMinutes,
     nachtarbeitMinutes: minutesFromSeconds(night25Sec),
     nacht0bis4Minutes: minutesFromSeconds(night40Sec),
-    // The column rule all three existing builders use: Feiertag wins, so a
-    // holiday Sunday is not paid twice on the sheet. The unsuppressed figure is
-    // kept beside it rather than thrown away.
-    sonntagMinutes: isHoliday ? 0 : sonntagMinutesCumulated,
+    // Feiertag wins by time: the engine's Sunday seconds already exclude
+    // holiday time (the 00:00–04:00 that § 3b Abs. 3 Nr. 2 carries over from a
+    // holiday included), so a holiday Sunday is not paid twice on the sheet.
+    // The unsuppressed figure is kept beside it rather than thrown away.
+    sonntagMinutes: minutesFromSeconds(sundaySec),
     sonntagMinutesCumulated,
     feiertagMinutes,
-    weihnachtenMinutes: isWeihnachtenOrErsterMai(dayMs) && workedMinutes > 0 ? workedMinutes : 0,
+    weihnachtenMinutes: minutesFromSeconds(holiday150Sec),
     samstagMinutes: isSaturday ? workedMinutes : 0,
     longestShiftMinutes: Math.round(assessed.longestShiftMinutes),
     exceedsDayLimit: assessed.exceedsDayLimit,
@@ -625,7 +658,7 @@ function buildOneDriver(
   // still hold) contribute their minutes once rather than twice.
   const monthMerged = assessDay(work.windows).merged;
 
-  const byDay = new Map<string, DayWindow[]>();
+  const byDay = new Map<string, PlanPiece[]>();
   const carryOver: PlanCarryOver[] = [];
   const problems = [...work.problems];
 

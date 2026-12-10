@@ -57,9 +57,23 @@ describe('findSimulationMarker', () => {
     const rows = (name: string) => operational.payload.sheets.find(s => s.name === name)!.rows;
     // The moved sheet A, with its label in column A, is refused as a sheet on its own.
     expect(first(book(rows('A Fahrten') as unknown[][]))).toBe('label_column');
-    // The Fahrtenbuch report's one sheet is refused whole (the notice under its data is met before the label
-    // column is judged); each of its three signs alone is pinned in fahrtenbuchSheet.test.ts.
-    expect(first(book(report.payload.sheets[0].rows as unknown[][]))).toBe('notice_text');
+    // The Fahrtenbuch report's one sheet is `Sheet1` (07.12.2026), so sign 1 does not fire. It is refused by the
+    // cell scan, which returns the notice the moment it meets it, while the label column is only judged after the
+    // whole scan: with both present the answer is 'notice_text', not 'label_column'.
+    expect(report.payload.sheets[0].name).toBe('Sheet1');
+    expect(first(book(report.payload.sheets[0].rows as unknown[][], report.payload.sheets[0].name))).toBe('notice_text');
+    // A copy of it renamed SIMULIERT is still refused, by its sheet name, before any cell is read.
     expect(findSimulationMarker(book(report.payload.sheets[0].rows as unknown[][], SIMULATED_SHEET_NAME), undefined)).toBe('sheet');
+  });
+
+  it('each sign inside the data is enough alone: Sheet1 with only the label column, or only the notice', async () => {
+    const rows = buildMonthReport(await buildFixtureMonth({ year: 2026, month: 10, seed: 7 })).payload.sheets[0].rows as unknown[][];
+    const withoutNotice = rows.slice(0, -2);
+    const withoutLabel = rows.map(r => r.slice(0, 18)).filter(r => r.length > 0);
+    expect(first(book(withoutNotice))).toBe('label_column');
+    // Only the notice left: no column S at all, and the label cells gone from every row.
+    expect(first(book(withoutLabel))).toBe('notice_text');
+    // Neither: a plain Sheet1 in Uber's columns passes (the control that the two above bite on the sign, not the shape).
+    expect(first(book(withoutLabel.slice(0, -1)))).toBeNull();
   });
 });

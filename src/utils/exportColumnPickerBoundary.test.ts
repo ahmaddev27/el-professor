@@ -24,10 +24,11 @@ const read = (rel: string) => readFileSync(path.join(SRC, rel), 'utf8');
 const DOCUMENT_MODULES = [
   'utils/stundennachweisPdfExport.ts',
   'utils/fahrtenbuchExport.ts',
-  'utils/historicalWorkingHoursFahrtenbuchExport.ts',
   'utils/monatsplanungXlsxExport.ts',
   'utils/monthlyPlanFahrtenbuchExport.ts',
   'utils/monthlyPlanDocumentBuilders.ts',
+  'utils/hoursSummary/monthlyHoursSummary.ts',
+  'utils/hoursSummary/monthlyHoursSummaryPdf.ts',
   'utils/fahreruebersichtExport.ts',
   'utils/driverSalaryPdf.ts',
   'utils/salaryCashReceiptDocument.ts',

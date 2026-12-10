@@ -244,8 +244,8 @@ BEGIN
     NOT EXISTS (SELECT 1 FROM pg_policies
                  WHERE schemaname = 'public' AND tablename = 'fahrtenbuch_trips' AND cmd = 'UPDATE'));
 
-  PERFORM _fi_ok('shape: thirteen fahrtenbuch helpers in app_private',
-    (SELECT count(*) = 13 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  PERFORM _fi_ok('shape: fourteen fahrtenbuch helpers in app_private',
+    (SELECT count(*) = 14 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'app_private' AND p.proname LIKE 'fahrtenbuch\_%'));
 
   FOR v_fn IN

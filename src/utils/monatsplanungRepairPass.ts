@@ -71,6 +71,8 @@ export interface RepairEntry {
   isInhaber: boolean;
   /** True if this block was placed by repair/shift/manual logic (moveable). */
   isShiftable: boolean;
+  /** A protected block (it holds a trip a driver note refers to) is never released. */
+  isProtected: boolean;
   assignmentReason: string;
 }
 
@@ -217,6 +219,7 @@ function toEntry(b: AssignedBlock, inhaberDriverId: string): RepairEntry {
     durationMs: b.duration_minutes * 60 * 1000,
     isInhaber,
     isShiftable,
+    isProtected: b.protected != null,
     assignmentReason: b.assignment_reason ?? '',
   };
 }
@@ -271,6 +274,12 @@ function detectConflicts(entries: RepairEntry[]): ConflictPair[] {
 function chooseCandidate(pair: ConflictPair): RepairEntry | null {
   const a = pair.blockA;
   const b = pair.blockB;
+
+  // A protected block keeps its driver whatever it overlaps: only the other
+  // block may lose its driver, and two protected blocks are both left alone.
+  if (a.isProtected && b.isProtected) return null;
+  if (a.isProtected) return b.isShiftable ? b : null;
+  if (b.isProtected) return a.isShiftable ? a : null;
 
   // Regular driver vs regular driver — neither may lose its driver here
   if (!a.isShiftable && !b.isShiftable) return null;
@@ -565,6 +574,8 @@ export function buildInhaberFreeWindows(
   const inhaberBlocks = assignedBlocks.filter(
     b => b.driver_name === inhaberDriverName && blockStartMs(b) > 0
   );
+  // A protected block of the owner is busy time like any other: it is never
+  // moved, and the free windows are the gaps around it.
 
   const result = new Map<string, Array<{ startMs: number; endMs: number; durationSec: number }>>();
 

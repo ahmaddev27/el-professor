@@ -25,7 +25,8 @@
  *     ambiguous           the wall time falls in a DST change: twice (October)
  *                         or never (March), so no single instant exists
  *   The Uber export dates a ride that starts between 00:00 and 00:30 on the
- *   day before ("Datum der Fahrt" is the order's day). `trip_date` keeps that
+ *   day before ("Datum der Fahrt" is the dispatch day, the day the order was
+ *   transmitted to the vehicle; measured 09.12.2026). `trip_date` keeps that
  *   value; `start_at` carries the day the ride actually began.
  * - **trip_status**: `abgeschlossen` → completed; the words the importer
  *   before this release read as cancelled → cancelled; anything else →
@@ -100,14 +101,15 @@ export type ReviewReason =
   | 'end_before_start'
   | 'missing_driver'
   | 'unknown_status'
-  | 'unreadable_order_transmission';
+  | 'unreadable_order_transmission'
+  | 'status_suspect';
 
 /**
  * Canonical order: review_reasons is always written in this order.
  *
  * `fahrtenbuch_trips_review_check` admits exactly this set, and
- * `20261023170000` is the newest migration that defines it — the test that
- * compares the two reads whichever migration is newest, so a tenth reason
+ * `20261209110000` is the newest migration that defines it — the test that
+ * compares the two reads whichever migration is newest, so an eleventh reason
  * means widening the CHECK in the same release or the build fails.
  */
 export const REVIEW_REASONS: readonly ReviewReason[] = [
@@ -120,6 +122,7 @@ export const REVIEW_REASONS: readonly ReviewReason[] = [
   'missing_driver',
   'unknown_status',
   'unreadable_order_transmission',
+  'status_suspect',
 ];
 
 export type SourceRowKeyBasis = 'derived_order_transmission' | 'derived_driver_start_plate';
@@ -743,6 +746,27 @@ export function findOrderTransmissionColumn(headers: readonly string[]): string 
   return headers.find(h => ORDER_TRANSMISSION_HEADERS.has(normalise(h))) ?? '';
 }
 
+/** Why an order-transmission cell gave no instant. `missing`: nothing in it. `unparsed`: something that is not a zone-less date and time, or a wall time the clocks skip or repeat. */
+export type OrderInstantProblem = 'missing' | 'unparsed';
+
+/**
+ * The instant the "Uhrzeit der Auftragsübermittlung" cell names, in Europe/Berlin.
+ *
+ * The ONE derivation: the import writes `fahrtenbuch_trips.order_transmitted_at`
+ * from it and the Rückkehrpflicht tab reads the same instant, so the two cannot
+ * part. Only a full date and time counts. A time of day alone names no day (a
+ * ride after midnight would be put on the wrong one), and a wall time the clocks
+ * skip or repeat is not guessed at: both are unreadable, never an approximation.
+ * The migration's `app_private.fahrtenbuch_order_instant` is its SQL twin.
+ */
+export function orderTransmissionInstant(value: CellValue): { ms: number | null; problem: OrderInstantProblem | null } {
+  if (isMissingCell(value)) return { ms: null, problem: 'missing' };
+  const cell = classifyTimestampCell(value);
+  if (cell.kind !== 'datetime') return { ms: null, problem: 'unparsed' };
+  const instant = wallTimeToInstant(cell.wall, SOURCE_TIME_ZONE);
+  return instant.kind === 'ok' ? { ms: instant.ms, problem: null } : { ms: null, problem: 'unparsed' };
+}
+
 export function normaliseDriverName(name: string): string {
   return name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -1048,6 +1072,7 @@ export function buildTripRows(ctx: BuildContext): { built: BuiltRow[]; stats: Bu
       }
     }
     const reviewReasons = reviewReasonsInOrder(reasons);
+    const orderInstant = orderTransmissionInstant(orderTransmission);
     const key = sourceRowKeyMaterial({
       orderTransmission,
       driverName, startWallText: times.startWallText, plate,
@@ -1099,6 +1124,8 @@ export function buildTripRows(ctx: BuildContext): { built: BuiltRow[]; stats: Bu
         currency_source: 'assumed',
         source_row_key: null,
         source_row_key_basis: key?.basis ?? null,
+        // NULL when the file had no readable order time; never start_at.
+        order_transmitted_at: orderInstant.ms === null ? null : new Date(orderInstant.ms).toISOString(),
         // The tenant's configured fee, applied only to a declined order. Null
         // when the caller passed none, which says "no fee is recorded" where a
         // zero would claim the order earned nothing.

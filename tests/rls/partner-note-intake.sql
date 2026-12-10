@@ -374,13 +374,13 @@ BEGIN
 
   PERFORM _pn_rec(36, 'the door is not executable by authenticated',
     has_function_privilege('authenticated',
-      'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text)',
+      'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text,text,text,text,text,text,text)',
       'EXECUTE')::text,
     'false');
 
   PERFORM _pn_rec(37, 'and it is not executable by anon either',
     has_function_privilege('anon',
-      'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text)',
+      'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text,text,text,text,text,text,text)',
       'EXECUTE')::text,
     'false');
 END $$;

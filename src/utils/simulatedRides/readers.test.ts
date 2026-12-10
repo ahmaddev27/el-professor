@@ -39,6 +39,12 @@ const INVENTORY: Record<string, Disposition> = {
   'components/MonthlyPlanDocumentsStep.tsx': 'counts', // renders builder output; every builder is wrapped by markSimulated
   'hooks/useFahrtenbuch.ts': 'marks',
   'lib/driverDelete.ts': 'counts', // deletion preview: labels a reference count, reads no trip
+  // 06.12.2026: the "Fahrten zuordnen" dialog's loader. It lists a note's
+  // candidate trips (and the trips a note already protects) to link, and
+  // produces no document and no figure. It reads `is_simulated` and
+  // `is_canceled` so the dialog can refuse both: a simulated or cancelled trip
+  // is never protectable (protectableTripProblem, the link trigger's rule).
+  'lib/noteTripsClient.ts': 'counts',
   'lib/platformCompanyDeletion.ts': 'counts',
   'lib/tripAnalysisClient.ts': 'marks',
   'pages/AbnahmeDiagnosticPage.tsx': 'counts',
@@ -47,11 +53,15 @@ const INVENTORY: Record<string, Disposition> = {
   'pages/TripAnalysisPage.tsx': 'marks',
   'utils/backup.ts': 'counts',
   'utils/fahrtenbuchImportParser.ts': 'counts', // the import path, which sets the marker
+  // 06.12.2026: names the table only in prose, to say it never touches it. It
+  // places Ausgleich minutes on a Stundennachweis's day rows from the shifts it
+  // is handed and reads no trip; the PDF it feeds is built by
+  // MonatsplanungStundennachweisPreview, which marks.
+  'utils/ausgleichPlacement.ts': 'counts',
   'utils/monatsplanungXlsxExport.ts': 'marks',
   'utils/monthlyPlan/blocks.ts': 'counts', // pure block engine, no document
   'utils/monthlyPlanDocuments.ts': 'marks',
   'utils/monthlyPlanFahrtenbuchExport.ts': 'marks',
-  'utils/monthlyPlanPayrollSummary.ts': 'counts', // pure figures; the payroll builder that prints them is wrapped by markSimulated
   'utils/monthlyPlanStundennachweis.ts': 'marks',
   'utils/returnCheck/parse.ts': 'counts', // pure row reader, no document
   'utils/shiftRecommendation/types.ts': 'counts', // types only; ShiftRecommendationPage drops simulated rides before learning

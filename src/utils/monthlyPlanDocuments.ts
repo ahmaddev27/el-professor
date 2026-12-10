@@ -237,6 +237,12 @@ export interface MonthlyPlanDocumentRequest {
   /** One subject's document, or the whole document when absent. */
   subjectId?: string;
   /**
+   * Driver id to the number from the driver file. Only the monthly hours summary
+   * prints it; a stored plan does not carry it, so the screen hands it over, like
+   * the company's name. Absent or missing means a blank cell, never an id.
+   */
+  personalnummerByDriverId?: ReadonlyMap<string, string>;
+  /**
    * The instant the document says it was generated. Injected rather than read
    * from the clock inside a builder, so a preview and its download carry the
    * same date and a test can pin one.
@@ -431,7 +437,7 @@ export function storedPlanFromGenerated(input: StoredPlanProjection): StoredMont
 const FILE_STEMS: Record<MonthlyPlanDocumentKind, string> = {
   stundennachweis: 'Stundennachweis',
   fahrtenbuch: 'Fahrtenbuch',
-  payroll_summary: 'Stundenuebersicht',
+  payroll_summary: 'Monatsuebersicht_Arbeitsstunden',
 };
 
 /**

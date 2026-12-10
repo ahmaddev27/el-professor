@@ -37,6 +37,7 @@
  * has say so in their names (`hourly_rate_cents integer -- euro-cents per hour`).
  */
 import { exportTableToExcel, type ExportColumn, type ExportOptions } from './excelExport';
+import { ausgleichRestMinutesFromSettings } from './stundennachweisPdfExport';
 
 /** The seven premium buckets a saved Stundennachweis stores, in minutes. */
 export interface ArchiveHoursRecord {
@@ -78,6 +79,8 @@ export interface ArchiveExportRecord extends ArchiveHoursRecord {
   generation_source?: string | null;
   hourly_rate?: number | null;
   calculated_salary?: number | null;
+  /** Read only for the Ausgleich the day rows could not take (`ausgleich`, total minus placed). */
+  generation_settings_json?: unknown;
 }
 
 /**
@@ -97,6 +100,8 @@ export interface ArchiveExportLabels {
   personalnummer: string;
   workingDays: string;
   grundlohn: string;
+  /** Ausgleich minutes the day rows could not take; in no other column. */
+  ausgleichUndistributed: string;
   nachtarbeit: string;
   nacht04: string;
   samstag: string;
@@ -134,6 +139,11 @@ function germanDate(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('de-DE');
 }
 
+/** The Ausgleich minutes no day row took; 0 for a record with no stored disclosure. */
+function undistributedMin(rec: ArchiveExportRecord): number {
+  return ausgleichRestMinutesFromSettings(rec.generation_settings_json);
+}
+
 function sourceLabel(source: string | null | undefined, labels: ArchiveExportLabels): string {
   if (source === 'fahrtenbuch') return labels.sourceFahrtenbuch;
   if (source === 'monatsplanung') return labels.sourceMonatsplanung;
@@ -159,6 +169,7 @@ export function buildArchiveExportOptions(params: ArchiveExportParams): ExportOp
     { key: 'personalnummer', label: labels.personalnummer, width: 14 },
     { key: 'workingDays',    label: labels.workingDays,    width: 12, align: 'right', type: 'integer' },
     { key: 'grundlohn',      label: labels.grundlohn,      width: 15, align: 'right', type: 'number' },
+    { key: 'ausgleichUndistributed', label: labels.ausgleichUndistributed, width: 20, align: 'right', type: 'number' },
     { key: 'nachtarbeit',    label: labels.nachtarbeit,    width: 15, align: 'right', type: 'number' },
     { key: 'nacht04',        label: labels.nacht04,        width: 16, align: 'right', type: 'number' },
     { key: 'samstag',        label: labels.samstag,        width: 14, align: 'right', type: 'number' },
@@ -178,6 +189,7 @@ export function buildArchiveExportOptions(params: ArchiveExportParams): ExportOp
     personalnummer: rec.personalnummer ?? '',
     workingDays:    rec.working_days,
     grundlohn:      minsToDecimal(rec.grundlohn_min),
+    ausgleichUndistributed: minsToDecimal(undistributedMin(rec)),
     nachtarbeit:    minsToDecimal(rec.nachtarbeit_min),
     nacht04:        minsToDecimal(rec.nacht04_min),
     samstag:        minsToDecimal(rec.samstag_min),
@@ -211,6 +223,7 @@ export function buildArchiveExportOptions(params: ArchiveExportParams): ExportOp
   const totals: Record<string, string | number> = {
     workingDays: records.reduce((sum, rec) => sum + rec.working_days, 0),
     grundlohn:   sumMinutes(rec => rec.grundlohn_min),
+    ausgleichUndistributed: sumMinutes(undistributedMin),
     nachtarbeit: sumMinutes(rec => rec.nachtarbeit_min),
     nacht04:     sumMinutes(rec => rec.nacht04_min),
     samstag:     sumMinutes(rec => rec.samstag_min),

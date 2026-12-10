@@ -2,7 +2,6 @@ import { useState, useEffect, type ReactNode } from 'react';
 import { Car as CarIcon, CheckCircle2, CircleOff, Download, Pencil, Plus, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Trash2, type LucideIcon } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
-import { usePlan } from '../contexts/PlanContext';
 import CarModal from './CarModal';
 import type { CarWithDrivers, TuevInfo, TuevStatus } from '../types/car';
 import { driverNameWithStatus } from '../utils/driverStatus';
@@ -18,7 +17,6 @@ import {
   Badge,
   Button,
   Card,
-  cn,
   ConfirmDialog,
   DataTable,
   EmptyState,
@@ -77,7 +75,6 @@ const FILTER_TONE: Record<TuevFilter, Tone> = {
   unbekannt: 'neutral',
 };
 
-const LIMIT_ALERT_ID = 'fleet-car-limit';
 
 /** The status in words with an icon, and the day count when it matters. */
 function TuevStatusCell({ info }: { info: TuevInfo }) {
@@ -134,7 +131,6 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
   // The database gates `cars` by page right, and a refused DELETE or UPDATE is
   // silent (see lib/writeOutcome.ts), so the screen asks the same question.
   const mayEdit = useCompanyScope().can('cars', 'edit');
-  const { planState } = usePlan();
   const { t, tPlural } = useTranslation();
   const exportPicker = useColumnPickerExport();
 
@@ -200,14 +196,8 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
   };
 
   const activeCars = cars.filter(c => (c as any).status !== 'inactive');
-  const carLimit = planState.carLimit;
-  const carLimitReached = activeCars.length >= carLimit;
 
   const handleAddCar = () => {
-    if (carLimitReached) {
-      showToast('error', t('fleet.carLimitReachedToast', { limit: carLimit }));
-      return;
-    }
     setEditingCar(null);
     setIsModalOpen(true);
   };
@@ -262,6 +252,7 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
         : [],
       columns: [
         { key: 'kennzeichen',      label: t('werkstatt.plate'),         width: 18 },
+        { key: 'fahrzeugtyp',      label: t('cars.fahrzeugtyp'),        width: 28 },
         { key: 'drivers',          label: t('fleet.assignedDrivers'),   width: 36, format: v => (v as { name: string; status?: string | null }[] ?? []).map(d => driverNameWithStatus(d, t)).join(', ') || '—' },
         { key: 'tuev_gueltig_bis', label: t('fleet.tuevValidUntil'),    width: 16, format: v => v ? new Date(v as string).toLocaleDateString('de-DE') : '—' },
         { key: 'tuev_status',      label: t('fleet.tuevStatusColumn'),  width: 18 },
@@ -318,6 +309,7 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
       // approved prototype has the same clipping). Tighter only on a phone.
       className: 'ps-3 pe-1 sm:px-4',
     },
+    { id: 'fahrzeugtyp', header: t('cars.fahrzeugtyp'), value: car => car.fahrzeugtyp ?? '', sortable: true, hideBelow: 'sm' },
     {
       id: 'status',
       header: t('common.status'),
@@ -409,8 +401,8 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
           <>
             {t('fleet.carsSubtitle')}
             <span aria-hidden className="mx-1.5 text-fg-subtle">·</span>
-            <span className={cn('whitespace-nowrap', carLimitReached && 'font-medium text-critical')}>
-              {t('fleet.activeCarsOfLimit', { active: activeCars.length, limit: carLimit })}
+            <span className="whitespace-nowrap">
+              {t('fleet.activeCarsCount', { count: activeCars.length })}
             </span>
           </>
         }
@@ -421,11 +413,7 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
               <Download aria-hidden />
               {t('common.exportExcelShort')}
             </Button>
-            <Button
-              onClick={handleAddCar}
-              disabled={carLimitReached}
-              aria-describedby={carLimitReached ? LIMIT_ALERT_ID : undefined}
-            >
+            <Button onClick={handleAddCar}>
               <Plus aria-hidden />
               {t('fleet.addCar')}
             </Button>
@@ -438,11 +426,6 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
           past 375 px. */}
       <div className="grid grid-cols-1 gap-4">
         {headerNotice}
-        {carLimitReached && (
-          <Alert id={LIMIT_ALERT_ID} tone="critical" icon={CarIcon} title={t('fleet.carLimitReachedHeading')}>
-            {t('fleet.carLimitReachedBody', { limit: carLimit })}
-          </Alert>
-        )}
 
         {cars.length > 0 && (counts.abgelaufen > 0 || counts.bald_ablaufend > 0) && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

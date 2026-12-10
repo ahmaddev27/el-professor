@@ -76,7 +76,7 @@ export const CLOSING_SHEET_VEHICLES = 'Fahrzeuge und Leerfahrten';
 export const CLOSING_SHEET_CALENDAR = 'Kalendermonat';
 export const CLOSING_SHEET_CHECKS = 'Pruefung und Herkunft';
 
-/** The seven data sheets in the auditor's order, only. */
+/** The seven data sheets in the auditor's order, then the notice. */
 export const CLOSING_SHEET_ORDER: readonly string[] = [
   CLOSING_SHEET_RIDES, CLOSING_SHEET_SHIFTS, CLOSING_SHEET_PAY, CLOSING_SHEET_UBER,
   CLOSING_SHEET_VEHICLES, CLOSING_SHEET_CALENDAR, CLOSING_SHEET_CHECKS,
@@ -177,7 +177,7 @@ function simulatedRideRow(ride: SimRide, result: FullMonthResult): Row {
   const done = ride.status === 'completed';
   const day = dayOfRide(ride, s);
   return [
-    LABEL.simulated, 'Fahrtengenerator', ride.tripId ?? '', '', '', day, day, STATUS_WORD[ride.status],
+    LABEL.simulated, ride.note ? 'Notiz (laut Notiz erfasst)' : 'Fahrtengenerator', ride.tripId ?? '', '', '', day, day, STATUS_WORD[ride.status],
     ride.driver.name, ride.driver.id ?? '', 'generiert', ride.vehicle.plate, ride.shiftId,
     stamp(ride.startMs), stamp(ride.endMs), done ? ride.fare : 0, done ? ride.tip : 0,
     euro(cancellationFeeOf(ride, s) ?? 0), financialStatus(ride, s), done ? ride.km : 0,

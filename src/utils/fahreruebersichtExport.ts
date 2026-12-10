@@ -1,14 +1,14 @@
 import * as XLSX from 'xlsx';
 import { downloadStyledWorkbook } from './styledWorkbookDownload';
-// The column list, the hour formatter and the month names are shared with §12's
-// payroll summary (`monthlyPlanPayrollSummary.ts`), which prints the same seven
-// Lohnart columns for the same recipient from a different source. They were
-// moved out of this file unchanged; see that module's header for why.
+// The column list, the hour formatter and the month names live in
+// `fahreruebersichtColumns.ts`; the monthly hours summary reads its month names
+// from there too. They were moved out of this file unchanged.
 import {
   FAHRERUEBERSICHT_COLUMNS,
   MONTHS_DE,
   fmtHours,
 } from './fahreruebersichtColumns';
+import { ausgleichRestMinutesFromSettings } from './stundennachweisPdfExport';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -28,6 +28,8 @@ export interface SavedStundennachweis {
   weihnachten_min: number;
   working_days: number;
   saved_at: string;
+  /** Read only for the Ausgleich the day rows could not take (`ausgleich`). */
+  generation_settings_json?: unknown;
 }
 
 export interface DriverSummary {
@@ -119,10 +121,25 @@ const S = {
 
 // ── Column definitions ────────────────────────────────────────────────────────
 // The list itself is `FAHRERUEBERSICHT_COLUMNS` in `fahreruebersichtColumns.ts`,
-// shared with §12's payroll summary so the two sheets cannot drift apart. The
+// kept apart from this export so the month names can be shared. The
 // local alias keeps every use below character-identical.
 
-const COLUMNS = FAHRERUEBERSICHT_COLUMNS;
+// One column more than the shared list, right after Std. Grundlohn: the
+// Ausgleich minutes no day row could take. Grundlohn is the sheet's (rides plus
+// placed Ausgleich); Grundlohn plus this rest is the paid target. The label is
+// German in every language, like the rest of this sheet (see the header of
+// `fahreruebersichtColumns.ts`), and §12's shared list is left as it is.
+const REST_AFTER_INDEX = 4;
+const COLUMNS = [
+  ...FAHRERUEBERSICHT_COLUMNS.slice(0, REST_AFTER_INDEX + 1),
+  { label: 'Ausgleich-Rest\n(Std.)', width: 15 },
+  ...FAHRERUEBERSICHT_COLUMNS.slice(REST_AFTER_INDEX + 1),
+];
+
+/** Ausgleich minutes not placed on any day (total minus placed); 0 without a stored summary. */
+export function ausgleichRestMin(saved: Pick<SavedStundennachweis, 'generation_settings_json'>): number {
+  return ausgleichRestMinutesFromSettings(saved.generation_settings_json);
+}
 
 const NUM_COLS = COLUMNS.length;
 
@@ -187,6 +204,7 @@ export function exportFahreruebersichtToExcel(params: {
       d.driver_name,
       s ? s.working_days : '',
       s ? fmtHours(s.grundlohn_min)   : '',
+      s ? fmtHours(ausgleichRestMin(s)) : '',
       s ? fmtHours(s.nachtarbeit_min) : '',
       s ? fmtHours(s.nacht04_min)     : '',
       s ? fmtHours(s.samstag_min)     : '',
@@ -202,6 +220,28 @@ export function exportFahreruebersichtToExcel(params: {
     });
     r++;
   });
+
+  // ── Totals: every hour column in minutes, summed and converted once, so
+  //    Grundlohn plus the rest reconciles for the month as for each driver ──
+  const savedRows = drivers.flatMap(d => (d.saved ? [d.saved] : []));
+  const sumHours = (minutesOf: (x: SavedStundennachweis) => number) =>
+    fmtHours(savedRows.reduce((sum, x) => sum + minutesOf(x), 0));
+  const totalsCells: Record<number, string | number> = {
+    2: 'Summe',
+    3: savedRows.reduce((sum, x) => sum + x.working_days, 0),
+    4: sumHours(x => x.grundlohn_min),
+    5: sumHours(ausgleichRestMin),
+    6: sumHours(x => x.nachtarbeit_min),
+    7: sumHours(x => x.nacht04_min),
+    8: sumHours(x => x.samstag_min),
+    9: sumHours(x => x.sonntag_min),
+    10: sumHours(x => x.feiertag_min),
+    11: sumHours(x => x.weihnachten_min),
+  };
+  for (let c = 0; c < NUM_COLS; c++) {
+    ws[XLSX.utils.encode_cell({ r, c })] = cell(totalsCells[c] ?? '', c <= 2 ? S.even : S.evenC);
+  }
+  r++;
 
   // ── Footer note ──
   r++;
@@ -224,6 +264,7 @@ export function exportFahreruebersichtToExcel(params: {
     { hpt: 6  },
     { hpt: 36 },
     ...drivers.map(() => ({ hpt: 18 })),
+    { hpt: 18 },
   ];
 
   ws['!merges'] = merges;

@@ -13,12 +13,17 @@ import { buildFahrtenlisteExport } from '../utils/tableExportRows';
 import { useExportChrome } from '../hooks/useExportChrome';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
+import { protectingNoteTypeKeys } from '../utils/noteTypeLabelKeys';
+import type { ProtectedTripLink } from '../utils/protectedTrips';
 import { SimulatedBadge, SimulatedNotice } from './simulatedRides/SimulatedBadge';
+import { UberPullBadge } from './UberPullBadge';
+import { pulledCancellationLabelKey } from '../lib/uberTripsOutcomeLabels';
 import {
   Alert,
   Badge,
   Button,
   Card,
+  Checkbox,
   DataTable,
   Dialog,
   DialogContent,
@@ -89,7 +94,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
   const exportPicker = useColumnPickerExport();
   const exportChrome = useExportChrome();
   const {
-    imports, trips,
+    imports, trips, protectedTrips,
     loadingImports, loadingTrips,
     fetchImports, fetchTrips, deleteImport,
   } = useFahrtenbuch();
@@ -101,6 +106,8 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
   const [filterDriver, setFilterDriver] = useState('');
   const [filterPlate,  setFilterPlate]  = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  // Only the trips a note protects (geschützte Fahrten).
+  const [onlyProtected, setOnlyProtected] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -139,7 +146,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
   };
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [searchTerm, filterDriver, filterPlate, filterStatus, selectedImportId, filterMonth, filterYear]);
+  useEffect(() => { setPage(0); }, [searchTerm, filterDriver, filterPlate, filterStatus, onlyProtected, selectedImportId, filterMonth, filterYear]);
 
   const filteredTrips = useMemo(() => {
     return trips.filter(trip => {
@@ -154,9 +161,10 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
       const matchPlate  = !filterPlate  || (trip.car_identifier || '').toLowerCase().includes(filterPlate.toLowerCase());
       const matchStatus = !filterStatus
         || (filterStatus === 'active' ? !trip.is_canceled : trip.plausibility_status === filterStatus);
-      return matchSearch && matchDriver && matchPlate && matchStatus;
+      const matchProtected = !onlyProtected || protectedTrips.has(trip.id);
+      return matchSearch && matchDriver && matchPlate && matchStatus && matchProtected;
     });
-  }, [trips, searchTerm, filterDriver, filterPlate, filterStatus]);
+  }, [trips, protectedTrips, searchTerm, filterDriver, filterPlate, filterStatus, onlyProtected]);
 
   const uniqueDrivers = useMemo(() =>
     [...new Set(trips.map(trip => trip.original_driver_name))].sort(), [trips]);
@@ -214,6 +222,12 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
     return labelKey ? t(labelKey) : status;
   };
 
+  // A cancelled trip the Uber pull stored says who cancelled it.
+  const tripStatusLabel = (trip: FahrtenbuchTrip): string => {
+    const pulled = trip.plausibility_status === 'canceled' ? pulledCancellationLabelKey(trip) : null;
+    return pulled ? t(pulled) : statusLabel(trip.plausibility_status);
+  };
+
   /** The import the toolbar's two downloads read their month and year from. */
   const selectedImport = () =>
     selectedImportId !== 'all'
@@ -225,7 +239,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
    * as a quick read. **It is not the Fahrtenbuch export.** That button beside it
    * stays behind the Finalization checks; this one is the same shape with the
    * assigned driver (else the original) in `Fahrername`, and no gate. It carries
-   * no Zeitquelle, Status or Storniert, and no SIMULIERT marker (a known open
+   * no Zeitquelle, Status or Storniert, and no generated marker (a known open
    * gap, left for a separate pass).
    *
    * It exports `filteredTrips`, never `pageTrips`: the hook loads every trip of
@@ -268,6 +282,16 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
   // a minimum of two fraction digits printed a float sum with three
   // ("20.990,855 €"), and the phone cards wrote a US decimal point.
   const euro = (amount: number) => (Number.isFinite(amount) ? formatEuro(amount) : String(amount));
+  /** The "Geschützt" badge of a trip a note protects, naming the note type(s). */
+  const protectedBadge = (links: readonly ProtectedTripLink[] | undefined) => {
+    if (!links || links.length === 0) return null;
+    const types = protectingNoteTypeKeys(links).map(key => t(key)).join(', ');
+    return (
+      <Badge tone="positive">
+        {types ? t('protectedTrips.badgeWithType', { type: types }) : t('protectedTrips.badge')}
+      </Badge>
+    );
+  };
   const importLabel = (imp: FahrtenbuchImport) => `${t(MONTH_KEYS[imp.month - 1])} ${imp.year}`;
 
   const tripColumns: DataTableColumn<FahrtenbuchTrip>[] = [
@@ -279,6 +303,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
         <span className="inline-flex flex-wrap items-center gap-2">
           {format(new Date(trip.trip_date), 'dd.MM.yyyy')}
           {trip.is_simulated ? <SimulatedBadge /> : null}
+          {protectedBadge(protectedTrips.get(trip.id))}
         </span>
       ),
     },
@@ -359,7 +384,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
       id: 'status',
       header: t('common.status'),
       hideBelow: 'sm',
-      cell: trip => <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{statusLabel(trip.plausibility_status)}</Badge>,
+      cell: trip => <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{tripStatusLabel(trip)}</Badge>,
     },
     {
       id: 'locked',
@@ -504,9 +529,14 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
               ))}
             </NativeSelect>
           </Field>
-          {(filterDriver || filterPlate || filterStatus) && (
+          <Checkbox
+            label={t('protectedTrips.filter.only')}
+            checked={onlyProtected}
+            onChange={e => setOnlyProtected(e.target.checked)}
+          />
+          {(filterDriver || filterPlate || filterStatus || onlyProtected) && (
             <div className="sm:col-span-3">
-              <Button variant="ghost" size="sm" className="-ms-2" onClick={() => { setFilterDriver(''); setFilterPlate(''); setFilterStatus(''); }}>
+              <Button variant="ghost" size="sm" className="-ms-2" onClick={() => { setFilterDriver(''); setFilterPlate(''); setFilterStatus(''); setOnlyProtected(false); }}>
                 <X aria-hidden /> {t('imp.trips.reset')}
               </Button>
             </div>
@@ -526,6 +556,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
                     {t(MONTH_KEYS[imp.month - 1])} {imp.year}
                     {imp.is_simulated ? <SimulatedBadge /> : null}
+                    {imp.source === 'uber_pull' ? <UberPullBadge /> : null}
                   </p>
                   <p className="break-words text-xs tabular-nums text-fg-muted">
                     {imp.file_name} · {t('imp.trips.tripCount', { count: imp.row_count })} ·{' '}
@@ -617,8 +648,9 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
                       </p>
                     </div>
                     <div className="ms-auto flex flex-col items-end gap-1">
-                      <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{statusLabel(trip.plausibility_status)}</Badge>
+                      <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{tripStatusLabel(trip)}</Badge>
                       {trip.is_simulated ? <SimulatedBadge /> : null}
+                      {protectedBadge(protectedTrips.get(trip.id))}
                     </div>
                   </div>
                   <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">

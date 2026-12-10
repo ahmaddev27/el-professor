@@ -28,6 +28,7 @@ import {
   type DataTableColumn,
 } from '../components/ui';
 import { supabase } from '../lib/supabase';
+import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -237,6 +238,7 @@ const VIOLATION_KEYS: Record<PlanViolation['rule'], TranslationKey> = {
   assigned_inside_exclusion: 'mplan.violation.assignedInsideExclusion',
   vehicle_switch_gap: 'mplan.violation.vehicleSwitchGap',
   pin_ignored: 'mplan.violation.pinIgnored',
+  protected_trip_moved: 'mplan.violation.protectedTripMoved',
 };
 
 /** The rides the engine reads, and the original driver kept for the suggestion. */
@@ -256,9 +258,10 @@ interface PlanTripRow {
   is_simulated?: boolean;
 }
 
-/** The two planning columns `mapDriverRow` in the pool does not carry. */
+/** The two planning columns `mapDriverRow` in the pool does not carry, and the staff number the hours summary prints. */
 interface DriverPlanExtras {
   id: string;
+  personalnummer: string | null;
   planning_priority: number | null;
   can_cover_other_drivers: boolean | null;
 }
@@ -599,6 +602,9 @@ export default function MonthlyPlanPage() {
   const [trips, setTrips] = useState<PlanTripRow[] | null>(null);
   const [tripsLoading, setTripsLoading] = useState(false);
   const [tripsFailed, setTripsFailed] = useState(false);
+  // The trips a driver note refers to. Read with the rides, so a plan never starts
+  // from rides whose protection is unknown.
+  const [protectedTripIds, setProtectedTripIds] = useState<ReadonlySet<string>>(new Set());
 
   const loadTrips = async () => {
     if (!companyId || !importId) return;
@@ -618,6 +624,8 @@ export default function MonthlyPlanPage() {
           .order('id', { ascending: true })
           .range(from, to),
       );
+      const protectedIndex = await loadProtectedTripIndex(supabase, companyId);
+      setProtectedTripIds(new Set(protectedIndex.keys()));
       setTrips(rows);
       setStep(2);
     } catch {
@@ -702,6 +710,8 @@ export default function MonthlyPlanPage() {
   const [generating, setGenerating] = useState(false);
   const [notesFailed, setNotesFailed] = useState(false);
   const [extrasFailed, setExtrasFailed] = useState(false);
+  // Driver id to the number from the driver file; the monthly hours summary prints it and never an id.
+  const [personalnummerByDriverId, setPersonalnummerByDriverId] = useState<ReadonlyMap<string, string>>(new Map());
 
   // Any change to the inputs a plan was built from invalidates it, so screen 3
   // can never show a summary of a selection or a switch duration other than the
@@ -763,7 +773,7 @@ export default function MonthlyPlanPage() {
         extras = await fetchAll<DriverPlanExtras>(async (from, to) =>
           await supabase
             .from('drivers')
-            .select('id, planning_priority, can_cover_other_drivers')
+            .select('id, personalnummer, planning_priority, can_cover_other_drivers')
             .eq('company_id', companyId)
             .order('id', { ascending: true })
             .range(from, to),
@@ -773,6 +783,7 @@ export default function MonthlyPlanPage() {
         return;
       }
       const extraById = new Map(extras.map(e => [e.id, e]));
+      setPersonalnummerByDriverId(new Map(extras.flatMap(e => (e.personalnummer?.trim() ? [[e.id, e.personalnummer.trim()] as [string, string]] : []))));
 
       const engineTrips: PlanTripInput[] = trips.map(r => ({
         id: r.id,
@@ -786,6 +797,7 @@ export default function MonthlyPlanPage() {
         isCanceled: r.is_canceled ?? false,
         originalDriverName: r.original_driver_name,
         originalDriverId: r.original_driver_id,
+        ...(protectedTripIds.has(r.id) ? { protectedTripOwner: r.original_driver_id ?? null } : {}),
       }));
 
       const engineDrivers: PlanDriverInput[] = poolDrivers
@@ -2217,6 +2229,7 @@ export default function MonthlyPlanPage() {
         <MonthlyPlanDocumentsStep
           plan={storedPlan}
           companyName={companyName}
+          personalnummerByDriverId={personalnummerByDriverId}
           confirmable={plan?.validation?.confirmable === true}
           loadFailed={anyReadFailed}
           onBack={() => setStep(7)}

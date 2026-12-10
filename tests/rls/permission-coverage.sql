@@ -877,4 +877,71 @@ BEGIN
     _pk_try(supervisor_a, 'SELECT uber_import_undo(false, ''Test A'', ''{"income":0,"drivers":0,"cars":0}''::jsonb)::text') LIKE 'ERR 42501%');
 END $$;
 
+-- ─── 9. driver_note_trips (20261206140000) ──────────────────────────────────
+--
+-- Page `notes`, the page driver_notes carries, plus the "as whom" term on INSERT
+-- (created_by = auth.uid()). A role that may and a role that may not, on the read
+-- and on all three writes. The editor holds can_edit on notes and the viewer does
+-- not; a read is never gated by a role. Whether a role may is read out of
+-- role_permissions, so the probe and the seed cannot drift.
+
+DO $$
+DECLARE
+  co_a     constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  admin_a  constant uuid := 'a0000000-0000-4000-8000-000000000001';
+  editor_a constant uuid := 'a0000000-0000-4000-8000-000000000002';
+  viewer_a constant uuid := 'a0000000-0000-4000-8000-000000000003';
+  note_a   constant uuid := 'caaa0020-0000-4000-8000-00000000000a';
+  link_a   constant uuid := 'caaa0021-0000-4000-8000-00000000000a';
+  trip_a   constant uuid := 'caaa0008-0000-4000-8000-00000000000a';
+  v_may_editor boolean;
+  v_may_viewer boolean;
+BEGIN
+  INSERT INTO driver_notes (id, created_by, driver_id, note_text, company_id)
+  VALUES (note_a, admin_a, 'd0000000-0000-4000-8000-00000000000a', 'pk note', co_a);
+  INSERT INTO driver_note_trips (id, company_id, note_id, trip_id, created_by)
+  VALUES (link_a, co_a, note_a, trip_a, admin_a);
+
+  SELECT bool_or(rp.can_edit) FILTER (WHERE ro.name = 'editor'),
+         bool_or(rp.can_edit) FILTER (WHERE ro.name = 'viewer')
+    INTO v_may_editor, v_may_viewer
+    FROM roles ro JOIN role_permissions rp ON rp.role_id = ro.id
+   WHERE ro.company_id IS NULL AND ro.is_system AND rp.page_key = 'notes';
+  PERFORM _pk_ok('driver_note_trips: the page is notes; the editor may edit it and the viewer may not',
+    v_may_editor IS TRUE AND v_may_viewer IS NOT TRUE);
+
+  PERFORM _pk_ok('driver_note_trips: the viewer reads the link (a read is never gated by a role)',
+    _pk_try(viewer_a, 'SELECT count(*)::text FROM driver_note_trips') = '1');
+
+  -- the editor, who may: a second trip is needed, so make one as the owner first
+  INSERT INTO fahrtenbuch_trips (id, company_id, import_id, trip_date, start_time, end_time,
+                                 original_driver_name, assigned_driver_name)
+  VALUES ('caaa0022-0000-4000-8000-00000000000a', co_a, 'caaa0007-0000-4000-8000-00000000000a',
+          DATE '2026-03-03', '08:00', '09:00', 'PK', 'PK');
+
+  PERFORM _pk_ok('driver_note_trips: the editor, who may, links a trip as himself',
+    _pk_try(editor_a, format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by)
+      VALUES (%L, %L, 'caaa0022-0000-4000-8000-00000000000a', %L)$q$, co_a, note_a, editor_a)) = 'rows 1');
+  PERFORM _pk_ok('driver_note_trips: the viewer, who may not, is refused on INSERT (42501)',
+    _pk_try(viewer_a, format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by)
+      VALUES (%L, %L, 'caaa0022-0000-4000-8000-00000000000a', %L)$q$, co_a, note_a, viewer_a)) LIKE 'ERR 42501%');
+  PERFORM _pk_ok('driver_note_trips: the editor links as another account is refused (created_by = auth.uid())',
+    _pk_try(editor_a, format($q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by)
+      VALUES (%L, %L, 'caaa0022-0000-4000-8000-00000000000a', %L)$q$, co_a, note_a, admin_a)) LIKE 'ERR 42501%');
+
+  PERFORM _pk_ok('driver_note_trips: the editor removes a link (UPDATE)',
+    _pk_try(editor_a, format($q$UPDATE driver_note_trips SET removed_at = now(), removed_reason = 'pk' WHERE id = %L$q$, link_a)) = 'rows 1');
+  PERFORM _pk_ok('driver_note_trips: the viewer reaches no row to remove (rows 0, no error)',
+    _pk_try(viewer_a, format($q$UPDATE driver_note_trips SET removed_at = now(), removed_reason = 'pk' WHERE id = %L$q$, link_a)) = 'rows 0');
+
+  PERFORM _pk_ok('driver_note_trips: nobody deletes a link, the editor and the administrator included (no grant, no policy)',
+    _pk_try(editor_a, format('DELETE FROM driver_note_trips WHERE id = %L', link_a)) LIKE 'ERR 42501%'
+    AND _pk_try(admin_a, format('DELETE FROM driver_note_trips WHERE id = %L', link_a)) LIKE 'ERR 42501%');
+
+  PERFORM _pk_ok('driver_note_trips: the shape is the notes page on INSERT and UPDATE',
+    (SELECT count(*) FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'driver_note_trips' AND cmd IN ('INSERT', 'UPDATE')
+        AND (coalesce(qual, '') || ' ' || coalesce(with_check, '')) ~ 'current_role_permits\(''notes''') = 2);
+END $$;
+
 ROLLBACK;

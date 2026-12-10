@@ -13,6 +13,8 @@
 import jsPDF from 'jspdf';
 import { format } from 'date-fns';
 import { categorizeWarnings, formatDateDE } from './warningCategories';
+import { formatCentsDe } from './money';
+import { PREMIUM_RATES, type PremiumKey } from './premiumRates';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -91,8 +93,10 @@ export interface HistoricalGrossReconciliation {
   nacht04Cents:     number;
   sonntagH:         number;
   sonntagCents:     number;
-  feiertagH:        number;
+  feiertagH:        number;   // holiday 125 hours
   feiertagCents:    number;
+  weihnachtenH:     number;   // holiday 150 hours
+  weihnachtenCents: number;
   ausgleichH:       number;
   ausgleichCents:   number;
   finalGrossCents:  number;
@@ -148,6 +152,99 @@ export interface StundennachweisExportData {
    * a historical reconciliation is never a proposal.
    */
   planningNotice?: string;
+  /**
+   * The driver's Ausgleich (Gehaltsausgleich of a Monatsplanung run), printed
+   * in the notes in German. Normal mode only; absent, the sheet renders exactly
+   * as before.
+   */
+  ausgleichDisclosure?: PdfAusgleichDisclosure;
+}
+
+/**
+ * What a Monatsplanung sheet says about the driver's Ausgleich. The minutes
+ * placed on days are already inside the rows' Grundlohn; the lines say so,
+ * and say what could not be placed, so the total is never hidden and never
+ * counted twice.
+ */
+export interface PdfAusgleichDisclosure {
+  totalMinutes: number;
+  amountCents: number | null;
+  placedMinutes: number;
+  daysUsed: number;
+  remainderMinutes: number;
+}
+
+function hoursDe(minutes: number): string {
+  return (minutes / 60).toFixed(2).replace('.', ',');
+}
+
+/** The German lines the notes print for an Ausgleich; empty for none. */
+export function ausgleichDisclosureLines(d: PdfAusgleichDisclosure | undefined | null): string[] {
+  if (!d || !(d.totalMinutes > 0)) return [];
+  const amount = d.amountCents != null && Number.isInteger(d.amountCents) ? ` (${formatCentsDe(d.amountCents)} €)` : '';
+  const lines = [`Ausgleichsstunden: ${hoursDe(d.totalMinutes)} Std${amount}, Lohnart 1000 ohne Zuschläge.`];
+  if (d.placedMinutes > 0) {
+    lines.push(
+      `Davon ${hoursDe(d.placedMinutes)} Std auf ${d.daysUsed} ${d.daysUsed === 1 ? 'Arbeitstag' : 'Arbeitstage'} verteilt: ` +
+      'Beginn vor der ersten oder Ende nach der letzten Fahrt des Tages verschoben, in der Spalte Grundlohn enthalten.',
+    );
+  }
+  if (d.remainderMinutes > 0) {
+    lines.push(`${d.remainderMinutes} Minuten nicht auf Tage verteilbar: in den Ausgleichsstunden enthalten, nicht in der Summe der Tage.`);
+  }
+  return lines;
+}
+
+/**
+ * The Ausgleich as `saved_stundennachweise.generation_settings_json.ausgleich`
+ * keeps it. Written on every Monatsplanung save (null clears an earlier one).
+ */
+export interface SavedAusgleichSettings {
+  total_min: number;
+  amount_cents: number | null;
+  placed_min: number;
+  days: number;
+  remainder_min: number;
+}
+
+export function ausgleichSettingsOf(d: PdfAusgleichDisclosure | undefined | null): SavedAusgleichSettings | null {
+  if (!d) return null;
+  return {
+    total_min: d.totalMinutes,
+    amount_cents: d.amountCents,
+    placed_min: d.placedMinutes,
+    days: d.daysUsed,
+    remainder_min: d.remainderMinutes,
+  };
+}
+
+/** The disclosure back from a stored `generation_settings_json`, or undefined for anything else. */
+export function ausgleichDisclosureFromSettings(settings: unknown): PdfAusgleichDisclosure | undefined {
+  if (!settings || typeof settings !== 'object') return undefined;
+  const a = (settings as Record<string, unknown>).ausgleich;
+  if (!a || typeof a !== 'object') return undefined;
+  const v = a as Record<string, unknown>;
+  const whole = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0;
+  if (!whole(v.total_min) || !whole(v.placed_min) || !whole(v.days) || !whole(v.remainder_min)) return undefined;
+  if (v.amount_cents !== null && typeof v.amount_cents !== 'number') return undefined;
+  return {
+    totalMinutes: v.total_min,
+    amountCents: v.amount_cents as number | null,
+    placedMinutes: v.placed_min,
+    daysUsed: v.days,
+    remainderMinutes: v.remainder_min,
+  };
+}
+
+/**
+ * The Ausgleich minutes no day row took, total minus placed (owner D3,
+ * 06.12.2026); 0 for a sheet without a stored summary. Grundlohn plus this is
+ * the paid target. The archive export and the Fahrerübersicht both read it here,
+ * so their rest columns cannot part.
+ */
+export function ausgleichRestMinutesFromSettings(settings: unknown): number {
+  const d = ausgleichDisclosureFromSettings(settings);
+  return d ? Math.max(0, d.totalMinutes - d.placedMinutes) : 0;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -479,8 +576,9 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
   );
 
   const isOwnerDriver = !!(data as StundennachweisExportData).isOwnerDriver;
+  const ausgleichLines = isHistorical ? [] : ausgleichDisclosureLines(data.ausgleichDisclosure);
 
-  if (hasNotes || hasWarnings || hasHistoricalContent) {
+  if (hasNotes || hasWarnings || hasHistoricalContent || ausgleichLines.length > 0) {
 
     if (isHistorical && isOwnerDriver) {
       // ── Inhaber/Ausgleichsfahrer: no payroll targets ───────────────────────
@@ -695,14 +793,16 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
 
         drawGrossRow(['Grundlohn aus Fahrten', fmtH(gr.grundlohnH), fmtEur(gr.grundlohnCents)], ny, tblRowH2, false);
         ny += tblRowH2;
-        drawGrossRow(['Nachtarbeit-Zuschlag (20–06 Uhr, 25%)', fmtH(gr.nachtarbeitH), fmtEur(gr.nachtarbeitCents)], ny, tblRowH2, false);
-        ny += tblRowH2;
-        drawGrossRow(['Nacht 0–4-Zuschlag (00–04 Uhr, +25%)', fmtH(gr.nacht04H), fmtEur(gr.nacht04Cents)], ny, tblRowH2, false);
-        ny += tblRowH2;
-        drawGrossRow(['Sonntag-Zuschlag (50%)', fmtH(gr.sonntagH), fmtEur(gr.sonntagCents)], ny, tblRowH2, false);
-        ny += tblRowH2;
-        drawGrossRow(['Feiertag-Zuschlag (100%)', fmtH(gr.feiertagH), fmtEur(gr.feiertagCents)], ny, tblRowH2, false);
-        ny += tblRowH2;
+        // Labels read the one table (premiumRates.ts); the document stays German.
+        const rateRow = (k: PremiumKey, h: number, cents: number, name: string) => {
+          drawGrossRow([`${name} (${PREMIUM_RATES[k].percent} %)`, fmtH(h), fmtEur(cents)], ny, tblRowH2, false);
+          ny += tblRowH2;
+        };
+        rateRow('night25', gr.nachtarbeitH, gr.nachtarbeitCents, 'Nachtarbeit-Zuschlag 20–06 Uhr, ohne LA 1501');
+        rateRow('night40', gr.nacht04H, gr.nacht04Cents, 'Nacht-Zuschlag 00–04 Uhr, Beginn vor 0 Uhr');
+        rateRow('sunday', gr.sonntagH, gr.sonntagCents, 'Sonntag-Zuschlag');
+        rateRow('holiday125', gr.feiertagH, gr.feiertagCents, 'Feiertag-Zuschlag');
+        rateRow('holiday150', gr.weihnachtenH, gr.weihnachtenCents, 'Weihnachten/1. Mai-Zuschlag');
 
         if (gr.ausgleichCents > 0) {
           drawGrossRow(['Ausgleich (Basisstunden)', fmtH(gr.ausgleichH), fmtEur(gr.ausgleichCents)], ny, tblRowH2, false, [245, 240, 255]);
@@ -825,7 +925,7 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
 
     } else {
       // ── Normal mode: existing behavior ────────────────────────────────────────
-      const noteLines: string[] = [];
+      const noteLines: string[] = [...ausgleichLines];
 
       for (const n of notes) {
         let dateStr = '';

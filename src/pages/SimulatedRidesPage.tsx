@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCompanySettings } from '../contexts/CompanySettingsContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
+import { Link } from 'react-router-dom';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
@@ -19,6 +20,8 @@ import { createTravelRouteClient } from '../lib/travelRouteClient';
 import { loadCompanyDrivers, loadSettings } from '../lib/tripAnalysisClient';
 import type { CompanyDriver } from '../lib/tripAnalysisView';
 import type { TranslationKey } from '../i18n';
+import { engineText } from '../i18n/engineMessage';
+import type { SimulationTenantSettings } from '../utils/simulatedRides/tenantSettings';
 import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
 import { selectableDrivers } from '../utils/driverStatus';
 import { PoolError, buildAddressPool, readCachedPool, writeCachedPool, type AddressPool } from '../utils/simulatedRides/addressPool';
@@ -29,15 +32,22 @@ import { calendarMonthInput, savedBasePoint, type CalendarCar, type CalendarEven
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm, type CalendarFormField } from '../utils/simulatedRides/calendarForm';
 import { generateFullMonth, type FullMonthFailure, type FullMonthResult } from '../utils/simulatedRides/fullMonth';
 import { loadUberMonth } from '../utils/simulatedRides/uberImportLoader';
+import { loadNoteRides } from '../utils/simulatedRides/noteRidesLoader';
 import { loadRealTripRows } from '../utils/simulatedRides/realTripsLoader';
 import { loadTariffTripRows } from '../utils/simulatedRides/fareTariffLoader';
 import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAvailability';
 import { buildMonthClosing } from '../utils/simulatedRides/monthClosing';
-import { buildMonthReport } from '../utils/simulatedRides/monthWorkbook';
+import { buildMonthReport, reportNameBasis, type ReportNameBasis } from '../utils/simulatedRides/monthWorkbook';
+import { verifyMonth } from '../utils/simulatedRides/monthVerification';
+import { loadUberOrgUuid, type UberOrgUuidRead } from '../lib/partnerOrgUuid';
 import { buildOperationalReport } from '../utils/simulatedRides/operationalReport';
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
 import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
+import { ExportServiceError, fetchWorkbook } from '../lib/exportService';
+import { reportExportFailure } from '../lib/exportFeedback';
+import { triggerDownload } from '../utils/browserDownload';
+import { buildFahrtenbuchZip, fahrtenbuchZipFileName } from '../utils/simulatedRides/stundennachweisZip';
 
 /**
  * Fahrten simulieren: a month of rides for the calendar month, ending in a
@@ -48,7 +58,7 @@ import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
  * BEFORE a ride is placed: a read that fails stops the run, because a missing
  * note is not "no note", and a routing service that cannot answer stops it too
  * unless the operator ticks the one box that says the estimate is wanted. The
- * rides are labelled SIMULIERT in every file. The database refuses a new simulated import
+ * rides are marked in every file. The database refuses a new simulated import
  * (20261201130000), so nothing here writes a Fahrtenbuch.
  */
 type Phase = 'idle' | 'events' | 'pool' | 'verify' | 'route' | 'generating' | 'ready';
@@ -114,8 +124,11 @@ function toggled(list: readonly string[], id: string): string[] {
   return list.includes(id) ? list.filter(x => x !== id) : [...list, id];
 }
 
+/** A typed ride the read could not use: its message is already the sentence for the screen. */
+class NoteRideReadStop extends Error {}
+
 export default function SimulatedRidesPage() {
-  const { t } = useTranslation();
+  const { t, tPlural } = useTranslation();
   const { showToast } = useToast();
   const { effectiveCompanyId: companyId } = useSuperAdmin();
   const { settings } = useCompanySettings();
@@ -140,6 +153,9 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
+  // null while the read is under way: no note about the id is drawn until it has answered.
+  const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
+  const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
   const [routingFailed, setRoutingFailed] = useState(false);
@@ -159,14 +175,14 @@ export default function SimulatedRidesPage() {
     void (async () => {
       try {
         const [carRows, driverRows, settingsRow] = await Promise.all([
-          supabase.from('cars').select('id, kennzeichen, tuev_gueltig_bis').eq('company_id', companyId).order('kennzeichen'),
+          supabase.from('cars').select('id, kennzeichen, tuev_gueltig_bis, fahrzeugtyp').eq('company_id', companyId).order('kennzeichen'),
           loadCompanyDrivers(companyId),
           loadSettings(companyId),
         ]);
         if (carRows.error) throw new Error(carRows.error.message);
         if (!live) return;
-        const carList = ((carRows.data ?? []) as { id: string; kennzeichen: string; tuev_gueltig_bis: string | null }[])
-          .map(c => ({ id: c.id, plate: c.kennzeichen, tuev: c.tuev_gueltig_bis ?? null }));
+        const carList = ((carRows.data ?? []) as { id: string; kennzeichen: string; tuev_gueltig_bis: string | null; fahrzeugtyp: string | null }[])
+          .map(c => ({ id: c.id, plate: c.kennzeichen, tuev: c.tuev_gueltig_bis ?? null, fahrzeugtyp: c.fahrzeugtyp ?? null }));
         setCars(carList);
         setCarIds(carList.map(c => c.id));
         // `loadCompanyDrivers` is the Fahrtenanalyse's reader and returns every
@@ -181,6 +197,15 @@ export default function SimulatedRidesPage() {
         if (live) setLoadFailed(true);
       }
     })();
+    return () => { live = false; };
+  }, [companyId]);
+
+  // Read once per page load (and company): the Fahrtenbuch report takes Uber's file name with it.
+  useEffect(() => {
+    setUberOrgUuidRead(null);
+    if (!companyId) return;
+    let live = true;
+    void loadUberOrgUuid(companyId, supabase).then(read => { if (live) setUberOrgUuidRead(read); });
     return () => { live = false; };
   }, [companyId]);
 
@@ -241,25 +266,32 @@ export default function SimulatedRidesPage() {
    * read throws: a month planned without a window it did not hear about looks
    * exactly like one that honoured it.
    */
-  const readEvents = async (year: number, month: number, calendar: boolean): Promise<RunEvents> => {
+  const readEvents = async (year: number, month: number, calendar: boolean, tenant?: Partial<SimulationTenantSettings>): Promise<RunEvents> => {
     if (!companyId) throw new Error(t('simrides.error.generic'));
     const { first, last } = monthBounds(year, month);
     try {
-      const [notes, facts, checks, unavailability, uber, realTrips, tariffTrips, simulation] = await Promise.all([
+      const [notes, facts, checks, unavailability, uber, realTrips, noteRideRead, tariffTrips, simulation] = await Promise.all([
         loadDriverNotes(companyId, addDays(first, -7)),
         loadDriverPlanningFacts(companyId),
         calendar ? loadWerkstattChecks(companyId, first, last) : Promise.resolve([] as WerkstattCheckRow[]),
         calendar ? loadVehicleUnavailability(companyId, addDays(first, -1), addDays(last, 2)) : Promise.resolve([] as VehicleUnavailabilityRow[]),
         calendar ? loadUberMonth(companyId, year, month, supabase) : Promise.resolve(null),
         calendar ? loadRealTripRows(companyId, year, month, supabase) : Promise.resolve(null),
+        calendar ? loadNoteRides(companyId, year, month, supabase, tenant) : Promise.resolve(null),
         // The fare tariff's own read: the month and the five before it.
         calendar ? loadTariffTripRows(companyId, year, month, supabase) : Promise.resolve(null),
         // Read again for the run rather than taken from the panel: a month runs
         // on what is stored now, never on an unsaved draft or a stale copy.
         calendar ? loadSimulationSettings(companyId, supabase) : Promise.resolve(null),
       ]);
-      return { notes, facts, checks, unavailability, uber, realTrips, tariffTrips, simulation };
+      // A ride typed on a note that cannot be read stops the run: a month without it looks like one that had none.
+      // The sentences themselves reach the screen (in the UI language): the operator can fix a note, not a "reading failed".
+      if (noteRideRead && noteRideRead.problems.length > 0) {
+        throw new NoteRideReadStop(noteRideRead.problems.map(p => engineText(t, p.text, p.key, p.vars)).join(' '));
+      }
+      return { notes, facts, checks, unavailability, uber, realTrips, noteRides: noteRideRead?.rides ?? null, tariffTrips, simulation };
     } catch (err) {
+      if (err instanceof NoteRideReadStop) throw new Error(err.message);
       console.error('Fahrten simulieren: reading notes, vehicle facts, Uber figures, real trips, the tariff trips or the simulation settings failed', err);
       throw new Error(t('simrides.error.events'));
     }
@@ -289,6 +321,7 @@ export default function SimulatedRidesPage() {
   const begin = () => {
     setError(null);
     setCalendarResult(null);
+    setZipNotice(null);
     setFormError(null);
     setRoutingFailed(false);
   };
@@ -309,7 +342,7 @@ export default function SimulatedRidesPage() {
         setPhase('idle');
         return;
       }
-      const events = await readEvents(period.year, period.month, true);
+      const events = await readEvents(period.year, period.month, true, parsed.settings);
       if (events.simulation) setSimulationSettings(events.simulation);
       setPhase('pool');
       const { pool } = await ensurePool();
@@ -332,7 +365,16 @@ export default function SimulatedRidesPage() {
     }
   };
 
-  const downloadReport = (build: typeof buildMonthReport | typeof buildOperationalReport | typeof buildMonthClosing) => {
+  const uberOrgUuid = uberOrgUuidRead?.read ? uberOrgUuidRead.value : null;
+  const naming = { uberOrgUuid };
+  const nameBasis: ReportNameBasis | null = useMemo(
+    () => (calendarResult ? reportNameBasis(verifyMonth(calendarResult), naming) : null),
+    // `naming` is rebuilt every render; its one field is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [calendarResult, uberOrgUuid],
+  );
+
+  const downloadReport = (build: (result: FullMonthResult) => { fileName: string; payload: Parameters<typeof deliverWorkbookPayload>[0] }) => {
     if (!calendarResult) return;
     try {
       const { fileName, payload } = build(calendarResult);
@@ -342,7 +384,41 @@ export default function SimulatedRidesPage() {
     }
   };
 
+  // 08.12.2026: the workbook comes from the export service as returned, the PDFs
+  // are drawn here. A failed service call is the export-failure toast and no file.
+  const downloadZip = async () => {
+    if (!calendarResult) return;
+    setZipNotice(null);
+    try {
+      const { getStundennachweisBlob } = await import('../utils/stundennachweisPdfExport');
+      const { renderMonthlyHoursSummaryPdf } = await import('../utils/hoursSummary/monthlyHoursSummaryPdf');
+      const built = await buildFahrtenbuchZip(calendarResult, new Date(), {
+        fetchWorkbook: payload => fetchWorkbook(payload),
+        renderPdf: getStundennachweisBlob,
+        renderSummaryPdf: renderMonthlyHoursSummaryPdf,
+      }, {
+        companyName: settings?.legal_company_name?.trim() || settings?.company_name?.trim() || '',
+        // A blank number stays out of the map: the summary prints a blank cell, never an id.
+        personalnummerByDriverId: new Map(drivers.flatMap(d => (d.personalnummer?.trim() ? [[d.id, d.personalnummer.trim()] as [string, string]] : []))),
+      }, naming);
+      triggerDownload(built.blob, built.fileName);
+      setZipNotice({
+        withheld: built.set.withheld.map(w => w.driverName),
+        sheets: built.set.sheets.length,
+        zoneOk: built.set.browserZoneIsBerlin,
+      });
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      reportExportFailure({
+        error: failure,
+        filename: fahrtenbuchZipFileName(calendarResult),
+        retry: failure instanceof ExportServiceError && failure.retryable ? () => { void downloadZip(); } : undefined,
+      });
+    }
+  };
+
   const busy = phase !== 'idle' && phase !== 'ready';
+  const untypedCars = cars.filter(c => carIds.includes(c.id) && !c.fahrzeugtyp?.trim()).length;
   const ready = canWrite && !loadFailed && Boolean(period) && city.trim() !== '' && carIds.length > 0 && drivers.length > 0 && !busy;
 
   return (
@@ -380,6 +456,12 @@ export default function SimulatedRidesPage() {
               </label>
             ))}
           </fieldset>
+          {untypedCars > 0 ? (
+            <Alert tone="caution" role="note">
+              {tPlural({ one: 'simrides.cars.noType.one', other: 'simrides.cars.noType.other' }, untypedCars)}{' '}
+              <Link to="/cars" className="font-medium underline">{t('simrides.cars.noTypeLink')}</Link>
+            </Alert>
+          ) : null}
           <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
             disabled={busy} errorField={formError} />
           {routingFailed ? (
@@ -402,9 +484,26 @@ export default function SimulatedRidesPage() {
       </Card>
 
       {calendarResult ? (
-        <CalendarResult result={calendarResult} onDownload={() => downloadReport(buildMonthReport)}
+        <CalendarResult result={calendarResult} onDownload={() => downloadReport(r => buildMonthReport(r, undefined, naming))}
           onDownloadOperational={() => downloadReport(buildOperationalReport)}
-          onDownloadClosing={() => downloadReport(buildMonthClosing)} />
+          onDownloadClosing={() => downloadReport(buildMonthClosing)}
+          onDownloadZip={() => { void downloadZip(); }} />
+      ) : null}
+      {calendarResult && nameBasis && nameBasis !== 'uber' && !(nameBasis === 'org_uuid_missing' && uberOrgUuidRead === null) ? (
+        <Alert tone="neutral" role="note">
+          {t(nameBasis === 'not_validated' ? 'simrides.cal.fileName.notValidated'
+            : uberOrgUuidRead?.read === false ? 'simrides.cal.fileName.orgUuidUnreadable'
+              : 'simrides.cal.fileName.orgUuidMissing')}
+        </Alert>
+      ) : null}
+      {calendarResult && zipNotice ? (
+        <div className="grid grid-cols-1 gap-3">
+          {zipNotice.sheets === 0 ? <Alert tone="caution" role="note">{t('simrides.cal.zip.noSheets')}</Alert> : null}
+          {zipNotice.withheld.length > 0 ? (
+            <Alert tone="caution" role="note">{t('simrides.cal.zip.withheld', { names: zipNotice.withheld.join(', ') })}</Alert>
+          ) : null}
+          {!zipNotice.zoneOk ? <Alert tone="caution" role="note">{t('simrides.cal.zip.zone')}</Alert> : null}
+        </div>
       ) : null}
     </div>
   );

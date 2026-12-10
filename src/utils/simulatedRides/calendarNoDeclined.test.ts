@@ -44,7 +44,11 @@ const fingerprint = (r: FullMonthResult): string => createHash('sha256').update(
 describe('a calendar month holds no declined order', () => {
   // Taken on the code before the declined-orders path was removed, with the
   // switch off: the removal must leave every ride, shift and figure as it was.
-  const PINNED = '491d5b68b7ee043dea3897a5c43bd8a61eafba06c922c934df83347041a755fe';
+  // Moved 08.12.2026 (full-month/4.7.0: fare noise after the floor, a duty's first order after an
+  // idle lead-in): every ride draw moves, so the fingerprint does. It is the new actual value, taken
+  // after reading the diff (same duties and worked minutes, fewer rides, different fares and times).
+  // The value it replaced is 491d5b68b7ee043dea3897a5c43bd8a61eafba06c922c934df83347041a755fe.
+  const PINNED = 'a7959212368509847938c70f624f1bea5184a3347f58bab7d0dfdc4560e6c98f';
 
   it('a default month is byte-identical to the one the code drew before the removal', () => {
     expect(fingerprint(run())).toBe(PINNED);
@@ -71,7 +75,10 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // worktree with its own `npm ci`: the same args below, the old code's declined rides
   // (3 of 329 for this seed) filtered out of the rides, and the declined counters
   // dropped. Everything else, ride ids included, was compared as it came.
-  const UI_PINNED = 'af23f30cf612513a5bc732091b0d0c01a02166a78dd9b72e5e7bb18c9dcdbc13';
+  // Moved 08.12.2026 (full-month/4.7.0), as PINNED above; the 8b5cf69 value was
+  // af23f30cf612513a5bc732091b0d0c01a02166a78dd9b72e5e7bb18c9dcdbc13. The 4.7.0 value is this
+  // code's own actual, no longer comparable with 8b5cf69.
+  const UI_PINNED = '5ab43744e0b65f61190b569012462ccc3819bbd4a3256be471739fd738e5dc1f';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const facts = (id: string): DriverPlanningFacts => ({ id,

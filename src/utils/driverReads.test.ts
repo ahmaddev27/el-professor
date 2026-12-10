@@ -166,7 +166,7 @@ const DRIVER_READS: Record<string, readonly DeclaredRead[]> = {
   ],
   'pages/MonthlyPlanPage.tsx': [
     {
-      statement: "select('id, planning_priority, can_cover_other_drivers')",
+      statement: "select('id, personalnummer, planning_priority, can_cover_other_drivers')",
       kind: 'record',
       why: "Two planning columns the pool's mapper does not carry, consulted only as `extraById.get(d.id)` for drivers the pool already admitted. The pool is the boundary; a second filter here would be a second place the rule lives.",
     },
@@ -226,7 +226,7 @@ const DRIVER_READS: Record<string, readonly DeclaredRead[]> = {
   ],
   'lib/tripAnalysisClient.ts': [
     {
-      statement: "select('id, name, status, planning_min_salary",
+      statement: "select('id, name, personalnummer, status, planning_min_salary",
       kind: 'record',
       why: "Fahrtenanalyse reads an import that already happened. Filtering would drop a deactivated driver's analysed rides and make them read as `unlinkedDrivers` — a finding of fact that is not one. The driver table marks them. SimulatedRidesPage shares this reader and filters on its own side, where the list is a chooser.",
     },

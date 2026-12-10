@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeSupabase } from '../test-utils/fakeSupabase';
+import { MemoryRouter } from 'react-router-dom';
 import { Card } from '../components/ui';
 
 /**
@@ -22,6 +23,11 @@ const world = vi.hoisted(() => ({
   /** Round 8 S6: the month's real (imported) trips, and whether reading them fails. */
   realTrips: [] as unknown[],
   tripsError: false,
+  /** 09.12.2026: rides typed on notes, as the read returns them, and whether reading them fails. */
+  noteRideRows: [] as unknown[],
+  noteRidesError: false,
+  /** The typed rides each run handed the generator. */
+  noteRidesGiven: [] as unknown[],
   /** 01.12.2026: the real completed trips the fare tariff is measured from, and whether reading them fails. */
   tariffTrips: [] as unknown[],
   tariffError: false,
@@ -38,7 +44,16 @@ const world = vi.hoisted(() => ({
   addressAnswer: 'located' as 'located' | 'too_coarse' | 'down',
   addressQueries: [] as string[],
   delivered: [] as unknown[],
+  /** 08.12.2026: the ZIP button's seams. */
+  zipServiceFails: false,
+  zipDownloads: [] as string[],
+  zipFailures: [] as string[],
   built: [] as unknown[],
+  /** 09.12.2026: the live connection's stored Uber organisation uuid, and whether reading it fails. */
+  orgUuid: null as string | null,
+  connectionError: false,
+  /** The naming each Fahrtenbuch report build was handed. */
+  namings: [] as unknown[],
   /** Round 8 S8: the company's stored simulation settings row, none, or a failed read. */
   simulationRow: null as Record<string, unknown> | null,
   simulationError: false,
@@ -70,6 +85,8 @@ const fake = createFakeSupabase(call => {
     return world.tariffError ? { data: null, error: { message: 'boom' } } : { data: world.tariffTrips, error: null };
   }
   if (call.table === 'fahrtenbuch_trips' && world.tripsError) return { data: null, error: { message: 'boom' } };
+  if (call.table === 'partner_connections' && world.connectionError) return { data: null, error: { message: 'boom' } };
+  if (call.table === 'driver_note_rides') return world.noteRidesError ? { data: null, error: { message: 'boom' } } : { data: world.noteRideRows, error: null };
   if (call.table === 'company_simulation_settings' && world.simulationError) return { data: null, error: { message: 'boom' } };
   const rows: Record<string, unknown[]> = {
     cars: [
@@ -85,6 +102,7 @@ const fake = createFakeSupabase(call => {
     werkstatt_checks: [],
     fahrtenbuch_trips: world.realTrips,
     company_simulation_settings: world.simulationRow ? [world.simulationRow] : [],
+    partner_connections: [{ uber_org_uuid: world.orgUuid }],
   };
   return { data: rows[call.table] ?? [], error: null };
 });
@@ -169,6 +187,7 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
       world.generatorSettings.push({ shareSetting: input.shareSetting, returnToBase: input.returnToBase });
       world.runSeeds.push(input.seed);
       world.fareTariffs.push(input.fareTariff);
+      world.noteRidesGiven.push((input as { noteRides?: unknown }).noteRides);
       const out = actual.generateFullMonth(input);
       if (out.ok && world.injectViolation) out.result.violations = ['Teststreit: eine Regel gebrochen'];
       return out;
@@ -177,7 +196,7 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
 });
 vi.mock('../utils/simulatedRides/monthWorkbook', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/monthWorkbook')>()),
-  buildMonthReport: (result: unknown) => { world.built.push(result); return { fileName: 'SIMULIERT_test.xlsx', payload: { version: 1, sheets: [] } }; },
+  buildMonthReport: (result: unknown, _verification?: unknown, naming?: unknown) => { world.built.push(result); world.namings.push(naming); return { fileName: 'SIMULIERT_test.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
 vi.mock('../utils/simulatedRides/operationalReport', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/operationalReport')>()),
@@ -187,6 +206,15 @@ vi.mock('../utils/simulatedRides/monthClosing', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/monthClosing')>()),
   buildMonthClosing: (result: unknown) => { world.built.push(result); return { fileName: 'SIMULIERT_abschluss.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
+vi.mock('../lib/exportService', async importActual => ({
+  ...(await importActual<typeof import('../lib/exportService')>()),
+  fetchWorkbook: async () => {
+    if (world.zipServiceFails) throw new Error('service down');
+    return new Blob([new Uint8Array([1, 2, 3])]);
+  },
+}));
+vi.mock('../utils/browserDownload', () => ({ triggerDownload: (_blob: Blob, name: string) => { world.zipDownloads.push(name); } }));
+vi.mock('../lib/exportFeedback', () => ({ reportExportFailure: (r: { filename: string }) => { world.zipFailures.push(r.filename); } }));
 vi.mock('../utils/serviceWorkbookDownload', () => ({
   deliverWorkbookPayload: (payload: unknown, name: string) => { world.delivered.push([payload, name]); },
 }));
@@ -228,7 +256,7 @@ async function settle(until: () => boolean, rounds = 400) {
 
 async function mount(): Promise<ReactTestRenderer> {
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+  await act(async () => { renderer = create(createElement(MemoryRouter, null, createElement(SimulatedRidesPage))); });
   await settle(() => !button(renderer.root, 'Fahrten erzeugen').props.disabled, 100);
   return renderer;
 }
@@ -243,6 +271,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.noteError = false;
     world.realTrips = [];
     world.tripsError = false;
+    world.noteRideRows = [];
+    world.noteRidesError = false;
+    world.noteRidesGiven = [];
     world.tariffTrips = [];
     world.tariffError = false;
     world.fareTariffs.length = 0;
@@ -255,6 +286,12 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.addressAnswer = 'located';
     world.addressQueries.length = 0;
     world.delivered.length = 0;
+    world.zipServiceFails = false;
+    world.zipDownloads.length = 0;
+    world.zipFailures.length = 0;
+    world.orgUuid = null;
+    world.connectionError = false;
+    world.namings.length = 0;
     world.built.length = 0;
     world.simulationRow = null;
     world.simulationError = false;
@@ -318,6 +355,85 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(world.addressQueries).toEqual([]);
   });
 
+  it('the ZIP button downloads the zip, and a failed export service gives the failure report and no file', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const label = 'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)';
+    world.zipServiceFails = true;
+    await act(async () => { button(renderer.root, label).props.onClick(); });
+    await settle(() => world.zipFailures.length > 0);
+    expect(world.zipFailures).toEqual(['SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_' + world.runSeeds[0] + '.zip']);
+    expect(world.zipDownloads).toEqual([]);
+    world.zipServiceFails = false;
+    const callsBefore = fake.calls.length;
+    await act(async () => { button(renderer.root, label).props.onClick(); });
+    await settle(() => world.zipDownloads.length > 0);
+    // A download writes nothing: no insert, upsert, update, delete or rpc caused by the click.
+    const caused = fake.calls.slice(callsBefore).filter(c => c.table.startsWith('rpc:') || ['insert', 'upsert', 'update', 'delete'].includes(c.op));
+    expect(caused).toEqual([]);
+    expect(world.zipDownloads[0]).toMatch(/^SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_.*\.zip$/);
+    // The three existing downloads are untouched by the fourth.
+    expect(world.delivered).toEqual([]);
+  });
+
+  it('says the Uber id is missing beside the downloads, and hands the report no uuid', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID fehlt');
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
+    expect(world.namings).toEqual([{ uberOrgUuid: null }]);
+  });
+
+  it('a failed connection read says the id could not be read, not that it is missing, and keeps the old name', async () => {
+    world.connectionError = true;
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID konnte nicht gelesen werden');
+    expect(collect(renderer.root)).not.toContain('Die Uber-Organisations-ID fehlt');
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
+    expect(world.namings).toEqual([{ uberOrgUuid: null }]);
+  });
+
+  it('with the id known and a validated month, says nothing and hands the uuid on', async () => {
+    world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const text = collect(renderer.root);
+    expect(text).not.toContain('Die Uber-Organisations-ID fehlt');
+    expect(text).not.toContain('nicht „VALIDATED FOR EXPORT“');
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
+    expect(world.namings).toEqual([{ uberOrgUuid: '5b0a0000-0000-4000-8000-00000000dd01' }]);
+  });
+
+  it('reads the id off the live connection whatever its status: only a revoked row is left out', async () => {
+    world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    const read = fake.calls.filter(c => c.table === 'partner_connections').slice(-1)[0];
+    // A failed pull marks the row `failed` and keeps the id; `eq:status` (active only) reported it as missing.
+    expect(read?.filters).toEqual(['eq:company_id', 'neq:status', 'order:connected_at', 'limit:1']);
+  });
+
+  it('with the id known and a month that is not validated, says the month is the reason', async () => {
+    world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
+    world.injectViolation = true;
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const text = collect(renderer.root);
+    expect(text).toContain('nicht „VALIDATED FOR EXPORT“');
+    expect(text).not.toContain('Die Uber-Organisations-ID fehlt');
+  });
+
   it('with no saved point, the company address found at house level is the base, labelled as derived', async () => {
     world.savedBase = false;
     world.address = { ...FULL_ADDRESS };
@@ -373,7 +489,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
   ] as const)('is the calendar month alone in %s: no mode switch, no weeks text, no import control', async (language, generate, weeks, importLabel) => {
     world.language = language;
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+    await act(async () => { renderer = create(createElement(MemoryRouter, null, createElement(SimulatedRidesPage))); });
     await settle(() => !button(renderer.root, generate).props.disabled, 100);
     const root = renderer.root;
     expect(root.findAll(node => node.props?.role === 'tablist' || node.props?.role === 'tab').length).toBe(0);
@@ -393,7 +509,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
   ] as const)('has no declined-orders section in %s (owner, 01.12.2026), while the cancellation fee stays', async (language, title, enable, fee, kept) => {
     world.language = language;
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(createElement(SimulatedRidesPage)); });
+    await act(async () => { renderer = create(createElement(MemoryRouter, null, createElement(SimulatedRidesPage))); });
     await settle(() => renderer.root.findAll(node => node.type === 'input' && node.props.type === 'month').length > 0, 100);
     const text = collect(renderer.root);
     // The control: the same finder sees the cancellation field, so an empty answer below is not an empty page.
@@ -470,6 +586,79 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(trips.map(c => c.op)).toEqual(['select']);
     expect(trips[0].filters).toEqual(expect.arrayContaining(['eq:is_simulated', 'gte:trip_date', 'lte:trip_date']));
     expect(world.generateCalls).toBe(1);
+  });
+
+  const typedRow = (over: Record<string, unknown> = {}) => ({
+    id: 'nr-1', note_id: 'note-1', from_address: 'Hauptstraße 5, 40210 Demostadt', to_address: 'Bahnhofstraße 12, 40210 Demostadt', km: '7.35',
+    start_at: '2026-02-11T08:00:00Z', end_at: '2026-02-11T08:40:00Z',
+    driver_notes: { driver_id: 'drv-1', car_id: 'car-1', verification_status: null }, ...over,
+  });
+
+  it('a ride typed on a note is read read-only and reaches the generator as typed', async () => {
+    world.noteRideRows = [typedRow()];
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    const before = fake.calls.length;
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const reads = fake.calls.slice(before).filter(c => c.table === 'driver_note_rides');
+    expect(reads.map(c => c.op)).toEqual(['select']);
+    expect(reads[0].filters).toEqual(expect.arrayContaining(['eq:company_id']));
+    expect(world.noteRidesGiven[world.noteRidesGiven.length - 1]).toEqual([{
+      id: 'nr-1', noteId: 'note-1', driverId: 'drv-1', carId: 'car-1', fromAddress: 'Hauptstraße 5, 40210 Demostadt',
+      toAddress: 'Bahnhofstraße 12, 40210 Demostadt', km: 7.35, startMs: Date.parse('2026-02-11T08:00:00Z'), endMs: Date.parse('2026-02-11T08:40:00Z'),
+    }]);
+  });
+
+  it('control: a month with no typed ride hands the generator none at all', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(world.noteRidesGiven[world.noteRidesGiven.length - 1]).toBeUndefined();
+  });
+
+  it('a ride on a rejected note is not handed on', async () => {
+    world.noteRideRows = [typedRow({ driver_notes: { driver_id: 'drv-1', car_id: 'car-1', verification_status: 'rejected' } })];
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(world.noteRidesGiven[world.noteRidesGiven.length - 1]).toBeUndefined();
+  });
+
+  it('typed rides that cannot be read stop the run: an unread note is not "no ride"', async () => {
+    world.noteRidesError = true;
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('konnten nicht gelesen werden'));
+    expect(world.generateCalls).toBe(0);
+  });
+
+  it('a typed ride that is not placed is named on the screen, with its note, and the month is not validated', async () => {
+    // A genuine not-placed reason: the note has no vehicle. (A ride of 1 March is read by March's run, not February's.)
+    world.noteRideRows = [typedRow({ id: 'nr-9', note_id: 'note-9', driver_notes: { driver_id: 'drv-1', car_id: null, verification_status: null } })];
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    const text = collect(renderer.root);
+    expect(text).toContain('Fahrten laut Notiz genau wie erfasst in der Datei');
+    expect(text).toContain('1 von 1 Fahrten laut Notiz nicht platziert');
+    expect(text).toContain('Notiz note-9 (11.02.2026,');
+    expect(text).toContain('Die Notiz hat kein Fahrzeug');
+    expect(text).not.toContain('VALIDATED FOR EXPORT');
+  });
+
+  it('a typed ride the read cannot use is named on the screen, not behind a generic error', async () => {
+    world.noteRideRows = [typedRow({ id: 'nr-8', driver_notes: { driver_id: null, car_id: 'car-1', verification_status: null } })];
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('nr-8'));
+    expect(collect(renderer.root)).toContain('Fahrt laut Notiz nr-8: die Notiz nennt keinen Fahrer');
+    expect(world.generateCalls).toBe(0);
   });
 
   it('real trips that cannot be read stop the run: an unread Fahrtenbuch is not an empty one', async () => {

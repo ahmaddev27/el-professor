@@ -7,6 +7,7 @@ import type { CalendarFormResult } from './calendarForm';
 import { measureFareTariff, notReadFareTariff, type TariffTripRow } from './fareTariff';
 import type { FullMonthInput, RoutingProvenance, SettingsSource } from './fullMonth';
 import type { ShareSetting } from './monthlyRate';
+import type { NoteRide } from './noteRides';
 import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
 import { resolveSettings } from './tenantSettings';
 import type { TravelModel } from './travelModel';
@@ -22,7 +23,13 @@ import { readUnavailability, type VehicleUnavailabilityRow } from './vehicleAvai
  * would prove nothing about the screen.
  */
 
-export interface CalendarCar { id: string; plate: string; tuev: string | null }
+/** `fahrzeugtyp` is the car's own type (`cars.fahrzeugtyp`); null reads as the word Mietwagen, and the run says so. */
+export interface CalendarCar { id: string; plate: string; tuev: string | null; fahrzeugtyp?: string | null }
+
+/** The type a car's rides carry in the Fahrzeugtyp column: its own, else the word Mietwagen. */
+export function carFahrzeugtyp(c: CalendarCar): string {
+  return c.fahrzeugtyp?.trim() || 'Mietwagen';
+}
 
 /** The Betriebssitz an administrator saved in `trip_analysis_settings`, or null when either half is missing. */
 export function savedBasePoint(row: { base_latitude?: number | string | null; base_longitude?: number | string | null } | null): GeoPoint | null {
@@ -42,6 +49,8 @@ export interface CalendarEvents {
   uber: UberMonthImport | null;
   /** The month's real trips and the drivers they name (Round 8, §4). */
   realTrips: { rows: RealTripRow[]; drivers: RealTripDriverRef[] } | null;
+  /** The rides the office typed on notes for the month; absent or empty for a month with none. */
+  noteRides?: NoteRide[] | null;
   /**
    * The company's real, completed trips of the month and the five before it,
    * the only thing the fare tariff is measured from (`loadTariffTripRows`).
@@ -99,7 +108,8 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     : undefined;
   return {
     year: a.year, month: a.month, base: a.base.point, baseSource: a.base.source, baseLabel: a.base.label, pool: a.sourcing.points, seed: a.seed,
-    vehicles: a.cars.filter(c => a.carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: 'Mietwagen', tuev_gueltig_bis: c.tuev })),
+    vehicles: a.cars.filter(c => a.carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: carFahrzeugtyp(c), tuev_gueltig_bis: c.tuev })),
+    vehiclesWithoutType: a.cars.filter(c => a.carIds.includes(c.id) && !c.fahrzeugtyp?.trim()).map(c => c.plate),
     // A driver whose row could not be read has no hours range, so he is
     // reported as CONFIGURATION_REQUIRED rather than planned on a guess.
     drivers: a.drivers.map(d => {
@@ -117,6 +127,8 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     }),
     driverNotesMap: a.events.notes, werkstattChecks: a.events.checks,
     vehicleUnavailability: readUnavailability(a.events.unavailability), uber: a.events.uber ?? undefined, realTrips,
+    // Left out entirely when there are none, so a month without typed rides is the input it always was.
+    ...(a.events.noteRides && a.events.noteRides.length > 0 ? { noteRides: a.events.noteRides } : {}),
     // The fare tariff reads the real trips' fares, kilometres and times and
     // nothing else: never the Uber figures above, never the share below.
     fareTariff: a.events.tariffTrips

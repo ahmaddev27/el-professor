@@ -75,8 +75,69 @@ describe('parseNoteSubmission', () => {
         start_time: null,
         end_time: null,
         vehicle_plate: null,
+        ride_start_at: null,
+        ride_offer_uuid: null,
+        ride_ordered_at: null,
+        ride_requested_at: null,
+        ride_from: null,
+        ride_to: null,
       },
     })
+  })
+
+  it('reads the ride reference as trimmed text, five fields, each optional', () => {
+    const result = parseNoteSubmission({
+      ...good,
+      ride_offer_uuid: ' 3f2b9c1e-0000-4000-8000-000000000001 ',
+      ride_ordered_at: '2026-11-03T08:15:00+01:00',
+      ride_requested_at: '2026-11-03T08:12:00+01:00',
+      ride_from: '  Hauptstrasse 1 ',
+      ride_to: 'Bahnhof',
+    })
+    expect(result.ok && result.value).toMatchObject({
+      ride_offer_uuid: '3f2b9c1e-0000-4000-8000-000000000001',
+      ride_ordered_at: '2026-11-03T08:15:00+01:00',
+      ride_requested_at: '2026-11-03T08:12:00+01:00',
+      ride_from: 'Hauptstrasse 1',
+      ride_to: 'Bahnhof',
+    })
+  })
+
+  it('never refuses a note over its ride reference: a value that is not text is read as absent', () => {
+    for (const value of [12, true, { a: 1 }, ['x'], '   ']) {
+      const result = parseNoteSubmission({
+        ...good, ride_offer_uuid: value, ride_ordered_at: value, ride_requested_at: value,
+        ride_from: value, ride_to: value,
+      })
+      expect(result.ok).toBe(true)
+      expect(result.ok && result.value.ride_offer_uuid).toBeNull()
+      expect(result.ok && result.value.ride_to).toBeNull()
+    }
+  })
+
+  it('reads the ride start as text, trimmed, and leaves judging it to the database', () => {
+    const result = parseNoteSubmission({ ...good, ride_start_at: ' 2026-11-03T08:15:00+01:00 ' })
+    expect(result.ok && result.value.ride_start_at).toBe('2026-11-03T08:15:00+01:00')
+    // A value with no offset is the database's to drop, not ours to refuse.
+    const bare = parseNoteSubmission({ ...good, ride_start_at: '2026-11-03T08:15:00' })
+    expect(bare.ok && bare.value.ride_start_at).toBe('2026-11-03T08:15:00')
+    const blank = parseNoteSubmission({ ...good, ride_start_at: '   ' })
+    expect(blank.ok && blank.value.ride_start_at).toBeNull()
+  })
+
+  it('never refuses a note over its ride start: a value that is not text is read as absent', () => {
+    for (const value of [1764751200, true, { at: 'x' }, ['2026-11-03T08:15:00Z']]) {
+      const result = parseNoteSubmission({ ...good, ride_start_at: value })
+      expect(result.ok).toBe(true)
+      expect(result.ok && result.value.ride_start_at).toBeNull()
+    }
+  })
+
+  it('ignores a key it does not know, so a newer app never breaks an older intake', () => {
+    const result = parseNoteSubmission({ ...good, ride_reference: 'trip-42', occurred_at: 'gestern' })
+    expect(result.ok).toBe(true)
+    expect(result.ok && Object.keys(result.value)).not.toContain('ride_reference')
+    expect(result.ok && Object.keys(result.value)).not.toContain('occurred_at')
   })
 
   it('reads the vehicle plate, trimmed, and leaves judging it to the database', () => {

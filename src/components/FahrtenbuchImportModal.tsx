@@ -162,9 +162,11 @@ const REASON_LABEL_KEYS: Record<ReviewReason, TranslationKey> = {
   missing_driver:    'imp.reason.missingDriver',
   unknown_status:    'imp.reason.unknownStatus',
   // 20261023170000's ninth reason. The Record is typed on ReviewReason, so a
-  // tenth reason fails to compile until it has a label here and in both
+  // eleventh reason fails to compile until it has a label here and in both
   // dictionaries — the same fail-closed shape SEED_PLAN_FEATURES has.
   unreadable_order_transmission: 'imp.reason.unreadableOrderTransmission',
+  // 20261209110000's tenth: written by the Uber trips pull only, never by this importer.
+  status_suspect: 'imp.reason.statusSuspect',
 };
 
 /** DD.MM.YYYY HH:MM:SS of an instant, on the clock the file was written in. */
@@ -303,7 +305,7 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
     findColumnMapping, rememberColumnMapping,
   } = useFahrtenbuch();
   const { success, error: showError } = useToast();
-  const { t, language } = useTranslation();
+  const { t, tPlural, language } = useTranslation();
 
   const [step, setStep] = useState(0);
   const [importing, setImporting] = useState(false);
@@ -703,6 +705,18 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
       success(t('imp.toast.successTitle'), t('imp.toast.successDetail', {
         count: result.inserted, duplicates: result.duplicatesRefused,
       }));
+      if (result.autoLink) {
+        if ('error' in result.autoLink) showError(t('imp.autoLink.failed'), t('imp.autoLink.failedDetail'));
+        else {
+          if (result.autoLink.linked > 0) {
+            success(t('imp.autoLink.title'), `${t('imp.autoLink.linked', { count: result.autoLink.linked })} ${t('imp.autoLink.protected')}`);
+          }
+          if (result.autoLink.failed > 0) {
+            showError(t('imp.autoLink.failed'), tPlural(
+              { one: 'imp.autoLink.failedNotes.one', other: 'imp.autoLink.failedNotes.other' }, result.autoLink.failed));
+          }
+        }
+      }
       reset();
       onImported(result.importId);
     } catch (err: any) {

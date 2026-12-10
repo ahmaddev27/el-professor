@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { exportStundennachweisAsPdf } from '../utils/stundennachweisPdfExport';
+import { PREMIUM_RATES, premiumDaySegments, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
+import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { resolveNoteBehavior } from '../utils/noteBehavior';
 import { absenceDays, findNoteConflicts, planNoteDays, type NoteConflict } from '../utils/stundennachweisNoteDays';
 import { ChevronLeft, ChevronRight, Download, RefreshCw, ArrowRight, Clock, StickyNote, Moon, Sun, Star, Save, FileSpreadsheet, AlertTriangle, CalendarRange, ChevronDown, Loader2 } from 'lucide-react';
@@ -61,19 +63,10 @@ const MONTH_NAME_KEYS: TranslationKey[] = [
   'doc.month.september', 'doc.month.october',  'doc.month.november', 'doc.month.december',
 ];
 
-// Additive premium rates (premium-only model — Option B)
-// Each worked minute always earns base × 1.00 (wage type 1000).
-// The values below are additive on top of the base rate.
-//
-// 1000 Stundenlohn        → base = 1.00  (always)
-// 1501 Nachtzuschlag      → +0.40  (20:00–06:00)
-// 1510 Sonntagszuschlag   → +0.50  (Sunday)
-// 1520 Feiertagszuschlag  → +1.25  (public holiday)
-// Saturday                → no Zuschlag (not in official wage-type list)
-// Weihnachten / 1. Mai    → tracked separately in display, same as Feiertag rate
-const PREM_NIGHT   = 0.40;   // 1501: 20:00–06:00  +40%
-const PREM_SUN     = 0.50;   // 1510: Sunday       +50%
-const PREM_HOLIDAY = 1.25;   // 1520: holiday      +125%
+// Premium rates: one table, `utils/premiumRates.ts` (owner, 09.12.2026). Every worked minute
+// earns base x 1.00 (wage type 1000); the premiums are additive and priced by
+// `premiumPayFor` on the engine's buckets (`computeLohnartSeconds`) in `salaryInCents`.
+// Saturday: no Zuschlag.
 
 // ─── Hard validation limits for Stundennachweis ────────────────────────────
 //
@@ -313,6 +306,19 @@ function deserializeRows(rawRows: unknown[], month: number, year: number): DayRo
   }));
 }
 
+// The rows as `rows_json` keeps them after a save on this page. A sheet first
+// saved by the Monatsplanung carries `ausgleich_min` / `ausgleich_side`; the
+// rows here may have been edited by hand, so neither key survives the save.
+export function storageRowsOfPage(rows: DayRow[], year: number, month: number) {
+  return rows.map(({ date: _date, ...r }) => {
+    const { ausgleich_min: _min, ausgleich_side: _side, ...kept } = r as typeof r & Record<string, unknown>;
+    return {
+      ...kept,
+      date_key: `${year}-${String(month).padStart(2, '0')}-${String(r.dayIndex).padStart(2, '0')}`,
+    };
+  });
+}
+
 // ─── Time helpers ───────────────────────────────────────────────────────────
 
 function hhmm(h: number, m: number): string {
@@ -345,18 +351,17 @@ function segDuration(from: string, to: string): number {
   return t >= f ? t - f : 1440 - f + t;
 }
 
-// Returns night minutes (20:00–06:00) for a shift segment.
-// Single premium window — wage type 1501 applies one flat +40% rate across the
-// entire 20:00–06:00 window; there is no separate 00–04 tier.
+// Returns the night-window minutes (20:00-06:00) of a shift segment: the Nachtarbeit column,
+// of which Nacht 0-4 is a subset (nachtarbeit04). The money does not read these columns;
+// salaryInCents prices the engine's buckets (premiumRates.ts).
+// Until 09.12.2026 this had no term for the part of a shift lying in 00:00-06:00 of its own
+// day: 01:00-05:00 and 00:00-06:00 counted 0 night minutes.
 function nightMinsForSeg(from: string, to: string): number {
   if (!from || !to) return 0;
   const f = toMins(from), t = toMins(to);
   const absTo = t >= f ? t : t + 1440;
-  // 20:00–24:00 segment
-  const seg1 = Math.max(0, Math.min(absTo, 24 * 60) - Math.max(f, 20 * 60));
-  // 00:00–06:00 of next day (absolute: 24*60–30*60)
-  const seg2 = Math.max(0, Math.min(absTo, 30 * 60) - Math.max(f, 24 * 60));
-  return seg1 + seg2;
+  const inWindow = (a: number, b: number) => Math.max(0, Math.min(absTo, b) - Math.max(f, a));
+  return inWindow(0, 6 * 60) + inWindow(20 * 60, 30 * 60);
 }
 
 // Returns minutes overlapping with 00:00–04:00 for a shift segment.
@@ -588,40 +593,59 @@ export function applyMustIncludeNotesToRows(
 // Divide by 100 for euros. This is the canonical formula used by both the
 // generator and the live display — they must be identical.
 
-export function salaryInCents(rows: DayRow[], hourlyRateCents: number): number {
-  // Premium-only model (Option B):
-  // Every worked minute earns base × 1.00 (wage type 1000).
-  // Applicable premiums are additive on top.
-  let totalCents = 0;
+export function salaryInCents(rows: DayRow[], hourlyRateCents: number, bundesland?: string | null): number {
+  // Every worked minute earns the base; the premiums are the table's, priced once on the
+  // month's engine buckets (one rounding per bucket). A shift is classified on its own
+  // start and end, so a shift across midnight is split where the engine splits it.
+  const holidaySet = new Set(rows.filter(r => r.isHol).map(r => dayKey(r.date)));
+  addDayAfterLastRow(holidaySet, rows, bundesland);
+  const buckets: PremiumBucketSeconds = { night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, holiday150Sec: 0 };
+  let baseCents = 0;
   for (const row of rows) {
     const totalMins = toMins(row.grundlohn);
     if (totalMins === 0) continue;
-
-    // 1000 Stundenlohn — base pay for all worked minutes
-    totalCents += (totalMins * hourlyRateCents) / 60;
-
-    // 1501 Nachtzuschlag +40% — applied to night minutes (20:00–06:00)
-    const nightMins = toMins(row.nachtarbeit);
-    totalCents += (nightMins * hourlyRateCents * Math.round(PREM_NIGHT * 100)) / (60 * 100);
-
-    // 1510 Sonntagszuschlag +50% — applied to all minutes on a Sunday
-    if (row.isSun && !row.isHol) {
-      totalCents += (totalMins * hourlyRateCents * Math.round(PREM_SUN * 100)) / (60 * 100);
+    baseCents += (totalMins * hourlyRateCents) / 60;
+    for (const [von, bis] of [[row.von1, row.bis1], [row.von2, row.bis2], [row.von3, row.bis3]]) {
+      if (!von || !bis) continue;
+      const b = shiftBuckets(row.date, von, bis, holidaySet);
+      buckets.night25Sec += b.night25Sec; buckets.night40Sec += b.night40Sec;
+      buckets.sundaySec += b.sundaySec; buckets.holidaySec += b.holidaySec; buckets.holiday150Sec += b.holiday150Sec;
     }
-
-    // 1520 Feiertagszuschlag +125% — applied to all minutes on a public holiday
-    // (Includes Weihnachten 25./26.12, 1. Mai, Silvester 31.12, etc.)
-    if (row.isHol) {
-      totalCents += (totalMins * hourlyRateCents * Math.round(PREM_HOLIDAY * 100)) / (60 * 100);
-    }
-
-    // Saturday: no Zuschlag (not in official wage-type list)
   }
-  return Math.round(totalCents);
+  return Math.round(baseCents) + premiumPayFor(buckets, hourlyRateCents).zuschlaegeCents;
 }
 
-function salaryEuros(rows: DayRow[], hourlyRate: number): number {
-  return salaryInCents(rows, Math.round(hourlyRate * 100)) / 100;
+// A shift on the month's last row runs into the day after it, which has no row: its holiday status
+// comes from the page's own table (the Bundesland's, or the national days when none is given).
+function addDayAfterLastRow(holidaySet: Set<string>, rows: DayRow[], bundesland?: string | null): void {
+  if (rows.length === 0) return;
+  const last = rows.reduce((a, r) => (r.date.getTime() > a.getTime() ? r.date : a), rows[0].date);
+  const next = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1);
+  if (dateIsHoliday(next, bundesland)) holidaySet.add(dayKey(next));
+}
+
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function shiftBuckets(date: Date, von: string, bis: string, holidaySet: Set<string>) {
+  const f = toMins(von), t = toMins(bis);
+  const absTo = t >= f ? t : t + 1440;
+  const at = (m: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, m).getTime();
+  return computeLohnartSeconds(at(f), at(absTo), holidaySet);
+}
+
+// The premium percent a whole day adds, for the generator's budget sizing only (an estimate).
+function dayPremiumPercent(row: DayRow): number {
+  if (!row.isHol && !row.isSun) return 0;
+  const dayMs = new Date(row.date.getFullYear(), row.date.getMonth(), row.date.getDate()).getTime();
+  const seg = premiumDaySegments(dayMs, row.isHol ? new Set([dayKey(row.date)]) : new Set());
+  if (seg.holiday150 && seg.holiday150[0] === dayMs) return PREMIUM_RATES.holiday150.percent;
+  return row.isHol ? PREMIUM_RATES.holiday125.percent : PREMIUM_RATES.sunday.percent;
+}
+
+function salaryEuros(rows: DayRow[], hourlyRate: number, bundesland?: string | null): number {
+  return salaryInCents(rows, Math.round(hourlyRate * 100), bundesland) / 100;
 }
 
 // ─── Plan generator ─────────────────────────────────────────────────────────
@@ -799,7 +823,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
   if (targetSalary <= 0 || hourlyRate <= 0) return rows;
 
   // Salary already covered by notes
-  let coveredCents  = salaryInCents(rows, hourlyRateCents);
+  let coveredCents  = salaryInCents(rows, hourlyRateCents, bundesland);
   let remainCents   = targetCents - coveredCents;
   if (remainCents <= 0) return rows;
 
@@ -906,16 +930,11 @@ export function generatePlan(params: PlanParams): DayRow[] {
   const NIGHT_OVERLAP_FRACTION = 0.5;
   const ratePerMin = (idx: number): number => {
     const row = rows[idx];
-    let prem100 = 0;
-    if (row.isHol) {
-      prem100 = Math.round(PREM_HOLIDAY * 100); // 1520: +125
-    } else if (row.isSun && !row.isHol) {
-      prem100 = Math.round(PREM_SUN * 100);     // 1510: +50
-    }
+    const prem100 = dayPremiumPercent(row);
     const dayRate = (hourlyRateCents * (100 + prem100)) / (60 * 100);
     if (nightSet.has(idx)) {
-      // Add estimated night premium contribution: NIGHT_OVERLAP_FRACTION of shift earns +40%
-      const nightExtra = (hourlyRateCents * Math.round(PREM_NIGHT * 100) * NIGHT_OVERLAP_FRACTION) / (60 * 100);
+      // Add estimated night premium contribution: NIGHT_OVERLAP_FRACTION of shift earns the night-25 rate
+      const nightExtra = (hourlyRateCents * PREMIUM_RATES.night25.percent * NIGHT_OVERLAP_FRACTION) / (60 * 100);
       return dayRate + nightExtra;
     }
     return dayRate;
@@ -1051,7 +1070,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
     // Night premium on this specific day (approximate: assume shift is daytime for correction)
     // We add minutes to bis1 which may enter night territory. For the correction we use the
     // simplest possible: add/remove whole minutes and recompute until cents match.
-    const currentCents = salaryInCents(rows, hourlyRateCents);
+    const currentCents = salaryInCents(rows, hourlyRateCents, bundesland);
     const diffCents    = targetCents - currentCents;
 
     if (diffCents === 0) return;
@@ -1082,7 +1101,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
 
     // After adjustment, there may still be a 1–3 cent residual from the
     // night-premium calculation changing. Do one more fine-tune pass (±2 min).
-    const afterCents  = salaryInCents(rows, hourlyRateCents);
+    const afterCents  = salaryInCents(rows, hourlyRateCents, bundesland);
     const residual    = targetCents - afterCents;
     if (residual === 0) return;
 
@@ -1098,7 +1117,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
       const trial = calcRow({ ...rows[adjIdx], bis1: hhmm(Math.floor(tryEnd/60), tryEnd%60) });
       const trialRows = [...rows];
       trialRows[adjIdx] = trial;
-      if (salaryInCents(trialRows, hourlyRateCents) === targetCents) {
+      if (salaryInCents(trialRows, hourlyRateCents, bundesland) === targetCents) {
         rows[adjIdx] = trial;
         return;
       }
@@ -1106,7 +1125,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
 
     // Sub-minute residual that no integer-minute adjustment can close:
     // Distribute it by also adjusting a second day (the one before adjIdx).
-    const residual2 = targetCents - salaryInCents(rows, hourlyRateCents);
+    const residual2 = targetCents - salaryInCents(rows, hourlyRateCents, bundesland);
     if (residual2 === 0) return;
 
     for (let i = adjIdx - 1; i >= 0; i--) {
@@ -1120,7 +1139,7 @@ export function generatePlan(params: PlanParams): DayRow[] {
           const trial2 = calcRow({ ...rows[i], bis1: hhmm(Math.floor(tryEnd2/60), tryEnd2%60) });
           const trialRows2 = [...rows];
           trialRows2[i] = trial2;
-          if (salaryInCents(trialRows2, hourlyRateCents) === targetCents) {
+          if (salaryInCents(trialRows2, hourlyRateCents, bundesland) === targetCents) {
             rows[i] = trial2;
             return;
           }
@@ -1699,9 +1718,11 @@ export function generatePlanFromTotals(
 
   // ── Step 3b: Assign Nacht 0–4 Uhr days (00:00–04:00) ──────────────────────
   // targets.nacht04 → shifts placed inside 00:00–04:00 only.
-  // calcRow would count 00:00–06:00 as nachtarbeit; we override that by writing
-  // nachtarbeit04 directly and clearing nachtarbeit on those rows so the two
-  // columns stay strictly separate.
+  // calcRow counts 00:00-06:00 as nachtarbeit; we override that by writing
+  // nachtarbeit04 directly and clearing nachtarbeit on those rows so the two columns stay
+  // strictly separate in the totals generator. The money does not read either column:
+  // salaryInCents reads the engine's buckets, so the clearing only shapes what the sheet
+  // prints and what the totals target counts.
 
   const usedNacht04 = new Set<number>();
   let assignedNacht04 = 0;
@@ -2509,7 +2530,11 @@ const Step2: React.FC<Step2Props> = ({
             <TabsContent value="salary" className="mt-5 grid gap-4">
               <Alert tone="neutral" role="note">
                 <p>{t('stn.step2.salaryIntro')}</p>
-                <p className="mt-1 text-xs text-fg-subtle">{t('stn.step2.premiumHint')}</p>
+                <p className="mt-1 text-xs text-fg-subtle">{t('stn.step2.premiumHintAbs3', {
+                  night25: String(PREMIUM_RATES.night25.percent), night40: String(PREMIUM_RATES.night40.percent),
+                  sunday: String(PREMIUM_RATES.sunday.percent), holiday125: String(PREMIUM_RATES.holiday125.percent),
+                  holiday150: String(PREMIUM_RATES.holiday150.percent),
+                })}</p>
               </Alert>
               <Field label={t('stn.step2.targetAmountLabel')}>
                 <Input type="text" inputMode="decimal" placeholder={t('stn.step2.targetAmountPlaceholder')}
@@ -3479,7 +3504,7 @@ const StundennachweisPage: React.FC = () => {
   }, []);
 
   const totals   = calcTotals(rows);
-  const calcSal  = salaryEuros(rows, hourlyRate);
+  const calcSal  = salaryEuros(rows, hourlyRate, bundesland);
 
   const durationViolations = useMemo(() => validateRowDurations(rows), [rows]);
   // What the month's notes do to the plan, read from the same notes the carousel
@@ -3518,10 +3543,7 @@ const StundennachweisPage: React.FC = () => {
     try {
       const workingDays = rows.filter(r => r.grundlohn).length;
       // Serialize rows with stable local date_key instead of raw Date objects
-      const rowsForStorage = rows.map(({ date: _date, ...r }) => ({
-        ...r,
-        date_key: `${selYear}-${String(selMonth).padStart(2, '0')}-${String(r.dayIndex).padStart(2, '0')}`,
-      }));
+      const rowsForStorage = storageRowsOfPage(rows, selYear, selMonth);
       const { error } = await supabase
         .from('saved_stundennachweise')
         .upsert({
@@ -3549,6 +3571,8 @@ const StundennachweisPage: React.FC = () => {
           totals_target_json:  genMode === 'totals' ? totalsTarget : null,
           work_window_json:    workWindow ?? null,
           is_simulated:        archiveSimulated,
+          // Rows edited here no longer carry the Monatsplanung's Ausgleich.
+          generation_settings_json: null,
           updated_at:          new Date().toISOString(),
         }, { onConflict: 'company_id,driver_id,month,year' });
       if (error) throw error;

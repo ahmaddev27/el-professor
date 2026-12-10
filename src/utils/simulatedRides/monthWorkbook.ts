@@ -3,6 +3,7 @@ import type { ConstraintDecision } from '../constraintDecisionLog';
 import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from './fareTariff';
 import type { CapacityReason, FullMonthResult } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
+const STUDY_MODE_NOTICE = 'STUDIENMODUS – Fahrpreise auf Ziel-Umsatz kalibriert. Nicht für den Betrieb, nur fuer die Studie.';
 import {
   TOTAL_LABEL,
   monthTotals,
@@ -12,6 +13,7 @@ import {
   type Totals,
 } from './monthTotals';
 import { VERDICT_TEXT, verifyMonth, type MonthVerification, type CheckOutcome } from './monthVerification';
+import { NOTE_RIDE_REASON_TEXT } from './noteRides';
 import { operatingDayIn } from './period';
 import { SHARE_MEANING_TEXT } from './reconciliation';
 import { cancellationFeeOf } from './revenue';
@@ -101,6 +103,7 @@ export const CHECK_SHEET_ORDER: readonly string[] = [
 /** Column 1 of every row: header text, then the value every data row carries. */
 export const LABEL_HEADER = '';
 export const LABEL_VALUE = '';
+export const FAHRTENBUCH_REPORT_SHEET_NAME = 'Sheet1';
 
 /** Prepends the label column; row 0 is the header. Blank spacer rows are not allowed. */
 export function labelled(rows: readonly Row[]): Row[] {
@@ -157,9 +160,19 @@ function rideRow(ride: SimRide, nr: number, s: SimulationTenantSettings): Row {
   ];
 }
 
+/** Appended at the end, and only in a month with typed rides, so a month without any keeps its sheet byte for byte. */
+export const NOTE_SOURCE_HEADER = 'Quelle';
+export const NOTE_SOURCE_WORD = 'laut Notiz';
+
 export function ridesSheetRows(result: FullMonthResult): Row[] {
   const s = result.provenance.settings;
-  return [[...RIDE_HEADERS], ...reportRides(result).map((r, i) => rideRow(r, i + 1, s))];
+  const rows = reportRides(result).map((r, i) => rideRow(r, i + 1, s));
+  if (result.noteRides.seen === 0) return [[...RIDE_HEADERS], ...rows];
+  const rides = reportRides(result);
+  return [
+    [...RIDE_HEADERS, NOTE_SOURCE_HEADER],
+    ...rows.map((row, i): Row => [...row, rides[i].note ? `${NOTE_SOURCE_WORD} ${rides[i].note!.noteId} / ${rides[i].note!.noteRideId}` : '']),
+  ];
 }
 
 // ── Sheets B, C, D: the breakdowns ─────────────────────────────────────────
@@ -317,6 +330,12 @@ function limitLines(result: FullMonthResult): Row[] {
     line('davon harte Sperren', c.hardBlocks),
     line('davon manuelle Pruefung', c.humanReview),
     ...(result.constraintConflicts > 0 ? [line('Konflikte zur Pruefung (Blatt H)', result.constraintConflicts)] : []),
+    ...(result.noteRides.seen > 0
+      ? [line('Fahrten laut Notiz', `${result.noteRides.seen}, davon nicht platziert: ${result.noteRides.notPlaced}`)]
+      : []),
+    ...(result.provenance.vehicleBindings.seen > 0
+      ? [line('Fahrzeugbindungen aus Notizen', `${result.provenance.vehicleBindings.seen}, davon nicht erfuellt: ${result.provenance.vehicleBindings.notHonoured}`)]
+      : []),
     line('Verweigerungen der Kapazitaet', result.refusals.length),
     line('Tage ohne Fahrt', result.days.filter(d => d.zeroRideDay).length),
     line('Nicht eingeplante Schichten', result.month.droppedShifts),
@@ -379,7 +398,25 @@ export function eventsSheetRows(result: FullMonthResult): Row[] {
     c.subject === 'driver' ? 'Fahrer' : 'Fahrzeug', c.subjectLabel, c.eventLabel, c.source,
     certaintyWord(c.certainty), c.effect, windowText(c), yesNo(c.needsHumanReview), c.reason,
   ]);
-  return [[...EVENT_HEADERS], ...rows];
+  return [[...EVENT_HEADERS], ...rows, ...noteRideRows(result)];
+}
+
+export const NOTE_RIDE_HEADERS: readonly string[] = [
+  'Fahrt laut Notiz', 'Notiz', 'Betriebstag', 'Fahrer', 'Kennzeichen', 'Von', 'Nach', 'Kilometer', 'Beginn', 'Ende', 'Platziert', 'Grund',
+];
+
+/** One row per typed ride, placed or not, under its own header after a blank row. Empty in a month without typed rides. */
+function noteRideRows(result: FullMonthResult): Row[] {
+  if (result.noteRides.seen === 0) return [];
+  return [
+    [],
+    [...NOTE_RIDE_HEADERS],
+    ...result.noteRides.rows.map((r): Row => [
+      r.ride.id, r.ride.noteId, r.day ?? '', r.driverName, r.plate, r.ride.fromAddress, r.ride.toAddress, r.ride.km,
+      stampOrEmpty(r.ride.startMs), stampOrEmpty(r.ride.endMs), r.placed ? 'ja' : 'nein',
+      r.reason ? `${NOTE_RIDE_REASON_TEXT[r.reason]} (${r.reason})` : '',
+    ]),
+  ];
 }
 
 export const DECISION_HEADERS: readonly string[] = [
@@ -471,7 +508,7 @@ export const TARIFF_MEASURED_TEXT = 'gemessen aus echten Fahrten der Firma';
 
 const TARIFF_METHOD_TEXT = {
   measured: 'kleinste absolute Abweichungen (LAD, IRLS): Grundpreis + EUR/km x km + EUR/Minute x Minuten; '
-    + 'Mindestfahrpreis = 5. Perzentil der echten Fahrpreise; Streuung je Fahrt 0,90 bis 1,12 wie bisher (nicht gemessen)',
+    + 'Untergrenze = 5. Perzentil der echten Fahrpreise, vor der Streuung; Streuung je Fahrt 0,90 bis 1,12 (nicht gemessen)',
   standard: 'feste Standardwerte (Rueckfall), nicht gemessen',
 } as const;
 
@@ -495,7 +532,7 @@ export function fareTariffLines(record: FareTariffRecord): Row[] {
     ['Tarif Grundpreis (EUR)', t.base],
     ['Tarif je km (EUR)', t.perKm],
     ['Tarif je Minute (EUR)', t.perMin],
-    ['Tarif Mindestfahrpreis (EUR)', t.minFare],
+    ['Tarif Untergrenze vor Streuung (EUR)', t.minFare],
     ['Tarif Zeitraum', read ? `${record.window.firstDay} bis ${record.window.lastDay} (Fahrtbeginn, ${record.window.timeZone})` : 'nicht gelesen'],
     ['Tarif Fahrten gemessen', read ? record.trips : 'nicht gelesen'],
     ['Tarif Methode', TARIFF_METHOD_TEXT[record.source]],
@@ -546,6 +583,8 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Betriebssitz Laenge', p.base.lon],
     ['Rueckkehr zum Betriebssitz am Schichtende', yesNo(p.returnToBase)],
     // The real trips are records; this file holds the simulation only and names how many it left alone.
+    // Cars with no Fahrzeugtyp: the column Fahrzeugtyp reads the word Mietwagen there (07.12.2026).
+    ...(p.vehiclesWithoutType.length > 0 ? [['Fahrzeuge ohne Fahrzeugtyp (Spalte schreibt Mietwagen)', p.vehiclesWithoutType.join(', ')] as Row] : []),
     ['Echte Fahrten im Monat (IMPORTIERT, unveraendert, nicht in dieser Datei)', p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
     ['Fahrertage mit echten Fahrten (nicht generiert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
     ['Echte Fahrten ohne eindeutigen Fahrer', p.realTrips ? p.realTrips.unattributed : 'nicht gelesen'],
@@ -627,6 +666,46 @@ export function reportFileName(kind: string, result: FullMonthResult, verificati
   return `${kind}_${p.year}-${mm}_${p.seed}_${verification.verdict}${routing}.xlsx`;
 }
 
+/** What the simulator's Fahrtenbuch report needs from the company to be named like Uber's file. */
+export interface ReportNaming {
+  /** The company's Uber organisation uuid as Reidey reported it, or null when none is known. */
+  uberOrgUuid: string | null;
+}
+
+/** The shape the database's CHECK holds the stored value to: lower case, 8-4-4-4-12. */
+const UBER_ORG_UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export type ReportNameBasis = 'uber' | 'org_uuid_missing' | 'not_validated';
+
+/**
+ * Why the report carries the name it does. Uber's name needs both a uuid of the
+ * stored shape and a month that passed every mandatory check; a missing id is
+ * named first because the operator can fix it and the verdict is the month's.
+ */
+export function reportNameBasis(verification: MonthVerification, naming?: ReportNaming | null): ReportNameBasis {
+  const uuid = naming?.uberOrgUuid ?? null;
+  if (uuid === null || !UBER_ORG_UUID_SHAPE.test(uuid)) return 'org_uuid_missing';
+  return verification.verdict === 'VALIDATED_FOR_EXPORT' ? 'uber' : 'not_validated';
+}
+
+/** `<YYYY-MM-01>_<YYYY-MM-DD last day>_Fahrtenbuch_<uuid>.xlsx`, from the month's own year and month only. */
+export function uberStyleFileName(year: number, month: number, uberOrgUuid: string): string {
+  const mm = String(month).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${year}-${mm}-01_${year}-${mm}-${String(lastDay).padStart(2, '0')}_Fahrtenbuch_${uberOrgUuid}.xlsx`;
+}
+
+/** The Fahrtenbuch report's name: Uber's when `reportNameBasis` allows it, else `reportFileName`'s, unchanged. */
+export function fahrtenbuchReportFileName(
+  result: FullMonthResult,
+  verification: MonthVerification,
+  naming?: ReportNaming | null,
+): string {
+  if (reportNameBasis(verification, naming) !== 'uber') return reportFileName('Monatsbericht', result, verification);
+  const p = result.provenance;
+  return uberStyleFileName(p.year, p.month, naming!.uberOrgUuid!);
+}
+
 /** The tables of the checks, in `CHECK_SHEET_ORDER`; the operational report adds its own and the source sheet. */
 export function checkTables(
   result: FullMonthResult,
@@ -657,7 +736,8 @@ export function checkTables(
 export const FAHRTENBUCH_NO_VALUE = '\\N';
 
 /** The words the importer already reads: `abgeschlossen`, a cancel word, `Bar`, and anything else as online. */
-const BOOK_PAYMENT_WORD: Record<SimRide['payment'], string> = { App: 'Online', Bar: 'Bar' };
+// Uber's own word for the in-app payment, measured on staging 08.12.2026.
+const BOOK_PAYMENT_WORD: Record<SimRide['payment'], string> = { App: 'App', Bar: 'Bar' };
 
 /** `lat lon`, a dot as the decimal point and six decimals, as the return check reads the column. */
 const positionText = (p: { lat: number; lon: number }): string => `${p.lat.toFixed(6)} ${p.lon.toFixed(6)}`;
@@ -681,7 +761,7 @@ function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
   return [
     formatStamp(ride.orderReceivedMs, true), formatStamp(ride.orderTransmittedMs, true),
     stampOrNoValue(ride.plannedPickupMs, true), formatStamp(ride.orderTransmittedMs, false).slice(0, 10),
-    STATUS_WORD[ride.status], positionText(ride.vehiclePosition),
+    STATUS_WORD[ride.status], ride.note ? '' : positionText(ride.vehiclePosition),
     stampOrNoValue(ride.startMs), stampOrNoValue(ride.endMs), ride.vehicle.plate,
     ride.vehicle.type || FAHRTENBUCH_NO_VALUE, ride.driver.name,
     done ? ride.fare : euro(fee ?? 0), done ? ride.tip : 0, done ? ride.km : 0,
@@ -700,11 +780,12 @@ export function bookRows(result: FullMonthResult): Row[] {
 }
 
 /** The book's payload: the rows, one empty row, then the notice in column A. Checked against the contract. */
-export function assembleBookPayload(rows: Row[], _studyModeEnabled: boolean = false): WorkbookPayload {
+export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = false): WorkbookPayload {
   const sheetRows = rows.map(r => r.map(toPayloadCell));
+  if (studyModeEnabled) sheetRows.push([STUDY_MODE_NOTICE]);
   const payload: WorkbookPayload = {
     version: CONTRACT_VERSION,
-    sheets: [{ name: SHEET_RIDES, header: true, rows: sheetRows }],
+    sheets: [{ name: FAHRTENBUCH_REPORT_SHEET_NAME, header: true, rows: sheetRows }],
   };
   const problem = contractProblem(payloadCost(payload));
   if (problem) throw new Error(problem);
@@ -712,21 +793,22 @@ export function assembleBookPayload(rows: Row[], _studyModeEnabled: boolean = fa
 }
 
 /**
- * The Fahrtenbuch report of a simulated month, as the payload the export
- * service writes: ONE sheet, `GENERIERT`, in Uber's 18 columns (owner,
- * 01.12.2026: "only 1 page", the cancellation in the Fahrpreis column too).
- * It still says GENERIERT inside the data, three ways, each enough alone for
- * `findSimulationMarker`: the sheet's name, the `Kennzeichnung` column S with
- * GENERIERT in every row, and the notice sentence under the data. It is never
- * a file a real Fahrtenbuch import takes.
+ * The monthly Fahrtenbuch report, as the payload the export
+ * service writes: ONE sheet, `Sheet1` like Uber's export (owner, 07.12.2026),
+ * in Uber's 18 columns (owner, 01.12.2026: "only 1 page", the cancellation in
+ * the Fahrpreis column too).
  *
  * Everything else the month produced (the breakdowns, the checks, the route
  * sheet, the decisions) is in the operational report. Throws a German message
  * when the month is larger than the contract carries.
  */
-export function buildMonthReport(result: FullMonthResult, verification: MonthVerification = verifyMonth(result)): MonthReport {
+export function buildMonthReport(
+  result: FullMonthResult,
+  verification: MonthVerification = verifyMonth(result),
+  naming?: ReportNaming | null,
+): MonthReport {
   return {
-    fileName: reportFileName('Monatsbericht', result, verification),
+    fileName: fahrtenbuchReportFileName(result, verification, naming),
     payload: assembleBookPayload(bookRows(result), result.provenance.studyMode?.enabled ?? false),
   };
 }

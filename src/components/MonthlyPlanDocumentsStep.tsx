@@ -90,13 +90,13 @@ const DOCUMENT_KINDS: readonly MonthlyPlanDocumentKind[] = [
 const TAB_KEYS: Record<MonthlyPlanDocumentKind, TranslationKey> = {
   stundennachweis: 'mplan.docs.tab.stundennachweis',
   fahrtenbuch: 'mplan.docs.tab.fahrtenbuch',
-  payroll_summary: 'mplan.docs.tab.payroll',
+  payroll_summary: 'mplan.docs.tab.hoursSummary',
 };
 
 const DESCRIPTION_KEYS: Record<MonthlyPlanDocumentKind, TranslationKey> = {
   stundennachweis: 'mplan.docs.stundennachweis',
   fahrtenbuch: 'mplan.docs.fahrtenbuch',
-  payroll_summary: 'mplan.docs.payrollSummary',
+  payroll_summary: 'mplan.docs.hoursSummary',
 };
 
 const BLOCK_KEYS: Record<DocumentBlockReason, TranslationKey> = {
@@ -119,13 +119,13 @@ const BLOCK_KEYS: Record<DocumentBlockReason, TranslationKey> = {
 const EXTENSION_HINT: Record<MonthlyPlanDocumentKind, string> = {
   stundennachweis: 'pdf',
   fahrtenbuch: 'xlsx',
-  payroll_summary: 'xlsx',
+  payroll_summary: 'pdf',
 };
 
 /**
  * The repo's Blob-download shape, with the anchor attached to the document:
  * Firefox ignores a detached anchor's click (`styledWorkbookDownload.ts` says so
- * too, and `historicalWorkingHoursFahrtenbuchExport.ts` is the one that forgets).
+ * too).
  */
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -154,7 +154,7 @@ export interface MonthlyPlanDocumentsStepProps {
   /** Injected so a preview and its file carry the same date. */
   generatedAt?: Date;
   /**
-   * The company's own name, for the payroll summary's letterhead.
+   * The company's own name, for the monthly hours summary's header.
    *
    * A prop and not a context read inside the builder, for the reason the module
    * header gives: a document builder reads the stored plan and nothing else, so
@@ -162,6 +162,8 @@ export interface MonthlyPlanDocumentsStepProps {
    * behind it.
    */
   companyName?: string;
+  /** Driver id to the number from the driver file: the hours summary prints it. */
+  personalnummerByDriverId?: ReadonlyMap<string, string>;
 }
 
 export default function MonthlyPlanDocumentsStep({
@@ -172,6 +174,7 @@ export default function MonthlyPlanDocumentsStep({
   builders = MONTHLY_PLAN_DOCUMENT_BUILDERS,
   generatedAt,
   companyName,
+  personalnummerByDriverId,
 }: MonthlyPlanDocumentsStepProps) {
   const { t } = useTranslation();
 
@@ -200,7 +203,7 @@ export default function MonthlyPlanDocumentsStep({
       setBusy(busyKey);
       setFailure(prev => ({ ...prev, [documentKind]: undefined }));
       try {
-        const file = await builder.file({ plan, subjectId, generatedAt: stamp, companyName }, loaded);
+        const file = await builder.file({ plan, subjectId, generatedAt: stamp, companyName, personalnummerByDriverId }, loaded);
         // The builder names its own file; this is the fallback for one that does
         // not, and it carries the marker either way.
         triggerDownload(
@@ -269,6 +272,7 @@ export default function MonthlyPlanDocumentsStep({
                   builder={builders[documentKind]}
                   generatedAt={stamp}
                   companyName={companyName}
+                  personalnummerByDriverId={personalnummerByDriverId}
                   subjectId={subjectByKind[documentKind]}
                   onSubjectChange={value =>
                     setSubjectByKind(prev => ({ ...prev, [documentKind]: value }))
@@ -300,6 +304,7 @@ interface DocumentTabProps {
   builder: MonthlyPlanDocumentBuilder | undefined;
   generatedAt: Date;
   companyName: string | undefined;
+  personalnummerByDriverId: ReadonlyMap<string, string> | undefined;
   subjectId: string | undefined;
   onSubjectChange: (value: string) => void;
   busy: string | null;
@@ -337,6 +342,7 @@ function DocumentTab({
   builder,
   generatedAt,
   companyName,
+  personalnummerByDriverId,
   subjectId,
   onSubjectChange,
   busy,
@@ -383,7 +389,7 @@ function DocumentTab({
     }
     let cancelled = false;
     setLoaded({ state: 'pending' });
-    load.call(builder, { plan, generatedAt, companyName })
+    load.call(builder, { plan, generatedAt, companyName, personalnummerByDriverId })
       .then(value => { if (!cancelled) setLoaded({ state: 'ready', value }); })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -393,7 +399,7 @@ function DocumentTab({
         });
       });
     return () => { cancelled = true; };
-  }, [load, builder, plan, generatedAt, companyName]);
+  }, [load, builder, plan, generatedAt, companyName, personalnummerByDriverId]);
 
   const blocked = documentBlockReason({ plan, loadFailed, confirmable, builder, subjects });
 
@@ -418,14 +424,14 @@ function DocumentTab({
     try {
       return {
         document: builder.preview(
-          { plan, subjectId: activeSubject?.id, generatedAt, companyName },
+          { plan, subjectId: activeSubject?.id, generatedAt, companyName, personalnummerByDriverId },
           loaded.state === 'ready' ? loaded.value : undefined,
         ),
       };
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     }
-  }, [blocked, builder, plan, activeSubject, generatedAt, companyName, loaded]);
+  }, [blocked, builder, plan, activeSubject, generatedAt, companyName, personalnummerByDriverId, loaded]);
 
   const busyKey = `${documentKind}:${activeSubject?.id ?? 'all'}`;
   const previewError = preview !== null && 'error' in preview ? preview.error : null;

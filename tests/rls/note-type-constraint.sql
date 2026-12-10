@@ -497,7 +497,7 @@ END $$;
 DO $$
 DECLARE
   v_co    constant uuid := 'c0000000-0000-4000-8000-00000000000a';
-  v_door  constant text := 'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text)';
+  v_door  constant text := 'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text,text,text,text,text,text,text)';
   v_bad   text[] := '{}';
   v_t     text;
   v_resp  text;

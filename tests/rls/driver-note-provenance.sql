@@ -799,7 +799,7 @@ END $$;
 DO $$
 DECLARE
   v_co   constant uuid := _dp_id('co_a');
-  v_door constant text := 'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text)';
+  v_door constant text := 'public.partner_note_submission_record(uuid,text,text,text,text,text,date,date,boolean,text,text,jsonb,text,text,text,text,text,text,text)';
   v_resp text;
 BEGIN
   IF current_setting('dp.skip_partner', true) = 'on' THEN
@@ -842,12 +842,12 @@ END $$;
 
 DO $$
 BEGIN
-  PERFORM _dp_rec(190, 'the columns of driver_notes the support-write audit replaces by a marker are exactly these four',
+  PERFORM _dp_rec(190, 'the columns of driver_notes the support-write audit replaces by a marker are exactly these six (the ride addresses by 20261208120000)',
     (SELECT string_agg(a.attname, ',' ORDER BY a.attname)
        FROM pg_attribute a
       WHERE a.attrelid = 'public.driver_notes'::regclass AND a.attnum > 0 AND NOT a.attisdropped
         AND a.attname ~ app_private.support_write_redaction_pattern('driver_notes')),
-    'latitude,longitude,note_text,rejected_reason');
+    'latitude,longitude,note_text,rejected_reason,ride_from,ride_to');
 
   PERFORM _dp_rec(191, 'the document key, the car, the times and the review are copied in clear (none of them is redacted)',
     coalesce((SELECT string_agg(c, ',' ORDER BY c)

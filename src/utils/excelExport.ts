@@ -27,8 +27,8 @@
  * `buildTableWorkbook` returns and the tests read cell by cell) and never as a
  * writer for these lists. What STAYS on `xlsx` and on `exceljs` is the other
  * exports, deliberately, until their own change moves them:
- * `fahrtenbuchExport.ts` / `historicalWorkingHoursFahrtenbuchExport.ts` /
- * `monatsplanungXlsxExport.ts` / `monthlyPlanFahrtenbuchExport.ts`, whose
+ * `fahrtenbuchExport.ts` / `monatsplanungXlsxExport.ts` /
+ * `monthlyPlanFahrtenbuchExport.ts`, whose
  * `'original'` mode must reproduce an imported sheet's headers byte for byte,
  * and the Fahrerübersicht and the monthly plan's documents. See
  * `styledWorkbookDownload.ts`.

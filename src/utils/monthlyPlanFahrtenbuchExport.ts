@@ -185,6 +185,11 @@ export interface PlannedFahrtenbuchInput {
   blocks: readonly PlanBlockRowForExport[];
   blockTrips: readonly PlanBlockTripRowForExport[];
   meta: PlannedFahrtenbuchMeta;
+  /**
+   * Trips a driver note refers to (geschützte Fahrten). Their rows keep the
+   * imported driver whatever block they sit in: the plan cannot move them.
+   */
+  protectedTripIds?: ReadonlySet<string>;
 }
 
 // ── what it produces ───────────────────────────────────────────────────────
@@ -199,7 +204,9 @@ export type KeptOriginalReason =
   /** In no block: `buildBlocks` rejected the ride, or it is outside the plan (§14). */
   | 'not_in_plan'
   /** In a block §8 left unassigned. */
-  | 'block_unassigned';
+  | 'block_unassigned'
+  /** A protected trip: its driver is a fact the plan does not change. */
+  | 'protected_trip';
 
 /**
  * One row of the document, and the same array the sheet writes. A table renders
@@ -503,6 +510,12 @@ export function buildPlannedFahrtenbuch(input: PlannedFahrtenbuchInput): Planned
     let keptOriginalReason: KeptOriginalReason | null = null;
     if (isCanceled) {
       keptOriginalReason = 'canceled';
+    } else if (input.protectedTripIds?.has(trip.id)) {
+      // Resolved to the original driver here, at the join, so no later step can
+      // overlay the plan's driver on it. A protected trip in no block or in an
+      // unassigned one needs nothing from the plan, so it never makes the
+      // document incomplete.
+      keptOriginalReason = 'protected_trip';
     } else if (!block) {
       keptOriginalReason = 'not_in_plan';
       notInPlanRows++;
@@ -733,7 +746,7 @@ async function loadPaged<Row>(
  */
 export async function loadPlannedFahrtenbuch(
   plan: MonthlyPlanForExport,
-  options: { client?: MonthlyPlanExportClient; generatedAt?: Date } = {},
+  options: { client?: MonthlyPlanExportClient; generatedAt?: Date; protectedTripIds?: ReadonlySet<string> } = {},
 ): Promise<PlannedFahrtenbuchSheet> {
   if (!plan.import_id) {
     throw new MonthlyPlanFahrtenbuchBlockedError(
@@ -746,6 +759,17 @@ export async function loadPlannedFahrtenbuch(
   const client: MonthlyPlanExportClient =
     options.client
     ?? ((await import('../lib/supabase')).supabase as unknown as MonthlyPlanExportClient);
+
+  // A read that fails stops the document: a plan written without knowing which
+  // trips are protected would overlay a driver on a ride that must keep its own.
+  // A caller that injects its own client (a test) names the set itself.
+  const protectedTripIds: ReadonlySet<string> = options.protectedTripIds
+    ?? (options.client
+      ? new Set<string>()
+      : new Set((await (await import('../lib/protectedTripLinks')).loadProtectedTripIndex(
+          (await import('../lib/supabase')).supabase,
+          plan.company_id,
+        )).keys()));
 
   const [blocks, blockTrips, trips, importRow] = await Promise.all([
     loadPaged<PlanBlockRowForExport>(
@@ -792,6 +816,7 @@ export async function loadPlannedFahrtenbuch(
     trips,
     blocks,
     blockTrips,
+    protectedTripIds,
     meta: {
       year: plan.year,
       month: plan.month,
@@ -809,7 +834,7 @@ export async function loadPlannedFahrtenbuch(
 /** Read, build and hand the file to the browser. */
 export async function downloadMonthlyPlanFahrtenbuch(
   plan: MonthlyPlanForExport,
-  options: { client?: MonthlyPlanExportClient; generatedAt?: Date } = {},
+  options: { client?: MonthlyPlanExportClient; generatedAt?: Date; protectedTripIds?: ReadonlySet<string> } = {},
 ): Promise<PlannedFahrtenbuchExportResult> {
   const sheet = await loadPlannedFahrtenbuch(plan, options);
   writePlannedFahrtenbuchWorkbook(sheet);

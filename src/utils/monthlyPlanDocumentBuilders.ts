@@ -25,17 +25,13 @@
  * its own PDF includes it, so the two disagree for 92.5 % of driver-days. An
  * adapter that "helpfully" summed a column would be the third source.
  *
- * The one place that looks like an exception is the payroll summary's hour map,
- * and it is not one: the summary's buckets and the Stundennachweis's columns are
- * **different columns with different definitions** — the form's Grundlohn is the
- * day's whole worked time, Lohnart 1000 is 06:00–20:00 — so reusing one as the
- * other would print the wrong figure under the right heading. Both go through
- * `computeLohnartSeconds` and `getGermanNationalHolidays`, the golden-mastered
- * clean-engine pair, over the same stored blocks. Same engine, same plan, two
- * documents: that is what criterion 22 asks for.
- */
+ * The payroll summary used to be the exception: it had its own hour map, cut at
+ * 06:00–20:00, and so disagreed with the Stundennachweis it summarised. It is now
+ * the monthly hours summary, which reads the Stundennachweis set's own totals and
+ * worked days and computes nothing (`hoursSummary/monthlyHoursSummary.ts`). */
 
 import {
+  monthlyPlanFileName,
   PROPOSAL_NOTICE,
   type DocumentPreview,
   type DocumentPreviewSection,
@@ -66,15 +62,9 @@ import {
 } from './monthlyPlanFahrtenbuchExport';
 
 import {
-  buildPayrollSummary,
-  computePlanDriverHours,
-  type PayrollSummary,
-  type PayrollSummaryBlock,
-  type PayrollSummaryDriver,
-} from './monthlyPlanPayrollSummary';
-
-import { buildTableWorkbook } from './excelExport';
-import { styledWorkbookBlob } from './styledWorkbookDownload';
+  buildMonthlyHoursSummary,
+  splitPlanSheets,
+} from './hoursSummary/monthlyHoursSummary';
 
 /** How many Von/Bis pairs the form has. `displayShifts` is already capped at it. */
 const SHIFT_COLUMN_PAIRS = 3;
@@ -120,12 +110,15 @@ function generatedLine(at: Date): string {
  * `StoredMonthlyPlan` in the Stundennachweis module's camelCase.
  *
  * A rename and nothing else — every field on the right is the column on the
- * left. `personalnummer` is deliberately absent: `monthly_plan_drivers` has no
- * such column (the §13 snapshot stores §4's planning values and the name), the
- * builder treats it as optional, and the sheet simply has no Pers.-Nr. line
+ * left. `personalnummer` is not a column of `monthly_plan_drivers` (the §13
+ * snapshot stores §4's planning values and the name): the screen reads it from
+ * the driver file and hands it in, and without it the sheet has no Pers.-Nr. line
  * rather than printing an id in its place.
  */
-function toStundennachweisPlan(plan: StoredMonthlyPlan): SnPlan {
+function toStundennachweisPlan(
+  plan: StoredMonthlyPlan,
+  personalnummerByDriverId?: ReadonlyMap<string, string>,
+): SnPlan {
   return {
     year: plan.year,
     month: plan.month,
@@ -135,6 +128,7 @@ function toStundennachweisPlan(plan: StoredMonthlyPlan): SnPlan {
       driverName: d.driver_name,
       isOwner: d.is_owner,
       selected: d.selected,
+      personalnummer: personalnummerByDriverId?.get(d.driver_id) ?? null,
     })),
     blocks: plan.blocks.map(b => ({
       blockKey: b.block_key,
@@ -154,40 +148,6 @@ function toStundennachweisPlan(plan: StoredMonthlyPlan): SnPlan {
       })),
     })),
   };
-}
-
-/**
- * The blocks as the payroll summary's hour computation takes them: absolute
- * instants in epoch milliseconds, which is the engine's premise throughout.
- *
- * A block whose stored text does not parse is **dropped from the hour figures**
- * rather than clamped to zero, because a zero would read as "this driver did not
- * work". It still reaches the summary as a driver row with blank cells, which is
- * §23's rule, and the Stundennachweis reports the same block as a problem on the
- * document that is actually about hours.
- */
-function toPayrollBlocks(plan: StoredMonthlyPlan): PayrollSummaryBlock[] {
-  const blocks: PayrollSummaryBlock[] = [];
-  for (const b of plan.blocks) {
-    const startMs = Date.parse(b.starts_at);
-    const endMs = Date.parse(b.ends_at);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
-    blocks.push({ driverId: b.driver_id, startMs, endMs, rideMinutes: b.ride_minutes });
-  }
-  return blocks;
-}
-
-/**
- * The drivers as the summary takes them. `personalnummer` is null for the reason
- * given in `toStundennachweisPlan`: the snapshot has no such column, and the
- * builder's own contract says null prints blank and never an id.
- */
-function toPayrollDrivers(plan: StoredMonthlyPlan): PayrollSummaryDriver[] {
-  return plan.drivers.map(d => ({
-    driverId: d.driver_id,
-    driverName: d.driver_name,
-    personalnummer: null,
-  }));
 }
 
 /** The plan as the Fahrtenbuch loader takes it. A saved plan has an id; see below. */
@@ -215,8 +175,9 @@ function toExportPlan(plan: StoredMonthlyPlan): MonthlyPlanForExport {
 function stundennachweisSet(
   plan: StoredMonthlyPlan,
   generatedAt: Date,
+  personalnummerByDriverId?: ReadonlyMap<string, string>,
 ): MonthlyPlanStundennachweisSet {
-  return buildMonthlyPlanStundennachweise(toStundennachweisPlan(plan), { generatedAt });
+  return buildMonthlyPlanStundennachweise(toStundennachweisPlan(plan, personalnummerByDriverId), { generatedAt });
 }
 
 /**
@@ -542,140 +503,64 @@ function expectSheet(loaded: unknown): PlannedFahrtenbuchSheet {
   return loaded as PlannedFahrtenbuchSheet;
 }
 
-// ── §12 — the payroll hours summary ─────────────────────────────────
+// ── §12 — the monthly hours summary ────────────────────────────────────────
 
 /**
- * `PAYROLL_SUMMARY_COLUMNS` is `{label, width}` — the Fahrerübersicht's own list,
- * which carries no key, because its consumers write cells positionally. The
- * generic exporter is keyed, so a key is synthesised from the position here and
- * nowhere else: it never reaches a document, and the cells stay in the builder's
- * order either way.
+ * One page for the Lohnabrechnung: every driver's hours, from the very set
+ * `stundennachweisBuilder` renders (same function, same plan, same clock), so a
+ * row here is the total line of that driver's sheet. Nothing is computed in this
+ * file; see `hoursSummary/monthlyHoursSummary.ts` for the one-source rule.
  */
-function payrollColumnKey(index: number): string {
-  return `c${index}`;
-}
-
-function payrollSummary(request: MonthlyPlanDocumentRequest): PayrollSummary {
-  return buildPayrollSummary({
-    month: request.plan.month,
-    year: request.plan.year,
-    // The company's own name, which a plan does not carry — the screen reads it
-    // from `CompanySettingsContext` and passes it in. Without it the builder
-    // printed `Unternehmen: —` on a document that goes to a Steuerberater, which
-    // is honest but useless. It still prints the dash when the name is missing:
-    // a uuid in that line would be read as the company's name by the one
-    // recipient least able to tell, exactly as its own `personalnummer` note
-    // says of the employee-number column.
+function hoursSummaryOf(request: MonthlyPlanDocumentRequest) {
+  const set = stundennachweisSet(request.plan, request.generatedAt, request.personalnummerByDriverId);
+  if (set.withheld) {
+    throw new Error(
+      set.problems.map(p => p.detail).join(' ')
+      || 'Die Daten dieser Planung sind unvollständig; es wird kein Dokument erzeugt.',
+    );
+  }
+  const { sheets, withheld } = splitPlanSheets(set.drivers);
+  return buildMonthlyHoursSummary({
+    year: set.year,
+    month: set.month,
     companyName: request.companyName ?? '',
-    drivers: toPayrollDrivers(request.plan),
-    hoursByDriverId: computePlanDriverHours(toPayrollBlocks(request.plan)),
-    generatedAtMs: request.generatedAt.getTime(),
+    generatedAt: request.generatedAt,
+    sheets,
+    withheld,
+    personalnummerByDriverId: request.personalnummerByDriverId ?? new Map(),
+    provenance: { kind: 'planung' },
   });
-}
-
-/**
- * The document's own header lines, in the order it prints them.
- *
- * `PROPOSAL_NOTICE` is not repeated: `planungNotice` opens with that exact
- * sentence and adds the generation date, so printing both would say it twice.
- */
-function payrollHeader(summary: PayrollSummary): string[] {
-  return [summary.planungNotice, summary.title, summary.companyLine];
 }
 
 const payrollBuilder: MonthlyPlanDocumentBuilder = {
   kind: 'payroll_summary',
 
   preview(request): DocumentPreview {
-    const summary = payrollSummary(request);
-
-    const footnotes = [summary.footerNote];
-    if (summary.driversWithoutWork > 0) {
-      footnotes.push(
-        `${summary.driversWithoutWork} Fahrer der Planung haben keinen zugeteilten Block. `
-        + 'Ihre Zeile bleibt leer und wird nicht weggelassen.',
-      );
-    }
-
+    const summary = hoursSummaryOf(request);
     return {
-      header: payrollHeader(summary),
+      header: [...summary.noticeLines, summary.title, summary.periodLine],
       sections: [{
-        // A column is right-aligned when the builder wrote every one of its
-        // non-empty cells as a number — read off the builder's own cell types, so
-        // the alignment cannot claim something about a figure this file never saw.
-        columns: summary.columns.map((column, i) => ({
-          header: column.label,
-          numeric: summary.rows.some(row => typeof row.cells[i] === 'number'),
-        })),
-        // The builder's own cells, in the builder's own column order — the same
-        // array the workbook writes, so the preview and the file cannot differ.
-        rows: summary.rows.map(row => ({
-          id: row.driverId,
-          cells: row.cells.map(cell => (cell === '' ? EMPTY : String(cell))),
-        })),
+        columns: summary.columns.map(c => ({ header: c.header, numeric: c.numeric })),
+        rows: [
+          ...summary.rows.map(row => ({ id: row.driverId, cells: row.cells.map(c => (c === '' ? EMPTY : c)) })),
+        ],
+        totals: summary.summe.map(c => (c === '' ? EMPTY : c)),
       }],
-      footnotes,
+      footnotes: [...summary.notIncluded, summary.footerLine],
     };
   },
 
   async file(request): Promise<MonthlyPlanFile> {
-    const summary = payrollSummary(request);
-
-    /*
-     * The generic table exporter, and deliberately so: §12 calls this document a
-     * Vorschlag for the Steuerberater, not a statutory form, so — by this
-     * repository's own rule — an `exportTableToExcel` dump is not on the list of
-     * sheets whose German is prescribed, and it gets the same styled look as
-     * every other table export.
-     *
-     * Two things it must carry, and both go in through the existing chrome rather
-     * than through a new option: the PLANUNG banner, as the filter line's own
-     * label, and the builder's footer sentence, as the footer label. **No
-     * `totals`** — the footer sentence says in so many words that Samstag,
-     * Sonntag, Feiertag and Weihnachten are surcharge kinds of the same hours and
-     * must not be added, so a totals row would be a figure this document
-     * explicitly refuses to state.
-     *
-     * The hour cells stay `'text'`: the builder formats them to German decimals
-     * itself, and re-declaring a formatted string as a number column would write
-     * a text cell that claims to be numeric. Which cells are numbers is the
-     * builder's decision, and it is read, never overridden.
-     */
-    const columns = summary.columns.map((column, i) => ({
-      key: payrollColumnKey(i),
-      label: column.label,
-      width: column.width,
-      type: summary.rows.some(row => typeof row.cells[i] === 'number')
-        ? ('number' as const)
-        : ('text' as const),
-    }));
-
-    const rows = summary.rows.map(row => {
-      const record: Record<string, unknown> = {};
-      summary.columns.forEach((_, i) => { record[payrollColumnKey(i)] = row.cells[i] ?? ''; });
-      return record;
-    });
-
-    const workbook = buildTableWorkbook({
-      filename: summary.fileName,
-      sheetTitle: summary.title,
-      moduleName: 'Lohn-Stundenübersicht (Planung)',
-      columns,
-      rows,
-      filterSummary: [summary.planungNotice, summary.periodLabel, summary.companyLine],
-      labels: {
-        activeFilters: `${PROPOSAL_NOTICE} ·`,
-        footer: summary.footerNote,
-        emptyState: 'Diese Planung enthält keinen Fahrer.',
-      },
-    });
-
-    return { filename: `${summary.fileName}.xlsx`, blob: await styledWorkbookBlob(workbook) };
+    const summary = hoursSummaryOf(request);
+    // Imported here for the reason `stundennachweisBuilder.file` gives: jsPDF.
+    const { renderMonthlyHoursSummaryPdf } = await import('./hoursSummary/monthlyHoursSummaryPdf');
+    return {
+      filename: monthlyPlanFileName('payroll_summary', request.plan, 'pdf'),
+      blob: renderMonthlyHoursSummaryPdf(summary),
+    };
   },
 };
 
-/**
- */
 export const MONTHLY_PLAN_DOCUMENT_BUILDERS: MonthlyPlanDocumentBuilders = {
   stundennachweis: stundennachweisBuilder,
   fahrtenbuch: fahrtenbuchBuilder,

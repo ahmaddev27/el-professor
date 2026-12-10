@@ -719,7 +719,7 @@ BEGIN
                          'fahrtenbuch_trips','fahrtenbuch_assignment_audit','notification_settings',
                          'cash_movements','salary_cash_receipts','document_blocks','document_variables',
                          'historical_reconciliation_drivers','historical_reconciliation_results',
-                         'historical_reconciliation_wh_drivers')
+                         'historical_reconciliation_wh_drivers','driver_note_trips','driver_note_rides')
      AND ((coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '')) ~ 'user_profiles'
           OR (coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '')) !~ 'get_active_company_id');
   PERFORM _ts_ok(format('shape: every business policy asks get_active_company_id() and nothing else [%s]',

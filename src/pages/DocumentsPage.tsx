@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
-import { Clock, ChevronRight, ChevronDown, Receipt, Car, Trash2, ExternalLink, FileDown, FileSpreadsheet, RotateCw, Download, type LucideIcon } from 'lucide-react';
+import { Clock, ChevronRight, ChevronDown, Receipt, Car, Trash2, ExternalLink, FileDown, FileSpreadsheet, RotateCw, Download, Mail, type LucideIcon } from 'lucide-react';
 import TrinkgeldQuittungModal from '../components/TrinkgeldQuittungModal';
 import MietwagenauftragModal from '../components/MietwagenauftragModal';
+import StundennachweisMailDialog from '../components/StundennachweisMailDialog';
+import { isMailableSheet, mailedCurrentSheet } from '../lib/stundennachweisMail';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
-import { exportStundennachweisAsPdf, toPdfDayRow } from '../utils/stundennachweisPdfExport';
+import { ausgleichDisclosureFromSettings, exportStundennachweisAsPdf, toPdfDayRow } from '../utils/stundennachweisPdfExport';
 // minsToDecimal and totalMins were declared in this file. They moved into the
 // export module so that the spreadsheet's hours and the screen's hours are one
 // function and cannot drift apart; both bodies are unchanged and every call
@@ -72,6 +74,11 @@ interface SavedRecord {
   snapshot_hash?: string | null;
   /** Set by the database from the run the record was saved from; never cleared. */
   is_simulated?: boolean;
+  /** `{ ausgleich }` on a Monatsplanung record (ausgleichSettingsOf). */
+  generation_settings_json?: unknown;
+  /** Written by `send-document` alone (20261206120000); null until a mail went out. */
+  mailed_at?: string | null;
+  mailed_recipient_count?: number | null;
 }
 
 interface MonthGroup {
@@ -124,7 +131,10 @@ function exportSavedPDF(rec: SavedRecord): void {
   };
   const warnings = Array.isArray(rec.warnings_json) ? rec.warnings_json : [];
   exportStundennachweisAsPdf(
-    { driver: { name: driver_name, personalnummer }, month, year, rows, totals, warnings },
+    {
+      driver: { name: driver_name, personalnummer }, month, year, rows, totals, warnings,
+      ausgleichDisclosure: ausgleichDisclosureFromSettings(rec.generation_settings_json),
+    },
     `Stundennachweis_${driver_name.replace(/\s+/g, '_')}_${MONTH_NAMES_DE[month - 1]}_${year}`,
   );
 }
@@ -163,6 +173,12 @@ const DocumentsPage: React.FC = () => {
   // Group expand/collapse — keyed by "${year}-${month}"
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const initializedExpand = useRef(false);
+
+  // Mailing a month to the company's administrators (send-document).
+  const [mailGroupKey, setMailGroupKey] = useState<string | null>(null);
+  // Reloaded when the dialog closes rather than while it is open, so a failed
+  // reload cannot take the dialog and its per-mail result away.
+  const mailDelivered = useRef(false);
 
   // Group-level delete
   const [deleteGroupKey, setDeleteGroupKey] = useState<string | null>(null);
@@ -357,6 +373,7 @@ const DocumentsPage: React.FC = () => {
       personalnummer:      t('doc.personalnummer'),
       workingDays:         t('doc.workingDays'),
       grundlohn:           t('doc.col.grundlohn'),
+      ausgleichUndistributed: t('doc.col.ausgleichUndistributed'),
       nachtarbeit:         t('doc.col.nachtarbeit'),
       nacht04:             t('doc.col.nacht04'),
       samstag:             t('doc.col.samstag'),
@@ -402,6 +419,8 @@ const DocumentsPage: React.FC = () => {
 
   // ── Confirmation modal for group delete ───────────────────────────────────
   const groupForDelete = deleteGroupKey ? monthGroups.find(g => g.key === deleteGroupKey) : null;
+  const groupForMail = mailGroupKey ? monthGroups.find(g => g.key === mailGroupKey) : null;
+  const mailSheets = groupForMail ? groupForMail.records.filter(isMailableSheet) : [];
 
   const archiveColumns: DataTableColumn<SavedRecord>[] = [
     {
@@ -418,6 +437,12 @@ const DocumentsPage: React.FC = () => {
           )}
           {rec.generation_source === 'monatsplanung' && (
             <Badge>{t('doc.badgePlanning')}</Badge>
+          )}
+          {mailedCurrentSheet(rec.mailed_at, rec.generated_at) && (
+            <Badge tone="positive">
+              <Mail aria-hidden />
+              {t('doc.mailedBadge', { date: new Date(rec.mailed_at as string).toLocaleDateString('de-DE') })}
+            </Badge>
           )}
         </span>
       ),
@@ -606,6 +631,20 @@ const DocumentsPage: React.FC = () => {
                       <span className="sr-only"> – {group.label}</span>
                     </Button>
                   </Tooltip>
+                  {mayEdit && group.records.some(isMailableSheet) && (
+                    <Tooltip content={t('stn.mail.buttonTitle', { label: group.label })}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={archiveFailed}
+                        onClick={() => setMailGroupKey(group.key)}
+                      >
+                        <Mail aria-hidden />
+                        {t('stn.mail.button')}
+                        <span className="sr-only"> – {group.label}</span>
+                      </Button>
+                    </Tooltip>
+                  )}
                   {mayEdit && (
                     <Tooltip content={t('doc.deleteAllTitle', { label: group.label })}>
                       <Button
@@ -771,6 +810,19 @@ const DocumentsPage: React.FC = () => {
           ) : null}
         </DialogContent>
       </Dialog>
+
+      {groupForMail && mailSheets.length > 0 && (
+        <StundennachweisMailDialog
+          periodLabel={groupForMail.label}
+          sheets={mailSheets.map(rec => ({ id: rec.id, driverName: rec.driver_name }))}
+          skippedCount={groupForMail.records.length - mailSheets.length}
+          onClose={() => {
+            setMailGroupKey(null);
+            if (mailDelivered.current) { mailDelivered.current = false; void loadArchive(); }
+          }}
+          onSent={() => { mailDelivered.current = true; }}
+        />
+      )}
 
       <TrinkgeldQuittungModal isOpen={isTrinkgeldModalOpen} onClose={() => setIsTrinkgeldModalOpen(false)} />
       <MietwagenauftragModal  isOpen={isMietwagenModalOpen} onClose={() => setIsMietwagenModalOpen(false)} />

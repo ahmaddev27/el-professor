@@ -31,6 +31,8 @@ export interface ChangeRow {
   exception_reason: string;
   changed: boolean;
   is_canceled: boolean;
+  /** Present (true) only on the row of a protected trip. Such a row never changes the driver. */
+  protected_trip?: true;
 }
 
 export interface ChangeSetPerDriver {
@@ -78,6 +80,7 @@ export interface Phase4ConsistencyIssue {
     | 'canceled_trip_in_changeset'
     | 'missing_driver_on_change_row'
     | 'non_selected_driver_on_change_row'
+    | 'protected_trip_changed'
     | 'manual_exception_missing_flag'
     | 'abgeschlossen_not_in_changeset';
   /** German, as the engine has always written it. The screen's fallback. */
@@ -116,6 +119,7 @@ export function buildChangeSet(
 
   for (const ab of phase3.assigned) {
     const source = classifySource(ab);
+    const protectedIds = new Set(ab.protected?.tripIds ?? []);
     const dienstzeit = !!ab.manual_exception?.dienstzeit;
     const tageslimit = !!ab.manual_exception?.daily;
     const monatslimit = !!ab.manual_exception?.monthly;
@@ -150,7 +154,20 @@ export function buildChangeSet(
           messageVars: { blockId: ab.block_id },
         });
       }
-      if (ab.driver_id && !selectedSet.has(ab.driver_id)) {
+      const isProtectedTrip = protectedIds.has(row.trip_id);
+      // The stored driver of a protected trip is the only driver its row may carry:
+      // the database refuses the whole call otherwise (protected_trip_in_change_set).
+      const storedId = trip?.assigned_driver_id ?? null;
+      const storedName = trip?.assigned_driver_name ?? '';
+      if (isProtectedTrip && (storedId !== ab.driver_id || !trip)) {
+        issues.push({
+          type: 'protected_trip_changed',
+          detail: `Geschützte Fahrt ${row.trip_id}: Der Fahrer würde geändert`,
+          messageKey: 'engine.phase4.issue.protectedTripChanged',
+          messageVars: { tripId: row.trip_id },
+        });
+      }
+      if (ab.driver_id && !ab.protected && !selectedSet.has(ab.driver_id)) {
         issues.push({
           type: 'non_selected_driver_on_change_row',
           detail: `Fahrer ${ab.driver_name} nicht in Auswahl`,
@@ -178,8 +195,8 @@ export function buildChangeSet(
         vehicle_identifier: ab.vehicle_identifier,
         original_driver_id: originalId,
         original_driver_name: originalName,
-        new_driver_id: ab.driver_id,
-        new_driver_name: ab.driver_name,
+        new_driver_id: isProtectedTrip && trip ? (storedId ?? ab.driver_id) : ab.driver_id,
+        new_driver_name: isProtectedTrip && trip ? storedName : ab.driver_name,
         block_id: ab.block_id,
         block_start_datetime: ab.block_start_datetime,
         block_end_datetime: ab.block_end_datetime,
@@ -188,8 +205,9 @@ export function buildChangeSet(
         tageslimit_exception: tageslimit,
         monatslimit_exception: monatslimit,
         exception_reason: exceptionReason,
-        changed: originalId !== ab.driver_id || originalName !== ab.driver_name,
+        changed: isProtectedTrip ? false : originalId !== ab.driver_id || originalName !== ab.driver_name,
         is_canceled: isCanceled,
+        ...(isProtectedTrip ? { protected_trip: true as const } : {}),
       });
     }
   }
@@ -264,6 +282,9 @@ export function buildChangeSet(
   // Cross-check: every abgeschlossen Fahrt must appear in change set or in intentionally_open block
   const openBlockTripIds = new Set<string>();
   for (const u of phase3.unassigned) for (const id of u.trip_ids) openBlockTripIds.add(id);
+  // A protected block without a usable driver stays out of the run: its trips keep
+  // the driver stored on them and are not a gap in the change set.
+  for (const p of phase3.protected_without_driver ?? []) for (const id of p.trip_ids) openBlockTripIds.add(id);
   for (const t of trips) {
     if (t.is_canceled) continue;
     if (!seenTripIds.has(t.id) && !openBlockTripIds.has(t.id)) {
