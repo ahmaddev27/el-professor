@@ -105,11 +105,23 @@ describe('readers of fahrtenbuch_trips', () => {
     expect(found).toEqual(Object.keys(INVENTORY).sort());
   });
 
-  it('every file that marks really contains the marker', () => {
-    for (const [file, how] of Object.entries(INVENTORY)) {
-      if (how !== 'marks') continue;
+  it('document builders do not carry the removed simulation marker writer', () => {
+    const writers = [
+      'utils/simulatedRides/monthWorkbook.ts',
+      'utils/simulatedRides/monthClosing.ts',
+      'utils/simulatedRides/stundennachweisFromSim.ts',
+      'utils/simulatedRides/stundennachweisZip.ts',
+      'utils/stundennachweisPdfExport.ts',
+      'utils/hoursSummary/monthlyHoursSummary.ts',
+      'utils/hoursSummary/monthlyHoursSummaryPdf.ts',
+      'utils/monthlyPlanDocumentBuilders.ts',
+      'utils/monthlyPlanFahrtenbuchExport.ts',
+      'utils/monthlyPlanStundennachweis.ts',
+      'utils/tripAnalysisReport.ts',
+    ];
+    for (const file of writers) {
       const text = readFileSync(path.join(root, file), 'utf8');
-      expect(/[sS]imulated|SIMULIERT/.test(text), file).toBe(true);
+      expect(text, file).not.toMatch(/SIMULIERT|SIMULATED_NOTICE|stampSimulated|simulatedFileName/);
     }
   });
 
@@ -133,16 +145,5 @@ describe('readers of fahrtenbuch_trips', () => {
     expect(page).toMatch(/is_simulated !== true/);
   });
 
-  it('every file that writes a Stundennachweis PDF decides whether it is simulated', () => {
-    const callers = sources(root).filter(file => /exportStundennachweisAsPdf\(|getStundennachweisBlob\(/.test(readFileSync(file, 'utf8'))
-      && !file.endsWith('stundennachweisPdfExport.ts'));
-    expect(callers.length).toBeGreaterThan(4);
-    for (const file of callers) expect(readFileSync(file, 'utf8'), file).toMatch(/simulated/);
-  });
 
-  it('the PDF writer takes the flag as a REQUIRED property, so a new caller cannot forget it', () => {
-    const writer = readFileSync(path.join(root, 'utils/stundennachweisPdfExport.ts'), 'utf8');
-    expect(writer).toMatch(/\n  simulated: boolean;/);
-    expect(writer).not.toMatch(/simulated\?: boolean/);
-  });
 });

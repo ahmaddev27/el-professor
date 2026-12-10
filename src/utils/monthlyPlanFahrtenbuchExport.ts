@@ -855,6 +855,7 @@ export async function downloadMonthlyPlanFahrtenbuch(
  */
 export function buildPlannedFahrtenbuchWorkbook(sheet: PlannedFahrtenbuchSheet): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
+  wb.Props = { Title: `${PLANUNG_BANNER} · ${sheet.fileName}` };
 
   const written: PlannedFahrtenbuchCell[][] = [...sheet.sheetRows];
   const ws = XLSX.utils.aoa_to_sheet(written);

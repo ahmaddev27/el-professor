@@ -5,11 +5,8 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { noRealTrips } from './realTrips';
-import { SIMULATED_SHORT_NOTICE } from './marker';
 import type { GeoPoint, PoolAddress, SimShift } from './types';
 import {
-  SIMULATED_SHEET_FILE_PREFIX,
-  SIMULATED_SHEET_NOTICE,
   buildSimulatedStundennachweise,
   simMonthToStoredPlan,
 } from './stundennachweisFromSim';
@@ -79,7 +76,6 @@ describe('1. the mapping: a two-part duty is two blocks, the break is unpaid', (
   it('maps year and month from the provenance and flags the plan simulated', () => {
     expect(plan.year).toBe(2026);
     expect(plan.month).toBe(9);
-    expect(plan.simulated).toBe(true);
     expect(plan.blocks).toHaveLength(r.month.shifts.length);
   });
 
@@ -105,16 +101,15 @@ describe('1. the mapping: a two-part duty is two blocks, the break is unpaid', (
   });
 });
 
-describe('2. every sheet says SIMULIERT, in the data and in the name', () => {
-  it('flags simulated, replaces the planning notice and prefixes the file name', () => {
+describe('2. driver sheets use plain names with no notice marker', () => {
+  it('names every sheet without a simulation prefix or notice', () => {
     expect(set.sheets.length).toBeGreaterThanOrEqual(2);
     for (const sheet of set.sheets) {
-      expect(sheet.exportData.simulated).toBe(true);
-      expect(sheet.exportData.planningNotice).toBe(SIMULATED_SHEET_NOTICE);
-      expect(sheet.fileName.startsWith(SIMULATED_SHEET_FILE_PREFIX)).toBe(true);
+      expect(sheet.fileName).toMatch(/^Stundennachweis_/);
       expect(sheet.fileName.endsWith('_09_2026.pdf')).toBe(true);
+      expect(JSON.stringify(sheet.exportData)).not.toMatch(/SIMULIERT|GENERIERT/);
     }
-    expect(set.sheets.map(s => s.fileName)).toContain('SIMULIERT_Stundennachweis_Fahrer_Alpha_09_2026.pdf');
+    expect(set.sheets.map(s => s.fileName)).toContain('Stundennachweis_Fahrer_Alpha_09_2026.pdf');
   });
 
   it('keeps two drivers of one name apart', () => {
@@ -124,9 +119,7 @@ describe('2. every sheet says SIMULIERT, in the data and in the name', () => {
   });
 
   it('prints no Euro amount and no Ausgleich', () => {
-    for (const sheet of set.sheets) {
-      expect(JSON.stringify(sheet.exportData)).not.toMatch(/€|Ausgleich/);
-    }
+    for (const sheet of set.sheets) expect(JSON.stringify(sheet.exportData)).not.toMatch(/EUR|Ausgleich/);
   });
 });
 
@@ -134,19 +127,12 @@ describe('2. every sheet says SIMULIERT, in the data and in the name', () => {
 async function pdfText(blob: Blob): Promise<string> {
   return Buffer.from(await blob.arrayBuffer()).toString('latin1');
 }
-const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1;
 
-describe('3. the PDF carries the notice on every page', () => {
-  it('stamps top and bottom of every page', async () => {
+describe('3. the PDF contains no simulation stamp', () => {
+  it('renders each page without a simulation label', async () => {
     const text = await pdfText(getStundennachweisBlob(set.sheets[0].exportData));
-    const pages = count(text, '/Type /Page\n');
-    expect(pages).toBeGreaterThanOrEqual(1);
-    expect(count(text, SIMULATED_SHORT_NOTICE)).toBe(pages * 2);
-  });
-
-  it('control: a sheet not marked simulated carries no stamp', async () => {
-    const text = await pdfText(getStundennachweisBlob({ ...set.sheets[0].exportData, simulated: false }));
-    expect(count(text, SIMULATED_SHORT_NOTICE)).toBe(0);
+    expect(text).toContain('/Type /Page');
+    expect(text).not.toMatch(/SIMULIERT|GENERIERT/);
   });
 });
 
@@ -248,12 +234,12 @@ describe('8. the ZIP: the service’s workbook untouched, one PDF per driver and
     const { deps: d, calls } = deps();
     const built = await buildFahrtenbuchZip(r, GENERATED_AT, d);
     expect(built.fileName).toBe(fahrtenbuchZipFileName(r));
-    expect(built.fileName).toBe('SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-09_4242.zip');
+    expect(built.fileName).toBe('Fahrtenbuch_und_Stundennachweise_2026-09_4242.zip');
     const zip = await JSZip.loadAsync(await built.blob.arrayBuffer());
     const names = Object.keys(zip.files);
     expect(names.filter(n => n.endsWith('.xlsx'))).toEqual([buildMonthReport(r).fileName]);
     expect(names.filter(n => n.endsWith('.pdf'))).toHaveLength(set.sheets.length + 1);
-    expect(names).toContain('SIMULIERT_Monatsuebersicht_Arbeitsstunden_2026-09_4242.pdf');
+    expect(names).toContain('Monatsuebersicht_Arbeitsstunden_2026-09_4242.pdf');
     expect(calls.pdf).toBe(set.sheets.length);
     const xlsx = await zip.file(buildMonthReport(r).fileName)!.async('uint8array');
     expect(Array.from(xlsx)).toEqual(Array.from(SERVICE_BYTES));

@@ -102,7 +102,6 @@ function project(trips: PlanTripInput[], drivers: PlanDriverInput[]): StoredMont
     result,
     warnings: validation.warnings,
     selectedDriverIds: pool,
-    simulated: false,
   };
   return { ...storedPlanFromGenerated(projection), id: 'plan-1' };
 }
@@ -175,7 +174,7 @@ describe('the Stundennachweis adapter', () => {
     const set = buildMonthlyPlanStundennachweise(
       // The adapter's projection is internal, so the comparison is made on the
       // one thing both sides agree on: the ids and names in the plan.
-      { year: plan.year, month: plan.month, status: plan.status, simulated: plan.simulated,
+      { year: plan.year, month: plan.month, status: plan.status,
         drivers: plan.drivers.map(d => ({
           driverId: d.driver_id, driverName: d.driver_name, isOwner: d.is_owner,
           selected: d.selected,
@@ -300,7 +299,7 @@ describe('the Stundennachweis adapter', () => {
 /** The Stundennachweis as its own module builds it, for comparison. */
 function directStundennachweis(plan: StoredMonthlyPlan) {
   const set = buildMonthlyPlanStundennachweise(
-    { year: plan.year, month: plan.month, status: plan.status, simulated: plan.simulated,
+    { year: plan.year, month: plan.month, status: plan.status,
       drivers: plan.drivers.map(d => ({
         driverId: d.driver_id, driverName: d.driver_name, isOwner: d.is_owner,
         selected: d.selected,
