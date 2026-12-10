@@ -164,7 +164,7 @@ function baseConfigured(result: FullMonthResult): VerificationCheck {
  * amount in them was readable; otherwise it says what it could not see.
  */
 function realTripsKept(result: FullMonthResult): VerificationCheck {
-  const label = 'Echte Fahrten unveraendert, ihre Fahrertage nicht simuliert';
+  const label = 'Echte Fahrten unveraendert, ihre Fahrertage nicht generiert';
   const real = result.realTrips;
   if (!real) {
     return check('real_trips_kept', label, 'not_verified', 'echte Fahrten des Monats nicht gelesen - ob ein Fahrertag echt war, ist unbekannt');
@@ -174,7 +174,7 @@ function realTripsKept(result: FullMonthResult): VerificationCheck {
   if (real.unattributed.length > 0) {
     const names = [...new Set(real.unattributed.map(t => t.driverName || '(ohne Namen)'))];
     return check('real_trips_kept', label, 'not_verified',
-      `${real.unattributed.length} echte Fahrten keinem Fahrer eindeutig zuzuordnen (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', ...' : ''}): ihr Fahrertag kann simuliert worden sein`);
+      `${real.unattributed.length} echte Fahrten keinem Fahrer eindeutig zuzuordnen (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', ...' : ''}): ihr Fahrertag kann generiert worden sein`);
   }
   if (real.unreadableAmounts.length > 0) {
     return check('real_trips_kept', label, 'not_verified',
@@ -183,7 +183,7 @@ function realTripsKept(result: FullMonthResult): VerificationCheck {
   if (real.trips.length === 0) return check('real_trips_kept', label, 'passed', 'keine echten Fahrten im Monat');
   const driverDays = [...real.days.values()].reduce((n, days) => n + days.size, 0);
   return check('real_trips_kept', label, 'passed',
-    `${real.trips.length} echte Fahrten (IMPORTIERT) unveraendert, ${driverDays} Fahrertage nicht simuliert`);
+    `${real.trips.length} echte Fahrten (IMPORTIERT) unveraendert, ${driverDays} Fahrertage nicht generiert`);
 }
 
 /**
@@ -214,7 +214,7 @@ function tipsBacked(result: FullMonthResult): VerificationCheck {
   const allocated = result.financial.tips.filter(a => a.outcome === 'allocated');
   if (!result.financial.uberRead) return check('tips_backed', label, 'passed', 'keine Uber-Zahlen gelesen - kein Trinkgeld eingetragen, nichts erfunden');
   return check('tips_backed', label, 'passed',
-    `${allocated.length} Uber-Trinkgeldsummen centgenau verteilt (SIMULIERT); ${result.financial.tips.length - allocated.length} nicht verteilt, im Finanzabgleich ausgewiesen`);
+    `${allocated.length} Uber-Trinkgeldsummen centgenau verteilt (GENERIERT); ${result.financial.tips.length - allocated.length} nicht verteilt, im Finanzabgleich ausgewiesen`);
 }
 
 export function verifyMonth(result: FullMonthResult): MonthVerification {

@@ -101,11 +101,11 @@ export interface DriverDayReconciliation {
   /** Computed and shown, never booked; null where no rate applies. */
   shareCents: number | null;
   tipsImportedCents: number;
-  /** The simulated rides' tips that day (SIMULIERT). */
+  /** The simulated rides' tips that day (GENERIERT). */
   tipsAllocatedCents: number;
   /** Imported minus allocated, where the day's tip was allocated; 0 otherwise. */
   tipDifferenceCents: number;
-  /** Simulated completed rides and their fares (SIMULIERT, not actual fares). */
+  /** Simulated completed rides and their fares (GENERIERT, not actual fares). */
   simulatedCompleted: number;
   simulatedFareCents: number;
   /** The configured formula's result: the company share (D1). Null where no rate applies. */

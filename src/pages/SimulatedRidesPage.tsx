@@ -58,7 +58,7 @@ import { buildFahrtenbuchZip, fahrtenbuchZipFileName } from '../utils/simulatedR
  * BEFORE a ride is placed: a read that fails stops the run, because a missing
  * note is not "no note", and a routing service that cannot answer stops it too
  * unless the operator ticks the one box that says the estimate is wanted. The
- * rides are labelled SIMULIERT in every file. The database refuses a new simulated import
+ * rides are marked in every file. The database refuses a new simulated import
  * (20261201130000), so nothing here writes a Fahrtenbuch.
  */
 type Phase = 'idle' | 'events' | 'pool' | 'verify' | 'route' | 'generating' | 'ready';

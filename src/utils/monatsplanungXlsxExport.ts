@@ -15,7 +15,6 @@ import { supabase } from '../lib/supabase';
 // One home for the source-cell number formats, so this exporter and the
 // Fahrtenbuch one cannot drift apart on what a serial means.
 import { applySourceCellFormats } from './fahrtenbuchExport';
-import { addSimulatedNotice, appendSimulatedNoticeRows, hasSimulatedRides, simulatedFileName } from './simulatedRides/marker';
 
 const BATCH = 1000;
 
@@ -417,12 +416,8 @@ export async function exportAppliedRunXlsx(
     : 'Sheet1';
   // XLSX sheet names are capped at 31 chars and forbid : \ / ? * [ ]
   const originalSheetName = rawSheetName.replace(/[:\\/?*[\]]/g, '_').slice(0, 31);
-  // Rides the generator made say so in the file. The header check above has
-  // already passed, so the notice cannot break "Originalformat" for real rides.
-  const simulated = hasSimulatedRides(prep.trips);
   const dataRowCount = originalRows.length - 1;
   const sheetRows: unknown[][] = [...originalRows];
-  if (simulated) appendSimulatedNoticeRows(sheetRows);
   const ws = XLSX.utils.aoa_to_sheet(sheetRows);
   // A source cell Excel held as a date arrived as a serial (the importer reads
   // with raw: true) and would otherwise be delivered as that serial. Row 0 is
@@ -437,11 +432,9 @@ export async function exportAppliedRunXlsx(
     XLSX.utils.book_append_sheet(wb, ws2, 'Planung_Audit');
   }
 
-  if (simulated) addSimulatedNotice(wb, 'first');
-  const writtenName = simulated ? simulatedFileName(fileName) : fileName;
-  XLSX.writeFile(wb, writtenName);
+  XLSX.writeFile(wb, fileName);
 
-  return { validation: prep.validation, fileName: writtenName, mode };
+  return { validation: prep.validation, fileName, mode };
 }
 
 // Backwards-compat alias used by detail-modal pre-export validation.

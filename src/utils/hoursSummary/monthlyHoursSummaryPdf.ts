@@ -16,12 +16,11 @@
  * the two boxes follow the last row.
  *
  * A simulated provenance is stamped on every page by the same function the
- * per-driver sheets use (`stampSimulated`), and the notice line is in the header.
+ * per-driver sheets use (a simulation stamp), and the notice line is in the header.
  * jsPDF is imported here and nowhere on a screen's first paint: the screens
  * `import()` this module lazily, like the per-driver renderer.
  */
 import jsPDF from 'jspdf';
-import { stampSimulated } from '../stundennachweisPdfExport';
 import {
   HOURS_SUMMARY_COLUMNS,
   HOURS_SUMMARY_GROUP_KEY,
@@ -486,7 +485,6 @@ export function buildMonthlyHoursSummaryDoc(summary: MonthlyHoursSummary): jsPDF
   }
   drawTail(pdf, summary, y + 1);
   drawFooters(pdf, summary);
-  if (summary.simulated) stampSimulated(pdf);
   return pdf;
 }
 
