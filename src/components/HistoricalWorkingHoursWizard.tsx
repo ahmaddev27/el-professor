@@ -46,11 +46,9 @@ import {
   type RegularDriverAssignmentSummary,
   type RegularAssignmentStrategy,
   type DriverPlanningExclusion,
-  computeLohnartSeconds,
-  getGermanNationalHolidays,
-  resolveFullDatetime,
-  parseFullDatetimeMs,
 } from '../utils/historicalWorkingHoursCleanEngine';
+import { buildDriverHourSummary, type DriverHourSummaryRow } from '../utils/historicalDriverHourSummary';
+import { PREMIUM_RATES, premiumFactor, premiumPayFor } from '../utils/premiumRates';
 import * as XLSX from 'xlsx';
 import { hasSimulatedRides, writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import { type StructuredNote } from '../utils/monatsplanungPhase3';
@@ -3020,6 +3018,8 @@ interface SectionFData {
 
 interface InhaberFreeWindowSearchViewProps {
   fwsResult: InhaberFreeWindowSearchStepResult;
+  /** The gap the block engine ran with (phase1Result.options); defines a duty in the hour summary. */
+  maxGapInsideBlockMinutes?: number;
   month: number;
   year: number;
   onBack: () => void;
@@ -3059,7 +3059,7 @@ type FwsModalData = {
 };
 
 export function InhaberFreeWindowSearchView({
-  fwsResult, month, year, onBack, onRecompute, originalTrips, inhaberName, sourceSheetName, sourceColumnsJson, storagePath, originalFileName, driverConfigs, allDrivers, driverNotesMap,
+  fwsResult, maxGapInsideBlockMinutes, month, year, onBack, onRecompute, originalTrips, inhaberName, sourceSheetName, sourceColumnsJson, storagePath, originalFileName, driverConfigs, allDrivers, driverNotesMap,
   simplified = false, autoApply = false, onExportReadyCallback, onFinalAssignmentReady, onPlanDataReady, onDriverHourSummaryReady, onSalaryRangeSummaryReady, exportTriggerRef,
 }: InhaberFreeWindowSearchViewProps) {
   const { t, tPlural } = useTranslation();
@@ -4544,7 +4544,7 @@ export function InhaberFreeWindowSearchView({
     if (originalTrips) {
       const { shiftMap } = sectionFData;
       const noteMap = new Map(Array.from(noteReassignments.entries()));
-      const hourSummary = buildDriverHourSummary(originalTrips, shiftMap, noteMap, driverConfigs, resolvedOwnerName, year);
+      const hourSummary = buildDriverHourSummary(originalTrips, shiftMap, noteMap, driverConfigs, resolvedOwnerName, year, maxGapInsideBlockMinutes ?? 0);
       const salaryRangeSummary = buildFinalSalaryRangeSummary(hourSummary, driverConfigs);
       const salaryError = validateFinalSalaryRanges(salaryRangeSummary, t);
       if (salaryError) {
@@ -4677,13 +4677,14 @@ export function InhaberFreeWindowSearchView({
       driverConfigs,
       resolvedOwnerName,
       year,
+      maxGapInsideBlockMinutes ?? 0,
     );
     onDriverHourSummaryReadyRef.current?.(hourSummary);
 
     // Build and fire salary range summary for validation and display
     const salaryRangeSummary = buildFinalSalaryRangeSummary(hourSummary, driverConfigs);
     onSalaryRangeSummaryReadyRef.current?.(salaryRangeSummary);
-  }, [sectionFData, originalTrips, noteReassignments]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sectionFData, originalTrips, noteReassignments, maxGapInsideBlockMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-apply best Fahrer-Notiz alternatives in auto mode after plan is applied.
   // Reuses the same logic as the manual "Beste Fahrer-Notiz-Alternativen anwenden" button.
@@ -6100,133 +6101,7 @@ export function InhaberFreeWindowSearchView({
 
 // ── Per-driver working-hour summary ──────────────────────────────────────────
 
-export interface DriverHourSummaryRow {
-  driverId: string | null;
-  driverName: string;
-  hourlyCents: number;       // euro-cents per hour
-  baseSec: number;           // 1000 Std
-  night25Sec: number;        // 1500 N25%
-  night40Sec: number;        // 1501 N40%
-  sundaySec: number;         // 1510 Son
-  holidaySec: number;        // Feiertag
-  totalSec: number;          // Insgesamt
-}
-
-const INVALID_DRIVER_NAMES_HS = new Set(['', 'Nicht zugewiesen', 'Inhaber', 'null', 'undefined']);
-
-/**
- * Builds a per-driver working-hour summary from the final edited Fahrtenbuch data.
- * Uses shiftMap for Inhaber-shifted rides, noteReassignments for Fahrer-Notiz overrides,
- * and raw_data_json timestamps for regular rides — exactly matching the XLSX export.
- */
-function buildDriverHourSummary(
-  trips: FahrtenbuchTrip[],
-  shiftMap: Map<string, { newStartMs: number; newEndMs: number; newDriver: string }>,
-  noteReassignments: Map<string, string>,
-  driverConfigs: WzDriverConfig[],
-  resolvedOwnerName: string | null,
-  year: number,
-): DriverHourSummaryRow[] {
-  const holidaySet = getGermanNationalHolidays(year);
-  // Also include adjacent years for cross-year rides
-  const prevHolidays = getGermanNationalHolidays(year - 1);
-  const nextHolidays = getGermanNationalHolidays(year + 1);
-  prevHolidays.forEach(h => holidaySet.add(h));
-  nextHolidays.forEach(h => holidaySet.add(h));
-
-  // Normalize driver name for grouping
-  function resolveExportDriver(raw: string | null | undefined): string | null {
-    if (!raw || INVALID_DRIVER_NAMES_HS.has(raw.trim())) return null;
-    return raw.trim();
-  }
-
-  // Per-driver accumulator
-  const acc = new Map<string, DriverHourSummaryRow>();
-
-  function getOrCreate(name: string): DriverHourSummaryRow {
-    if (!acc.has(name)) {
-      const cfg = driverConfigs.find(c =>
-        c.driverName === name ||
-        (c.isOwner && name === resolvedOwnerName),
-      );
-      acc.set(name, {
-        driverId: cfg?.driverId ?? null,
-        driverName: name,
-        hourlyCents: cfg?.hourlyCents ?? 0,
-        baseSec: 0, night25Sec: 0, night40Sec: 0, sundaySec: 0, holidaySec: 0, totalSec: 0,
-      });
-    }
-    return acc.get(name)!;
-  }
-
-  function addLohnart(name: string, startMs: number, endMs: number) {
-    if (endMs <= startMs) return;
-    const row = getOrCreate(name);
-    const l = computeLohnartSeconds(startMs, endMs, holidaySet);
-    row.baseSec    += l.baseSec;
-    row.night25Sec += l.night25Sec;
-    row.night40Sec += l.night40Sec;
-    row.sundaySec  += l.sundaySec;
-    row.holidaySec += l.holidaySec;
-    row.totalSec   += l.totalSec;
-  }
-
-  for (const trip of trips) {
-    if (trip.is_canceled) continue;
-
-    const shifted = shiftMap.get(trip.id);
-    if (shifted) {
-      const driverRaw = shifted.newDriver === 'Inhaber' ? resolvedOwnerName : shifted.newDriver;
-      const driver = resolveExportDriver(driverRaw);
-      if (driver) addLohnart(driver, shifted.newStartMs, shifted.newEndMs);
-      continue;
-    }
-
-    const noteDriver = noteReassignments.get(trip.id);
-    // Resolve timestamps by COLUMN NAME, through the clean engine's own reader.
-    //
-    // This used to collect every ISO-shaped value in raw_data_json by iterating
-    // Object.keys() and take the first as the start and the second as the end.
-    // Measured on staging 27.09.2026 over all 13959 imported rides: for 13513 of
-    // them (96.8%) the first ISO value is "Uhrzeit des Fahrtendes" — the ride's
-    // END — and the second is "Uhrzeit des Fahrtbeginns". So start and end were
-    // swapped, `endMs <= startMs` held, and addLohnart's guard returned without
-    // accumulating. Nearly every ride was silently dropped from this summary,
-    // which is both rendered (DriverHourSummaryTable) and stored
-    // (driver_hour_summary_json), so a driver's hours read as almost nothing.
-    //
-    // resolveFullDatetime asks for the named column, accepts the German
-    // DD.MM.YYYY form as well as ISO, and falls back to trip_date + start_time /
-    // end_time — the same resolution the block engine uses for the same rides,
-    // so the summary and the blocks can no longer disagree about a ride's hours.
-    let startMs = parseFullDatetimeMs(resolveFullDatetime(trip, 'start'));
-    let endMs   = parseFullDatetimeMs(resolveFullDatetime(trip, 'end'));
-    // A ride that ends past midnight carries the same trip_date on both columns
-    // only in the fallback; keep the day roll the old code applied there.
-    if (endMs > 0 && startMs > 0 && endMs < startMs) endMs += 86400000;
-    if (!startMs) continue;
-
-    const driverRaw = noteDriver
-      ?? (trip.assigned_driver_name !== 'Inhaber' ? trip.assigned_driver_name : resolvedOwnerName)
-      ?? resolvedOwnerName
-      ?? trip.original_driver_name;
-    const driver = resolveExportDriver(driverRaw);
-    if (!driver) continue;
-
-    addLohnart(driver, startMs, endMs || startMs);
-  }
-
-  // Sort: regular drivers first (by name), Inhaber last
-  const ownerName = resolvedOwnerName;
-  return Array.from(acc.values())
-    .filter(r => r.totalSec > 0)
-    .sort((a, b) => {
-      const aOwner = a.driverName === ownerName;
-      const bOwner = b.driverName === ownerName;
-      if (aOwner !== bOwner) return aOwner ? 1 : -1;
-      return a.driverName.localeCompare(b.driverName);
-    });
-}
+export type { DriverHourSummaryRow } from '../utils/historicalDriverHourSummary';
 
 // ── Salary range validation ────────────────────────────────────────────────────
 
@@ -6240,12 +6115,14 @@ export interface SalaryRangeDriverRow {
   hours1500: number;
   hours1501: number;
   hours1510: number;
-  hoursHoliday: number;
+  hoursHoliday: number;      // the 125 part
+  hoursHoliday150: number;
   basePayCents: number;
   night25PayCents: number;
   night40PayCents: number;
   sundayPayCents: number;
   holidayPayCents: number;
+  holiday150PayCents: number;
   finalSalaryCents: number;
   differenceToMinCents: number;   // negative means below min; 0 means at/above min
   differenceToMaxCents: number;   // positive means above max; 0 means at/below max
@@ -6254,24 +6131,30 @@ export interface SalaryRangeDriverRow {
 
 /**
  * Computes the final salary in euro-cents for a single driver from their hour buckets.
- * Formula: basePay + night25Pay (25% surcharge) + night40Pay (40% surcharge) + sundayPay (50% surcharge) + holidayPay (100% surcharge)
+ * Formula: basePay plus every premium of the one table (premiumRates.ts, through
+ * premiumPayFor): holidayPayCents is the 125 part, holiday150PayCents the 150 part.
  */
-function computeFinalSalaryCents(row: DriverHourSummaryRow): {
+export function computeFinalSalaryCents(row: DriverHourSummaryRow): {
   basePayCents: number;
   night25PayCents: number;
   night40PayCents: number;
   sundayPayCents: number;
   holidayPayCents: number;
+  holiday150PayCents: number;
   finalSalaryCents: number;
 } {
-  const r = row.hourlyCents / 3600; // cents per second
-  const basePayCents    = Math.round(row.baseSec    * r);
-  const night25PayCents = Math.round(row.night25Sec * r * 0.25);
-  const night40PayCents = Math.round(row.night40Sec * r * 0.40);
-  const sundayPayCents  = Math.round(row.sundaySec  * r * 0.50);
-  const holidayPayCents = Math.round(row.holidaySec * r * 1.00);
-  const finalSalaryCents = basePayCents + night25PayCents + night40PayCents + sundayPayCents + holidayPayCents;
-  return { basePayCents, night25PayCents, night40PayCents, sundayPayCents, holidayPayCents, finalSalaryCents };
+  const basePayCents = Math.round(row.baseSec * (row.hourlyCents / 3600));
+  const pay = premiumPayFor({ ...row, holiday150Sec: row.holiday150Sec ?? 0 }, row.hourlyCents);
+  const finalSalaryCents = basePayCents + pay.zuschlaegeCents;
+  return {
+    basePayCents,
+    night25PayCents: pay.night25,
+    night40PayCents: pay.night40,
+    sundayPayCents: pay.sunday,
+    holidayPayCents: pay.holiday125,
+    holiday150PayCents: pay.holiday150,
+    finalSalaryCents,
+  };
 }
 
 /**
@@ -6296,7 +6179,7 @@ function buildFinalSalaryRangeSummary(
     if (!cfg) continue; // skip Inhaber and excluded drivers
     if (cfg.isOwner) continue;
 
-    const { basePayCents, night25PayCents, night40PayCents, sundayPayCents, holidayPayCents, finalSalaryCents } = computeFinalSalaryCents(row);
+    const { basePayCents, night25PayCents, night40PayCents, sundayPayCents, holidayPayCents, holiday150PayCents, finalSalaryCents } = computeFinalSalaryCents(row);
 
     const minC = cfg.minSalaryCents;
     const maxC = cfg.maxSalaryCents;
@@ -6318,12 +6201,14 @@ function buildFinalSalaryRangeSummary(
       hours1500:    row.night25Sec / 3600,
       hours1501:    row.night40Sec / 3600,
       hours1510:    row.sundaySec  / 3600,
-      hoursHoliday: row.holidaySec / 3600,
+      hoursHoliday: (row.holidaySec - (row.holiday150Sec ?? 0)) / 3600,
+      hoursHoliday150: (row.holiday150Sec ?? 0) / 3600,
       basePayCents,
       night25PayCents,
       night40PayCents,
       sundayPayCents,
       holidayPayCents,
+      holiday150PayCents,
       finalSalaryCents,
       differenceToMinCents,
       differenceToMaxCents,
@@ -6366,8 +6251,8 @@ function DriverHourSummaryTable({ rows }: DriverHourSummaryTableProps) {
     { key: 'driverName',  label: t('common.driver'),       align: 'left' },
     { key: 'hourlyCents', label: t('hwh.colRatePerHour'),  align: 'right' },
     { key: 'baseSec',     label: t('hwh.colHours1000'),    align: 'right' },
-    { key: 'night25Sec',  label: '1500 N25%',              align: 'right' },
-    { key: 'night40Sec',  label: '1501 N40%',              align: 'right' },
+    { key: 'night25Sec',  label: `1500 N${PREMIUM_RATES.night25.percent}%`,              align: 'right' },
+    { key: 'night40Sec',  label: `1501 N${PREMIUM_RATES.night40.percent}%`,              align: 'right' },
     { key: 'sundaySec',   label: t('hwh.colHours1510'),    align: 'right' },
     { key: 'holidaySec',  label: t('hwh.holiday'),         align: 'right' },
     { key: 'totalSec',    label: t('hwh.colTotal'),        align: 'right' },
@@ -6508,12 +6393,13 @@ function SalaryRangeSummaryTable({ rows, expandedDriver, onToggleExpand }: Salar
                     <tbody>
                       {[
                         { label: `1000 ${t('hwh.baseWage')}`,  hours: row.hours1000, factor: '×1,00', amountCents: row.basePayCents },
-                        { label: '1500 N25%',                 hours: row.hours1500, factor: '×0,25', amountCents: row.night25PayCents },
-                        { label: '1501 N40%',                 hours: row.hours1501, factor: '×0,40', amountCents: row.night40PayCents },
-                        { label: `1510 ${t('hwh.sunday')}`,   hours: row.hours1510, factor: '×0,50', amountCents: row.sundayPayCents },
-                        { label: t('hwh.holiday'),            hours: row.hoursHoliday, factor: '×1,00', amountCents: row.holidayPayCents },
+                        { label: `1500 N${PREMIUM_RATES.night25.percent}%`,                 hours: row.hours1500, factor: premiumFactor('night25'), amountCents: row.night25PayCents },
+                        { label: `1501 N${PREMIUM_RATES.night40.percent}%`,                 hours: row.hours1501, factor: premiumFactor('night40'), amountCents: row.night40PayCents },
+                        { label: `1510 ${t('hwh.sunday')}`,   hours: row.hours1510, factor: premiumFactor('sunday'), amountCents: row.sundayPayCents },
+                        { label: t('hwh.holiday'),            hours: row.hoursHoliday, factor: premiumFactor('holiday125'), amountCents: row.holidayPayCents },
+                        { label: PREMIUM_RATES.holiday150.label, hours: row.hoursHoliday150, factor: premiumFactor('holiday150'), amountCents: row.holiday150PayCents },
                       ].map((item, idx) => (
-                        <tr key={item.label} className={`${idx < 4 ? 'border-b border-edge' : ''}`}>
+                        <tr key={item.label} className={`${idx < 5 ? 'border-b border-edge' : ''}`}>
                           <td className="px-3 py-1.5 font-medium text-fg">{item.label}</td>
                           <td className="px-3 py-1.5 text-end tabular-nums text-fg-muted">{fmtHDecimal(item.hours)} h</td>
                           <td className="px-3 py-1.5 text-end tabular-nums text-fg-muted">{item.factor}</td>
@@ -8662,6 +8548,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
               {/* InhaberFreeWindowSearchView — always mounted for autoApply/onExportReadyCallback */}
               <InhaberFreeWindowSearchView
                 fwsResult={inhaberFwsResult}
+                maxGapInsideBlockMinutes={phase1Result?.options.maxGapInsideBlockMinutes}
                 month={month}
                 year={year}
                 onBack={() => { setAutoRunPhase('idle'); setStep(1); }}
@@ -8743,6 +8630,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
       {step === 7 && inhaberFwsResult && (autoRunPhase !== 'done' || debugMode) && (
         <InhaberFreeWindowSearchView
           fwsResult={inhaberFwsResult}
+          maxGapInsideBlockMinutes={phase1Result?.options.maxGapInsideBlockMinutes}
           month={month}
           year={year}
           onBack={() => setStep(6)}
