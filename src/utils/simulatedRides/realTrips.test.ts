@@ -263,7 +263,7 @@ describe('class 17: a real driver-day is actual, never simulated over', () => {
   });
 
   it('the verdict check passes and names what it left alone; the run id knows the trips were there', () => {
-    expect(kept(withReal)).toMatchObject({ outcome: 'passed', detail: '4 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht simuliert' });
+    expect(kept(withReal)).toMatchObject({ outcome: 'passed', detail: '4 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht generiert' });
     expect(withReal.provenance.realTrips).toMatchObject({ trips: 4, driverDays: 1, unattributed: 0, unreadableAmounts: 0 });
     expect(withReal.provenance.runId).not.toBe(without.provenance.runId);
     expect(kept(without)).toMatchObject({ outcome: 'passed', detail: 'keine echten Fahrten im Monat' });
