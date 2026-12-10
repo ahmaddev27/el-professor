@@ -15,7 +15,6 @@ import type { StundennachweisExportData } from '../stundennachweisPdfExport';
 import type { FullMonthResult } from './fullMonth';
 import { buildMonthReport, type ReportNaming } from './monthWorkbook';
 import { buildSimulatedStundennachweise, type SimulatedSheetSet } from './stundennachweisFromSim';
-import { simulatedFileName } from './marker';
 import { buildMonthlyHoursSummary, type MonthlyHoursSummary } from '../hoursSummary/monthlyHoursSummary';
 
 export interface ZipDeps {
@@ -41,16 +40,16 @@ export interface FahrtenbuchZip {
   set: SimulatedSheetSet;
 }
 
-/** `SIMULIERT_Fahrtenbuch_und_Stundennachweise_<YYYY>-<MM>_<seed>.zip` */
+/** `Fahrtenbuch_und_Stundennachweise_<YYYY>-<MM>_<seed>.zip` */
 export function fahrtenbuchZipFileName(result: FullMonthResult): string {
   const { year, month, seed } = result.provenance;
-  return `SIMULIERT_Fahrtenbuch_und_Stundennachweise_${year}-${String(month).padStart(2, '0')}_${seed}.zip`;
+  return `Fahrtenbuch_und_Stundennachweise_${year}-${String(month).padStart(2, '0')}_${seed}.zip`;
 }
 
-/** `SIMULIERT_Monatsuebersicht_Arbeitsstunden_<YYYY>-<MM>_<seed>.pdf` */
+/** `Monatsuebersicht_Arbeitsstunden_<YYYY>-<MM>_<seed>.pdf` */
 export function hoursSummaryFileName(result: FullMonthResult): string {
   const { year, month, seed } = result.provenance;
-  return simulatedFileName(`Monatsuebersicht_Arbeitsstunden_${year}-${String(month).padStart(2, '0')}_${seed}.pdf`);
+  return `Monatsuebersicht_Arbeitsstunden_${year}-${String(month).padStart(2, '0')}_${seed}.pdf`;
 }
 
 /** The summary of the very set the per-driver PDFs come from: one call, one source. */

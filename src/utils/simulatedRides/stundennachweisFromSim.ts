@@ -15,7 +15,7 @@
  *    as the closing's sheet 3), not the last ride's end.
  *  - Imported real trips make no block, and a driver with no shift gets no sheet.
  *  - No rate, no Euro amount, no Ausgleich: hours only (CLAUDE.md, D1 point 2).
- *  - Every sheet is stamped SIMULIERT by the renderer and named SIMULIERT_.
+ *  - Every sheet uses the standard document name without a simulation stamp.
  *
  * Time zone: the simulator's moments are instants of Europe/Berlin wall times
  * and `provenance` carries no zone. The monthly-plan builder classifies in the
@@ -34,18 +34,13 @@ import {
 } from '../monthlyPlanStundennachweis';
 import type { StundennachweisExportData } from '../stundennachweisPdfExport';
 
-/** The line that replaces the planning notice on every simulated sheet. */
-export const SIMULATED_SHEET_NOTICE = 'SIMULIERT – aus dem simulierten Kalendermonat, kein Arbeitszeitnachweis';
-
-export const SIMULATED_SHEET_FILE_PREFIX = 'SIMULIERT_Stundennachweis_';
-
 const MS_PER_MINUTE = 60_000;
 const BERLIN = 'Europe/Berlin';
 
 export interface SimulatedSheet {
   driverId: string;
   driverName: string;
-  /** With the `.pdf` suffix, SIMULIERT_ prefix and unique within the month. */
+  /** With the `.pdf` suffix and unique within the month. */
   fileName: string;
   exportData: StundennachweisExportData;
   /**
@@ -117,16 +112,15 @@ export function simMonthToStoredPlan(result: FullMonthResult): StoredMonthlyPlan
     year: result.provenance.year,
     month: result.provenance.month,
     status: 'confirmed',
-    simulated: true,
     drivers: [...drivers.values()],
     blocks: shifts.map(blockOf),
   };
 }
 
-/** `SIMULIERT_Stundennachweis_<Fahrer>_<MM>_<YYYY>`, without the extension. */
+/** `Stundennachweis_<Fahrer>_<MM>_<YYYY>`, without the extension. */
 export function simulatedSheetBaseName(driverName: string, month: number, year: number): string {
   const safe = (driverName || 'Fahrer').replace(/[/\\:*?"<>|\s]+/g, '_');
-  return `${SIMULATED_SHEET_FILE_PREFIX}${safe}_${String(month).padStart(2, '0')}_${year}`;
+  return `Stundennachweis_${safe}_${String(month).padStart(2, '0')}_${year}`;
 }
 
 function uniqueFileName(base: string, taken: Set<string>): string {
@@ -149,7 +143,7 @@ function toSheet(
     driverId: doc.driverId,
     driverName: doc.driverName,
     fileName,
-    exportData: { ...doc.exportData, simulated: true, planningNotice: SIMULATED_SHEET_NOTICE },
+    exportData: doc.exportData,
     sheet: doc,
     placedMinutes,
     carryOverMinutes: doc.carryOver.reduce((sum, c) => sum + c.minutes, 0),

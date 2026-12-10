@@ -30,7 +30,6 @@
  * the monthly hours summary, which reads the Stundennachweis set's own totals and
  * worked days and computes nothing (`hoursSummary/monthlyHoursSummary.ts`). */
 
-import { SIMULATED_NOTICE, simulatedFileName } from './simulatedRides/marker';
 import {
   monthlyPlanFileName,
   PROPOSAL_NOTICE,
@@ -124,7 +123,6 @@ function toStundennachweisPlan(
     year: plan.year,
     month: plan.month,
     status: plan.status,
-    simulated: plan.simulated,
     drivers: plan.drivers.map(d => ({
       driverId: d.driver_id,
       driverName: d.driver_name,
@@ -530,7 +528,7 @@ function hoursSummaryOf(request: MonthlyPlanDocumentRequest) {
     sheets,
     withheld,
     personalnummerByDriverId: request.personalnummerByDriverId ?? new Map(),
-    provenance: { kind: 'planung', simulated: request.plan.simulated === true },
+    provenance: { kind: 'planung' },
   });
 }
 
@@ -563,28 +561,8 @@ const payrollBuilder: MonthlyPlanDocumentBuilder = {
   },
 };
 
-/**
- * Every builder goes through here, so a document built from a simulated plan
- * says so in its preview and in its file name whatever the builder itself does
- * (the content marker is each builder's own: the PDF stamp, the notice line, the
- * notice sheet). The rule is the plan's rides', not a flag.
- */
-export function markSimulated(builder: MonthlyPlanDocumentBuilder): MonthlyPlanDocumentBuilder {
-  return {
-    ...builder,
-    preview(request, loaded) {
-      const preview = builder.preview(request, loaded);
-      return request.plan.simulated ? { ...preview, footnotes: [SIMULATED_NOTICE, ...(preview.footnotes ?? [])] } : preview;
-    },
-    async file(request, loaded) {
-      const file = await builder.file(request, loaded);
-      return request.plan.simulated ? { ...file, filename: simulatedFileName(file.filename) } : file;
-    },
-  };
-}
-
 export const MONTHLY_PLAN_DOCUMENT_BUILDERS: MonthlyPlanDocumentBuilders = {
-  stundennachweis: markSimulated(stundennachweisBuilder),
-  fahrtenbuch: markSimulated(fahrtenbuchBuilder),
-  payroll_summary: markSimulated(payrollBuilder),
+  stundennachweis: stundennachweisBuilder,
+  fahrtenbuch: fahrtenbuchBuilder,
+  payroll_summary: payrollBuilder,
 };

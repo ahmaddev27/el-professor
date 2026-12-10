@@ -1175,8 +1175,6 @@ export default function MonthlyPlanPage() {
       result: plan.result,
       warnings: plan.validation.warnings,
       selectedDriverIds,
-      // The rides decide: any simulated ride puts the marker on every document.
-      simulated: (trips ?? []).some(r => r.is_simulated === true),
       originalDriverIdByTrip,
     });
     // Saved and confirmed, or not yet — and the documents must be told which.
