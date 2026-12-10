@@ -181,7 +181,7 @@ describe('the closing workbook says what the break is', () => {
     const two = body.find(row => row[col('Teil')] === 2 && row[col('Dienst-ID')] === one[col('Dienst-ID')])!;
     expect(String(one[col('Pausen')])).toMatch(/^Ruhepause \d\d:\d\d-\d\d:\d\d am Betriebssitz \(30 Min, § 4 ArbZG\), danach Teil 2$/);
     expect(String(two[col('Pausen')])).toMatch(/^Teil 2 nach der Ruhepause; Arbeitszeit des Dienstes \d+,\d\d Std\. \(§ 3 ArbZG\)$/);
-    expect(one[col('Status')]).toBe('GENERIERT - kein Arbeitszeitnachweis');
+    expect(one[col('Status')]).toBe('SIMULIERT - kein Arbeitszeitnachweis');
   });
 
   it('still marks a single shift over 360 minutes without a break zu pruefen', () => {

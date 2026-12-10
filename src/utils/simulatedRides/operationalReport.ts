@@ -28,7 +28,7 @@ import { formatStamp } from './time';
  *
  * It is a second file on purpose. A sheet inside the Fahrtenbuch report could
  * be read as part of it; a file of its own, named as what it is and carrying
- * the GENERIERT label on every row like the first, cannot.
+ * the SIMULIERT label on every row like the first, cannot.
  *
  * Since 01.12.2026 it also holds sheets A to H2, the ones that were the
  * Fahrtenbuch report until the owner asked for that report to be one sheet in
@@ -69,7 +69,7 @@ export const LEG_HEADERS: readonly string[] = [
 
 const legRow = (l: RepositioningLeg): Row => [
   l.legId, l.kind, l.label, PURPOSE_WORD[l.purpose], l.runId, l.seed, l.dataKind, l.tenantId ?? '', l.vehicleId ?? '', l.plate,
-  l.driverId ?? '', l.driverName, l.driverAssignment === 'simulated' ? 'generiert' : l.driverAssignment, l.shiftId,
+  l.driverId ?? '', l.driverName, l.driverAssignment === 'simulated' ? 'simuliert' : l.driverAssignment, l.shiftId,
   l.previousTripId ?? '', l.nextTripId, l.from.label, l.from.lat, l.from.lon, l.to.label, l.to.lat, l.to.lon,
   stamp(l.departMs, true), stamp(l.arriveMs, true), l.availableSeconds, l.roadSeconds, l.roadKm, l.handlingSeconds,
   l.safetyMarginSeconds, l.requiredSeconds, l.slackSeconds, l.preferredWindow === null ? '' : yesNo(l.preferredWindow),

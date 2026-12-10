@@ -87,7 +87,7 @@ export interface RepositioningLeg {
   preferredWindow: boolean | null;
   routingSource: string;
   verificationStatus: RouteVerificationStatus;
-  dataKind: 'GENERATED';
+  dataKind: 'SIMULATED';
   seed: number;
   runId: string;
 }
@@ -170,7 +170,7 @@ function legOf(spec: LegSpec, ctx: LegContext, n: number): RepositioningLeg {
     preferredWindow: usable ? isPreferredLeg(road.seconds) : null,
     routingSource: ctx.travel.source,
     verificationStatus: statusOf(ctx.travel, slack),
-    dataKind: 'GENERATED',
+    dataKind: 'SIMULATED',
     seed: ctx.seed,
     runId: ctx.runId,
   };

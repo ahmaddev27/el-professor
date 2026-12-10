@@ -10,7 +10,7 @@ import { DEFAULT_OPTIONS, SHIFT_LIMITS } from './generator';
 import { haversineKm, PICKUP_HANDLING_SECONDS } from './geo';
 import { SHEET_RIDES, buildMonthReport } from './monthWorkbook';
 import { verifyMonth } from './monthVerification';
-import { OPERATIONAL_SHEET_ORDER, SHEET_LEGS, buildOperationalReport } from './operationalReport';
+import { SHEET_LEGS, buildOperationalReport } from './operationalReport';
 import { isPreferredLeg, pickupDriveSeconds, safetyMarginSeconds } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, pointKey, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
@@ -440,7 +440,7 @@ describe('the two files of a month', () => {
     expect(rides).toHaveLength(passengerRides + 1);
     // The Fahrtenbuch report is one sheet: the header, the rides, one empty row and the notice.
     expect(report.payload.sheets).toHaveLength(1);
-    expect(report.payload.sheets[0].rows).toHaveLength(passengerRides + 1);
+    expect(report.payload.sheets[0].rows).toHaveLength(passengerRides + 3);
     for (const sheet of [...report.payload.sheets, operational.payload.sheets.find(s => s.name === SHEET_RIDES)!]) {
       for (const row of sheet.rows) expect(row.some(c => c === 'LEERFAHRT' || c === 'REPOSITIONING'), sheet.name).toBe(false);
     }
@@ -452,9 +452,9 @@ describe('the two files of a month', () => {
       expect(header, field).toContain(field);
     }
     const first = Object.fromEntries(header.map((h, i) => [h, legs[1][i]]));
-    expect(first).toMatchObject({ Art: 'REPOSITIONING', Bezeichnung: 'LEERFAHRT', Datenart: 'GENERATED', Mandant: TENANT, Seed: built.provenance.seed, 'Lauf-ID': built.provenance.runId });
+    expect(first).toMatchObject({ Art: 'REPOSITIONING', Bezeichnung: 'LEERFAHRT', Datenart: 'SIMULATED', Mandant: TENANT, Seed: built.provenance.seed, 'Lauf-ID': built.provenance.runId });
     expect(operational.fileName).toContain('Betriebsbericht_2026-09');
-    expect(operational.payload.sheets[operational.payload.sheets.length - 1].name).toBe(OPERATIONAL_SHEET_ORDER[OPERATIONAL_SHEET_ORDER.length - 1]);
+    expect(operational.payload.sheets[operational.payload.sheets.length - 1].name).toBe('SIMULIERT');
   });
 
   it('builds the same month, the same ids and the same run id from the same inputs', async () => {
