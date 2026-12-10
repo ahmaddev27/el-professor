@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import * as XLSX from 'xlsx';
 import { buildFixtureMonth } from '../../../scripts/lib/reportFixture';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import type { PayloadCell, WorkbookPayload } from '../../lib/workbookContract';
