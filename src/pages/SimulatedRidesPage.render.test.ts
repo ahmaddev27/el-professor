@@ -580,7 +580,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     const before = fake.calls.length;
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht generiert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht generiert');
+    expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht simuliert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht generiert');
     // Read only, real rows only, around the month; the reader drops a simulated row that still arrives.
     const trips = fake.calls.slice(before).filter(c => c.table === 'fahrtenbuch_trips' && !c.filters.includes('eq:trip_status'));
     expect(trips.map(c => c.op)).toEqual(['select']);
