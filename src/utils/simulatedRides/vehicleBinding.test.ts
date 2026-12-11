@@ -173,7 +173,7 @@ describe('a month with no binding is the month it was', () => {
   it('prints the binding line on sheet F only when there is one', () => {
     const bound = run(notesOf(note()));
     expect(JSON.stringify(checksSheetRows(bound))).toContain('Fahrzeugbindungen aus Notizen');
-    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.7.0');
+    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.8.0');
   });
 });
 

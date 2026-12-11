@@ -171,17 +171,32 @@ describe('the real Fahrtenbuch import refuses the file', () => {
 });
 
 const PIN: Record<string, [number, string]> = {
-  'A Fahrten': [387, '3b300ff0933ceccf1d9e52ae2186472211980b11f6fc4b2c9947e4daf1c34f86'],
-  'B Monatsuebersicht': [33, 'ad340e6e1d66a0d4a90712ab88320a725740cd025792ceb2077d388139a453cc'],
-  'C Summe je Fahrer': [5, 'de96c5edca68eb6e12dbec3720332445f2148df25a20e58f149e93772c3082f0'],
-  'D Summe je Fahrzeug': [4, '072e8f2aff294b059d6b7c8fc36046f3891863cfffa5d57ad7994dff3c950cbc'],
-  'E Stornierungen': [45, '03cb27046c06097a59fea71492aed5f31bb3fcea1c47bcf5088cf5d79b3f8b41'],
-  'F Pruefung und Grenzen': [53, '079db010d7207a9d1d9121488fced4f3d70229bbe7fd0c8f7b62f201c8cd1fed'],
-  'G Routenpruefung': [680, 'cf5154c0d65e05c7f2246c2eb6650e3ff3f769c04d663d91de988cd5c52ccd57'],
+  'A Fahrten': [369, '3be6e51dd40656561536e62848f0a824f0117906f4d3eff7283038897e657cbb'],
+  'B Monatsuebersicht': [33, 'e1b90ace48061ad2274bb1824c775ff96210dea894553d8c77806d2f8eec095c'],
+  'C Summe je Fahrer': [5, '6884d6d45b459e1b7ff0b816940c56a14291af906f238f6aa2008d4272ba431a'],
+  'D Summe je Fahrzeug': [4, 'd536c2a27f19c16365561e0a6d520fda4d62cf8542fe77bbcefc68d4237b6c41'],
+  'E Stornierungen': [38, '10a299cd567674bd8e5655ffc1353efdafee92ce11df5cd83464ea9caeb06308'],
+  'F Pruefung und Grenzen': [53, '768aa459db380dae3bc493e9a127c068ccc17b7236f29ba41a12baa2aab4d4b0'],
+  'G Routenpruefung': [658, '5e3cde51922628dc91c40d84d92bf39d77391db35e130e5f29b80ce697511c87'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
-  'H2 Schichtentscheidungen': [105, '992d4e1eb4eb5e307318898fab81bff94f2487e71d28dd8a263021cccccef2af'],
-  'I Quelle und Einstellungen': [83, '409b54f53c583fba2f99d74caefd05fac9fc5fac598c6285871225b926e086f2'],
+  'H2 Schichtentscheidungen': [105, '83bf013ff5077a088502b8005f5abaadc1d94c36dca533dd56ac0826ee8c9515'],
+  'I Quelle und Einstellungen': [83, '6d68fe99871a5887a1e19292fa02df4dbd10f8458fce964a42ee8e113f94bcde'],
 };
+
+/**
+ * 11.12.2026 (full-month/4.8.0): worked days no longer share one duration.
+ * varyDurations redistributes each driver's planned minutes across the month (the
+ * owner's fix for identical daily durations), so every ride draw moves and with it
+ * every sheet that holds a ride, a fare or a time: A 387 -> 369 rows and E 45 -> 38
+ * and G 680 -> 658 (varied, mostly shorter duties leave fewer rides, routed gaps and
+ * cancellations), and B, C, D, F, H2 and I changed hash at the same row counts. Only
+ * H (the notes' events, no ride in it) kept its pin. The per-driver monthly total is
+ * conserved to the minute, so no worked minute is created or lost (measured seed 4711:
+ * plan == worked == 4154 for both drivers, 0 refusals, 0 violations; fareFirstOrder
+ * pins worked == plan and driverMonthPlan.test.ts pins the monthly conservation). The
+ * hashes are the new actual values, taken after reading that diff. PIN_GENERATOR_VERSION
+ * below stays 4.3.0: it is the normaliser for the 1bd45e8 comparison of sheet I.
+ */
 
 /**
  * 08.12.2026 (full-month/4.7.0): fare noise after the floor, and a duty's first

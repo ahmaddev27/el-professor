@@ -415,7 +415,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.5.0 (03.12.2026): notes in the simulator: a rejected note only reviews, a long note is cut to the period, sheet H says what the simulator did and names two conflicts, the provenance counts the notes that matter.
 // 4.6.0 (07.12.2026): a note's vehicle binds the driver's operating day (bound drivers are placed first, on that car, or not at all and sheet H says why); the Fahrzeugtyp column is the car's own.
 // 4.7.0 (08.12.2026): fare noise after the floor; a duty's first order comes after an idle lead-in.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.7.0';
+// 4.8.0 (11.12.2026): the per-day minutes are varied day to day (seeded; same total, floor and week cap), so a month is not the same shift on every worked day.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.8.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -635,6 +636,7 @@ export function generateFullMonth(
     ? uberActivity(input.uber)
     : { activeDays: new Map<string, Set<string>>(), weeklyOnly: new Set<string>() };
   const driverPlans = input.drivers.map(d => planDriverMonth(planConfigOf(d), {
+    seed: input.seed,
     year: input.year,
     month: input.month,
     settings,

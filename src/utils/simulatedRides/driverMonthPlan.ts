@@ -10,6 +10,8 @@ import {
   type RangeAssessment,
 } from '../monthlyPlan/hoursRange';
 import { calendarDaysOfMonth, isoWeekdayOf, operatingDayIn, operatingDayStartIn } from './period';
+import { createRng, type Rng } from './rng';
+import { fnv1a32 } from './hash';
 import type { SimulationTenantSettings } from './tenantSettings';
 import type { UberMonthImport } from './uberImport';
 
@@ -61,9 +63,14 @@ import type { UberMonthImport } from './uberImport';
  *
  * The month's target is the middle of the configured range (the owner's: the
  * minimum), cut to what the eligible days can hold under both the day and the
- * week caps, and spread as evenly as the days allow. Spreading is water-filling,
- * so a month whose goal already fitted under 360 a day plans exactly the same
- * minutes per day as before the cap was raised. When the days cannot hold even
+ * week caps, and spread over the days. The base spread is water-filling, so a
+ * month's goal came out as nearly the same minutes on every worked day; when a
+ * run seed is given (the generator always gives one), a seeded pass then varies
+ * the minutes day to day so a month is not the same shift repeated, conserving
+ * the month's total to the minute and keeping every planned day between its
+ * floor (60) and its week-capped ceiling - no day, week or legal cap moves.
+ * With no seed (the pure plan tests) the base stands unchanged. When the days
+ * cannot hold even
  * the minimum, the plan takes what they hold and the shortfall is a discrepancy
  * row (test class 24). It never adds a day, lengthens a shift past its window
  * or the legal caps, or touches a salary to make the figures meet.
@@ -74,6 +81,14 @@ export const MAX_DAY_WORK_MINUTES = 480;
 export const BREAK_MINUTES = 30;
 export const MAX_WEEK_WORK_MINUTES = 2880;
 export const MIN_DAY_MINUTES = 60;
+
+/**
+ * How far a single worked day's minutes may drift from its even share when a
+ * month is varied day to day (a fraction of that day's share). Modest on
+ * purpose: a driver's days differ without any day collapsing to a sliver, and a
+ * night or around-a-commitment shift stays long enough to sit where it did.
+ */
+export const VARY_BAND_FRACTION = 0.3;
 
 /**
  * What a free window of `windowMinutes` can hold of work in one day: 480 when
@@ -155,6 +170,13 @@ export interface DriverMonthInputs {
   uberWeeklyOnly: ReadonlySet<string>;
   /** Operating days that already hold real trips, by driver UUID (section 4). */
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * The run's seed. When set, the per-day minutes are varied day to day
+   * (`varyDurations`) so worked days are not identical; the month's total and
+   * every legal cap are preserved. Absent in the pure plan tests, which then
+   * get the flat base spread.
+   */
+  seed?: number;
 }
 
 export type WindowSource = 'configured' | 'full_day' | 'unrestricted';
@@ -429,6 +451,62 @@ function evenlyChosen(n: number, k: number): number[] {
   return Array.from({ length: k }, (_, i) => Math.floor(((i + 0.5) * n) / k));
 }
 
+/**
+ * Vary a flat per-day spread day to day without moving the total or any cap.
+ *
+ * `spreadMinutes` water-fills, so every worked day comes out with nearly the
+ * same minutes - which reads as the same shift repeated across the month. This
+ * redistributes minutes between the planned days (those at or above `floor`)
+ * with seeded pairwise transfers: each takes minutes off one day, never below
+ * `floor`, and puts them on another, never above that day's ceiling: its
+ * `caps[i]`, but not over a single shift's 360-minute part cap for a day that
+ * is not already a split duty, so no worked day gains a new mid-shift break.
+ * So the planned
+ * set and its sum are conserved to the minute, and the day cap (480), the week
+ * cap (already folded into `caps` by `capByWeek`) and the 60-minute floor hold
+ * by construction. A day below `floor` (the capacity-bound fallback) is left
+ * out and untouched. Fewer than two planned days, or no headroom (every day at
+ * its cap), is a no-op. Deterministic in `rng`: the same seed gives the same
+ * month.
+ */
+export function varyDurations(minutes: readonly number[], caps: readonly number[], floor: number, rng: Rng): number[] {
+  const out = [...minutes];
+  const active = out.map((m, i) => (m >= floor ? i : -1)).filter(i => i >= 0);
+  const n = active.length;
+  if (n < 2) return out;
+  // Each worked day drifts by at most VARY_BAND_FRACTION of its own share, so a
+  // month reads as genuinely different days without a driver swinging from a full
+  // shift to a sliver — a modest, realistic spread, not floor-to-cap. A day's
+  // receiving ceiling is the band, its own cap, and — for a single-shift day (at
+  // or under the 360-minute part cap) — the part cap, so varying never adds a
+  // mid-shift break; a day already over the part cap (an inherent split for a
+  // high-hour driver) keeps its full cap. Giving is bounded by the floor and the
+  // band. Giving and taking are balanced, so the month's total and every week cap
+  // (already folded into `caps` by `capByWeek`) are preserved to the minute while
+  // only the day-to-day shape changes. Deterministic in `rng`.
+  const bandOf = (i: number) => Math.round(minutes[i] * VARY_BAND_FRACTION);
+  const lowOf = (i: number) => Math.max(floor, minutes[i] - bandOf(i));
+  const highOf = (i: number) =>
+    Math.min(
+      caps[i],
+      minutes[i] + bandOf(i),
+      out[i] > MAX_PART_MINUTES ? caps[i] : MAX_PART_MINUTES,
+    );
+  for (let r = 0; r < n * 8; r++) {
+    const pa = rng.int(0, n - 1);
+    let pb = rng.int(0, n - 1);
+    if (pb === pa) pb = (pb + 1) % n;
+    const a = active[pa];
+    const b = active[pb];
+    const room = Math.min(out[a] - lowOf(a), highOf(b) - out[b]);
+    if (room <= 0) continue;
+    const amount = rng.int(1, room);
+    out[a] -= amount;
+    out[b] += amount;
+  }
+  return out;
+}
+
 function notPlannedPlan(
   base: Omit<DriverMonthPlan, 'planned' | 'notPlannedReason' | 'plannedMinutes' | 'assessment'>,
   reason: NotPlannedReason,
@@ -546,6 +624,15 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     const k = Math.floor(goal / MIN_DAY_MINUTES);
     chosen = k > 0 ? evenlyChosen(open.length, Math.min(k, open.length)) : [];
     minutes = spreadMinutes(chosen.map(k2 => caps[k2]), goal);
+  }
+  // The base spread water-fills, so every worked day came out with nearly the
+  // same minutes. When the run gives a seed, vary the minutes day to day - same
+  // total, same floor and week-capped ceiling - so a month is not the same
+  // shift repeated. No seed (the pure plan tests) keeps the flat base.
+  if (inputs.seed !== undefined) {
+    const chosenCaps = chosen.map(k2 => caps[k2]);
+    const rng = createRng(fnv1a32(`${inputs.seed}:driver-duration:${config.id}`));
+    minutes = varyDurations(minutes, chosenCaps, MIN_DAY_MINUTES, rng);
   }
   const plannedByIndex = new Map(chosen.map((k2, j) => [open[k2].i, minutes[j]]));
   const plannedDays = days.map((d, i) => {
