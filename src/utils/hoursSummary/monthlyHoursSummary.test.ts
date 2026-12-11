@@ -192,23 +192,27 @@ describe('4. hours only', () => {
   });
 });
 
-describe('5. generated and planned summaries do not add simulation stamps', () => {
-  it('the generated provenance has no notice or simulation field in the PDF', async () => {
+describe('5. the markers follow the provenance', () => {
+  it('simulated: the SIMULIERT notice in the header and the stamp on every page', async () => {
     const summary = buildMonthlyHoursSummary(input({ provenance: { kind: 'simuliert', shifts: 75, rides: 744 } }));
-    expect(summary.noticeLines).toEqual([]);
-    expect(summary.footerLine).toContain('Monatsbericht, 75 Schichten, 744 Fahrten');
+    expect(summary.simulated).toBe(true);
+    expect(summary.noticeLines[0]).toContain('SIMULIERT');
+    expect(summary.footerLine).toContain('Datenstand: simulierter Monat, 75 Schichten, 744 Fahrten');
     const many = buildMonthlyHoursSummary(input({
       sheets: Array.from({ length: 40 }, (_, i) => fakeSheet(i + 1)), provenance: { kind: 'simuliert', shifts: 1, rides: 1 },
     }));
     const text = await pdfText(renderMonthlyHoursSummaryPdf(many));
-    expect(pagesOf(text)).toBeGreaterThanOrEqual(2);
-    expect(text).not.toContain('SIMULIERT');
+    const pages = pagesOf(text);
+    expect(pages).toBeGreaterThanOrEqual(2);
+    // top and bottom of every page
+    expect((text.match(/SIMULIERT/g) ?? []).length).toBeGreaterThanOrEqual(pages * 2);
   });
 
-  it('the plan keeps its planning notice and has no simulation stamp', async () => {
+  it('plan: the PLANUNG notice is the first header line, and nothing says SIMULIERT', async () => {
     const summary = buildMonthlyHoursSummary(input());
+    expect(summary.simulated).toBe(false);
     expect(summary.noticeLines[0]).toBe(planningNoticeLine(GENERATED_AT));
-    expect(summary.footerLine).toContain('Datenstand: best');
+    expect(summary.footerLine).toContain('Datenstand: bestätigter Monatsplan');
     expect(await pdfText(renderMonthlyHoursSummaryPdf(summary))).not.toContain('SIMULIERT');
   });
 

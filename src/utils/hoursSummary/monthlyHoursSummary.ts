@@ -43,6 +43,8 @@ import {
   planningNoticeLine,
   type MonthlyPlanStundennachweis,
 } from '../monthlyPlanStundennachweis';
+import { SIMULATED_SHORT_NOTICE } from '../simulatedRides/marker';
+import { SIMULATED_SHEET_NOTICE } from '../simulatedRides/stundennachweisFromSim';
 
 export const HOURS_SUMMARY_TITLE = 'Monatsübersicht Arbeitsstunden';
 export const HOURS_SUMMARY_SUBTITLE = 'Zusammenfassung der Stundennachweise aller Fahrer – eine Seite für die Lohnabrechnung';
@@ -97,7 +99,7 @@ export const READING_NOTES: readonly string[] = [
 ];
 
 export type HoursSummaryProvenance =
-  | { kind: 'planung' }
+  | { kind: 'planung'; /** True when a ride behind the plan is simulated: the sheet says so too. */ simulated?: boolean }
   | { kind: 'simuliert'; shifts: number; rides: number };
 
 export interface HoursSummaryWithheld {
@@ -142,6 +144,8 @@ export interface MonthlyHoursSummary {
   summe: string[];
   /** `Nicht enthalten: <Name> – <Grund>`, one line per driver left out. */
   notIncluded: string[];
+  /** True when every page of the document must carry the SIMULIERT stamp. */
+  simulated: boolean;
   /** `Erstellt: DD.MM.YYYY HH:MM`. */
   createdLabel: string;
   /** The footer line: created, data basis, source of Personalnr. */
@@ -175,14 +179,15 @@ export function createdLabel(at: Date): string {
 
 function dataBasis(provenance: HoursSummaryProvenance): string {
   return provenance.kind === 'simuliert'
-    ? `Monatsbericht, ${provenance.shifts} Schichten, ${provenance.rides} Fahrten`
+    ? `simulierter Monat, ${provenance.shifts} Schichten, ${provenance.rides} Fahrten`
     : 'bestätigter Monatsplan';
 }
 
 function noticeLinesFor(input: BuildMonthlyHoursSummaryInput): string[] {
   const { provenance } = input;
-  if (provenance.kind === 'simuliert') return [];
+  if (provenance.kind === 'simuliert') return [SIMULATED_SHEET_NOTICE];
   const lines = [planningNoticeLine(input.generatedAt)];
+  if (provenance.simulated) lines.push(SIMULATED_SHORT_NOTICE);
   return lines;
 }
 
@@ -250,6 +255,7 @@ export function buildMonthlyHoursSummary(input: BuildMonthlyHoursSummaryInput): 
     rows: input.sheets.map((sheet, i) => rowFor(input, sheet, i)),
     summe: summeFor(input.sheets),
     notIncluded: input.withheld.map(notIncludedLine),
+    simulated: input.provenance.kind === 'simuliert' || input.provenance.simulated === true,
     createdLabel: created,
     footerLine: `${created} · Datenstand: ${dataBasis(input.provenance)} · Personalnr. aus der Fahrerkartei`,
     provenance: input.provenance,

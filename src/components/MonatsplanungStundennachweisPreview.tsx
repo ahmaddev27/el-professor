@@ -6,6 +6,7 @@
 // (utils/premiumRates.ts) priced on the clean engine's buckets.
 // No PDF export, no DB writes.
 
+import { SimulatedNotice } from './simulatedRides/SimulatedBadge';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -35,6 +36,7 @@ import { isPublicHoliday } from '../utils/germanHolidays';
 import { holidaySetForSpan as holidaySetFor } from '../utils/finalizePdfRows';
 import { PREMIUM_RATES, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
 import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
+import { writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import {
   ausgleichSettingsOf,
   exportStundennachweisAsPdf,
@@ -1108,11 +1110,11 @@ function ausgleichDisclosureOf(group: DriverGroup, ausgleich: AusgleichPlacement
   };
 }
 
-function exportDriverPdf(group: DriverGroup, month: number, year: number, bundesland: string | null | undefined, switchBufferMinutes: number): void {
+function exportDriverPdf(group: DriverGroup, month: number, year: number, bundesland: string | null | undefined, simulated: boolean, switchBufferMinutes: number): void {
   const { rows, totals, ausgleich } = buildPdfRows(group, month, year, bundesland, switchBufferMinutes);
   const MONTHS_DE_PDF = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
   exportStundennachweisAsPdf(
-    { driver: { name: group.driver_name }, month, year, rows, totals, ausgleichDisclosure: ausgleichDisclosureOf(group, ausgleich) },
+    { driver: { name: group.driver_name }, month, year, rows, totals, simulated, ausgleichDisclosure: ausgleichDisclosureOf(group, ausgleich) },
     `Stundennachweis_${group.driver_name.replace(/\s+/g, '_')}_${MONTHS_DE_PDF[month - 1]}_${year}`,
   );
 }
@@ -1147,6 +1149,7 @@ function buildPruefExportXlsx(
   trips: TripRow[],
   month: number,
   year: number,
+  simulated: boolean,
   bundesland?: string | null,
 ): void {
   const wb = XLSX.utils.book_new();
@@ -1380,7 +1383,7 @@ function buildPruefExportXlsx(
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(warnings), 'Warnungen');
 
   const MONTHS_XLSX = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
-  XLSX.writeFile(wb, `Stundennachweis_Pruefexport_${MONTHS_XLSX[month - 1]}_${year}.xlsx`);
+  writeMarkedWorkbook(wb, `Stundennachweis_Pruefexport_${MONTHS_XLSX[month - 1]}_${year}.xlsx`, simulated);
 }
 
 function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }: Props) {
@@ -1388,7 +1391,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [trips, setTrips] = useState<TripRow[]>([]);
-  // Retained for the saved record's source provenance.
+  // The trips decide: a document with any simulated ride behind it says so.
   const simulated = trips.some(trip => trip.is_simulated === true);
   const [exceptions, setExceptions] = useState<ExceptionRow[]>([]);
   const [wages, setWages] = useState<DriverWage[]>([]);
@@ -1842,7 +1845,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     if (!target) return;
     try {
       setPdfExporting(true);
-      exportDriverPdf(target, run.month, run.year, companyBundesland, switchBufferMinutes);
+      exportDriverPdf(target, run.month, run.year, companyBundesland, simulated, switchBufferMinutes);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.pdfExportFailed'));
     } finally {
@@ -1863,7 +1866,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     try {
       setPdfExporting(true);
       for (const g of targetGroups) {
-        exportDriverPdf(g, run.month, run.year, companyBundesland, switchBufferMinutes);
+        exportDriverPdf(g, run.month, run.year, companyBundesland, simulated, switchBufferMinutes);
       }
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.pdfExportFailed'));
@@ -1898,6 +1901,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
           year: run.year,
           rows: pdfRows,
           totals,
+          simulated,
           ausgleichDisclosure,
         };
         const pdfBlob = getStundennachweisBlob(pdfData);
@@ -1999,7 +2003,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     setExportError('');
     try {
       setXlsxExporting(true);
-      buildPruefExportXlsx(driverGroups, trips, run.month, run.year, companyBundesland);
+      buildPruefExportXlsx(driverGroups, trips, run.month, run.year, simulated, companyBundesland);
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.xlsxExportFailed'));
     } finally {
@@ -2056,6 +2060,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
         year: run.year,
         companyId: run.company_id ?? null,
         rows,
+        simulated,
       });
     } catch (e) {
       setExportError(e instanceof Error ? e.message : t('stn.err.driverOverviewFailed'));
@@ -2108,6 +2113,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
         className="glass-strong rounded-pane w-full max-w-6xl max-h-[92vh] flex flex-col"
         onClick={e => e.stopPropagation()}
       >
+        {simulated ? <div className="px-5 pt-4"><SimulatedNotice /></div> : null}
         <div className="flex items-start justify-between px-5 py-4 border-b border-line">
           <div className="min-w-0">
             <h3 className="text-base font-semibold flex items-center gap-2 text-fg">

@@ -231,14 +231,14 @@ describe('sheets for a placed ride', () => {
     expect(rows.find(x => String(x[last]).includes(n.noteId))).toBeDefined();
   });
 
-  it('the one-sheet Fahrtenbuch row keeps the normal 18 columns and empty position', () => {
+  it('the one-sheet Fahrtenbuch row is a normal 18-column row with an empty position and SIMULIERT in S', () => {
     const n = typed();
     const r = run([n]);
     const rows = bookRows(r);
     const mine = rows.filter(x => x.includes(n.fromAddress));
     expect(mine).toHaveLength(1);
     expect(mine[0][5]).toBe('');
-    expect(mine[0]).toHaveLength(18);
+    expect(mine[0][18]).toBe('SIMULIERT');
     const others = rows.filter(x => !x.includes(n.fromAddress)).slice(1);
     expect(others.every(x => x[5] !== '')).toBe(true);
     expect(buildMonthReport(r).payload).toBeDefined();

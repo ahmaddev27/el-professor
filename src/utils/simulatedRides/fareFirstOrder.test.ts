@@ -6,7 +6,8 @@ import { CALENDAR_MAX_WAIT_SECONDS, type FullMonthResult } from './fullMonth';
 
 /**
  * full-month/4.7.0 (08.12.2026, owner): simulated fares vary at the floor, and a
- * duty's first order comes after an idle lead-in. Invented data only.
+ * duty's first order comes after an idle lead-in. full-month/4.8.0 (11.12.2026):
+ * worked-day durations vary across the month, the monthly total conserved. Invented data only.
  */
 const YEAR = 2026;
 const MONTH = 10;
@@ -74,12 +75,17 @@ describe('a duty\'s first order comes after an idle lead-in', () => {
     expect(result.violations).toEqual([]);
   });
 
-  it('worked time still counts the planned duty: the plan is what it was before 4.7.0 and every duty works exactly its plan', () => {
+  it('worked time still counts the planned duty: the per-day plan varies (4.8.0) but every duty works exactly its plan', () => {
     const plan: Record<string, number> = {};
     for (const p of result.driverPlans) for (const d of p.days) plan[`${p.driverId}|${d.date}`] = d.plannedMinutes;
     const hash = createHash('sha256').update(JSON.stringify(Object.entries(plan).sort())).digest('hex');
-    // The plan comes from the Drivers page and draws nothing; taken on d02ede2 (full-month/4.6.0).
-    expect(hash).toBe('c2fe4f263204a9f2779e15127cce989fd7fd53cf624d96c940d7937ede072103');
+    // The monthly total per driver comes from the Drivers page; how it is spread over the days was
+    // a flat water-fill until 11.12.2026 (full-month/4.8.0), when varyDurations began redistributing
+    // it so worked days are not identical (the owner's fix). The per-driver monthly total is conserved
+    // to the minute, so the worked == plan check below still holds; driverMonthPlan.test.ts pins the
+    // conservation. The 4.6.0 value (flat spread, taken on d02ede2) was
+    // c2fe4f263204a9f2779e15127cce989fd7fd53cf624d96c940d7937ede072103.
+    expect(hash).toBe('df088c7e8ef052cfbaf3466bdd86a77afc0490745dad2205141f477820a5e3dc');
     const worked: Record<string, number> = {};
     for (const s of result.month.shifts) {
       const key = `${s.driver.id}|${s.operatingDay}`;

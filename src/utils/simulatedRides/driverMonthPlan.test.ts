@@ -13,9 +13,11 @@ import {
   planDriverMonth,
   splitDutyMinutes,
   spreadMinutes,
+  varyDurations,
   type DriverMonthInputs,
   type DriverPlanConfig,
 } from './driverMonthPlan';
+import { createRng } from './rng';
 
 const SETTINGS = { timeZone: 'Europe/Berlin', operatingDayStartHour: 4 };
 
@@ -314,5 +316,110 @@ describe('Round 8: the statutory day and week (§ 3, § 4 ArbZG)', () => {
     expect(out.slice(0, 7).reduce((a, b) => a + b, 0)).toBe(MAX_WEEK_WORK_MINUTES);
     expect(out[7]).toBe(100);
     expect(capByWeek(dates.slice(0, 5), [480, 480, 480, 480, 480])).toEqual([480, 480, 480, 480, 480]);
+  });
+});
+
+describe('varyDurations: seeded redistribution that moves no total and no cap', () => {
+  const R = () => createRng(99);
+
+  it('conserves the sum to the minute', () => {
+    const out = varyDurations([300, 300, 300, 300, 300], [450, 450, 450, 450, 450], 60, R());
+    expect(out.reduce((s, m) => s + m, 0)).toBe(1500);
+  });
+
+  it('keeps every entry within [floor, cap]', () => {
+    const caps = [450, 300, 450, 200, 450];
+    const out = varyDurations([300, 200, 300, 150, 300], caps, 60, R());
+    out.forEach((m, i) => {
+      expect(m).toBeGreaterThanOrEqual(60);
+      expect(m).toBeLessThanOrEqual(caps[i]);
+    });
+    expect(out.reduce((s, m) => s + m, 0)).toBe(1250);
+  });
+
+  it('actually varies the minutes when there is headroom (the whole point)', () => {
+    const out = varyDurations([300, 300, 300, 300, 300], [450, 450, 450, 450, 450], 60, R());
+    expect(new Set(out).size).toBeGreaterThan(1);
+  });
+
+  it('is a no-op when every day already sits at its cap (capacity-bound)', () => {
+    expect(varyDurations([450, 450, 450], [450, 450, 450], 60, R())).toEqual([450, 450, 450]);
+  });
+
+  it('is a no-op with fewer than two active days', () => {
+    expect(varyDurations([300], [450], 60, R())).toEqual([300]);
+    expect(varyDurations([40, 40], [450, 450], 60, R())).toEqual([40, 40]); // both below floor -> inactive
+  });
+
+  it('leaves a sub-floor entry untouched and conserves the active sum', () => {
+    const out = varyDurations([40, 300, 300, 300], [450, 450, 450, 450], 60, R());
+    expect(out[0]).toBe(40); // below the floor, never a transfer partner
+    expect(out[1] + out[2] + out[3]).toBe(900);
+    [out[1], out[2], out[3]].forEach(m => expect(m).toBeGreaterThanOrEqual(60));
+  });
+
+  it('is deterministic in its rng', () => {
+    const a = varyDurations([300, 300, 300, 300], [450, 450, 450, 450], 60, createRng(7));
+    const b = varyDurations([300, 300, 300, 300], [450, 450, 450, 450], 60, createRng(7));
+    expect(a).toEqual(b);
+  });
+});
+
+describe('class 1b: a run seed varies the day minutes, keeping the total and every cap', () => {
+  const DAY_CAP = dayCapacityMinutes(480); // ANNA's 08:00-16:00 window
+
+  it('does not plan the same minutes on every worked day, yet keeps the exact monthly total', () => {
+    const p = planDriverMonth(ANNA, inputs({ seed: 4711 }));
+    const ds = planned(p);
+    expect(ds).toHaveLength(22); // every worked day still planned (>= floor)
+    expect(p.plannedMinutes).toBe(6600); // the no-seed total, unchanged
+    expect(new Set(ds.map(d => d.plannedMinutes)).size).toBeGreaterThan(1); // the defect was: all identical
+  });
+
+  it('keeps every planned day between the floor and its week-capped ceiling', () => {
+    for (const d of planned(planDriverMonth(ANNA, inputs({ seed: 4711 })))) {
+      expect(d.plannedMinutes).toBeGreaterThanOrEqual(MIN_DAY_MINUTES);
+      expect(d.plannedMinutes).toBeLessThanOrEqual(Math.min(DAY_CAP, MAX_PART_MINUTES));
+    }
+  });
+
+  it('puts no more than 48 hours in any ISO week after the variation', () => {
+    const byWeek = new Map<string, number>();
+    for (const d of planned(planDriverMonth(ANNA, inputs({ seed: 4711 })))) {
+      byWeek.set(isoWeekStart(d.date), (byWeek.get(isoWeekStart(d.date)) ?? 0) + d.plannedMinutes);
+    }
+    for (const minutes of byWeek.values()) expect(minutes).toBeLessThanOrEqual(MAX_WEEK_WORK_MINUTES);
+  });
+
+  it('is deterministic: the same seed and driver give the same month', () => {
+    expect(planDriverMonth(ANNA, inputs({ seed: 4711 })).days).toEqual(planDriverMonth(ANNA, inputs({ seed: 4711 })).days);
+  });
+
+  it('a different seed gives a different distribution but the same total', () => {
+    const a = planDriverMonth(ANNA, inputs({ seed: 4711 }));
+    const b = planDriverMonth(ANNA, inputs({ seed: 1234 }));
+    expect(b.plannedMinutes).toBe(a.plannedMinutes);
+    expect(b.days).not.toEqual(a.days);
+  });
+
+  it('with no seed the flat base stands unchanged (the pure-plan path)', () => {
+    for (const d of planned(planDriverMonth(ANNA, inputs()))) expect(d.plannedMinutes).toBe(300);
+  });
+});
+
+describe('varyDurations: the part-cap clamp (no new mid-shift split)', () => {
+  it('never lifts a single-shift day over the 360-minute part cap', () => {
+    // every base is a single shift (<= 360) with generous caps; no day may cross 360
+    const out = varyDurations([300, 300, 300, 300], [480, 480, 480, 480], 60, createRng(7));
+    out.forEach(m => expect(m).toBeLessThanOrEqual(MAX_PART_MINUTES));
+    expect(out.reduce((s, m) => s + m, 0)).toBe(1200);
+  });
+
+  it('keeps an already-split day over the part cap when nothing can absorb its minutes', () => {
+    // every day sits at its own ceiling, so no minute can move; the 480-minute
+    // split day is retained above the 360-minute part cap
+    const out = varyDurations([480, 360, 360, 360], [480, 360, 360, 360], 60, createRng(7));
+    expect(out).toEqual([480, 360, 360, 360]);
+    expect(Math.max(...out)).toBeGreaterThan(MAX_PART_MINUTES);
   });
 });

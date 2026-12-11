@@ -8,6 +8,7 @@ import {
 import { useToast } from '../contexts/ToastContext';
 import { format } from 'date-fns';
 import { useTranslation } from '../contexts/LanguageContext';
+import { findSimulationMarker } from '../utils/simulatedRides/marker';
 import { transitionArrow, type TranslationKey } from '../i18n';
 import {
   REVIEW_REASONS,
@@ -473,6 +474,12 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
 
         console.log('[Fahrtenbuch] Sheet names:', wb.SheetNames);
         const sheetName = wb.SheetNames[0];
+        // Before the bytes are kept or the fingerprint is asked for: a file that
+        // says it is simulated must leave nothing behind in this dialog.
+        if (findSimulationMarker(wb, sheetName) !== null) {
+          setParseError(t('imp.error.simulatedFile'));
+          return;
+        }
         setRawXlsxBytes(data);
         void checkFileFingerprint(data);
         setSourceSheetName(sheetName || 'Sheet1');

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_LIMITS, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { FullMonthResult } from './fullMonth';
+import { SIMULATED_FILE_PREFIX, SIMULATED_NOTICE, SIMULATED_SHEET_NAME } from './marker';
 import {
-  SHEET_CANCELLED, SHEET_CHECKS, SHEET_DAYS, SHEET_DECISIONS, SHEET_DRIVERS,
+  LABEL_HEADER, LABEL_VALUE, SHEET_CANCELLED, SHEET_CHECKS, SHEET_DAYS, SHEET_DECISIONS, SHEET_DRIVERS,
   SHEET_EVENTS, SHEET_RIDES, SHEET_ROUTES, SHEET_SOURCE, SHEET_VEHICLES, TOTAL_LABEL,
   buildMonthReport, contractProblem, labelled, monthTotals, payloadCost, reconcile, totalsByDriver, totalsByVehicle,
 } from './monthWorkbook';
@@ -49,16 +50,25 @@ describe.each(CASES)('the month report, %s', (_label, year, m, dayCount) => {
     book = readBack(result);
   });
 
-  it('has the contracted sheets and a plain report name', () => {
-    expect(book.names).toEqual(OPERATIONAL_SHEET_ORDER);
+  it('has the sheets in the contracted order and the SIMULIERT notice last', () => {
+    expect(book.names).toEqual([...OPERATIONAL_SHEET_ORDER, SIMULATED_SHEET_NAME]);
+    expect(book.names[book.names.length - 1]).toBe(SIMULATED_SHEET_NAME);
     for (const name of book.names) expect(name.length).toBeLessThanOrEqual(CONTRACT_LIMITS.maxSheetNameLength);
-    expect(book.report.fileName).not.toContain('SIMULIERT');
+    expect(book.report.fileName.startsWith(SIMULATED_FILE_PREFIX)).toBe(true);
     expect(book.report.fileName).toContain(`Betriebsbericht_${year}-${String(m).padStart(2, '0')}_4711`);
     expect(book.report.payload.sheets.every(s => s.header === true)).toBe(true);
   });
 
-  it('keeps each data sheet in its own tabular shape', () => {
-    for (const sheet of book.report.payload.sheets) expect(sheet.rows.length).toBeGreaterThan(1);
+  it('puts the label in the first column of EVERY row of every sheet', () => {
+    for (const sheet of book.report.payload.sheets) {
+      if (sheet.name === SIMULATED_SHEET_NAME) {
+        expect(sheet.rows).toEqual([[SIMULATED_NOTICE]]);
+        continue;
+      }
+      expect(sheet.rows[0][0], sheet.name).toBe(LABEL_HEADER);
+      expect(sheet.rows.length, sheet.name).toBeGreaterThan(1);
+      for (const [i, row] of sheet.rows.slice(1).entries()) expect(row[0], `${sheet.name} row ${i + 2}`).toBe(LABEL_VALUE);
+    }
   });
 
   it('keeps every number bare and every cell a string, a number or empty', () => {
@@ -118,7 +128,7 @@ describe.each(CASES)('the month report, %s', (_label, year, m, dayCount) => {
   it('prints one route row per check, with no summary above the header', () => {
     const rows = book.report.payload.sheets.find(s => s.name === SHEET_ROUTES)!.rows;
     expect(rows).toHaveLength(result.routeChecks.length + 1);
-    expect(rows[0][1]).toBe('Gruppe');
+    expect(rows[0][1]).toBe('Gruppierung');
   });
 
   it('fits the contract, and the cost of this month is below every limit', () => {
@@ -204,7 +214,7 @@ const ONLY_D1: Record<'report' | 'closing' | 'operational', string[]> = {
   ],
   closing: [
     'Kalendermonat | Unternehmensanteil (EUR, berechnet, nicht gebucht)',
-    'Pruefung und Herkunft | ABGELEITET: Umsatz, Aktionen, Bargeld, Trinkgeld importiert; Anteil berechnet; erzeugte Fahrpreise',
+    'Pruefung und Herkunft | ABGELEITET: Umsatz, Aktionen, Bargeld, Trinkgeld importiert; Anteil berechnet; Fahrpreise simuliert',
     'Pruefung und Herkunft | Anteil',
     'Pruefung und Herkunft | Anteil: Bedeutung',
     'Pruefung und Herkunft | Anteil: Grundlage',
@@ -283,9 +293,9 @@ describe('the decisions and the source sheet', () => {
     expect(text).toContain(result.provenance.generatorVersion);
     expect(text).toContain('Fahrzeit gemessen | Ja');
     expect(text).toContain('Routing: berechnete Paare');
-    expect(text).toContain('generiert');
-    expect(text).toContain('VERIFICATION_INCOMPLETE');
-    expect(text).not.toContain('SIMULIERT');
+    expect(text).toContain('simuliert');
+    expect(text).toContain('kein Nachweis');
+    expect(text).toContain(SIMULATED_NOTICE);
   });
 });
 
@@ -299,6 +309,6 @@ describe('the contract limits', () => {
   });
 
   it('labelled() never lets a blank row through unlabelled', () => {
-    expect(labelled([['a'], [], ['b']])).toEqual([['a'], [], ['b']]);
+    expect(labelled([['a'], [], ['b']]).map(r => r[0])).toEqual([LABEL_HEADER, LABEL_VALUE, LABEL_VALUE]);
   });
 });

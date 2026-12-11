@@ -45,10 +45,14 @@ describe('a calendar month holds no declined order', () => {
   // Taken on the code before the declined-orders path was removed, with the
   // switch off: the removal must leave every ride, shift and figure as it was.
   // Moved 08.12.2026 (full-month/4.7.0: fare noise after the floor, a duty's first order after an
-  // idle lead-in): every ride draw moves, so the fingerprint does. It is the new actual value, taken
-  // after reading the diff (same duties and worked minutes, fewer rides, different fares and times).
-  // The value it replaced is 491d5b68b7ee043dea3897a5c43bd8a61eafba06c922c934df83347041a755fe.
-  const PINNED = 'a7959212368509847938c70f624f1bea5184a3347f58bab7d0dfdc4560e6c98f';
+  // idle lead-in): every ride draw moves, so the fingerprint does.
+  // Moved again 11.12.2026 (full-month/4.8.0): worked days no longer share one duration -
+  // varyDurations redistributes each driver's planned minutes across the month (the owner's fix
+  // for identical daily durations). The per-driver monthly total is conserved to the minute
+  // (measured seed 4711: plan == worked == 4154 for both drivers, 0 refusals, 0 violations), and
+  // only durations, ride draws, fares and times move. It is the new actual value, after that diff.
+  // The 4.7.0 value it replaced was a7959212368509847938c70f624f1bea5184a3347f58bab7d0dfdc4560e6c98f.
+  const PINNED = '4cdadb18979c600c2d8f5b5051faef36f8efbaa9614912cdb4ed5374822698e2';
 
   it('a default month is byte-identical to the one the code drew before the removal', () => {
     expect(fingerprint(run())).toBe(PINNED);
@@ -78,7 +82,10 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // Moved 08.12.2026 (full-month/4.7.0), as PINNED above; the 8b5cf69 value was
   // af23f30cf612513a5bc732091b0d0c01a02166a78dd9b72e5e7bb18c9dcdbc13. The 4.7.0 value is this
   // code's own actual, no longer comparable with 8b5cf69.
-  const UI_PINNED = '5ab43744e0b65f61190b569012462ccc3819bbd4a3256be471739fd738e5dc1f';
+  // Moved again 11.12.2026 (full-month/4.8.0: varyDurations varies worked-day durations, the
+  // monthly total conserved), as PINNED above; the 4.7.0 value was
+  // 5ab43744e0b65f61190b569012462ccc3819bbd4a3256be471739fd738e5dc1f.
+  const UI_PINNED = '03d3ddad05627286722808cfc727b63cb355a6ea125f9eecb91511b5ecc1b50c';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const facts = (id: string): DriverPlanningFacts => ({ id,

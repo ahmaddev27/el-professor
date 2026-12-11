@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import * as XLSX from 'xlsx';
 import { toCents } from '../money';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { resolveShareRate, type ShareSetting } from './monthlyRate';
 import { shareSettingForRun } from './calendarRun';
+import { SIMULATED_SHEET_NAME, findSimulationMarker } from './marker';
 import {
   AUDITOR_SHEET_NAME,
   CLOSING_SHEET_CALENDAR,
@@ -153,6 +155,12 @@ const column = (rows: Rows, header: string): number => {
 };
 const cents = (v: unknown): number => toCents(Number(v));
 const checkValue = (rows: Rows, what: string): unknown => rows.find(r => r[2] === what)?.[3];
+const book = (rows: unknown[][]): XLSX.WorkBook => {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Sheet1');
+  return wb;
+};
+
 const month = run();
 const closing = buildMonthClosing(month);
 const rides = closing.payload.sheets.find(s => s.name === CLOSING_SHEET_RIDES)!.rows as Rows;
@@ -162,13 +170,14 @@ const totalRow = calendar[calendar.length - 1];
 describe('the workbook as a whole', () => {
   it('is named with the month, seed and verdict, and holds the seven sheets in the auditor\'s order, the notice last', () => {
     const verdict = verifyMonth(month).verdict;
-    expect(closing.fileName).toBe(`Monatsabschluss_2026-09_2713_${verdict}.xlsx`);
+    expect(closing.fileName).toBe(`SIMULIERT_Monatsabschluss_2026-09_2713_${verdict}.xlsx`);
     expect(closing.payload.sheets.map(s => s.name)).toEqual(CLOSING_SHEET_ORDER);
+    expect(CLOSING_SHEET_ORDER[CLOSING_SHEET_ORDER.length - 1]).toBe(SIMULATED_SHEET_NAME);
     expect(Object.keys(AUDITOR_SHEET_NAME)).toEqual(CLOSING_SHEET_ORDER.slice(0, 7));
   });
 
   it('labels every row of every data sheet with where it came from, in the first column', () => {
-    for (const sheet of closing.payload.sheets) {
+    for (const sheet of closing.payload.sheets.filter(s => s.name !== SIMULATED_SHEET_NAME)) {
       expect(sheet.rows[0][0], sheet.name).toBe('Kennzeichnung');
       for (const row of sheet.rows.slice(1)) expect(Object.values(LABEL), sheet.name).toContain(row[0]);
     }
@@ -241,7 +250,7 @@ describe('the sheets reconcile with each other (sheets 1, 4 and 6)', () => {
   it('the simulated fares of sheet 1 are the calendar total and the day summaries', () => {
     const sheet1 = rides.filter(r => r[0] === LABEL.simulated && r[status] === STATUS_WORD.completed)
       .reduce((n, r) => n + cents(r[fare]), 0);
-    expect(cents(totalRow[at('Fahrpreise generiert (EUR)')])).toBe(sheet1);
+    expect(cents(totalRow[at('Fahrpreise simuliert (EUR)')])).toBe(sheet1);
     expect(sheet1).toBe(month.days.reduce((n, d) => n + d.fareCents, 0));
   });
 
@@ -274,7 +283,7 @@ describe('the sheets reconcile with each other (sheets 1, 4 and 6)', () => {
   });
 
   it('the tips placed on rides and the share are the reconciliation\'s figures', () => {
-    expect(cents(totalRow[at('Trinkgeld generiert (EUR)')])).toBe(month.financial.totals.tipsAllocatedCents);
+    expect(cents(totalRow[at('Trinkgeld simuliert (EUR)')])).toBe(month.financial.totals.tipsAllocatedCents);
     expect(cents(totalRow[at(SHARE_HEADER)])).toBe(month.financial.totals.shareCents);
     expect(month.financial.totals.shareCents).toBeGreaterThan(0);
   });
@@ -299,10 +308,10 @@ describe('sheets 2 and 5: shifts and empty drives', () => {
     const [header, row] = shiftsSheetRows(stretched);
     expect(row[header.indexOf('Pausen')]).toMatch(/^Pause erforderlich, nicht geplant/);
     expect(row[header.indexOf('Abweichung')]).toBe('Ende 20 Min nach dem geplanten Ende');
-    expect(row[header.indexOf('Dienststunden (generiert)')]).toBe(6.67);
+    expect(row[header.indexOf('Dienststunden (simuliert)')]).toBe(6.67);
     expect(row[header.indexOf('Status')]).toBe('zu pruefen');
     const ordinary = shifts.find(r => r[column(shifts, 'Schicht-ID')] === s0.id)!;
-    expect(ordinary[column(shifts, 'Status')]).toBe('GENERIERT - kein Arbeitszeitnachweis');
+    expect(ordinary[column(shifts, 'Status')]).toBe('SIMULIERT - kein Arbeitszeitnachweis');
   });
 
   it('each shift\'s empty kilometres are the sum of its empty drives', () => {
@@ -420,9 +429,9 @@ describe('negatives: a missing input is said, never a fabricated zero', () => {
     const uber = sheetOf(month, CLOSING_SHEET_UBER);
     const row = uber.find(r => r[column(uber, 'Zeilenart')] === 'Tag' && r[column(uber, 'Fahrer-ID')] === ALPHA && r[column(uber, 'Datum')] === '2026-09-08')!;
     expect(cents(row[column(uber, 'Trinkgeld importiert (EUR)')])).toBeGreaterThan(0);
-    expect(cents(row[column(uber, 'Trinkgeld verteilt (EUR, generiert)')])).toBe(0);
+    expect(cents(row[column(uber, 'Trinkgeld verteilt (EUR, simuliert)')])).toBe(0);
     expect(row[column(uber, 'Status')]).toBe('INCOMPLETE');
-    expect(row[column(uber, 'Hinweise')]).toMatch(/Trinkgeld: keine erzeugte Fahrt/);
+    expect(row[column(uber, 'Hinweise')]).toMatch(/Trinkgeld: keine simulierte Fahrt/);
   });
 
   it('real trips not read: sheet 7 says so instead of naming no import', () => {
@@ -555,6 +564,22 @@ describe('sheet 4: the gap between Uber\'s turnover and the fares is shown, neve
     const gapOf = (r: FullMonthResult) => dayRows(r).find(x => x[at('Fahrer-ID')] === ALPHA && x[at('Datum')] === '2026-09-10')![at(FARE_GAP_HEADER)];
     const umsatz = UBER.days.find(d => d.driverId === ALPHA && d.date === '2026-09-10')!.figures.umsatzCents;
     expect(cents(gapOf(other)) - cents(gapOf(month))).toBe(umsatz);
+  });
+});
+
+describe('the closing cannot be taken back in as a real Fahrtenbuch', () => {
+  const first = (wb: XLSX.WorkBook) => findSimulationMarker(wb, wb.SheetNames[0]);
+
+  it('a Fahrtenbuch sheet holding only real trips is refused once the notice sheet is gone', () => {
+    const realOnly = rides.filter((r, i) => i === 0 || r[0] === LABEL.imported);
+    expect(realOnly.length).toBeGreaterThan(1);
+    expect(first(book(realOnly))).toBe('label_column');
+  });
+
+  it('every sheet on its own is refused', () => {
+    for (const sheet of closing.payload.sheets) {
+      expect(first(book(sheet.rows as unknown[][])), sheet.name).not.toBeNull();
+    }
   });
 });
 

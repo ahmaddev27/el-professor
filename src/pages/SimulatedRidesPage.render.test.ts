@@ -196,15 +196,15 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
 });
 vi.mock('../utils/simulatedRides/monthWorkbook', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/monthWorkbook')>()),
-  buildMonthReport: (result: unknown, _verification?: unknown, naming?: unknown) => { world.built.push(result); world.namings.push(naming); return { fileName: 'test.xlsx', payload: { version: 1, sheets: [] } }; },
+  buildMonthReport: (result: unknown, _verification?: unknown, naming?: unknown) => { world.built.push(result); world.namings.push(naming); return { fileName: 'SIMULIERT_test.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
 vi.mock('../utils/simulatedRides/operationalReport', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/operationalReport')>()),
-  buildOperationalReport: (result: unknown) => { world.built.push(result); return { fileName: 'betrieb.xlsx', payload: { version: 1, sheets: [] } }; },
+  buildOperationalReport: (result: unknown) => { world.built.push(result); return { fileName: 'SIMULIERT_betrieb.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
 vi.mock('../utils/simulatedRides/monthClosing', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/monthClosing')>()),
-  buildMonthClosing: (result: unknown) => { world.built.push(result); return { fileName: 'abschluss.xlsx', payload: { version: 1, sheets: [] } }; },
+  buildMonthClosing: (result: unknown) => { world.built.push(result); return { fileName: 'SIMULIERT_abschluss.xlsx', payload: { version: 1, sheets: [] } }; },
 }));
 vi.mock('../lib/exportService', async importActual => ({
   ...(await importActual<typeof import('../lib/exportService')>()),
@@ -336,17 +336,17 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(text).toContain('Kein Anteilssatz festgelegt');
     expect(world.generatorSettings).toEqual([{ shareSetting: null, returnToBase: false }]);
 
-    const download = button(renderer.root, 'Fahrtenbuch herunterladen');
+    const download = button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)');
     expect(download.props.disabled).toBeFalsy();
     await act(async () => { download.props.onClick(); });
-    const operational = button(renderer.root, 'Betriebsbericht herunterladen (Pr\u00fcfbl\u00e4tter, intern)');
+    const operational = button(renderer.root, 'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)');
     await act(async () => { operational.props.onClick(); });
-    const closing = button(renderer.root, 'Monatsabschluss mit echten Fahrten herunterladen');
+    const closing = button(renderer.root, 'Monatsabschluss herunterladen (SIMULIERT, mit echten Fahrten)');
     await act(async () => { closing.props.onClick(); });
     expect(world.delivered).toEqual([
-      [{ version: 1, sheets: [] }, 'test.xlsx'],
-      [{ version: 1, sheets: [] }, 'betrieb.xlsx'],
-      [{ version: 1, sheets: [] }, 'abschluss.xlsx'],
+      [{ version: 1, sheets: [] }, 'SIMULIERT_test.xlsx'],
+      [{ version: 1, sheets: [] }, 'SIMULIERT_betrieb.xlsx'],
+      [{ version: 1, sheets: [] }, 'SIMULIERT_abschluss.xlsx'],
     ]);
     // All three are built from the month on screen, never from a second run.
     expect(new Set(world.built).size).toBe(1);
@@ -360,11 +360,11 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    const label = 'Fahrtenbuch + Stundennachweise + Monats\u00fcbersicht (ZIP)';
+    const label = 'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)';
     world.zipServiceFails = true;
     await act(async () => { button(renderer.root, label).props.onClick(); });
     await settle(() => world.zipFailures.length > 0);
-    expect(world.zipFailures).toEqual(['Fahrtenbuch_und_Stundennachweise_2026-02_' + world.runSeeds[0] + '.zip']);
+    expect(world.zipFailures).toEqual(['SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_' + world.runSeeds[0] + '.zip']);
     expect(world.zipDownloads).toEqual([]);
     world.zipServiceFails = false;
     const callsBefore = fake.calls.length;
@@ -373,7 +373,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     // A download writes nothing: no insert, upsert, update, delete or rpc caused by the click.
     const caused = fake.calls.slice(callsBefore).filter(c => c.table.startsWith('rpc:') || ['insert', 'upsert', 'update', 'delete'].includes(c.op));
     expect(caused).toEqual([]);
-    expect(world.zipDownloads[0]).toMatch(/^Fahrtenbuch_und_Stundennachweise_2026-02_.*\.zip$/);
+    expect(world.zipDownloads[0]).toMatch(/^SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-02_.*\.zip$/);
     // The three existing downloads are untouched by the fourth.
     expect(world.delivered).toEqual([]);
   });
@@ -384,7 +384,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID fehlt');
-    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen').props.onClick(); });
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
     expect(world.namings).toEqual([{ uberOrgUuid: null }]);
   });
 
@@ -396,7 +396,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(collect(renderer.root)).toContain('Die Uber-Organisations-ID konnte nicht gelesen werden');
     expect(collect(renderer.root)).not.toContain('Die Uber-Organisations-ID fehlt');
-    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen').props.onClick(); });
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
     expect(world.namings).toEqual([{ uberOrgUuid: null }]);
   });
 
@@ -409,7 +409,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     const text = collect(renderer.root);
     expect(text).not.toContain('Die Uber-Organisations-ID fehlt');
     expect(text).not.toContain('nicht „VALIDATED FOR EXPORT“');
-    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen').props.onClick(); });
+    await act(async () => { button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.onClick(); });
     expect(world.namings).toEqual([{ uberOrgUuid: '5b0a0000-0000-4000-8000-00000000dd01' }]);
   });
 
@@ -526,9 +526,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(collect(renderer.root)).toContain('verletzt 1 Regel(n)');
-    expect(button(renderer.root, 'Fahrtenbuch herunterladen').props.disabled).toBe(true);
-    expect(button(renderer.root, 'Betriebsbericht herunterladen (Pr\u00fcfbl\u00e4tter, intern)').props.disabled).toBe(true);
-    expect(button(renderer.root, 'Monatsabschluss mit echten Fahrten herunterladen').props.disabled).toBe(true);
+    expect(button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)').props.disabled).toBe(true);
+    expect(button(renderer.root, 'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)').props.disabled).toBe(true);
+    expect(button(renderer.root, 'Monatsabschluss herunterladen (SIMULIERT, mit echten Fahrten)').props.disabled).toBe(true);
     expect(collect(renderer.root)).toContain('NOT_VALIDATED');
   });
 
@@ -580,7 +580,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     const before = fake.calls.length;
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht simuliert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht generiert');
+    expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht simuliert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht simuliert');
     // Read only, real rows only, around the month; the reader drops a simulated row that still arrives.
     const trips = fake.calls.slice(before).filter(c => c.table === 'fahrtenbuch_trips' && !c.filters.includes('eq:trip_status'));
     expect(trips.map(c => c.op)).toEqual(['select']);
