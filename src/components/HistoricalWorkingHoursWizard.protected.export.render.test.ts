@@ -90,13 +90,6 @@ vi.mock('../utils/simulatedRides/marker', async importOriginal => ({
   ...(await importOriginal<typeof import('../utils/simulatedRides/marker')>()),
   writeMarkedWorkbook: (wb: unknown, fileName: string) => { fake.written.push({ wb, fileName }); },
 }));
-vi.mock('xlsx', async importOriginal => {
-  const real = await importOriginal<typeof import('xlsx')>();
-  return {
-    ...real,
-    writeFile: (wb: unknown, fileName: string) => { fake.written.push({ wb, fileName }); },
-  };
-});
 vi.mock('../utils/historicalProtectedTrips', async importOriginal => {
   const real = await importOriginal<typeof import('../utils/historicalProtectedTrips')>();
   return {

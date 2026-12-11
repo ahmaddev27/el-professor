@@ -251,8 +251,14 @@ describe('class 17: a real driver-day is actual, never simulated over', () => {
     expect(control.month.shifts.some(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-09')).toBe(true);
     const dawn = read([row({ id: 'dawn', trip_date: '2026-09-10', start_at: '2026-09-10T03:00:00Z', end_at: '2026-09-10T03:30:00Z' })]);
     const rested = run({ drivers: evening, realTrips: dawn });
-    expect(rested.month.shifts.filter(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-09')).toEqual([]);
-    expect(rested.refusals).toContainEqual({ day: '2026-09-09', reason: 'driver_resting', driverId: ALPHA });
+    // 4.8.0 (11.12.2026): durations vary now, so a short shift can fill the free 16:00-18:00 gap before
+    // the rest window instead of the day going empty. The invariant is the rest, not the absence of a
+    // shift: any 09-09 shift ends by 18:00 (the 11 h rest before the 05:00 trip on the 10th), and nothing
+    // is violated. (Before 4.8.0 the flat share was always > 120 min, so no shift fit and the day was empty.)
+    const restBoundary = Date.parse('2026-09-10T03:00:00Z') - rested.provenance.options.minDriverRestMinutes * 60_000;
+    const evening9 = rested.month.shifts.filter(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-09');
+    for (const s of evening9) expect(s.plannedEndMs ?? s.endMs).toBeLessThanOrEqual(restBoundary);
+    if (evening9.length === 0) expect(rested.refusals).toContainEqual({ day: '2026-09-09', reason: 'driver_resting', driverId: ALPHA });
     expect(rested.violations).toEqual([]);
   });
 
@@ -263,7 +269,7 @@ describe('class 17: a real driver-day is actual, never simulated over', () => {
   });
 
   it('the verdict check passes and names what it left alone; the run id knows the trips were there', () => {
-    expect(kept(withReal)).toMatchObject({ outcome: 'passed', detail: '4 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht generiert' });
+    expect(kept(withReal)).toMatchObject({ outcome: 'passed', detail: '4 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht simuliert' });
     expect(withReal.provenance.realTrips).toMatchObject({ trips: 4, driverDays: 1, unattributed: 0, unreadableAmounts: 0 });
     expect(withReal.provenance.runId).not.toBe(without.provenance.runId);
     expect(kept(without)).toMatchObject({ outcome: 'passed', detail: 'keine echten Fahrten im Monat' });

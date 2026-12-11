@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as XLSX from 'xlsx';
 import type { FahrtenbuchTrip } from '../../hooks/useFahrtenbuch';
 import { exportFahrtenbuch, exportFahrtenbuchAudit } from '../fahrtenbuchExport';
+import { SIMULATED_FILE_PREFIX, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, hasSimulatedRides, simulatedFileName } from './marker';
 
 const written: { wb: XLSX.WorkBook; name: string }[] = [];
 
@@ -27,20 +28,49 @@ function trip(over: Partial<FahrtenbuchTrip> = {}): FahrtenbuchTrip {
   } as unknown as FahrtenbuchTrip;
 }
 
+const firstColumn = (wb: XLSX.WorkBook, sheet: string): unknown[] =>
+  XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sheet], { header: 1 }).flat();
+
 beforeEach(() => { written.length = 0; });
 
-describe('Fahrtenbuch exports do not add simulation markers', () => {
-  it('keeps the source file name and sheet name for simulated rides', () => {
+describe('the marker in the Fahrtenbuch XLSX', () => {
+  it('a file built from a simulated ride carries the notice: sheet first, a line under the data, the file name', () => {
     exportFahrtenbuch({ trips: [trip({ is_simulated: true })], month: 9, year: 2026, importFileName: 'Fahrtenbuch.xlsx', sourceSheetName: 'Sheet1' });
+    const { wb, name } = written[0];
+    expect(name).toBe(`${SIMULATED_FILE_PREFIX}Fahrtenbuch.xlsx`);
+    expect(wb.SheetNames[0]).toBe(SIMULATED_SHEET_NAME);
+    expect(firstColumn(wb, SIMULATED_SHEET_NAME)).toContain(SIMULATED_NOTICE);
+    expect(firstColumn(wb, 'Sheet1')).toContain(SIMULATED_NOTICE);
+  });
+
+  it('the audit workbook says so too', () => {
+    exportFahrtenbuchAudit({ trips: [trip({ is_simulated: true })], month: 9, year: 2026 });
+    expect(written[0].wb.SheetNames[0]).toBe(SIMULATED_SHEET_NAME);
+    expect(written[0].name.startsWith(SIMULATED_FILE_PREFIX)).toBe(true);
+  });
+
+  it('one simulated ride among real ones is enough', () => {
+    exportFahrtenbuch({ trips: [trip(), trip({ id: 't2', is_simulated: true })], month: 9, year: 2026, sourceSheetName: 'Sheet1' });
+    expect(written[0].wb.SheetNames[0]).toBe(SIMULATED_SHEET_NAME);
+  });
+
+  it('control: real rides are exported exactly as before, with no notice anywhere', () => {
+    exportFahrtenbuch({ trips: [trip(), trip({ id: 't2', is_simulated: false })], month: 9, year: 2026, importFileName: 'Fahrtenbuch.xlsx', sourceSheetName: 'Sheet1' });
     const { wb, name } = written[0];
     expect(name).toBe('Fahrtenbuch.xlsx');
     expect(wb.SheetNames).toEqual(['Sheet1']);
-    expect(JSON.stringify(XLSX.utils.sheet_to_json(wb.Sheets.Sheet1, { header: 1 }))).not.toMatch(/SIMULIERT|GENERIERT/);
+    expect(firstColumn(wb, 'Sheet1')).not.toContain(SIMULATED_NOTICE);
+  });
+});
+
+describe('marker helpers', () => {
+  it('hasSimulatedRides is true only for an explicit true', () => {
+    expect(hasSimulatedRides([{}, { is_simulated: null }, { is_simulated: false }])).toBe(false);
+    expect(hasSimulatedRides([{}, { is_simulated: true }])).toBe(true);
   });
 
-  it('keeps the audit export unprefixed', () => {
-    exportFahrtenbuchAudit({ trips: [trip({ is_simulated: true })], month: 9, year: 2026 });
-    expect(written[0].name.startsWith('Audit_')).toBe(true);
-    expect(written[0].name).not.toContain('SIMULIERT');
+  it('the file name prefix is added once', () => {
+    expect(simulatedFileName('a.xlsx')).toBe('SIMULIERT_a.xlsx');
+    expect(simulatedFileName('SIMULIERT_a.xlsx')).toBe('SIMULIERT_a.xlsx');
   });
 });

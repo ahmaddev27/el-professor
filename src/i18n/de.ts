@@ -7198,6 +7198,7 @@ export const de = {
   'passkey.unnamed':                  'Unbenannter Passkey',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'imp.error.simulatedFile': 'Diese Datei ist als SIMULIERT gekennzeichnet (Fahrtengenerator). Simulierte Fahrten sind keine echten Fahrten und werden nicht als Fahrtenbuch importiert.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.advanced':                 'Erweitert: Zeitzone, Betriebstag, Schichten, Sicherheitsreserve',
@@ -7455,7 +7456,7 @@ export const de = {
   'simrides.settings.title':            'Simulationseinstellungen des Unternehmens',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadClosing': 'Monatsabschluss mit echten Fahrten herunterladen',
+  'simrides.cal.result.downloadClosing': 'Monatsabschluss herunterladen (SIMULIERT, mit echten Fahrten)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.reason.simulated_without_uber': 'Simulierte Fahrten an Tagen, für die Uber keine Zeile des Fahrers meldet',
@@ -7630,9 +7631,9 @@ export const de = {
   'simrides.settings.seedRefused':         'Die Einstellungen wurden nicht gespeichert: Der gespeicherte Zufallswert ist ungültig. Wählen Sie den Anteil erneut aus und speichern Sie noch einmal.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadBook': 'Fahrtenbuch herunterladen',
-  'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports.',
-  'simrides.cal.result.downloadSupport': 'Betriebsbericht herunterladen (Pr\u00fcfbl\u00e4tter, intern)',
+  'simrides.cal.result.downloadBook':     'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)',
+  'simrides.cal.result.downloadBookHint': 'Eine Tabelle in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Blattname, Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt.',
+  'simrides.cal.result.downloadSupport':  'Betriebsbericht herunterladen (Prüfblätter, intern, SIMULIERT)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.tariffImplausible': 'Tarif: Standard (Messung nicht plausibel)',
@@ -8041,8 +8042,8 @@ export const de = {
   'abr.handover.replacesWeekly': 'Bereits erfasste Beträge einzelner Wochen werden beim Speichern ersetzt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.result.downloadZip': 'Fahrtenbuch + Stundennachweise (ZIP)',
-  'simrides.cal.result.downloadZipHint': 'Ein ZIP mit dem Fahrtenbuch und je Fahrer einem Stundennachweis als PDF.',
+  'simrides.cal.result.downloadZip':     'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipHint': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, und je Fahrer einem Stundennachweis als PDF. Die Stunden stammen aus den geplanten Diensten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
   'simrides.cal.zip.noSheets':           'Kein Fahrer hat einen geplanten Dienst in diesem Monat: Das ZIP enthält nur das Fahrtenbuch.',
   'simrides.cal.zip.withheld':           'Für diese Fahrer wurde kein Stundennachweis erstellt, weil ihre Zeiten nicht verwendbar sind: {names}',
   'simrides.cal.zip.zone':               'Dieser Browser läuft nicht in der Zeitzone Europe/Berlin. Uhrzeiten und Zuschlagsstunden (Nacht, Sonntag, Feiertag) der Stundennachweise können verschoben sein. Bitte mit einem Browser in deutscher Zeit herunterladen.',
@@ -8115,8 +8116,8 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'mplan.docs.hoursSummary':               'Eine Seite für die Lohnabrechnung: alle Fahrer, Gesamtstunden und Zuschlagsstunden aus den Stundennachweisen.',
   'mplan.docs.tab.hoursSummary':           'Monatsübersicht Arbeitsstunden',
-  'simrides.cal.result.downloadZipAll': 'Fahrtenbuch + Stundennachweise + Monats\u00fcbersicht (ZIP)',
-  'simrides.cal.result.downloadZipAllHint': 'Ein ZIP mit dem Fahrtenbuch, je Fahrer einem Stundennachweis und der Monats\u00fcbersicht der Arbeitsstunden.',
+  'simrides.cal.result.downloadZipAll':    'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)',
+  'simrides.cal.result.downloadZipAllHint': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, je Fahrer einem Stundennachweis als PDF und einer Seite Monatsübersicht Arbeitsstunden für alle Fahrer. Die Stunden stammen aus den geplanten Diensten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
   'partner.connect.orgUuid.label':        'Uber-Organisation:',
   'partner.connect.orgUuid.missing':      'Uber-Organisations-ID noch nicht übernommen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
   'simrides.cal.fileName.notValidated':   'Der Monat ist nicht „VALIDATED FOR EXPORT“, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen und nicht den Namen wie bei Uber.',

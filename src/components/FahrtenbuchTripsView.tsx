@@ -239,7 +239,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
    * as a quick read. **It is not the Fahrtenbuch export.** That button beside it
    * stays behind the Finalization checks; this one is the same shape with the
    * assigned driver (else the original) in `Fahrername`, and no gate. It carries
-   * no Zeitquelle, Status or Storniert, and no generated marker (a known open
+   * no Zeitquelle, Status or Storniert, and no SIMULIERT marker (a known open
    * gap, left for a separate pass).
    *
    * It exports `filteredTrips`, never `pageTrips`: the hook loads every trip of

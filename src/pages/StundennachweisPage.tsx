@@ -2183,7 +2183,7 @@ function exportPDF(data: PdfData, filename: string): void {
     };
   });
   exportStundennachweisAsPdf(
-    { ...data, notes: pdfNotes, warnings: data.warnings ?? [] },
+    { ...data, notes: pdfNotes, warnings: data.warnings ?? [], simulated: data.simulated },
     filename,
   );
 }

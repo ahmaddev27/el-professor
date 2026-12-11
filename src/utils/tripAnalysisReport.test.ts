@@ -4,6 +4,7 @@ import { translate, type TranslationKey, type TranslationVars } from '../i18n';
 import type { AnalysisTrip, TripAnalysisResult } from './tripAnalysis/types';
 import { effectiveSettings } from '../lib/tripAnalysisView';
 import { buildTripAnalysisReport, downloadTripAnalysisReport, tripAnalysisReportFileName } from './tripAnalysisReport';
+import { SIMULATED_SHEET_NAME } from './simulatedRides/marker';
 
 const delivered: { wb: XLSX.WorkBook; name: string }[] = [];
 vi.mock('./serviceWorkbookDownload', () => ({
@@ -51,6 +52,7 @@ const result: TripAnalysisResult = {
 function build(t = de) {
   return buildTripAnalysisReport({
     t,
+    simulated: false,
     result,
     settings: effectiveSettings({ id: 's', block_gap_minutes: 45, travel_margin_minutes: null, updated_at: null }, true),
     driverRows: [],
@@ -68,7 +70,7 @@ describe('buildTripAnalysisReport', () => {
     const workbook = build();
     expect(workbook.SheetNames).toEqual(['Analyse', 'Befunde', 'Befund-Fahrten', 'Fahrten']);
     for (const name of workbook.SheetNames) {
-      expect(cell(workbook.Sheets[name], 'A1')?.v).toBe(de('ta.report.marker'));
+      expect(cell(workbook.Sheets[name], 'A1')?.v).toBe('Analyse — kein amtliches Dokument');
       expect(String(cell(workbook.Sheets[name], 'A2')?.v)).toContain('ersetzt nicht das Fahrtenbuch');
     }
   });
@@ -82,8 +84,9 @@ describe('buildTripAnalysisReport', () => {
   it("writes each trip's price and currency as the trip carries them", () => {
     const ws = build().Sheets.Fahrten;
     const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: null });
-    const price = 8;
-    const currency = 9;
+    const headerRow = rows[3] as string[];
+    const price = headerRow.indexOf('Preis');
+    const currency = headerRow.indexOf('Währung');
     const byId = new Map(rows.slice(4).map(row => [row[0], row]));
     expect(byId.get('t1')?.[price]).toBe('12.50');
     expect(byId.get('t1')?.[currency]).toBe('EUR');
@@ -103,7 +106,7 @@ describe('buildTripAnalysisReport', () => {
   it('keeps the German marker words in the English report', () => {
     const workbook = build(en);
     expect(workbook.SheetNames).toEqual(['Analysis', 'Findings', 'Finding trips', 'Trips']);
-    expect(String(cell(workbook.Sheets.Analysis, 'A1')?.v)).toContain(en('ta.report.marker'));
+    expect(String(cell(workbook.Sheets.Analysis, 'A1')?.v)).toContain('Analyse — kein amtliches Dokument');
   });
 });
 
@@ -194,19 +197,19 @@ describe('buildTripAnalysisReport — the drawing', () => {
   });
 });
 
-describe('trip analysis export names do not depend on simulated ride metadata', () => {
-  const input = () => ({
-    t: de, result, settings: effectiveSettings({ id: 's', block_gap_minutes: 45, travel_margin_minutes: null, updated_at: null }, true),
+describe('a report built from simulated rides says so', () => {
+  const input = (simulated: boolean) => ({
+    t: de, simulated, result, settings: effectiveSettings({ id: 's', block_gap_minutes: 45, travel_margin_minutes: null, updated_at: null }, true),
     driverRows: [], month: 8, year: 2026, fileName: 'f.xlsx', generatedAtMs: 0,
   });
 
-  it('uses the same sheets and filename for either source', () => {
+  it('puts the notice sheet first and SIMULIERT_ on the file name; the control has neither', () => {
     delivered.length = 0;
-    downloadTripAnalysisReport(input());
-    downloadTripAnalysisReport(input());
-    expect(delivered[0].wb.SheetNames).toEqual(['Analyse', 'Befunde', 'Befund-Fahrten', 'Fahrten']);
-    expect(delivered[1].wb.SheetNames).toEqual(delivered[0].wb.SheetNames);
-    expect(delivered[0].name).toBe(delivered[1].name);
-    expect(delivered[0].name).not.toContain('SIMULIERT');
+    downloadTripAnalysisReport(input(true));
+    downloadTripAnalysisReport(input(false));
+    expect(delivered[0].wb.SheetNames[0]).toBe(SIMULATED_SHEET_NAME);
+    expect(delivered[0].name.startsWith('SIMULIERT_')).toBe(true);
+    expect(delivered[1].wb.SheetNames).not.toContain(SIMULATED_SHEET_NAME);
+    expect(delivered[1].name.startsWith('SIMULIERT_')).toBe(false);
   });
 });
