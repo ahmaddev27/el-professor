@@ -1,7 +1,7 @@
 import { DEFAULT_OPTIONS } from './generator';
 import { pickupDriveSeconds, safetyMarginSeconds, type MarginOptions } from './repositioning';
 import { localHour } from './time';
-import type { TravelModel } from './travelModel';
+import type { RoutingPair, TravelModel } from './travelModel';
 import { isNoteRide, type SimRide } from './types';
 
 /**
@@ -130,15 +130,13 @@ function check(
     : { ...base, ...values, status: 'ROUTE_CONFLICT', estimateFits: null, reason: `${where}Fahrzeit mit Reserve laenger als die Luecke` };
 }
 
-/**
- * Every consecutive pair of completed rides, per vehicle and per driver.
- * `rides` is the month's ride list; a ride without a `tripId` is named by its
- * 1-based position in it.
- */
-export function routeChecks(rides: readonly SimRide[], model: TravelModel, margins: MarginOptions = DEFAULT_OPTIONS): RouteCheck[] {
+interface ConsecutivePair { grouping: RouteCheck['grouping']; groupKey: string; groupLabel: string; prev: Indexed; next: Indexed }
+
+/** Every consecutive pair of completed rides, per vehicle and then per driver, in the order the check reports them. */
+function consecutivePairs(rides: readonly SimRide[]): ConsecutivePair[] {
   const indexed = rides.map((ride, i) => ({ ride, id: ride.tripId ?? String(i + 1) }))
     .filter(x => x.ride.status === 'completed' && x.ride.startMs !== null && x.ride.endMs !== null);
-  const out: RouteCheck[] = [];
+  const out: ConsecutivePair[] = [];
   const byVehicle = new Map<string, Indexed[]>();
   const byDriver = new Map<string, { label: string; list: Indexed[] }>();
   for (const x of indexed) {
@@ -149,12 +147,38 @@ export function routeChecks(rides: readonly SimRide[], model: TravelModel, margi
     byDriver.set(key, entry);
   }
   for (const [plate, list] of [...byVehicle].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const [prev, next] of pairsOf(list)) out.push(check('vehicle', plate, plate, prev, next, model, margins));
+    for (const [prev, next] of pairsOf(list)) out.push({ grouping: 'vehicle', groupKey: plate, groupLabel: plate, prev, next });
   }
   for (const [key, { label, list }] of [...byDriver].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const [prev, next] of pairsOf(list)) out.push(check('driver', key, label, prev, next, model, margins));
+    for (const [prev, next] of pairsOf(list)) out.push({ grouping: 'driver', groupKey: key, groupLabel: label, prev, next });
   }
   return out;
+}
+
+/**
+ * Every consecutive pair of completed rides, per vehicle and per driver.
+ * `rides` is the month's ride list; a ride without a `tripId` is named by its
+ * 1-based position in it.
+ */
+export function routeChecks(rides: readonly SimRide[], model: TravelModel, margins: MarginOptions = DEFAULT_OPTIONS): RouteCheck[] {
+  return consecutivePairs(rides).map(p => check(p.grouping, p.groupKey, p.groupLabel, p.prev, p.next, model, margins));
+}
+
+/**
+ * The drives `routeChecks` asks its model for: each consecutive pair's
+ * Zielort to the next Abholort, a pair with the same address on both ends
+ * left out because it needs no route.
+ *
+ * The generator drives only pairs its model holds, so every pair of one shift
+ * is among them. A pair across two shifts (the last ride of one, the first of
+ * the next, on the same vehicle or for the same driver) is a drive the
+ * generator never made, and a sparse matrix need not hold it (12.12.2026):
+ * `completeRouteChecks` routes those before the check is asked again.
+ */
+export function routeCheckDrives(rides: readonly SimRide[]): RoutingPair[] {
+  return consecutivePairs(rides)
+    .filter(p => p.prev.ride.dropoff.label !== p.next.ride.pickup.label)
+    .map(p => ({ from: p.prev.ride.dropoff, to: p.next.ride.pickup }));
 }
 
 export interface RouteCheckSummary {

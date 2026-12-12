@@ -13,7 +13,7 @@ import { useTranslation } from '../contexts/LanguageContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
 import { loadDriverNotes, loadDriverPlanningFacts, loadVehicleUnavailability, loadWerkstattChecks } from '../lib/simulationInputsClient';
-import { prepareRouting, type RoutingFailureReason } from '../lib/simulationRouting';
+import { completeRouteChecks, prepareRouting, type RoutingFailureReason } from '../lib/simulationRouting';
 import { supabase } from '../lib/supabase';
 import { loadSimulationSettings, saveSimulationSettings, type CompanySimulationSettings } from '../lib/simulationSettingsClient';
 import { createTravelRouteClient } from '../lib/travelRouteClient';
@@ -357,7 +357,9 @@ export default function SimulatedRidesPage() {
         cars, carIds, drivers, events, sourcing, form: parsed,
       }));
       if (!outcome.ok) throw new Error(t(FULL_MONTH_FAILURE_KEY(outcome.failure)));
-      setCalendarResult(outcome.result);
+      setCalendarResult(await completeRouteChecks(outcome.result, sourcing.travel, {
+        router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage,
+      }));
       setPhase('ready');
     } catch (err) {
       setError(failureText(err));
