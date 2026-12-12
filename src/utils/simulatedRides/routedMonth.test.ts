@@ -6,7 +6,9 @@ import { CALENDAR_SHIFT_LIMITS, FULL_MONTH_GENERATOR_VERSION, generateFullMonth,
 import { DEFAULT_OPTIONS, validateRides } from './generator';
 import { haversineKm } from './geo';
 import { routeChecks, summariseRouteChecks } from './routeCheck';
-import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, selectRoutingPoints, type TravelModel } from './travelModel';
+import { CHECK_DRIVES_MAX, completeRouteChecks } from '../../lib/simulationRouting';
+import { verifyMonth } from './monthVerification';
+import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, selectRoutingPairs, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { PoolAddress } from './types';
 
 /**
@@ -118,6 +120,112 @@ describe('the route a gap must hold', () => {
     const built = month({ pool });
     // The estimate-built month, read with the router's model: the validator must object.
     expect(validateRides(built.month, BASE, model).some(v => v.includes('shorter than'))).toBe(true);
+  });
+});
+
+describe('a month over a sparse matrix (12.12.2026)', () => {
+  async function sparse(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
+    const pool = selectRoutingPoints(POOL, 64);
+    const pairs = selectRoutingPairs(pool, BASE, { near: 6, spread: 6 });
+    return { model: matrixTravelModel(await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs })), pool };
+  }
+  const counting = (inner: TravelRouter = slowRouter) => {
+    const asked: string[] = [];
+    const router: TravelRouter = { route: async pairs => { asked.push(...pairs.map(p => `${p.from.lat},${p.from.lon}>${p.to.lat},${p.to.lon}`)); return inner.route(pairs); } };
+    return { router, asked };
+  };
+
+  it('holds every drive of a shift but not the drive between two shifts, and the completed check routes exactly those', async () => {
+    const { model, pool } = await sparse();
+    const built = month({ pool, travel: model });
+    expect(built.violations).toEqual([]);
+    const unrouted = built.routeChecks.filter(c => c.status === 'UNVERIFIABLE');
+    expect(unrouted.length).toBeGreaterThan(0);
+    expect(unrouted.every(c => !c.sameShift)).toBe(true);
+    expect(built.routeSummary.byStatus.ROUTE_CONFLICT).toBe(0);
+
+    const { router, asked } = counting();
+    const checked = await completeRouteChecks(built, model, { router, sleep: async () => {} });
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked.length).toBeLessThanOrEqual(unrouted.length);
+    expect(checked.routeSummary.byStatus).toEqual({ ROUTE_VERIFIED: checked.routeSummary.checks, ROUTE_CONFLICT: 0, UNVERIFIABLE: 0, ESTIMATE_ONLY: 0 });
+    expect(checked.routeSummary.checks).toBe(built.routeSummary.checks);
+    expect(verifyMonth(checked).checks.find(c => c.code === 'route_pairs')?.outcome).toBe('passed');
+    expect(verifyMonth(built).checks.find(c => c.code === 'route_pairs')?.outcome).toBe('not_verified');
+    // Nothing the generator decided moves.
+    expect(checked.month).toBe(built.month);
+    expect(checked.provenance).toBe(built.provenance);
+    expect(checked.repositioning).toBe(built.repositioning);
+    expect(checked.violations).toBe(built.violations);
+  });
+
+  it('asks nothing when the matrix already holds every drive, or the month is an estimate', async () => {
+    const { model, pool } = await routed();
+    const full = month({ pool, travel: model });
+    const estimate = month({ pool });
+    const { router, asked } = counting();
+    expect(await completeRouteChecks(full, model, { router })).toBe(full);
+    expect(await completeRouteChecks(estimate, undefined, { router })).toBe(estimate);
+    expect(await completeRouteChecks(estimate, ESTIMATE_TRAVEL_MODEL, { router })).toBe(estimate);
+    expect(asked).toEqual([]);
+  });
+
+  const store = (initial: Record<string, string> = {}) => {
+    const map = new Map(Object.entries(initial));
+    return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); }, map };
+  };
+  const KEY = 'simulatedRides.checkDrives.v1';
+  const at = (iso: string) => () => new Date(iso);
+
+  it('keeps what it routed, so the same check asks nothing the second time and reads the same', async () => {
+    const { model, pool } = await sparse();
+    const built = month({ pool, travel: model });
+    const storage = store();
+    const first = counting();
+    const once = await completeRouteChecks(built, model, { router: first.router, storage, now: at('2026-12-12T10:00:00Z'), sleep: async () => {} });
+    expect(first.asked.length).toBeGreaterThan(0);
+    expect(storage.map.has(KEY)).toBe(true);
+    const second = counting();
+    const twice = await completeRouteChecks(built, model, { router: second.router, storage, now: at('2026-12-20T10:00:00Z'), sleep: async () => {} });
+    expect(second.asked).toEqual([]);
+    expect(twice.routeChecks).toEqual(once.routeChecks);
+    // Another month adds its own drives later; the 90 days still run from the first write.
+    const other = counting();
+    await completeRouteChecks(month({ pool, travel: model, seed: 7 }), model, { router: other.router, storage, now: at('2026-12-20T10:00:00Z'), sleep: async () => {} });
+    expect(other.asked.length).toBeGreaterThan(0);
+    const third = counting();
+    await completeRouteChecks(built, model, { router: third.router, storage, now: at('2027-03-13T10:00:00Z'), sleep: async () => {} });
+    expect(third.asked.length).toBe(first.asked.length);
+  });
+
+  it('keeps nothing of an answer with no route at all, so the next run asks again', async () => {
+    const { model, pool } = await sparse();
+    const built = month({ pool, travel: model });
+    const storage = store();
+    const down: TravelRouter = { route: async () => ({ ok: false, reason: 'function_unreachable' }) };
+    await completeRouteChecks(built, model, { router: down, storage, sleep: async () => {} });
+    expect(storage.map.has(KEY)).toBe(false);
+  });
+
+  it('past its size, the entry keeps only the month\'s own drives', async () => {
+    const { model, pool } = await sparse();
+    const built = month({ pool, travel: model });
+    const legs = Object.fromEntries(Array.from({ length: CHECK_DRIVES_MAX }, (_, i) => [`0,${i}>1,${i}`, [60, 1]]));
+    const storage = store({ [KEY]: JSON.stringify({ storedAt: '2026-12-01T10:00:00.000Z', value: { source: 'osrm', legs, failures: {} } }) });
+    const { router, asked } = counting();
+    await completeRouteChecks(built, model, { router, storage, now: at('2026-12-12T10:00:00Z'), sleep: async () => {} });
+    const kept = JSON.parse(storage.map.get(KEY)!);
+    expect(Object.keys(kept.value.legs).length).toBe(asked.length);
+    expect(kept.storedAt).toBe('2026-12-12T10:00:00.000Z');
+  });
+
+  it('a drive the service cannot answer stays UNVERIFIABLE, never a pass', async () => {
+    const { model, pool } = await sparse();
+    const built = month({ pool, travel: model });
+    const down: TravelRouter = { route: async () => ({ ok: false, reason: 'function_unreachable' }) };
+    const checked = await completeRouteChecks(built, model, { router: down, sleep: async () => {} });
+    expect(checked.routeSummary.byStatus.UNVERIFIABLE).toBe(built.routeSummary.byStatus.UNVERIFIABLE);
+    expect(verifyMonth(checked).checks.find(c => c.code === 'route_pairs')?.outcome).toBe('not_verified');
   });
 });
 

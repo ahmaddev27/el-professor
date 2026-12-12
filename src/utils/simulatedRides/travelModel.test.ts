@@ -7,11 +7,14 @@ import {
   ESTIMATE_TRAVEL_MODEL,
   RIDE_HANDLING_SECONDS,
   buildRoutedMatrix,
+  layeredTravelModel,
   matrixCoverage,
   matrixTravelModel,
   pointKey,
+  selectRoutingPairs,
   selectRoutingPoints,
   type RoutedMatrix,
+  type RoutingPair,
 } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
 
@@ -87,6 +90,26 @@ describe('a measured matrix', () => {
   });
 });
 
+describe('two measured models read as one', () => {
+  const first = matrixTravelModel({ source: 'osrm@first', computedAt: '2026-12-12T10:00:00.000Z', points: [A, B, C], legs: { [key(A, B)]: { seconds: 300, km: 2 } }, failures: {} });
+  const second = matrixTravelModel({ source: 'osrm@second', computedAt: '2026-12-12T10:00:00.000Z', points: [A, B, C], legs: { [key(A, B)]: { seconds: 999, km: 9 }, [key(B, C)]: { seconds: 200, km: 1.5 } }, failures: {} });
+  const both = layeredTravelModel(first, second);
+
+  it('answers from the first where it can, from the second only where the first has no route, and nothing where neither has one', () => {
+    expect(both.drive(A, B, 8)).toEqual({ seconds: 300, km: 2 });
+    expect(both.drive(B, C, 8)).toEqual({ seconds: 200, km: 1.5 });
+    expect(both.ride(B, C, 8)).toEqual({ seconds: 200 + RIDE_HANDLING_SECONDS, km: 1.5 });
+    expect(both.drive(C, A, 8)).toBeNull();
+    expect(both.source).toBe('osrm@first');
+    expect(both.measured).toBe(true);
+  });
+
+  it('refuses an estimate on either side', () => {
+    expect(() => layeredTravelModel(first, ESTIMATE_TRAVEL_MODEL)).toThrow();
+    expect(() => layeredTravelModel(ESTIMATE_TRAVEL_MODEL, second)).toThrow();
+  });
+});
+
 describe('building the matrix', () => {
   const points: GeoPoint[] = Array.from({ length: 12 }, (_, i) => ({ lat: 51.1 + i * 0.004, lon: 7.0 + (i % 4) * 0.01 }));
   const noSleep = { sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z') };
@@ -123,6 +146,18 @@ describe('building the matrix', () => {
     expect(Object.keys(matrix.failures)).toEqual([]);
   });
 
+  it('asks exactly the pairs it is given, once each, and keeps every point', async () => {
+    const { router, calls } = slowRouter();
+    const chosen: RoutingPair[] = [
+      { from: points[0], to: points[1] }, { from: points[1], to: points[0] }, { from: points[2], to: points[5] },
+      { from: points[2], to: points[5] }, { from: points[3], to: points[3] },
+    ];
+    const matrix = await buildRoutedMatrix(points, router, { ...noSleep, pairs: chosen });
+    expect(calls.flat()).toHaveLength(3);
+    expect(Object.keys(matrix.legs).sort()).toEqual([key(points[0], points[1]), key(points[1], points[0]), key(points[2], points[5])].sort());
+    expect(matrix.points).toHaveLength(12);
+  });
+
   it('leaves a pair failed when the retry fails too', async () => {
     const { router } = slowRouter({ batchFailure: [1, 3] });
     const matrix = await buildRoutedMatrix(points, router, noSleep);
@@ -144,5 +179,55 @@ describe('choosing the routed points', () => {
     const doubled = [...pool, ...pool.map(a => ({ ...a, label: `${a.label} (dup)` }))];
     const picked = selectRoutingPoints(doubled, 80);
     expect(new Set(picked.map(pointKey)).size).toBe(picked.length);
+  });
+});
+
+describe('choosing the routed pairs', () => {
+  const BASE: GeoPoint = { lat: 51.13, lon: 7.03 };
+  /** Scattered without a grid, so no two distances from one point tie. */
+  const scattered = (n: number): GeoPoint[] => Array.from({ length: n }, (_, i) => ({
+    lat: 51.1 + (((i + 1) * 7919) % 997) / 997 * 0.08,
+    lon: 6.98 + (((i + 1) * 104729) % 991) / 991 * 0.12,
+  }));
+  const keysOf = (pairs: readonly RoutingPair[]) => pairs.map(p => key(p.from, p.to));
+
+  it('is every ordered pair, the base included, while the pool is no bigger than near + spread + 1', () => {
+    const points = scattered(9);
+    const pairs = selectRoutingPairs(points, BASE, { near: 4, spread: 4 });
+    const all = [...points, BASE];
+    const full = all.flatMap((a, i) => all.filter((_, j) => j !== i).map(b => key(a, b)));
+    expect(pairs).toHaveLength(full.length);
+    expect(new Set(keysOf(pairs))).toEqual(new Set(full));
+  });
+
+  it('above that, gives each point its nearest, more spread across every distance, and the base both ways', () => {
+    const points = scattered(120);
+    const pairs = selectRoutingPairs(points, BASE, { near: 10, spread: 10 });
+    expect(pairs).toHaveLength(120 * (10 + 10) + 2 * 120);
+    expect(new Set(keysOf(pairs)).size).toBe(pairs.length);
+    for (const a of points) {
+      const targets = new Set(pairs.filter(p => pointKey(p.from) === pointKey(a)).map(p => pointKey(p.to)));
+      const byDistance = points.filter(b => b !== a).sort((x, y) => roadKm(a, x) - roadKm(a, y)).map(pointKey);
+      for (const b of byDistance.slice(0, 10)) expect(targets.has(b)).toBe(true);
+      const farthestTenth = byDistance.slice(Math.floor(byDistance.length * 0.9));
+      expect(farthestTenth.some(b => targets.has(b))).toBe(true);
+      expect(targets.has(pointKey(BASE))).toBe(true);
+      expect(pairs.some(p => pointKey(p.from) === pointKey(BASE) && pointKey(p.to) === pointKey(a))).toBe(true);
+    }
+  });
+
+  it('is the same set of pairs whatever order the points come in', () => {
+    const points = scattered(80);
+    const one = keysOf(selectRoutingPairs(points, BASE, { near: 8, spread: 8 }));
+    const two = keysOf(selectRoutingPairs([...points].reverse(), BASE, { near: 8, spread: 8 }));
+    expect(new Set(two)).toEqual(new Set(one));
+  });
+
+  it('never pairs a point with itself or asks one pair twice when the pool repeats a point or holds the base', () => {
+    const points = scattered(60);
+    const pairs = selectRoutingPairs([...points, { ...points[0] }, { ...BASE }], BASE, { near: 8, spread: 8 });
+    expect(pairs.every(p => pointKey(p.from) !== pointKey(p.to))).toBe(true);
+    expect(new Set(keysOf(pairs)).size).toBe(pairs.length);
+    expect(pairs).toHaveLength(60 * 16 + 2 * 60);
   });
 });
