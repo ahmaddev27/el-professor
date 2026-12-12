@@ -10,7 +10,7 @@ describe('parseCalendarForm', () => {
       shiftsPerVehicleDay: 3,
       options: { repositioningMarginSeconds: 60, repositioningMarginPercent: 15 },
       settings: {
-        timeZone: 'Europe/Berlin', operatingDayStartHour: 4,
+        timeZone: 'Europe/Berlin', operatingDayStartHour: 0,
         cancellationFeeEnabled: true, cancellationFeeCents: 600,
       },
     });

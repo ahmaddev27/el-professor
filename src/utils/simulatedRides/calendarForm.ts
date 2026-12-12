@@ -31,7 +31,7 @@ export interface CalendarForm {
 
 export const DEFAULT_CALENDAR_FORM: CalendarForm = {
   timeZone: 'Europe/Berlin',
-  operatingDayStartHour: '4',
+  operatingDayStartHour: '0',
   shiftsPerVehicleDay: '3',
   cancellationFeeEnabled: true,
   cancellationFee: '6,00',
