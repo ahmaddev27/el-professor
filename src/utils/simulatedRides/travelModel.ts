@@ -88,7 +88,7 @@ export function pointKey(p: GeoPoint): string {
   return `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
 }
 
-const legKey = (from: GeoPoint, to: GeoPoint): string => `${pointKey(from)}>${pointKey(to)}`;
+export const legKey = (from: GeoPoint, to: GeoPoint): string => `${pointKey(from)}>${pointKey(to)}`;
 
 /** A routed matrix over a set of points, as it is kept and as it is printed. */
 export interface RoutedMatrix {
@@ -130,6 +130,22 @@ export function matrixTravelModel(matrix: RoutedMatrix): TravelModel {
   };
 }
 
+/**
+ * Two measured models read as one: the first answers where it can, the second
+ * only where the first has no route. Both must be measured, so a pair is never
+ * answered by an estimate inside a measured model; the label is the first's,
+ * because both came from the same service.
+ */
+export function layeredTravelModel(first: TravelModel, second: TravelModel): TravelModel {
+  if (!first.measured || !second.measured) throw new Error('layeredTravelModel: both models must be measured');
+  return {
+    source: first.source,
+    measured: true,
+    drive: (from, to, hour) => first.drive(from, to, hour) ?? second.drive(from, to, hour),
+    ride: (from, to, hour) => first.ride(from, to, hour) ?? second.ride(from, to, hour),
+  };
+}
+
 /** FNV-1a over a label: stable across runs and machines, independent of any seed. */
 function labelHash(text: string): number {
   let h = 0x811c9dc5;
@@ -161,6 +177,64 @@ export function selectRoutingPoints(pool: readonly PoolAddress[], max: number): 
     .map(x => x.a);
 }
 
+/** One ordered pair to route: from where, to where. */
+export interface RoutingPair { from: GeoPoint; to: GeoPoint }
+
+/**
+ * The ordered pairs a month over `points` needs measured, when measuring every
+ * pair would cost too many calls (12.12.2026).
+ *
+ * A full matrix grows with the square of the pool, so the screen used to route
+ * only 64 of a pool's addresses. A pair outside the matrix has no route and the
+ * generator never draws it, so every month drew its rides from those 64: on
+ * production a 240-address pool gave a month of 1,680 rides with 64 distinct
+ * Abholorte and 64 Zielorte, one of them 48 times.
+ *
+ * Each point instead gets
+ * - its `near` nearest, ranked by the line the generator's own search ranks by,
+ *   because the next pickup is searched among the last drop-off's nearest;
+ * - `spread` more, taken evenly across the rest by distance rank, because a
+ *   drop-off is searched by ride length, from the next street to the next town;
+ * - the base, in both directions, because a shift starts and ends there.
+ *
+ * A pool no bigger than `near + spread + 1` gets every pair, as before. The
+ * choice depends on the points and not on their order, so a pool's matrix is
+ * computed once and read from the cache after that.
+ */
+export function selectRoutingPairs(
+  points: readonly GeoPoint[],
+  base: GeoPoint,
+  options: { near: number; spread: number },
+): RoutingPair[] {
+  const baseKey = pointKey(base);
+  const unique = new Map<string, GeoPoint>();
+  for (const p of points) if (pointKey(p) !== baseKey && !unique.has(pointKey(p))) unique.set(pointKey(p), p);
+  const ordered = [...unique.entries()].sort(([a], [b]) => compareText(a, b)).map(([, p]) => p);
+
+  const pairs: RoutingPair[] = [];
+  for (const from of ordered) {
+    pairs.push({ from: base, to: from }, { from, to: base });
+    const ranked = ordered
+      .filter(to => to !== from)
+      .map(to => ({ to, km: roadKm(from, to), key: pointKey(to) }))
+      .sort((x, y) => x.km - y.km || compareText(x.key, y.key))
+      .map(x => x.to);
+    for (const to of nearAndSpread(ranked, options.near, options.spread)) pairs.push({ from, to });
+  }
+  return pairs;
+}
+
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The first `near` of a ranked list and `spread` more at even steps through the rest; all of it when that is no more. */
+function nearAndSpread<T>(ranked: readonly T[], near: number, spread: number): T[] {
+  const rest = ranked.slice(Math.max(0, near));
+  if (rest.length <= spread) return [...ranked];
+  const picked = ranked.slice(0, Math.max(0, near));
+  for (let i = 0; i < spread; i++) picked.push(rest[Math.floor(((i + 0.5) / spread) * rest.length)]);
+  return picked;
+}
+
 /** Reasons that say the service was busy or away, not that the pair has no road. Worth one more try. */
 const RETRYABLE = new Set(['timeout', 'unreachable', 'service_error', 'rate_limited', 'function_unreachable', 'server_error', 'bad_answer']);
 
@@ -172,12 +246,14 @@ export interface MatrixOptions {
   retryDelayMs?: number;
   onProgress?: (done: number, total: number) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** Route only these ordered pairs (see `selectRoutingPairs`); every ordered pair of `points` when absent. */
+  pairs?: readonly RoutingPair[];
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * Every ordered pair of `points`, routed through `router`, one call at a time.
+ * Every ordered pair of `points`, or the `pairs` given, routed through `router`, one call at a time.
  *
  * A pair the service answers is a leg; one it refuses, cannot route, or snaps
  * further than `MAX_SNAP_METERS` from a road is a failure with its reason —
@@ -193,10 +269,7 @@ export async function buildRoutedMatrix(
 ): Promise<RoutedMatrix> {
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
-  const pairs: { id: string; from: GeoPoint; to: GeoPoint }[] = [];
-  points.forEach((from, i) => points.forEach((to, j) => {
-    if (i !== j && pointKey(from) !== pointKey(to)) pairs.push({ id: legKey(from, to), from, to });
-  }));
+  const pairs = options.pairs ? givenPairs(options.pairs) : everyPair(points);
 
   const legs: Record<string, TravelLeg> = {};
   const failures: Record<string, string> = {};
@@ -248,6 +321,29 @@ export async function buildRoutedMatrix(
     legs,
     failures,
   };
+}
+
+type MatrixPair = { id: string; from: GeoPoint; to: GeoPoint };
+
+function everyPair(points: readonly GeoPoint[]): MatrixPair[] {
+  const pairs: MatrixPair[] = [];
+  points.forEach((from, i) => points.forEach((to, j) => {
+    if (i !== j && pointKey(from) !== pointKey(to)) pairs.push({ id: legKey(from, to), from, to });
+  }));
+  return pairs;
+}
+
+/** The pairs as given, each asked once, never a point to itself. */
+function givenPairs(given: readonly RoutingPair[]): MatrixPair[] {
+  const seen = new Set<string>();
+  const pairs: MatrixPair[] = [];
+  for (const { from, to } of given) {
+    const id = legKey(from, to);
+    if (pointKey(from) === pointKey(to) || seen.has(id)) continue;
+    seen.add(id);
+    pairs.push({ id, from, to });
+  }
+  return pairs;
 }
 
 function asRoutePoint(p: GeoPoint): RouteGeoPoint {

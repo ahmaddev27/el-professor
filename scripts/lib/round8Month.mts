@@ -16,7 +16,7 @@
  */
 import type { DriverPlanningFacts } from '../../src/lib/simulationInputsClient';
 import type { CompanySimulationSettings } from '../../src/lib/simulationSettingsClient';
-import { prepareRouting, type RoutingFailureReason } from '../../src/lib/simulationRouting';
+import { completeRouteChecks, prepareRouting, type RoutingFailureReason } from '../../src/lib/simulationRouting';
 import type { GeocodeClient } from '../../src/lib/geocodeClient';
 import type { StructuredNote } from '../../src/utils/monatsplanungPhase3';
 import { readCachedPool, writeCachedPool, buildAddressPool, type AddressPool } from '../../src/utils/simulatedRides/addressPool';
@@ -204,12 +204,14 @@ export async function runMonth(snapshot: MonthSnapshot, deps: RunDeps): Promise<
   }));
   if (!outcome.ok) return { ok: false, stage: 'generate', reason: failureText(outcome.failure) };
 
-  const verification = verifyMonth(outcome.result);
+  // The screen's step after generating: the drives between two shifts are routed for the check.
+  const result = await completeRouteChecks(outcome.result, sourcing.travel, { router: deps.router, storage, now: () => now, sleep: async () => {} });
+  const verification = verifyMonth(result);
   return {
     ok: true,
-    result: outcome.result,
+    result,
     verification,
-    workbooks: [buildMonthReport, buildOperationalReport, buildMonthClosing].map(build => build(outcome.result, verification)),
+    workbooks: [buildMonthReport, buildOperationalReport, buildMonthClosing].map(build => build(result, verification)),
     sourcing: { estimate: sourcing.estimate, routingFailure, poolFromCache },
     storage: storage.dump(),
   };

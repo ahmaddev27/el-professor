@@ -1064,6 +1064,21 @@ export function generateFullMonth(
   };
 }
 
+/**
+ * The same month with its route check asked again of `travel`, a model that
+ * holds more measured drives than the one the month was built with (12.12.2026).
+ * Nothing the generator decided moves: the rides, the shifts, the empty drives,
+ * the violations, the provenance and the run id are the result's own. Only
+ * `routeChecks` and `routeSummary` are computed again, with the margins the
+ * month was built with, so a pair across two shifts that the generator's
+ * sparse matrix did not hold is checked against a measured route instead of
+ * being reported as having none.
+ */
+export function withRouteChecks(result: FullMonthResult, travel: TravelModel): FullMonthResult {
+  const checks = routeChecks(result.month.rides, travel, result.provenance.options);
+  return { ...result, routeChecks: checks, routeSummary: summariseRouteChecks(checks) };
+}
+
 /** The imported figures a run reconciled against, as one hash; null when none were read. */
 function uberDigestOf(uber: ReconcileUber | undefined): string | null {
   if (!uber) return null;

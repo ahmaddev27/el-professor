@@ -1,5 +1,5 @@
 import type { TravelRouter } from '../utils/travelRouting/prefetch';
-import type { RoutingProvenance } from '../utils/simulatedRides/fullMonth';
+import { withRouteChecks, type FullMonthResult, type RoutingProvenance } from '../utils/simulatedRides/fullMonth';
 import { POOL_MAX_AGE_DAYS } from '../utils/simulatedRides/addressPool';
 import {
   countDropped,
@@ -9,13 +9,17 @@ import {
 } from '../utils/simulatedRides/poolVerification';
 import {
   buildRoutedMatrix,
+  layeredTravelModel,
+  legKey,
   matrixCoverage,
   matrixTravelModel,
   pointKey,
+  selectRoutingPairs,
   selectRoutingPoints,
   type RoutedMatrix,
   type TravelModel,
 } from '../utils/simulatedRides/travelModel';
+import { routeCheckDrives } from '../utils/simulatedRides/routeCheck';
 import type { GeoPoint, PoolAddress } from '../utils/simulatedRides/types';
 import type { GeocodeClient } from './geocodeClient';
 
@@ -39,7 +43,24 @@ import type { GeocodeClient } from './geocodeClient';
  * labelled estimate only on an explicit opt-in; this module never falls back.
  */
 
-export const ROUTING_POINTS = 64;
+/**
+ * How many verified addresses the generator may draw from, and which of their
+ * pairs are routed (12.12.2026).
+ *
+ * Until then every pair of 64 addresses was routed and the rest of the pool was
+ * never used: a pair outside the matrix has no route, and the generator draws
+ * no pair without one. On production a 240-address pool gave a month of 1,680
+ * rides with 64 distinct Abholorte and 64 Zielorte. Measured on an invented
+ * town of the same shape: every pair of 64 → 64 and 64; each address's 24
+ * nearest and 24 more across the distances → 232 to 236 and 235 to 240, with
+ * no violation and the same share of rides in the preferred window.
+ *
+ * 240 addresses that way are 12,000 pairs, against 4,160 for the 64 before:
+ * about three times the calls, once per pool, kept for 90 days.
+ */
+export const ROUTING_POINTS = 240;
+export const ROUTING_NEAR = 24;
+export const ROUTING_SPREAD = 24;
 export const MIN_ROUTED_POINTS = 8;
 /** Between two service calls, so the gateways' budgets (5 and 40 a second) are never at their ceiling. */
 export const SERVICE_PAUSE_MS = 300;
@@ -68,7 +89,8 @@ export type RoutingOutcome =
 export interface RoutingDeps {
   geocoder: GeocodeClient;
   router: TravelRouter;
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null;
+  /** `key`, `length` and `removeItem` let it remove matrices nothing reads any more; without them nothing is removed. */
+  storage: (Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem' | 'key' | 'length'>>) | null;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   pauseMs?: number;
@@ -79,7 +101,10 @@ export interface RoutingDeps {
 // v2 (29.10.2026): a kept address carries the geocoder's point, not the pool's;
 // a v1 entry holds the old points and must not be read.
 const VERIFIED_PREFIX = 'simulatedRides.verified.v2:';
-const MATRIX_PREFIX = 'simulatedRides.matrix.v1:';
+// v2 (12.12.2026): the chosen pairs of up to 240 points, kept by index; a v1
+// entry is every pair of 64 points and is removed when a v2 one is kept.
+const MATRIX_FAMILY = 'simulatedRides.matrix.';
+const MATRIX_PREFIX = `${MATRIX_FAMILY}v2:`;
 
 /** FNV-1a: stable across runs and machines. Paired with the length so two short inputs cannot meet by accident. */
 export function hashText(text: string): string {
@@ -91,9 +116,13 @@ export function hashText(text: string): string {
   return `${h.toString(16)}-${text.length.toString(16)}`;
 }
 
-/** The matrix is a function of its points, so the points are its key; their order is not part of it. */
-export function matrixCacheKey(points: readonly GeoPoint[]): string {
-  return MATRIX_PREFIX + hashText([...points].map(pointKey).sort().join('|'));
+/**
+ * The matrix is a function of its points, which of them is the base, and the
+ * rule that chose its pairs, so those are its key; the points' order is not.
+ */
+export function matrixCacheKey(points: readonly GeoPoint[], base?: GeoPoint): string {
+  const rule = `near${ROUTING_NEAR}+spread${ROUTING_SPREAD}@${base ? pointKey(base) : '-'}`;
+  return MATRIX_PREFIX + hashText(`${rule}|${[...points].map(pointKey).sort().join('|')}`);
 }
 
 /** The verification is a function of the addresses asked about, text and point both. */
@@ -133,9 +162,83 @@ function isVerification(v: unknown): v is PoolVerification {
   return isRecord(v) && Array.isArray(v.kept) && Array.isArray(v.dropped) && typeof v.checked === 'number';
 }
 
-function isMatrix(v: unknown): v is RoutedMatrix {
-  return isRecord(v) && isRecord(v.legs) && isRecord(v.failures) && Array.isArray(v.points)
-    && typeof v.source === 'string' && typeof v.computedAt === 'string';
+/**
+ * A matrix as it is kept: each point once, and each pair by the two indexes.
+ * The plain form spells both points out in every key, about 90 characters a
+ * leg, so 12,000 legs were a megabyte of the browser's few; this is about 25.
+ * A number is written as JSON writes it, so a matrix read back is the one kept.
+ */
+interface StoredMatrix {
+  source: string;
+  computedAt: string;
+  points: [number, number][];
+  legs: [number, number, number, number][];
+  failures: [number, number, string][];
+}
+
+function toStored(matrix: RoutedMatrix): StoredMatrix | null {
+  const index = new Map(matrix.points.map((p, i) => [pointKey(p), i]));
+  const ends = (key: string): [number, number] | null => {
+    const [from, to] = key.split('>');
+    const i = index.get(from);
+    const j = index.get(to);
+    return i === undefined || j === undefined ? null : [i, j];
+  };
+  const legs: StoredMatrix['legs'] = [];
+  for (const [key, leg] of Object.entries(matrix.legs)) {
+    const at = ends(key);
+    if (!at) return null;
+    legs.push([at[0], at[1], leg.seconds, leg.km]);
+  }
+  const failures: StoredMatrix['failures'] = [];
+  for (const [key, reason] of Object.entries(matrix.failures)) {
+    const at = ends(key);
+    if (!at) return null;
+    failures.push([at[0], at[1], reason]);
+  }
+  return { source: matrix.source, computedAt: matrix.computedAt, points: matrix.points.map(p => [p.lat, p.lon]), legs, failures };
+}
+
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function isStoredMatrix(v: unknown): v is StoredMatrix {
+  if (!isRecord(v) || typeof v.source !== 'string' || typeof v.computedAt !== 'string') return false;
+  if (!Array.isArray(v.points) || !Array.isArray(v.legs) || !Array.isArray(v.failures)) return false;
+  const n = v.points.length;
+  const at = (i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n;
+  return v.points.every(p => Array.isArray(p) && p.length === 2 && isFiniteNumber(p[0]) && isFiniteNumber(p[1]))
+    && v.legs.every(l => Array.isArray(l) && l.length === 4 && at(l[0]) && at(l[1]) && isFiniteNumber(l[2]) && isFiniteNumber(l[3]))
+    && v.failures.every(f => Array.isArray(f) && f.length === 3 && at(f[0]) && at(f[1]) && typeof f[2] === 'string');
+}
+
+function fromStored(stored: StoredMatrix): RoutedMatrix {
+  const points = stored.points.map(([lat, lon]) => ({ lat, lon }));
+  const keys = points.map(pointKey);
+  const legs: RoutedMatrix['legs'] = {};
+  for (const [i, j, seconds, km] of stored.legs) legs[`${keys[i]}>${keys[j]}`] = { seconds, km };
+  const failures: RoutedMatrix['failures'] = {};
+  for (const [i, j, reason] of stored.failures) failures[`${keys[i]}>${keys[j]}`] = reason;
+  return { source: stored.source, computedAt: stored.computedAt, points, legs, failures };
+}
+
+/**
+ * Removes every matrix but `keep` that no run can read: one of an older format,
+ * one past its 90 days, one that does not parse. Nothing else removed them, and
+ * a browser that ran out of room kept none, so every run routed its pool again.
+ */
+function removeUnreadableMatrices(storage: RoutingDeps['storage'], keep: string, now: Date): void {
+  if (!storage?.key || !storage.removeItem || typeof storage.length !== 'number') return;
+  try {
+    const doomed: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key || key === keep || !key.startsWith(MATRIX_FAMILY)) continue;
+      if (!key.startsWith(MATRIX_PREFIX) || !readStamped(storage, key, now, isStoredMatrix)) doomed.push(key);
+    }
+    for (const key of doomed) storage.removeItem(key);
+  } catch {
+    // Storage refused: nothing is lost but room.
+  }
 }
 
 // ── The pipeline ────────────────────────────────────────────────────────────
@@ -190,15 +293,21 @@ export async function prepareRouting(args: {
 
   // 2. The roads between them.
   const chosen = selectRoutingPoints(verification.kept, ROUTING_POINTS);
-  const mKey = matrixCacheKey([...chosen, base]);
-  let matrix = readStamped(deps.storage, mKey, now(), isMatrix);
+  const mKey = matrixCacheKey([...chosen, base], base);
+  const stored = readStamped(deps.storage, mKey, now(), isStoredMatrix);
+  let matrix = stored ? fromStored(stored) : null;
   const matrixCached = matrix !== null;
   if (!matrix) {
     matrix = await buildRoutedMatrix([...chosen, base], deps.router, {
       pauseMs, sleep, now, onProgress: (done, total) => onProgress?.({ phase: 'route', done, total }),
+      pairs: selectRoutingPairs(chosen, base, { near: ROUTING_NEAR, spread: ROUTING_SPREAD }),
     });
     // A matrix with no measured leg at all is the service being away, not a result worth keeping.
-    if (matrixCoverage(matrix).routed > 0) writeStamped(deps.storage, mKey, matrix, now());
+    const keep = matrixCoverage(matrix).routed > 0 ? toStored(matrix) : null;
+    if (keep) {
+      removeUnreadableMatrices(deps.storage, mKey, now());
+      writeStamped(deps.storage, mKey, keep, now());
+    }
   }
 
   const cover = matrixCoverage(matrix);
@@ -226,4 +335,114 @@ export async function prepareRouting(args: {
       geocoderSource: verification.dataUpdated,
     },
   };
+}
+
+// The drives the route check needed beyond the matrix (12.12.2026). One entry
+// for the browser, not one per pool: a drive between two points is the same
+// drive whatever pool it came from. Kept apart from the matrix on purpose: the
+// generator never reads it, so a month never depends on which months were
+// generated before it.
+const CHECK_DRIVES_KEY = 'simulatedRides.checkDrives.v1';
+/** About 65 characters a drive; past this the entry keeps only the month's own. */
+export const CHECK_DRIVES_MAX = 4000;
+
+interface StoredDrives {
+  source: string;
+  /** `from>to` → [seconds, km], as the router answered them. */
+  legs: Record<string, [number, number]>;
+  failures: Record<string, string>;
+}
+
+function isStoredDrives(v: unknown): v is StoredDrives {
+  if (!isRecord(v) || typeof v.source !== 'string' || !isRecord(v.legs) || !isRecord(v.failures)) return false;
+  const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+  return Object.values(v.legs).every(l => Array.isArray(l) && l.length === 2 && finite(l[0]) && finite(l[1]))
+    && Object.values(v.failures).every(r => typeof r === 'string');
+}
+
+/** The stored drives and when the entry was started; the 90 days run from then, never from the last write. */
+function readCheckDrives(storage: RoutingDeps['storage'], now: Date): Stamped<StoredDrives> | null {
+  try {
+    const raw = storage?.getItem(CHECK_DRIVES_KEY);
+    if (!raw) return null;
+    const entry = JSON.parse(raw) as Partial<Stamped<unknown>>;
+    return fresh(entry?.storedAt, now) && isStoredDrives(entry.value) ? { storedAt: entry.storedAt as string, value: entry.value } : null;
+  } catch {
+    return null;
+  }
+}
+
+function drivesMatrix(drives: StoredDrives, computedAt: string): RoutedMatrix {
+  const legs: RoutedMatrix['legs'] = {};
+  for (const [key, [seconds, km]] of Object.entries(drives.legs)) legs[key] = { seconds, km };
+  return { source: drives.source, computedAt, points: [], legs, failures: { ...drives.failures } };
+}
+
+/**
+ * A generated month's route check, with the drives between two shifts routed
+ * (12.12.2026).
+ *
+ * The check reads every consecutive pair of a vehicle and of a driver,
+ * including the last ride of one shift and the first of the next. The
+ * generator never drives that pair (the next shift starts at the base), so the
+ * sparse matrix it draws from need not hold it, and a pair it does not hold is
+ * UNVERIFIABLE: the month could not be VALIDATED FOR EXPORT. While the matrix
+ * was every pair of 64 points it held all of them. Here only the drives the
+ * check asks for and the matrix lacks are routed, a few hundred a month, and
+ * the check is asked again with both; the rides and everything else the
+ * generator decided are untouched (`withRouteChecks`).
+ *
+ * Every simulated ride's two places are points of the matrix, so a drive
+ * routed here is one the full matrix would have held, and the check reads what
+ * it read then. What was routed is kept in the browser for 90 days, like the
+ * matrix, failures included, so the same drive is not asked twice and a
+ * snapshot replays without a network. A drive the service cannot answer stays
+ * UNVERIFIABLE. An estimate is returned as it is.
+ */
+export async function completeRouteChecks(
+  result: FullMonthResult,
+  travel: TravelModel | undefined,
+  deps: {
+    router: TravelRouter;
+    storage?: RoutingDeps['storage'];
+    now?: () => Date;
+    sleep?: (ms: number) => Promise<void>;
+    pauseMs?: number;
+  },
+): Promise<FullMonthResult> {
+  if (!travel?.measured) return result;
+  const needed = routeCheckDrives(result.month.rides).filter(p => travel.drive(p.from, p.to, 0) === null);
+  if (needed.length === 0) return result;
+
+  const now = (deps.now ?? (() => new Date()))();
+  const kept = readCheckDrives(deps.storage ?? null, now);
+  const known = kept?.value ?? { source: travel.source, legs: {}, failures: {} };
+  const missing = needed.filter(p => {
+    const key = legKey(p.from, p.to);
+    return !(key in known.legs) && !(key in known.failures);
+  });
+
+  const merged: StoredDrives = { source: known.source, legs: { ...known.legs }, failures: { ...known.failures } };
+  if (missing.length > 0) {
+    const routed = await buildRoutedMatrix([], deps.router, { pairs: missing, sleep: deps.sleep, pauseMs: deps.pauseMs ?? SERVICE_PAUSE_MS, now: () => now });
+    for (const [key, leg] of Object.entries(routed.legs)) merged.legs[key] = [leg.seconds, leg.km];
+    for (const [key, reason] of Object.entries(routed.failures)) merged.failures[key] = reason;
+    // An answer with no measured drive at all is the service being away, not a result worth keeping.
+    if (matrixCoverage(routed).routed > 0) {
+      let keep = merged;
+      let storedAt = kept?.storedAt ?? now.toISOString();
+      if (Object.keys(merged.legs).length + Object.keys(merged.failures).length > CHECK_DRIVES_MAX) {
+        const own = new Set(needed.map(p => legKey(p.from, p.to)));
+        const pick = <T>(from: Record<string, T>) => Object.fromEntries(Object.entries(from).filter(([key]) => own.has(key)));
+        keep = { source: merged.source, legs: pick(merged.legs), failures: pick(merged.failures) };
+        storedAt = now.toISOString();
+      }
+      try {
+        deps.storage?.setItem(CHECK_DRIVES_KEY, JSON.stringify({ storedAt, value: keep }));
+      } catch {
+        // Storage full or refused: the drives are asked again next time.
+      }
+    }
+  }
+  return withRouteChecks(result, layeredTravelModel(travel, matrixTravelModel(drivesMatrix(merged, kept?.storedAt ?? now.toISOString()))));
 }
