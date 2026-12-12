@@ -328,11 +328,12 @@ const DRIVERS: FullMonthDriver[] = [
 function run(driverNotesMap: Map<string, StructuredNote[]>, extra: Partial<FullMonthInput> = {}): FullMonthResult {
   const input: FullMonthInput = {
     year: 2026, month: 9, base: BASE, pool: POOL, vehicles: VEHICLES, drivers: DRIVERS,
-    // 4717 since 11.12.2026 (4.8.0; was 4713): the inspection note counts as a binding, which places its driver first on that day, so the
-    // "changes nothing" comparison holds only where the shuffle already put him first. With durations now varying across the month
-    // (4.8.0), the bound day repacks unless the natural shuffle already put him first; 4717 is the first seed >= 4713 for which it does,
-    // and on which the notice-dated note (ID_B, 09-15) still lands exactly one reviewed shift. The other candidates were 4728, 4729, 4731, 4738.
-    driverNotesMap, seed: 4717, shiftsPerVehicleDay: 3, ...extra,
+    // 4719 since 12.12.2026 (4.10.0; was 4717 at 4.8.0, 4713 before): the inspection note counts as a binding, which places its driver
+    // first on that day, so the "changes nothing" comparison holds only where the natural shuffle already put him first. Durations vary
+    // across the month (4.8.0) and the calendar month now spreads pickups over the least-used addresses (4.10.0), both of which move the
+    // reposition legs, so the bound day repacks unless the natural shuffle already put the driver first; the seed is the first for which it
+    // does and on which the notice-dated note (ID_B, 09-15) still lands exactly one reviewed shift. 4719 is the first such seed >= 4718.
+    driverNotesMap, seed: 4719, shiftsPerVehicleDay: 3, ...extra,
   };
   const out = generateFullMonth(input);
   if (!out.ok) throw new Error(`generation refused: ${JSON.stringify(out.failure)}`);

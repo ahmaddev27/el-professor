@@ -116,6 +116,22 @@ export interface Context {
    * The weeks generator never sets it.
    */
   fareTariff?: FareTariff;
+  /**
+   * Spreads pickups over the real near addresses instead of letting the random
+   * draw pile them onto a handful (owner, 12.12.2026: "توزيع العناوين أعدل" —
+   * every shift's first ride starts at the base, so `choosePickup(base)` drew
+   * from the same ~8 preferred-window addresses and the Fahrtenbuch report read
+   * the same Abholort over and over). When present, `choosePickup` searches a
+   * wider ring of real addresses (`SPREAD_SEARCH`) and picks the least-used of
+   * the legitimate candidates, breaking a tie with the same single `rng` draw —
+   * so no point is moved, no drive is invented, the 2–5-minute repositioning
+   * preference still bounds every chosen leg, and the `rng` stream advances
+   * exactly as before (the shift structure is unchanged; only which real
+   * address is picked, and so its kilometres and fare, move). The calendar
+   * month sets an empty map; the weeks generator never sets it, so its output
+   * and every golden over it stay byte-identical.
+   */
+  pickupUsage?: Map<string, number>;
 }
 
 export const travelOf = (ctx: Context): TravelModel => ctx.travel ?? ESTIMATE_TRAVEL_MODEL;
@@ -172,6 +188,49 @@ function nearest(pool: readonly PoolAddress[], to: GeoPoint, count: number): Poo
 /** How far afield a pickup is looked for: the nearest few, and a wider ring for the preferred window. */
 const NEAR_PICKUPS = 8;
 const PREFERRED_SEARCH = 16;
+/**
+ * The wider ring `choosePickup` searches only when `ctx.pickupUsage` is set (the
+ * calendar month). It enlarges the set of real addresses the 2–5-minute window
+ * can draw from — the window still bounds every chosen leg, so a pickup is no
+ * further from `from` than before; there are simply more legitimate near
+ * addresses to rotate through, which is what spreads the repeated base pickups.
+ */
+const SPREAD_SEARCH = 48;
+
+type PickupCandidate = { pickup: PoolAddress; leg: TravelLeg };
+
+/**
+ * The least-used of the legitimate candidates, tie-broken by the same single
+ * `rng` draw `choosePickup` would otherwise make — so the `rng` stream advances
+ * identically whether or not spreading is on. Usage is counted per address
+ * label (the pool is deduped by label).
+ */
+function leastUsedCandidate(ctx: Context, candidates: readonly PickupCandidate[]): PickupCandidate {
+  const usage = ctx.pickupUsage!;
+  const counts = candidates.map(c => usage.get(c.pickup.label) ?? 0);
+  const min = Math.min(...counts);
+  const leastUsed = candidates.filter((_, i) => counts[i] === min);
+  const chosen = ctx.rng.pick(leastUsed);
+  usage.set(chosen.pickup.label, min + 1);
+  return chosen;
+}
+
+/**
+ * The candidates the spread may draw from, with one address kept out. The
+ * least-used heuristic counts only pickups, so an address that has just been a
+ * drop-off has a low pickup count and wins easily; when the car repositions
+ * after a ride and then takes an order, that drop-off sits in the ring around
+ * the new stand and is picked as the next Abholort — the car picks its
+ * passenger up exactly where it set the last one down (`routeCheck`'s
+ * `sameAddress`, a zero-length leg). `approachAfterRide` passes the previous
+ * drop-off's label here so the spread never manufactures that pair; if removing
+ * it empties the set, the candidates are kept unchanged.
+ */
+function avoidCandidates(candidates: readonly PickupCandidate[], avoidLabel?: string): readonly PickupCandidate[] {
+  if (avoidLabel === undefined) return candidates;
+  const kept = candidates.filter(c => c.pickup.label !== avoidLabel);
+  return kept.length > 0 ? kept : candidates;
+}
 
 /**
  * A pickup near `from` that the model can drive to, with the drive. Null when
@@ -180,19 +239,29 @@ const PREFERRED_SEARCH = 16;
  *
  * Round 6 asks for repositioning legs of two to five minutes where the pool
  * allows them. That is a preference over real candidates: among the nearest
- * sixteen with a route, those whose drive falls inside the window are drawn
- * from; when none does, the nearest eight are, as before. No point is moved
- * and no drive is shortened to land in the window.
+ * with a route, those whose drive falls inside the window are drawn from; when
+ * none does, the nearest eight are, as before. No point is moved and no drive
+ * is shortened to land in the window.
+ *
+ * With `ctx.pickupUsage` set (the calendar month) the ring is widened to
+ * `SPREAD_SEARCH` and the pick is the least-used of the candidates rather than a
+ * free random draw, so the real near addresses are used evenly instead of a
+ * handful repeating — the window still bounds the chosen leg, so no pickup is
+ * further afield than before, and the single `rng` draw is kept for the
+ * tie-break so nothing downstream shifts. Without it, the weeks generator's
+ * behaviour is unchanged to the draw.
  */
-function choosePickup(ctx: Context, from: GeoPoint, hour: number): { pickup: PoolAddress; leg: TravelLeg } | null {
+function choosePickup(ctx: Context, from: GeoPoint, hour: number, avoidLabel?: string): PickupCandidate | null {
   const travel = travelOf(ctx);
-  const ring = nearest(ctx.pool, from, PREFERRED_SEARCH)
+  const search = ctx.pickupUsage ? SPREAD_SEARCH : PREFERRED_SEARCH;
+  const ring = nearest(ctx.pool, from, search)
     .map(pickup => ({ pickup, leg: travel.drive(from, pickup, hour) }))
-    .filter((x): x is { pickup: PoolAddress; leg: TravelLeg } => x.leg !== null);
+    .filter((x): x is PickupCandidate => x.leg !== null);
   const preferred = ring.filter(x => isPreferredLeg(x.leg.seconds));
-  if (preferred.length > 0) return ctx.rng.pick(preferred);
-  const near = ring.slice(0, NEAR_PICKUPS);
-  return near.length === 0 ? null : ctx.rng.pick(near);
+  const candidates = preferred.length > 0 ? preferred : ring.slice(0, NEAR_PICKUPS);
+  if (candidates.length === 0) return null;
+  if (!ctx.pickupUsage) return ctx.rng.pick(candidates);
+  return leastUsedCandidate(ctx, avoidCandidates(candidates, avoidLabel));
 }
 
 /** A label for a cancelled order, which keeps no clock time and so needs no route. */
@@ -412,7 +481,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
     .filter((x): x is { stop: PoolAddress; leg: TravelLeg } => x.leg !== null);
   if (stops.length === 0) return null;
   const { stop, leg: toStop } = rng.pick(stops);
-  const chosen = choosePickup(ctx, stop, hour);
+  const chosen = choosePickup(ctx, stop, hour, prev.dropoff.label);
   if (!chosen) return null;
   const { pickup } = chosen;
   const direct = pickup === prev.dropoff ? { seconds: 0, km: 0 } : travel.drive(prev.dropoff, pickup, hour);

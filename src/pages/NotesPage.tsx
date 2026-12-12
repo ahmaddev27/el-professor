@@ -1380,6 +1380,7 @@ export function NotesPage() {
           id: tripsNote.id, driver_id: tripsNote.driver_id, driverName: tripsNote.drivers?.name ?? null,
           note_date: tripsNote.note_date, start_date: tripsNote.start_date, end_date: tripsNote.end_date,
           plate: tripsNote.cars?.kennzeichen ?? null,
+          startTime: tripsNote.start_time ?? null, endTime: tripsNote.end_time ?? null,
         } : null}
         companyId={companyId ?? ''}
         mayEdit={mayEdit}

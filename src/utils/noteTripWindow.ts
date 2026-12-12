@@ -92,6 +92,24 @@ export interface NoteTripFilter {
 
 export const EMPTY_NOTE_TRIP_FILTER: NoteTripFilter = { plate: '', timeFrom: '', timeTo: '' };
 
+/** `HH:MM` for an `<input type="time">`, from a stored `HH:MM` or `HH:MM:SS`; '' when absent or unparseable. */
+export function toTimeInput(value: string | null | undefined): string {
+  const m = /^(\d{2}):(\d{2})/.exec(value ?? '');
+  return m ? `${m[1]}:${m[2]}` : '';
+}
+
+/**
+ * The note's own window as the dialog's opening filter: its plate (normalized to
+ * the plate chooser's option values) and its time range, all editable. The trips
+ * table may be empty, so the filter is seeded from the note, never from the trips.
+ */
+export function noteFilterSeed(
+  note: { plate: string | null; startTime?: string | null; endTime?: string | null } | null,
+): NoteTripFilter {
+  if (!note) return EMPTY_NOTE_TRIP_FILTER;
+  return { plate: normalizePlate(note.plate), timeFrom: toTimeInput(note.startTime), timeTo: toTimeInput(note.endTime) };
+}
+
 export interface NoteTripListFields extends ProtectableTripFields {
   id: string;
   trip_date: string;

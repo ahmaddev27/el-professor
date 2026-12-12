@@ -305,8 +305,8 @@ describe('SimulatedRidesPage, calendar mode', () => {
   it('offers no share of its own before generating, then 28 days for February 2026 and a downloadable report', async () => {
     const renderer = await mount();
     await chooseFebruary(renderer);
-    // One share since 29.11.2026, D1's from the company settings: the form no
-    // longer previews a seeded rate on the simulated fares, or switches one on.
+    // Since the simulator simplification (12.12.2026) the company share is always the random
+    // month share drawn from the run seed; the form previews no seeded rate and offers no switch.
     const form = collect(renderer.root);
     expect(form).not.toMatch(/Startwert zieht|Monatsanteil|weder Steuer noch Provision/);
 
@@ -331,10 +331,10 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(text).toContain('Unternehmensanteil (berechnet, nicht gebucht)');
     expect(text).toContain('Der Anteil ist der Unternehmensanteil');
     expect(text).not.toContain('Simulierte Fahrten an Tagen, für die Uber keine Zeile');
-    // No stored setting (S8): no rate is made up, the report says so, and the
-    // return to the base stays off.
-    expect(text).toContain('Kein Anteilssatz festgelegt');
-    expect(world.generatorSettings).toEqual([{ shareSetting: null, returnToBase: false }]);
+    // The share is forced to the random month share drawn from the run seed, so the old
+    // "no rate configured" line is gone, and the return to the base stays off.
+    expect(text).not.toContain('Kein Anteilssatz festgelegt');
+    expect(world.generatorSettings).toEqual([{ shareSetting: { mode: 'random', scope: 'month', seed: world.runSeeds[0] }, returnToBase: false }]);
 
     const download = button(renderer.root, 'Fahrtenbuch herunterladen (1 Blatt, SIMULIERT)');
     expect(download.props.disabled).toBeFalsy();
@@ -757,25 +757,27 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(new Set(lines).size).toBe(4);
   });
 
-  it('the company\'s stored settings reach the generator: its rate, and the return to the base', async () => {
+  it('the company\'s stored settings do not reach the generator: it forces the random month share and no return to the base', async () => {
     world.simulationRow = {
       id: 'set-1', company_id: 'company-1', share_mode: 'random', share_percent: null, share_scope: 'day', seed: 4242,
       return_to_base: true, updated_at: '2026-11-27T10:00:00Z',
     };
     const renderer = await mount();
-    await settle(() => collect(renderer.root).includes('Jeder Betriebstag zieht seinen eigenen Satz'));
+    // Since the simulator simplification (12.12.2026) the stored row is read but used by no run: the share is
+    // always a random month-scope draw from the run's own seed, and the base is never returned to.
+    await settle(() => collect(renderer.root).includes('Simulationseinstellungen des Unternehmens'));
     await chooseFebruary(renderer);
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    // The stored seed (4242) is kept in the database and read by no run: the share draws from the run's own seed.
+    // The stored seed (4242), the day scope and the return-to-base flag are kept in the database and read by no run.
     expect(world.runSeeds).toHaveLength(1);
     expect(world.runSeeds[0]).not.toBe(4242);
-    expect(world.generatorSettings).toEqual([{ shareSetting: { mode: 'random', scope: 'day', seed: world.runSeeds[0] }, returnToBase: true }]);
+    expect(world.generatorSettings).toEqual([{ shareSetting: { mode: 'random', scope: 'month', seed: world.runSeeds[0] }, returnToBase: false }]);
     const text = collect(renderer.root);
     expect(text).not.toContain('Kein Anteilssatz festgelegt');
-    // The settings are read for the run, scoped to the company, and never written by it.
+    // The settings are still read for the run, scoped to the company, and never written by it.
     const reads = fake.calls.filter(c => c.table === 'company_simulation_settings');
-    expect(reads.length).toBeGreaterThanOrEqual(2);
+    expect(reads.length).toBeGreaterThanOrEqual(1);
     expect(reads.every(c => c.op === 'select' && c.filters.includes('eq:company_id'))).toBe(true);
   });
 
@@ -790,19 +792,20 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(world.generateCalls).toBe(0);
   });
 
-  it('a non-administrator sees the settings and is offered no Save', async () => {
+  it('a non-administrator sees the automatic-settings note and is offered no Save or control', async () => {
     world.isAdmin = false;
     world.simulationRow = {
       id: 'set-1', company_id: 'company-1', share_mode: 'fixed', share_percent: 31, share_scope: null, seed: null,
       return_to_base: false, updated_at: null,
     };
     const renderer = await mount();
-    await settle(() => collect(renderer.root).includes('Jeder Tag: 31 %'));
+    await settle(() => collect(renderer.root).includes('Simulationseinstellungen des Unternehmens'));
     const text = collect(renderer.root);
-    expect(text).toContain('Nur ein Administrator kann diese Einstellungen ändern.');
+    // The settings are automatic since 12.12.2026: the panel states the rule and offers nothing to change or save.
+    expect(text).toContain('laufen jetzt automatisch und sind nicht mehr einstellbar');
+    expect(text).not.toContain('Nur ein Administrator kann diese Einstellungen ändern.');
     expect(renderer.root.findAll(node => node.type === 'button' && collect(node).includes('Einstellungen speichern'))).toEqual([]);
-    const mode = renderer.root.findAll(node => node.type === 'select' && node.props.id === 'simsettings-mode')[0];
-    expect(mode.props.disabled).toBe(true);
+    expect(renderer.root.findAll(node => node.type === 'select' && node.props.id === 'simsettings-mode')).toEqual([]);
   });
 
   it('a fee that is not whole cents is refused before anything is read', async () => {
@@ -817,65 +820,37 @@ describe('SimulatedRidesPage, calendar mode', () => {
   });
 
   describe('one block (01.12.2026)', () => {
-    const index = (text: string, needle: string) => {
-      const at = text.indexOf(needle);
-      if (at < 0) throw new Error(`"${needle}" is not on the screen`);
-      return at;
-    };
     const select = (root: ReactTestInstance, id: string) => root.findAll(node => node.type === 'select' && node.props.id === id)[0];
     const seedInput = (root: ReactTestInstance) => root.findAll(node => node.type === 'input' && node.props.id === 'simsettings-seed')[0];
-    const settingsWritten = () => fake.calls.some(c => c.table === 'company_simulation_settings' && c.filters.some(f => f.startsWith('upsert:')));
-    const chooseRandom = async (renderer: ReactTestRenderer) => {
-      await act(async () => { select(renderer.root, 'simsettings-mode').props.onChange({ target: { value: 'random' } }); });
-    };
 
-    it('draws one card for the form, with the company settings before the month and both buttons in it', async () => {
+    it('draws one card for the form, with the company settings before the month and the one Generate button in it', async () => {
       const renderer = await mount();
       expect(renderer.root.findAllByType(Card)).toHaveLength(1);
-      const text = collect(renderer.root);
       const heading = renderer.root.findAll(node => node.type === 'h3' && node.props.id === 'simsettings-heading')[0];
       expect(collect(heading)).toBe('Simulationseinstellungen des Unternehmens');
       const section = renderer.root.findAll(node => node.type === 'section' && node.props['aria-labelledby'] === 'simsettings-heading');
       expect(section).toHaveLength(1);
       // The settings sit above the month field in document order, in the same card.
       const nodes = renderer.root.findAll(node => node.type === 'section' || node.type === 'input');
-      // Order of the settings against the month field, in the one document.
       const sectionAt = nodes.indexOf(section[0]);
       const monthAt = nodes.findIndex(node => node.type === 'input' && node.props.type === 'month');
       expect(sectionAt).toBeGreaterThanOrEqual(0);
       expect(sectionAt).toBeLessThan(monthAt);
-      expect(index(text, 'Einstellungen speichern')).toBeLessThan(index(text, 'Fahrten erzeugen'));
+      // The settings are automatic since 12.12.2026, so the form has only the Generate button and no Save.
+      expect(renderer.root.findAll(node => node.type === 'button' && collect(node).includes('Einstellungen speichern'))).toEqual([]);
+      expect(renderer.root.findAll(node => node.type === 'button' && collect(node).includes('Fahrten erzeugen'))).toHaveLength(1);
     });
 
-    it('Save settings writes the stored settings and Generate rides still runs the month', async () => {
-      const writesBefore = fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length;
+    it('has no seed field, no mode or scope select, and no Advanced disclosure', async () => {
       const renderer = await mount();
-      await chooseFebruary(renderer);
-      await act(async () => { button(renderer.root, 'Einstellungen speichern').props.onClick(); });
-      await settle(settingsWritten);
-      expect(fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length).toBe(writesBefore + 1);
-      expect(world.generateCalls).toBe(0);
-      await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
-      await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-      expect(world.generateCalls).toBe(1);
-    });
-
-    it('has no seed field anywhere and no Advanced disclosure, in any share mode', async () => {
-      const renderer = await mount();
-      const noSeed = () => {
-        expect(seedInput(renderer.root)).toBeUndefined();
-        // CalendarSettings keeps its own, unrelated 'Weitere Einstellungen' disclosure; nothing else is one.
-        expect(renderer.root.findAll(node => node.type === 'details').length).toBe(1);
-        expect(collect(renderer.root)).not.toMatch(/Startwert|Erweitert(?!:)/);
-      };
-      noSeed();
-      await act(async () => { select(renderer.root, 'simsettings-mode').props.onChange({ target: { value: 'fixed' } }); });
-      noSeed();
-      await chooseRandom(renderer);
-      noSeed();
-      // The scope select stays, and the month preview promises no rate computed from a stored seed.
-      expect(select(renderer.root, 'simsettings-scope')).toBeDefined();
-      expect(collect(renderer.root)).toContain('Jeder Lauf zieht einen neuen Satz aus 30–33 % für den Monat');
+      expect(seedInput(renderer.root)).toBeUndefined();
+      // Nothing on the page is a <details>: the calendar Advanced disclosure was removed with the settings controls.
+      expect(renderer.root.findAll(node => node.type === 'details').length).toBe(0);
+      expect(collect(renderer.root)).not.toMatch(/Startwert|Erweitert(?!:)/);
+      // The share mode and scope selects are gone; the panel only states the automatic rule.
+      expect(select(renderer.root, 'simsettings-mode')).toBeUndefined();
+      expect(select(renderer.root, 'simsettings-scope')).toBeUndefined();
+      expect(collect(renderer.root)).toContain('laufen jetzt automatisch und sind nicht mehr einstellbar');
     });
 
     it('every click on Generate rides draws its own seed from crypto.getRandomValues', async () => {
@@ -899,19 +874,6 @@ describe('SimulatedRidesPage, calendar mode', () => {
       }
     });
 
-    it('a refused save is never silent: a stored random setting with no usable seed shows a refusal and writes nothing', async () => {
-      world.simulationRow = {
-        id: 'set-1', company_id: 'company-1', share_mode: 'random', share_percent: null, share_scope: 'month', seed: null,
-        return_to_base: false, updated_at: null,
-      };
-      const renderer = await mount();
-      await settle(() => select(renderer.root, 'simsettings-mode').props.value === 'random');
-      const writesBefore = fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length;
-      await act(async () => { button(renderer.root, 'Einstellungen speichern').props.onClick(); });
-      expect(collect(renderer.root)).toContain('Die Einstellungen wurden nicht gespeichert');
-      expect(fake.calls.filter(c => c.filters.some(f => f.startsWith('upsert:'))).length).toBe(writesBefore);
-    });
-
     // Layout (owner, 01.12.2026): a smoke check of the grid classes. The page has no harness;
     // the 375 px, desktop and RTL check was done by reading the classes and rules.
     const classesOf = (node: ReactTestInstance) => String(node.props.className ?? '').split(/\s+/);
@@ -933,20 +895,5 @@ describe('SimulatedRidesPage, calendar mode', () => {
       expect(gridWith(row[0], ['min-w-0', 'max-w-xs']).length).toBe(1);
     });
 
-    it('the calendar Advanced fields are a grid of 1 / 2 / 3 columns, aligned at the top, with no cap on the wrapper', async () => {
-      const renderer = await mount();
-      const grids = gridWith(renderer.root, ['grid', 'grid-cols-1', 'sm:grid-cols-2', 'lg:grid-cols-3', 'items-start']);
-      expect(grids.length).toBe(1);
-      expect(classesOf(grids[0])).not.toContain('max-w-xs');
-      // The shifts field spans both columns at sm, so the two margins stay a pair at sm and at lg.
-      expect(gridWith(grids[0], ['sm:col-span-2', 'lg:col-span-1']).length).toBeGreaterThan(0);
-    });
-
-    it('the company settings row is two columns from sm, with a cap, and no empty cell', async () => {
-      const renderer = await mount();
-      const row = gridWith(renderer.root, ['grid', 'grid-cols-1', 'sm:grid-cols-2', 'sm:max-w-2xl']);
-      expect(row.length).toBe(1);
-      expect(classesOf(row[0])).not.toContain('md:grid-cols-4');
-    });
   });
 });
