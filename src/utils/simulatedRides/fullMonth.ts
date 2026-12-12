@@ -416,7 +416,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.6.0 (07.12.2026): a note's vehicle binds the driver's operating day (bound drivers are placed first, on that car, or not at all and sheet H says why); the Fahrzeugtyp column is the car's own.
 // 4.7.0 (08.12.2026): fare noise after the floor; a duty's first order comes after an idle lead-in.
 // 4.8.0 (11.12.2026): the per-day minutes are varied day to day (seeded; same total, floor and week cap), so a month is not the same shift on every worked day.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.8.0';
+// 4.9.0 (11.12.2026): the calendar month always calibrates fares to the month's real Uber earnings and always draws a random 30-33 % company share; the Fahrtenbuch day is a plain calendar day (operating-day start 0). SIMULIERT and the import refusal are untouched.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.10.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -597,6 +598,7 @@ export function generateFullMonth(
     returnToBase: input.returnToBase === true,
     maxWaitSeconds: CALENDAR_MAX_WAIT_SECONDS,
     fareTariff: fareTariff.tariff,
+    pickupUsage: new Map(),
   };
   const travel = input.travel ?? ESTIMATE_TRAVEL_MODEL;
   const baseLabel = input.baseLabel ?? 'Betriebssitz';

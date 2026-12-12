@@ -106,6 +106,11 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
   const realTrips = a.events.realTrips && cut.ok
     ? readRealTrips({ year: a.year, month: a.month, ...a.events.realTrips, timeZone: cut.settings.timeZone, operatingDayStartHour: cut.settings.operatingDayStartHour })
     : undefined;
+  // Edit 3 (owner, 11.12.2026): the month's real imported Uber earnings that the
+  // fares are calibrated to — the daily rows plus the period rows wholly inside
+  // the month, in cents. Zero when no Uber month was read.
+  const monthEarningsCents = (a.events.uber?.dailyTotals.umsatzCents ?? 0)
+    + (a.events.uber?.insidePeriodTotals.umsatzCents ?? 0);
   return {
     year: a.year, month: a.month, base: a.base.point, baseSource: a.base.source, baseLabel: a.base.label, pool: a.sourcing.points, seed: a.seed,
     vehicles: a.cars.filter(c => a.carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: carFahrzeugtyp(c), tuev_gueltig_bis: c.tuev })),
@@ -134,13 +139,18 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     fareTariff: a.events.tariffTrips
       ? measureFareTariff({ rows: a.events.tariffTrips, year: a.year, month: a.month })
       : notReadFareTariff(),
-    // Section 5's share on the imported umsatz, computed and never booked,
-    // at the company's stored rate. None stored is `share_not_configured`
-    // in the report, never a rate made up here. The return to the base is
-    // off unless the company turned it on (D8).
-    shareSetting: shareSettingForRun(a.events.simulation?.shareSetting ?? null, a.seed),
-    returnToBase: a.events.simulation?.returnToBase ?? false,
-    studyMode: a.events.simulation?.studyMode ?? { enabled: false, targetUmsatzCents: null },
+    // Edit 2 (owner, 11.12.2026): the company's share is ALWAYS a random 30–33 %
+    // of the month's imported Uber umsatz (month scope). The stored share setting
+    // is ignored; the one number every report prints is the run's seed, as before.
+    shareSetting: shareSettingForRun({ mode: 'random', scope: 'month', seed: 0 }, a.seed),
+    // Edit 3 (owner, 11.12.2026): the fares are ALWAYS calibrated so their total
+    // equals the month's real imported Uber earnings. A month with no Uber earnings
+    // has nothing to calibrate to and runs on its measured tariff. The SIMULIERT
+    // marker and the import refusal are untouched. The return to the base is off.
+    returnToBase: false,
+    studyMode: monthEarningsCents > 0
+      ? { enabled: true, targetUmsatzCents: monthEarningsCents }
+      : { enabled: false, targetUmsatzCents: null },
     settingsSource: a.settingsSource ?? 'company_settings',
     settings: a.form.settings, options: a.form.options, shiftsPerVehicleDay: a.form.shiftsPerVehicleDay,
     travel: a.sourcing.travel, routing: a.sourcing.provenance ?? undefined, tenantId: a.tenantId,

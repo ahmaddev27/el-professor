@@ -59,27 +59,6 @@ export function CalendarSettings({ form, onChange, disabled, errorField }: Props
           </div>
         </div>
       </fieldset>
-
-      <details className="text-sm text-fg-muted">
-        <summary className="cursor-pointer">{t('simrides.cal.advanced')}</summary>
-        <div className="mt-3 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Field className="min-w-0" label={t('simrides.cal.timeZone')} hint={t('simrides.cal.timeZoneHint')} error={error('timeZone')}>
-            <Input value={form.timeZone} onChange={e => onChange({ timeZone: e.target.value })} disabled={disabled} />
-          </Field>
-          <Field className="min-w-0" label={t('simrides.cal.dayStart')} hint={t('simrides.cal.dayStartHint')} error={error('operatingDayStartHour')}>
-            <Input type="number" min={0} max={23} value={form.operatingDayStartHour} onChange={e => onChange({ operatingDayStartHour: e.target.value })} disabled={disabled} />
-          </Field>
-          <Field className="min-w-0 sm:col-span-2 lg:col-span-1" label={t('simrides.cal.shifts')} hint={t('simrides.cal.shiftsHint')} error={error('shiftsPerVehicleDay')}>
-            <Input type="number" min={1} max={3} value={form.shiftsPerVehicleDay} onChange={e => onChange({ shiftsPerVehicleDay: e.target.value })} disabled={disabled} />
-          </Field>
-          <Field className="min-w-0" label={t('simrides.cal.marginSeconds')} hint={t('simrides.cal.marginSecondsHint')} error={error('marginSeconds')}>
-            <Input type="number" min={0} max={900} value={form.marginSeconds} onChange={e => onChange({ marginSeconds: e.target.value })} disabled={disabled} />
-          </Field>
-          <Field className="min-w-0" label={t('simrides.cal.marginPercent')} hint={t('simrides.cal.marginPercentHint')} error={error('marginPercent')}>
-            <Input type="number" min={0} max={100} value={form.marginPercent} onChange={e => onChange({ marginPercent: e.target.value })} disabled={disabled} />
-          </Field>
-        </div>
-      </details>
     </div>
   );
 }

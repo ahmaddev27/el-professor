@@ -3,8 +3,9 @@ import { NOTE_TYPES } from './noteRules';
 import { NOTE_TYPE_LABEL_KEYS, noteTypeLabelKey, protectingNoteTypeKeys } from './noteTypeLabelKeys';
 import { de } from '../i18n/de';
 import {
-  checkRemovalReason, driverTripsOrExpression, filterNoteTrips, linkCountsByNote, newLinkRows, noteTripWindow,
-  normalizePlate, operatingDayOf, platesOf, preselectedPlate, rejectedNoteStillProtects, tripRowState,
+  checkRemovalReason, driverTripsOrExpression, filterNoteTrips, linkCountsByNote, newLinkRows, noteFilterSeed,
+  noteTripWindow, normalizePlate, operatingDayOf, platesOf, preselectedPlate, rejectedNoteStillProtects, toTimeInput,
+  tripRowState,
   type NoteTripListFields,
 } from './noteTripWindow';
 
@@ -158,5 +159,27 @@ describe('tripRowState: how the link was made', () => {
     ]) {
       expect(tripRowState(trip, { noteDriverId: 'd1', noteId: 'n1', links }).automatic).toBe(false);
     }
+  });
+});
+
+describe('noteFilterSeed / toTimeInput: the dialog opens on the note\'s own window', () => {
+  it('normalizes HH:MM:SS and HH:MM, and refuses anything else', () => {
+    expect(toTimeInput('05:00:00')).toBe('05:00');
+    expect(toTimeInput('05:30')).toBe('05:30');
+    expect(toTimeInput(null)).toBe('');
+    expect(toTimeInput('')).toBe('');
+    expect(toTimeInput('nonsense')).toBe('');
+  });
+  it('seeds the plate (normalized) and the time range from the note, so an empty trips table still preselects', () => {
+    expect(noteFilterSeed({ plate: 'SG YA 15', startTime: '05:00:00', endTime: '06:00:00' }))
+      .toEqual({ plate: 'SGYA15', timeFrom: '05:00', timeTo: '06:00' });
+  });
+  it('is empty for a note with no plate or times, and for no note at all', () => {
+    expect(noteFilterSeed({ plate: null })).toEqual({ plate: '', timeFrom: '', timeTo: '' });
+    expect(noteFilterSeed(null)).toEqual({ plate: '', timeFrom: '', timeTo: '' });
+  });
+  it('the seeded plate matches the chooser option value (normalizePlate), so the select shows it', () => {
+    const seed = noteFilterSeed({ plate: 'SG YA 15', startTime: null, endTime: null });
+    expect(seed.plate).toBe(normalizePlate('SG YA 15'));
   });
 });
