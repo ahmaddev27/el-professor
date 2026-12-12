@@ -2,7 +2,53 @@
 
 Last updated: **12.12.2026**
 
-- **12.12.2026 (latest) — the simulated calendar month spreads its pickups over the pool's real addresses, so the Fahrtenbuch stops repeating the same Abholort** (branch `feat/sim-address-spread`, PR into `staging`; **no migration**, no edge function, no host step, `full-month/4.10.0`). This closes the address-repetition de-dup left open as point 7(b) of the 11.12 simplification entry below.
+- **12.12.2026 (latest) — the simulated calendar month draws from up to 240 real addresses instead of 64, over a sparse routed matrix, and the route check routes the drives between two shifts itself** (branch `fix/sim-address-spread-deeper`, PR into `staging`; **no migration**, no edge function, no host step; the generator is unchanged and stays `full-month/4.10.0`).
+  1. **Reproduced first, at the owner's scale.** A throwaway vitest, deleted before the commit, ran the screen's own path (`prepareRouting` → `generateFullMonth`). It used 4 vehicles, 10 drivers and 30 days, about 1,680 rides. The pool was a synthetic clustered town of 240 addresses with the measured geometry: nearest neighbour p50 0.117 km, distance from the centre p50 4.70 km. No customer coordinates were used. The month collapsed as the owner's file did: 64 distinct pickups and 64 distinct dropoffs in every seed, with the busiest address used 74–89 times.
+  2. **The cause is the routing cap, not `chooseDropoff`.** `ROUTING_POINTS = 64` in `src/lib/simulationRouting.ts`. The full matrix (65 × 64 legs) held 64 of the pool's 240 addresses, and the generator can only draw a place the matrix routes. With the same router, the same month spreads over 128 and over 240 points. The brief's change to `chooseDropoff` (least-used across the whole band) was built and measured with the cap in place. It changed nothing: still 64 and 64. It is not in this PR, and the generator is untouched.
+  3. **The fix is a sparse matrix over up to 240 points** (`ROUTING_POINTS = 240`, `selectRoutingPairs` in `travelModel.ts`). Each point gets:
+     - its 24 nearest by road distance (`ROUTING_NEAR`);
+     - 24 more spread across the distances (`ROUTING_SPREAD`);
+     - the base, in both directions.
+     
+     That is 12,000 pairs for 240 points, against 4,160 for the old 65. The matrix is kept compactly (`simulatedRides.matrix.v2:`, legs by index). When a new one is kept, the old v1 entries, expired entries and unreadable entries are removed.
+  4. **Measured over 5 seeds at the owner's scale:**
+
+     | | cap 64 (before) | 240 points, sparse (now) |
+     |---|---|---|
+     | distinct pickups | 64 in every seed | 232–236 |
+     | distinct dropoffs | 64 in every seed | 235–240 |
+     | busiest address | 74–89 | pickups ≤ 28, dropoffs ≤ 32 |
+     | longest repositioning leg | 13.2 min | 5.0 min |
+     | approaches in the preferred window | 56.8–61.7 % | 58.7–61.1 % |
+     | violations | 0 | 0 |
+  5. **The route check needed one more step.**
+     - **Why.** The check reads every consecutive pair of a vehicle and of a driver, including the last ride of one shift and the first ride of the next. The generator never drives that pair, because the next shift starts at the base. So the sparse matrix need not hold it, those pairs read UNVERIFIABLE, and the month could not be VALIDATED FOR EXPORT.
+     - **What it does.** `completeRouteChecks` (`simulationRouting.ts`) routes only the drives the check asks for that the matrix lacks: 414–448 pairs a month, in 5 calls, at this scale. Then it asks the check again with both models (`withRouteChecks`, `layeredTravelModel`). The rides, and everything else the generator decided, are the same objects.
+     - **Measured.** UNVERIFIABLE was 0 in every seed, and with TÜV dates set the verdict was VALIDATED_FOR_EXPORT. A drive the service cannot answer stays UNVERIFIABLE.
+     - **Callers.** The page and `scripts/lib/round8Month.mts` both call it after generating.
+  6. **Those drives are kept** under one browser entry, `simulatedRides.checkDrives.v1`, outside the matrix family, so the matrix cleanup leaves it alone.
+     - It expires 90 days after the first write, and it keeps failures too.
+     - It holds at most `CHECK_DRIVES_MAX` (4,000) drives. Past that it keeps only the month's own.
+     - A snapshot replays those drives with no network (`round8Month.test.ts`).
+     - The generator never reads it, so no month depends on which months were generated before it.
+  7. **Unchanged:**
+     - The generator. The weeks path is byte-identical, and no golden moved.
+     - `FULL_MONTH_GENERATOR_VERSION` stays `full-month/4.10.0`. This deviates from the brief, which asked for a bump to go with a generator change. That change is not made.
+     - SIMULIERT, the database's import refusal and STUDY MODE.
+  8. **Cost:**
+     - The first routing of a pool takes 120 calls instead of 42, about 2.9× the OSRM requests: about 5–6 minutes instead of about 2. This is estimated from the call count and has not been measured on the live service.
+     - It happens once per pool and is then kept for 90 days. Every pool routes once more after the release, because the key changed.
+     - The completion adds about 5 calls for each new month.
+  9. **Verified:**
+     - Targeted vitest: 49 files, 932 passed, 2 skipped.
+     - Typecheck at 124 and styles at the baseline.
+     - 13 mutation controls, each failing its test: 5 on the pair selection and the matrix, 4 on the completion and 4 on its cache.
+     - Not opened in a browser.
+  10. **Open:**
+      - Enlarging the pool with more OSM categories, the owner's second half, is a follow-up. The pool is 240 today, and all of it is now usable.
+      - The source sheet's "Routing: berechnete Paare" counts the generator's matrix only, not the drives the check routed afterwards.
+
+- **12.12.2026 — the simulated calendar month spreads its pickups over the pool's real addresses, so the Fahrtenbuch stops repeating the same Abholort** (branch `feat/sim-address-spread`, PR into `staging`; **no migration**, no edge function, no host step, `full-month/4.10.0`). This closes the address-repetition de-dup left open as point 7(b) of the 11.12 simplification entry below.
   1. **The change.** Each approach to the next order still prefers a 2–5-minute leg, but among the near candidates it picks the **least-used** real address (`leastUsedCandidate`) instead of a uniform random one, and never the ride's own previous dropoff (`avoidCandidates`). The candidate ring widens from `PREFERRED_SEARCH` (16) to `SPREAD_SEARCH` (48). `choosePickup` in `generator.ts`; `ctx.pickupUsage` is a per-run `Map<label, count>`. No point is moved and no address is invented — it only reweights which existing pool address a leg lands on.
   2. **The weeks path is byte-identical.** `choosePickup` draws `ctx.rng.pick` exactly as before whenever `pickupUsage` is absent, which it is on every non-calendar call, so `generator.test.ts` does not move.
   3. **Measured** (seed 4711, 64-address saturated pool): consecutive same-address pickups 34 → 3, busiest address's share 33.2 % → 25.7 %, distinct pickups unchanged (64, saturated). Fixture rides 368 → 374, which moved the A/E/G row counts; sheet H (notes events, no ride) is unchanged.
@@ -973,7 +1019,7 @@ Last updated: **12.12.2026**
     - No SQL changes, so the RLS kit is not affected.
   - **Still open:**
     - No Valhalla re-check on our side (owner's decision). The auditor is asked to re-run theirs.
-    - The routed pool is 64 addresses, so a month repeats addresses often.
+    - The routed pool is 64 addresses, so a month repeats addresses often. **Resolved 12.12.2026** (`fix/sim-address-spread-deeper`): up to 240 addresses over a sparse matrix; see the 12.12 entry at the top.
     - No return-to-base leg at the end of a shift.
     - Event dates (occurred / reported / verified) and a vehicle maintenance window are not in the data model.
     - Mandatory notes are logged, not enforced.
