@@ -85,7 +85,14 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // Moved again 11.12.2026 (full-month/4.8.0: varyDurations varies worked-day durations, the
   // monthly total conserved), as PINNED above; the 4.7.0 value was
   // 5ab43744e0b65f61190b569012462ccc3819bbd4a3256be471739fd738e5dc1f.
-  const UI_PINNED = '03d3ddad05627286722808cfc727b63cb355a6ea125f9eecb91511b5ecc1b50c';
+  // Moved again 12.12.2026 (simulator simplification): DEFAULT_CALENDAR_FORM now starts each
+  // Fahrtenbuch day at 00:00 (operatingDayStartHour '4' -> '0', the simulator OUTPUT only), so the
+  // screen's rides bucket into plain calendar days and this UI fingerprint moves. The generator
+  // core is unchanged - describe #1's PINNED above, taken over generateFullMonth directly, still
+  // holds - and the forced-random share and returnToBase:false do not enter this hash (the share is
+  // display-only, and this UI path has uber: null so study-mode stays off). The 4.8.0 value was
+  // 03d3ddad05627286722808cfc727b63cb355a6ea125f9eecb91511b5ecc1b50c.
+  const UI_PINNED = '9a9b0599190c6aff0f70b53a51e8898eefdc3d9cc3f516f8b2c55f917852a40b';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const facts = (id: string): DriverPlanningFacts => ({ id,
