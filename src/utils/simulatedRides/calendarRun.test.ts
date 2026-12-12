@@ -9,6 +9,12 @@ const events = (over: Partial<CalendarEvents> = {}): CalendarEvents => ({
   notes: new Map(), facts: new Map(), checks: [], unavailability: [], uber: null, realTrips: null, tariffTrips: null, simulation: { shareSetting: null, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, stored: false, updatedAt: null }, ...over,
 });
 
+const figures = (umsatzCents: number) => ({ umsatzCents, aktionenCents: 0, trinkgeldCents: 0, bargeldCents: 0, tripCount: null });
+const uberMonth = (dailyUmsatz: number, periodUmsatz: number) => ({
+  year: 2026, month: 9, days: [], periods: [], handRows: [], issues: [], dailyDetail: 'available' as const,
+  dailyTotals: figures(dailyUmsatz), insidePeriodTotals: figures(periodUmsatz),
+});
+
 const args = (over: Partial<CalendarRunArgs> = {}): CalendarRunArgs => ({
   year: 2026, month: 9, seed: 7, tenantId: 'company-a',
   base: { point: { lat: 51.2, lon: 7.1 }, source: 'saved_point', label: 'Gespeicherter Betriebssitz' },
@@ -46,21 +52,27 @@ describe('calendarMonthInput: the one place the screen and the script build the 
     expect(driver.planning_enabled).toBe(true);
   });
 
-  it('with no stored settings there is no rate and no return to the base, and the source is the company', () => {
+  it('the company share is always a random month-scope draw on the run seed, and the return to the base is off', () => {
     const input = calendarMonthInput(args());
-    expect(input.shareSetting).toBeNull();
+    expect(input.shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 7 });
     expect(input.returnToBase).toBe(false);
     expect(input.settingsSource).toBe('company_settings');
   });
 
-  it('the stored settings and their source are handed on as given', () => {
+  it('the stored share and return-to-base are ignored, but the settings source is still handed on', () => {
     const input = calendarMonthInput(args({
       events: events({ simulation: { shareSetting: { mode: 'fixed', percent: 31 }, returnToBase: true, studyMode: { enabled: false, targetUmsatzCents: null }, stored: false, updatedAt: null } }),
       settingsSource: 'script_arguments',
     }));
-    expect(input.shareSetting).toEqual({ mode: 'fixed', percent: 31 });
-    expect(input.returnToBase).toBe(true);
+    expect(input.shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 7 });
+    expect(input.returnToBase).toBe(false);
     expect(input.settingsSource).toBe('script_arguments');
+  });
+
+  it('the fares calibrate to the real Uber earnings when there are any, and stay on the measured tariff otherwise', () => {
+    expect(calendarMonthInput(args()).studyMode).toEqual({ enabled: false, targetUmsatzCents: null });
+    const withUber = calendarMonthInput(args({ events: events({ uber: uberMonth(120000, 30000) }) }));
+    expect(withUber.studyMode).toEqual({ enabled: true, targetUmsatzCents: 150000 });
   });
 
   it('no real trips read is undefined, so the month stays VERIFICATION_INCOMPLETE; an empty read is a read', () => {
@@ -92,17 +104,15 @@ describe('savedBasePoint', () => {
   });
 });
 
-describe('calendarMonthInput: a random share draws from the run seed (01.12.2026)', () => {
-  const simulation = (shareSetting: unknown) => events({ simulation: { shareSetting, returnToBase: false, stored: true, updatedAt: null } as never });
-
-  it('a stored random setting is handed to the generator with the run seed, not its stored seed', () => {
-    const input = calendarMonthInput(args({ seed: 987654, events: simulation({ mode: 'random', scope: 'month', seed: 42 }) }));
+describe('calendarMonthInput: the company share is always a random draw on the run seed (11.12.2026)', () => {
+  it('ignores a stored random setting and uses the run seed, not the stored seed', () => {
+    const input = calendarMonthInput(args({ seed: 987654, events: events({ simulation: { shareSetting: { mode: 'random', scope: 'month', seed: 42 }, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, stored: true, updatedAt: null } }) }));
     expect(input.seed).toBe(987654);
     expect(input.shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 987654 });
   });
 
-  it('a fixed setting and no setting are untouched by the run seed', () => {
-    expect(calendarMonthInput(args({ seed: 987654, events: simulation({ mode: 'fixed', percent: 33 }) })).shareSetting).toEqual({ mode: 'fixed', percent: 33 });
-    expect(calendarMonthInput(args({ seed: 987654 })).shareSetting).toBeNull();
+  it('ignores a stored fixed setting and a missing one alike, forcing the random draw', () => {
+    expect(calendarMonthInput(args({ seed: 987654, events: events({ simulation: { shareSetting: { mode: 'fixed', percent: 33 }, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, stored: true, updatedAt: null } }) })).shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 987654 });
+    expect(calendarMonthInput(args({ seed: 987654 })).shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 987654 });
   });
 });

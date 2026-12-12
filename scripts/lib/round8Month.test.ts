@@ -154,7 +154,11 @@ describe('runMonth: the screen\'s calendar month from a snapshot', () => {
     expect(estimated.verification.routing).toBe('estimate');
   });
 
-  it('a month on typed-in settings says so on the closing\'s sheet 7', async () => {
+  it('a month names the script as its settings source, and the share is the automatic random month share', async () => {
+    // Since the simulator simplification (12.12.2026) calendarMonthInput forces the company share
+    // to the random month share drawn from the run seed, whatever a caller passes. So a fixed 31 %
+    // typed on the script is ignored for the share itself (proving the forcing reaches the script
+    // path too), while the "Einstellung aus" row still names where the typed-in value came from.
     const deps = liveDeps();
     const out = await runMonth(snapshot({
       settingsSource: 'script_arguments',
@@ -163,7 +167,7 @@ describe('runMonth: the screen\'s calendar month from a snapshot', () => {
     if (!out.ok) throw new Error(`${out.stage}: ${out.reason}`);
     const closing = JSON.stringify(out.workbooks[2].payload);
     expect(closing).toContain('Skriptargumente (--share-percent');
-    expect(closing).toContain('fest 31 %');
+    expect(closing).toContain('zufaellig 30 bis 33 %, je Monat');
   });
 });
 

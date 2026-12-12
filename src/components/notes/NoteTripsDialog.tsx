@@ -9,7 +9,7 @@ import {
 } from '../../utils/protectedTrips';
 import {
   EMPTY_NOTE_TRIP_FILTER, TRIP_PROBLEM_KEYS, TRIP_WARNING_KEYS, checkRemovalReason, filterNoteTrips,
-  newLinkRows, noteTripWindow, platesOf, preselectedPlate, tripRowState,
+  newLinkRows, noteFilterSeed, noteTripWindow, normalizePlate, platesOf, preselectedPlate, tripRowState,
   type NoteTripFilter, type NoteTripListFields,
 } from '../../utils/noteTripWindow';
 import {
@@ -30,6 +30,9 @@ export interface NoteTripsDialogNote {
   end_date?: string | null;
   /** The plate of the note's car, when it names one: preselected in the plate filter. */
   plate: string | null;
+  /** The note's own time window (`HH:MM` or `HH:MM:SS`): preselected in the From/To filters. */
+  startTime?: string | null;
+  endTime?: string | null;
 }
 
 export interface NoteTripsDialogProps {
@@ -97,7 +100,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
     setSelected(new Set());
     setProblem('');
     setRemoving(null);
-    setFilter(EMPTY_NOTE_TRIP_FILTER);
+    setFilter(noteFilterSeed(note));
     setTrips([]);
     if (!note) return;
     let current = true;
@@ -108,7 +111,13 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   }, [note?.id]);
 
   const index = useMemo(() => indexProtectedTripLinks(links), [links]);
-  const plates = useMemo(() => platesOf(trips), [trips]);
+  const plates = useMemo(() => {
+    const loaded = platesOf(trips);
+    const noteKey = normalizePlate(note?.plate);
+    return note?.plate && !loaded.some(p => normalizePlate(p) === noteKey)
+      ? [...loaded, note.plate].sort()
+      : loaded;
+  }, [trips, note?.plate]);
   const shown = useMemo(() => filterNoteTrips(trips, filter), [trips, filter]);
   const stateOf = (trip: NoteTripListFields) => tripRowState(trip, {
     noteDriverId: note?.driver_id ?? '', noteId: note?.id ?? '', links: index.get(trip.id) ?? [],
@@ -254,7 +263,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           <Field label={t('imp.trips.plate')}>
             <NativeSelect value={filter.plate} onChange={e => setFilter(f => ({ ...f, plate: e.target.value }))}>
               <option value="">{t('imp.trips.allPlates')}</option>
-              {plates.map(plate => <option key={plate} value={plate}>{plate}</option>)}
+              {plates.map(plate => <option key={plate} value={normalizePlate(plate)}>{plate}</option>)}
             </NativeSelect>
           </Field>
           <Field label={t('noteTrips.filter.timeFrom')}>
