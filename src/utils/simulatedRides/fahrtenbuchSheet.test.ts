@@ -171,17 +171,31 @@ describe('the real Fahrtenbuch import refuses the file', () => {
 });
 
 const PIN: Record<string, [number, string]> = {
-  'A Fahrten': [369, '3be6e51dd40656561536e62848f0a824f0117906f4d3eff7283038897e657cbb'],
-  'B Monatsuebersicht': [33, 'e1b90ace48061ad2274bb1824c775ff96210dea894553d8c77806d2f8eec095c'],
-  'C Summe je Fahrer': [5, '6884d6d45b459e1b7ff0b816940c56a14291af906f238f6aa2008d4272ba431a'],
-  'D Summe je Fahrzeug': [4, 'd536c2a27f19c16365561e0a6d520fda4d62cf8542fe77bbcefc68d4237b6c41'],
-  'E Stornierungen': [38, '10a299cd567674bd8e5655ffc1353efdafee92ce11df5cd83464ea9caeb06308'],
-  'F Pruefung und Grenzen': [53, '768aa459db380dae3bc493e9a127c068ccc17b7236f29ba41a12baa2aab4d4b0'],
-  'G Routenpruefung': [658, '5e3cde51922628dc91c40d84d92bf39d77391db35e130e5f29b80ce697511c87'],
+  'A Fahrten': [375, '70be109963221057fe335a90dbe9b54f1e4c3fc15bde091cfba11289d0d565df'],
+  'B Monatsuebersicht': [33, '243a4b2b5c719e574bc3a68395696b8bb6ac522d223348296b7ec62745801ca4'],
+  'C Summe je Fahrer': [5, '6190ffb0d856efb3c2a50dd467c266a88f2b36e93a578eac9a460159db25bda5'],
+  'D Summe je Fahrzeug': [4, '0e6c7cd2ad986b0ed86e79d229e7f109b81ad8512589917153cedc84e1f4fa33'],
+  'E Stornierungen': [39, '6b8f43aee81ee6df26bb3975c55895ce3683e69736e92107be3007ab800f348b'],
+  'F Pruefung und Grenzen': [53, 'be36a6be7caf65a652200e533d5e0273b6faae26c3fee19b12744f3d736d7634'],
+  'G Routenpruefung': [668, 'a880aa5c7224382a6413b0cb6301c882c8b4fce5b27129026325be5eecf1532f'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
-  'H2 Schichtentscheidungen': [105, '83bf013ff5077a088502b8005f5abaadc1d94c36dca533dd56ac0826ee8c9515'],
-  'I Quelle und Einstellungen': [83, '6d68fe99871a5887a1e19292fa02df4dbd10f8458fce964a42ee8e113f94bcde'],
+  'H2 Schichtentscheidungen': [105, '148ee717aa9c922064f503a3b92e33c06e0d192a4c25485e24d278b486596a69'],
+  'I Quelle und Einstellungen': [83, 'f4b9d60568cd17b23eab54c2f885b0a4d663510d76ff7e24c275e76929505d17'],
 };
+
+/**
+ * 12.12.2026 (full-month/4.10.0): address spread. A pickup is now drawn from a wider ring of real
+ * addresses and the least-used candidate is chosen, so the same Abholort stops repeating; every
+ * ride draw moves and with it every sheet that holds a ride, a fare or a time: A 369 -> 375 rows
+ * and E 38 -> 39 and G 658 -> 668 (a different preferred candidate per pickup gives a slightly
+ * different leg, so a few more rides fit and a few more routed gaps and cancellations land), and
+ * B, C, D, F, H2 and I changed hash at the same row counts. Only H (the notes' events, no ride in
+ * it) kept its pin, which is the signal the change is ride-draw-only. The 2-5 min repositioning
+ * preference still bounds every leg and the per-driver monthly minutes are conserved
+ * (fareFirstOrder and driverMonthPlan still pin plan == worked), so no worked minute moved. The
+ * hashes are the new actual values, taken after reading that diff. PIN_GENERATOR_VERSION below
+ * stays 4.3.0: it is the normaliser for the 1bd45e8 comparison of sheet I.
+ */
 
 /**
  * 11.12.2026 (full-month/4.8.0): worked days no longer share one duration.

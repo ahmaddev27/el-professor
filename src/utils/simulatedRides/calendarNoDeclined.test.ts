@@ -52,7 +52,13 @@ describe('a calendar month holds no declined order', () => {
   // (measured seed 4711: plan == worked == 4154 for both drivers, 0 refusals, 0 violations), and
   // only durations, ride draws, fares and times move. It is the new actual value, after that diff.
   // The 4.7.0 value it replaced was a7959212368509847938c70f624f1bea5184a3347f58bab7d0dfdc4560e6c98f.
-  const PINNED = '4cdadb18979c600c2d8f5b5051faef36f8efbaa9614912cdb4ed5374822698e2';
+  // Moved again 12.12.2026 (full-month/4.10.0: address spread - a pickup is drawn from a wider
+  // ring of real addresses and the least-used of the candidates is chosen, so same-address
+  // repeats fall away and every subsequent ride draw moves, moving the fingerprint. The 2-5 min
+  // repositioning preference still bounds every leg and the conservation tests (fares, legs,
+  // plan, monthly minutes) still pass; this is the new actual, after that diff. The 4.8.0 value
+  // was 4cdadb18979c600c2d8f5b5051faef36f8efbaa9614912cdb4ed5374822698e2.
+  const PINNED = '64afd1a144ac363588fbc3a23556419e4bd3304032109dbd6e58aa1cd55120b4';
 
   it('a default month is byte-identical to the one the code drew before the removal', () => {
     expect(fingerprint(run())).toBe(PINNED);
@@ -92,7 +98,10 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // holds - and the forced-random share and returnToBase:false do not enter this hash (the share is
   // display-only, and this UI path has uber: null so study-mode stays off). The 4.8.0 value was
   // 03d3ddad05627286722808cfc727b63cb355a6ea125f9eecb91511b5ecc1b50c.
-  const UI_PINNED = '9a9b0599190c6aff0f70b53a51e8898eefdc3d9cc3f516f8b2c55f917852a40b';
+  // Moved again 12.12.2026 (full-month/4.10.0: address spread, as PINNED above; this UI path
+  // runs the same generator core). The 12.12.2026 simplification value was
+  // 9a9b0599190c6aff0f70b53a51e8898eefdc3d9cc3f516f8b2c55f917852a40b.
+  const UI_PINNED = 'e6800f90c6b11658b4dfe9386f97f00d0569cb880df9b42cf97169cb03a80164';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const facts = (id: string): DriverPlanningFacts => ({ id,

@@ -264,7 +264,7 @@ describe('the wait for the next order (owner, 27.11.2026)', () => {
     // 4.6.0 since 07.12.2026: a note's vehicle binds the driver's operating day. A month with no binding draws the same rides as 4.5.0 (vehicleBinding.test.ts, calendarNoDeclined pins).
     // 4.7.0 since 08.12.2026: fare noise after the floor; a duty's first order comes after an idle lead-in (every ride id and hash moves).
     // 4.8.0 since 11.12.2026: a driver's daily shift durations vary across the month (seeded redistribution within a band of each day's share), conserving the driver's monthly total and the week caps; before it every worked day had an identical duration (every ride id and hash moves).
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.9.0');
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.10.0');
     expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1_800);
   });
 });
