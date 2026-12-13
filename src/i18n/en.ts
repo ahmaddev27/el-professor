@@ -4668,7 +4668,7 @@ export const en: PartialDictionary = {
   'stn.step2.hoursPlaceholder4':           'e.g. 4,00',
   'stn.step2.night04HoursLabel':           'Night 0–4 h (hrs)',
   'stn.step2.nightHoursLabel':             'Night work (hrs)',
-  'stn.step2.nightWindowHint':             '20:00–06:00',
+  'stn.step2.nightWindowHint':             '23:00–06:00',
   'stn.step2.noWorkWindowHint':            'Please add it to the driver profile before creating a Stundennachweis.',
   'stn.step2.noWorkWindowTitle':           'No working-time window is stored in the driver profile.',
   'stn.step2.noWorkdaysStored':            'No working days stored',
@@ -8115,9 +8115,9 @@ export const en: PartialDictionary = {
   'rec2.breakdownSundayRate':     'Sunday premium ({percent}%)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'rec2.breakdownNightLa1500Rate': 'Night work premium 20:00–06:00 without LA 1501 ({percent}%)',
+  'rec2.breakdownNightLa1500Rate': 'Night work premium 23:00–06:00 without LA 1501 ({percent}%)',
   'rec2.breakdownNightLa1501Rate': 'Night premium 00:00–04:00 when work began before midnight ({percent}%)',
-  'stn.step2.premiumHintAbs3':     'Premiums: night work 20:00–06:00: +{night25}%, of which 00:00–04:00 when work began before midnight: +{night40}% | Sunday: +{sunday}% | public holiday instead of Sunday: +{holiday125}% | 24 Dec from 14:00, 25 Dec, 26 Dec, 1 May: +{holiday150}% | night premium on top of Sunday and holiday | Saturday: no premium',
+  'stn.step2.premiumHintAbs3':     'Premiums: night work 23:00–06:00: +{night25}%, of which 00:00–04:00 when work began before midnight: +{night40}% | Sunday: +{sunday}% | public holiday instead of Sunday: +{holiday125}% | 24 Dec from 14:00, 25 Dec, 26 Dec, 1 May: +{holiday150}% | night premium on top of Sunday and holiday | Saturday: no premium',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.autoInfo': 'The company share and the calibration of fares to the month\'s real Uber revenue now run automatically and can no longer be configured. The fares show the gross price before Uber\'s commission: the month\'s real Uber revenue divided by (1 − the company share\'s rate), reached with fewer, pricier rides.',

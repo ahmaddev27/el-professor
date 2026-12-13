@@ -70,7 +70,7 @@ export const FAHRERUEBERSICHT_COLUMNS: readonly FahreruebersichtColumn[] = [
   { label: 'Fahrername',        width: 22 },
   { label: 'Arbeitstage',       width: 12 },
   { label: 'Std. Grundlohn',    width: 14 },
-  { label: 'Std. Nacht\n(20-06)',   width: 14 },
+  { label: 'Std. Nacht\n(23-06)',   width: 14 },
   { label: 'Std. Nacht\n(00-04)',   width: 14 },
   { label: 'Std. Samstag',      width: 13 },
   { label: 'Std. Sonntag',      width: 13 },

@@ -34,7 +34,7 @@ import { deleteChecked, type WriteOutcome } from '../lib/writeOutcome';
 import { resolveActualRideWindow } from '../utils/planningQualityChecks';
 import { isPublicHoliday } from '../utils/germanHolidays';
 import { holidaySetForSpan as holidaySetFor } from '../utils/finalizePdfRows';
-import { PREMIUM_RATES, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
+import { NIGHT_PREMIUM_END_HOUR, NIGHT_PREMIUM_START_HOUR, PREMIUM_RATES, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
 import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { writeMarkedWorkbook } from '../utils/simulatedRides/marker';
 import {
@@ -253,9 +253,9 @@ function localDateString(ms: number): string {
 //     hours, so it is local 03:00 and the bucket gives an hour away.
 //
 // 26 production trips sit on 29.03.2026 and the next transition is 25.10.2026.
-// The bucket HOURS are untouched: this screen's Nachtarbeit still opens at 23:00
-// while the clean engine's opens at 20:00, because choosing between the two is a
-// decision about §3b EStG and not about timezones.
+// The bucket HOURS: this screen's Nachtarbeit and the clean engine's both open at
+// NIGHT_PREMIUM_START_HOUR (23:00) from premiumRates.ts (owner, 13.12.2026),
+// because choosing that hour is a §3b EStG decision, not a timezone one.
 function minutesInBucket(startMs: number, endMs: number, bucketStartHour: number, bucketEndHour: number): number {
   if (endMs <= startMs) return 0;
   let total = 0;
@@ -270,19 +270,16 @@ function minutesInBucket(startMs: number, endMs: number, bucketStartHour: number
   return Math.floor(total / 60000);
 }
 
-// The window of this sheet's Lohnart 1500 and 1501: 20:00 to 24:00 and 04:00 to 06:00 are
-// night-25, 00:00 to 04:00 is night-40 (premiumRates.ts). Since 09.12.2026 this is the clean
-// engine's band; until then it opened at 23:00 and the money lost the 20:00-23:00 hours.
-// Read by `computeNightBuckets` below and by the Ausgleich placer, which avoids it (rule d),
-// so the two cannot part.
-const NIGHT_PREMIUM_START_HOUR = 20;
-const NIGHT_PREMIUM_END_HOUR = 6;
+// The window of this sheet's Lohnart 1500 and 1501: 23:00 to 24:00 and 04:00 to 06:00 are
+// night-25, 00:00 to 04:00 is night-40 (premiumRates.ts). NIGHT_PREMIUM_START_HOUR is the one
+// source (owner, 13.12.2026) and the clean engine reads the same, so the two cannot part.
+// Read below by `computeNightBuckets` and by the Ausgleich placer, which avoids it (rule d).
 
 export function computeNightBuckets(startMs: number, endMs: number) {
   const n23 = minutesInBucket(startMs, endMs, NIGHT_PREMIUM_START_HOUR, 24);
   const n00 = minutesInBucket(startMs, endMs, 0, 4);
   const n04 = minutesInBucket(startMs, endMs, 4, NIGHT_PREMIUM_END_HOUR);
-  // Nachtarbeit = 20:00-24:00 plus 04:00-06:00 only; Nacht 0-4 Uhr = 00:00-04:00 exclusively.
+  // Nachtarbeit = 23:00-24:00 plus 04:00-06:00 only; Nacht 0-4 Uhr = 00:00-04:00 exclusively.
   // The two columns are mutually exclusive: the same minute is never in both.
   const nNachtarbeit = n23 + n04;
   return {
@@ -1171,7 +1168,7 @@ function buildPruefExportXlsx(
     'Bezahlter Start', 'Bezahltes Ende', 'Bezahlte Dauer Min',
     'Mindest-Schichtdauer angewendet', 'Zusätzliche Minuten durch Mindest-Schichtdauer',
     'Kennzeichen', 'Fahrten', 'Quelle',
-    'Nacht 20–24 Min', 'Nacht 00–04 Min', 'Nacht 04–06 Min',
+    'Nacht 23–24 Min', 'Nacht 00–04 Min', 'Nacht 04–06 Min',
     'PDF Nachtarbeit Min', 'PDF Nacht 0–4 Min',
     'Nachtarbeit Anzeige', 'Nacht 0–4 Anzeige',
     'Ausnahme',

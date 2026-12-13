@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // The screens read nothing at import; the client is only named.
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
 import { computeLohnartSeconds } from './historicalWorkingHoursCleanEngine';
-import { premiumPayFor, PREMIUM_RATES } from './premiumRates';
+import { premiumPayFor, PREMIUM_RATES, NIGHT_PREMIUM_START_HOUR } from './premiumRates';
 import { computeFinalSalaryCents } from '../components/HistoricalWorkingHoursWizard';
 import { buildDriverPdfRows, computeGrossBreakdown, shiftBuckets } from '../components/HistoricalReconciliationWizard';
 import { calcExpectedBrutto, computeNightBuckets } from '../components/MonatsplanungStundennachweisPreview';
@@ -36,8 +36,8 @@ interface Case {
 }
 
 const CASES: Case[] = [
-  // Sat 22:00 to Sun 05:00: night-25 3 h (1125), night-40 4 h (2400), Sunday 5 h (3750).
-  { name: 'Sat 22:00 to Sun 05:00', y: 2026, m: 12, d: 5, from: '22:00', to: '05:00', holidays: [], handCents: 1125 + 2400 + 3750 },
+  // Sat 22:00 to Sun 05:00: night-25 2 h (750; 23-24 Sat + 04-05 Sun), night-40 4 h (2400), Sunday 5 h (3750).
+  { name: 'Sat 22:00 to Sun 05:00', y: 2026, m: 12, d: 5, from: '22:00', to: '05:00', holidays: [], handCents: 750 + 2400 + 3750 },
   // A holiday Sunday pays the holiday rate and not the Sunday one: 6 h x 15 x 125 %.
   { name: 'Sunday that is a holiday', y: 2027, m: 10, d: 3, from: '10:00', to: '16:00', holidays: ['2027-10-03'], handCents: 11250 },
   // 24.12. counts from 14:00 and pays 150 %: 4 h x 15 x 150 %.
@@ -45,7 +45,7 @@ const CASES: Case[] = [
   // 31.12. counts from 14:00 and pays 125 %: 4 h x 15 x 125 %.
   { name: '31.12. 12:00 to 18:00', y: 2026, m: 12, d: 31, from: '12:00', to: '18:00', holidays: [], handCents: 7500 },
   { name: 'Weekday 01:00 to 05:00', y: 2026, m: 12, d: 9, from: '01:00', to: '05:00', holidays: [], handCents: 1500 },
-  { name: 'Sun 22:00 to Mon 03:00', y: 2026, m: 12, d: 6, from: '22:00', to: '03:00', holidays: [], handCents: 750 + 1800 + 3750 },
+  { name: 'Sun 22:00 to Mon 03:00', y: 2026, m: 12, d: 6, from: '22:00', to: '03:00', holidays: [], handCents: 375 + 1800 + 3750 },
   { name: 'Weekday 00:00 to 06:00', y: 2026, m: 12, d: 9, from: '00:00', to: '06:00', holidays: [], handCents: null },
   { name: 'Weekday 04:00 to 06:00', y: 2026, m: 12, d: 9, from: '04:00', to: '06:00', holidays: [], handCents: null },
 ];
@@ -115,10 +115,10 @@ describe('the four money modules pay what the one premium table pays', () => {
     });
   }
 
-  it('D: the night minutes it shows open at 20:00 like the table (20-24 and 04-06 at 25, 00-04 at 40)', () => {
+  it('D: the night minutes it shows open at 23:00 like the table (23-24 and 04-06 at 25, 00-04 at 40)', () => {
     const start = new Date(2026, 11, 9, 19, 0).getTime();
     const nb = computeNightBuckets(start, start + 12 * 3600000);
-    expect([nb.n23_00, nb.n00_04, nb.n04_06]).toEqual([240, 240, 120]);
+    expect([nb.n23_00, nb.n00_04, nb.n04_06]).toEqual([60, 240, 120]);
   });
 
   it('the table is the one the spec approved', () => {
@@ -165,9 +165,10 @@ describe('B: a cross-midnight trip carries the midnight rule through buildDriver
     expect(sat.von).toBeGreaterThanOrEqual(20 * 60);
     expect(sun.von).toBe(0);
     expect(sun.bis).toBeGreaterThan(4 * 60);
-    const S = (1439 - sat.von) * 60, T = sun.bis * 60;
-    expect(out.buckets).toEqual({ night25Sec: S + T - 4 * 3600, night40Sec: 4 * 3600, sundaySec: T, holidaySec: 0, holiday150Sec: 0 });
-    const hand = centsOf(S + T - 4 * 3600, 25) + centsOf(4 * 3600, 40) + centsOf(T, 50);
+    const T = sun.bis * 60;
+    const satNight = (1439 - NIGHT_PREMIUM_START_HOUR * 60) * 60; // only 23:00-23:59 is night-25 since 13.12.2026
+    expect(out.buckets).toEqual({ night25Sec: satNight + T - 4 * 3600, night40Sec: 4 * 3600, sundaySec: T, holidaySec: 0, holiday150Sec: 0 });
+    const hand = centsOf(satNight + T - 4 * 3600, 25) + centsOf(4 * 3600, 40) + centsOf(T, 50);
     expect(computeGrossBreakdown(out.buckets, out.grundlohnMinutes, RATE_CENTS).zuschlaegeCents).toBe(hand);
   });
 
@@ -179,8 +180,9 @@ describe('B: a cross-midnight trip carries the midnight rule through buildDriver
     expect(mon.von).toBe(0);
     expect(mon.bis).toBeLessThanOrEqual(4 * 60);
     const S = (1439 - sun.von) * 60, T = mon.bis * 60;
-    expect(out.buckets).toEqual({ night25Sec: S, night40Sec: T, sundaySec: S + T, holidaySec: 0, holiday150Sec: 0 });
-    const hand = centsOf(S, 25) + centsOf(T, 40) + centsOf(S + T, 50);
+    const sunNight = (1439 - NIGHT_PREMIUM_START_HOUR * 60) * 60; // only 23:00-23:59 is night-25 since 13.12.2026
+    expect(out.buckets).toEqual({ night25Sec: sunNight, night40Sec: T, sundaySec: S + T, holidaySec: 0, holiday150Sec: 0 });
+    const hand = centsOf(sunNight, 25) + centsOf(T, 40) + centsOf(S + T, 50);
     expect(computeGrossBreakdown(out.buckets, out.grundlohnMinutes, RATE_CENTS).zuschlaegeCents).toBe(hand);
   });
 });
@@ -218,7 +220,7 @@ describe('B: printed columns equal the paid buckets', () => {
 /**
  * B, Brandenburg 31.10.2026 (Reformationstag, a Saturday) 22:00 to 01.11. 03:00: B's holiday set is the
  * year's whole table, so the day before a 00:00 piece is in it. Carried 00-03 is holiday time (not Sunday,
- * although 01.11. is a Sunday); the trip's 23:59 cut costs one minute of the 22-24 part, as in the money.
+ * although 01.11. is a Sunday); the trip's 23:59 cut costs one minute of the 23-24 part, as in the money.
  */
 describe('B: a holiday carries past midnight as holiday time, not Sunday', () => {
   it('BB 31.10. 22:00 to 01.11. 03:00', () => {
@@ -227,7 +229,11 @@ describe('B: a holiday carries past midnight as holiday time, not Sunday', () =>
     const sum = (month: number, year: number) => buildDriverPdfRows([trip], 'd1', month, year, holidays).buckets;
     const a = sum(10, 2026), b = sum(11, 2026);
     // The trip is normalised to 21:52 to 23:59 and 00:00 to 03:15 (the app's own cut), all of it holiday time.
-    expect(a.holidaySec).toBe(a.night25Sec + a.night40Sec);
+    // Since 13.12.2026 only 23:00-24:00 of the holiday evening is night-25 (3540 s); 21:52-23:00 is
+    // Grundlohn but still holiday. October has no 00-04 piece.
+    expect(a.holidaySec).toBe(7620);
+    expect(a.night25Sec).toBe(3540);
+    expect(a.night40Sec).toBe(0);
     expect(b.holidaySec).toBe(11700);
     expect(b.night40Sec).toBe(11700);
     expect(a.sundaySec + b.sundaySec).toBe(0);

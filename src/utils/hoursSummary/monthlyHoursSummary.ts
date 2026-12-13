@@ -20,7 +20,7 @@
  *
  * Std. Gesamt is the sheet's Grundlohn total, the driver's whole worked time. The
  * five "davon" columns are subsets of it and are never added to each other: a
- * Sunday hour at 23:00 is in Nacht 20–06 and in Sonntag. On a holiday the sheet's
+ * Sunday hour at 23:00 is in Nacht 23–06 and in Sonntag. On a holiday the sheet's
  * Sonntag is 0 (Feiertag wins), and the minutes on 25.12., 26.12. and 01.05. and
  * on 24.12. from 14:00 are in Feiertag AND in Weihn. / 1. Mai; 31.12. from 14:00
  * is in Feiertag only. The Summe row adds one column over the drivers, never across.
@@ -30,10 +30,10 @@
  * No money, no rate, no percentage applied: the ceilings in the §3b box are the
  * product's rates (owner, 09.12.2026), which are the § 3b ceilings. No Samstag column (owner, 09.12.2026): the sheet
  * computes `totals.samstag` and prints it nowhere, and so does this. The night
- * window is the sheet's, 20:00–06:00, and Lohnart 1501 is the sheet's 00:00–04:00
+ * window is the sheet's, 23:00–06:00, and Lohnart 1501 is the sheet's 00:00–04:00
  * of work begun before 0 Uhr. § 3b Abs. 3 EStG is applied by the classifier since
  * 09.12.2026 (owner): 00:00–04:00 of work begun at or after 0 Uhr is in Nacht
- * 20–06, and 00:00–04:00 after a Sunday or a holiday is in Sonntag or Feiertag
+ * 23–06, and 00:00–04:00 after a Sunday or a holiday is in Sonntag or Feiertag
  * when the work began before 0 Uhr. Reading note 5 says both on the paper.
  */
 import { MONTHS_DE } from '../fahreruebersichtColumns';
@@ -73,7 +73,7 @@ export const HOURS_SUMMARY_COLUMNS: readonly HoursSummaryColumn[] = [
   { key: 'driverName', header: 'Fahrername', subset: false, numeric: false },
   { key: 'workingDays', header: 'Arbeitstage', subset: false, numeric: true },
   { key: 'total', header: 'Std. Gesamt', subset: false, numeric: true },
-  { key: 'night', header: 'Nacht 20–06 Uhr (ohne LA 1501 · LA 1500)', subset: true, numeric: true },
+  { key: 'night', header: 'Nacht 23–06 Uhr (ohne LA 1501 · LA 1500)', subset: true, numeric: true },
   { key: 'night04', header: 'Nacht 00–04 Uhr (LA 1501)', subset: true, numeric: true },
   { key: 'sunday', header: 'Sonntag (LA 1510)', subset: true, numeric: true },
   { key: 'holiday', header: 'Feiertag (gesetzlich; 31.12. ab 14 Uhr)', subset: true, numeric: true },
@@ -85,17 +85,17 @@ export const STATUTE_BOX = {
   title: 'Zeitfenster der Zuschlagsstunden (§ 3b EStG)',
   headers: ['Spalte', 'Zeitraum', 'steuerfrei bis'],
   rows: PREMIUM_KEYS.map(key => [PREMIUM_RATES[key].label, PREMIUM_RATES[key].window, `${PREMIUM_RATES[key].percent} %`]),
-  closing: 'Der Nachtzeitraum ist der gesetzliche (20:00–06:00 Uhr) und für alle Unternehmen gleich. '
+  closing: 'Der Nachtzeitraum ist 23:00–06:00 Uhr und für alle Unternehmen gleich; er liegt im gesetzlichen Fenster des § 3b EStG (20:00–06:00 Uhr) und ist daher voll steuerfrei. '
     + 'Das Blatt weist nur Stunden aus; den Zuschlagssatz wendet die Lohnabrechnung an.',
 } as const;
 
 export const READING_NOTES_TITLE = 'Lesehinweise';
 export const READING_NOTES: readonly string[] = [
   'Std. Gesamt ist die Arbeitszeit des Fahrers im Monat – dieselbe Zahl wie die Summenzeile seines Stundennachweises.',
-  'Die davon-Spalten sind Teilmengen der Gesamtstunden und werden nicht addiert: eine Stunde am Sonntag um 23 Uhr zählt in Nacht 20–06 und in Sonntag.',
+  'Die davon-Spalten sind Teilmengen der Gesamtstunden und werden nicht addiert: eine Stunde am Sonntag um 23 Uhr zählt in Nacht 23–06 und in Sonntag.',
   'Fällt ein Feiertag auf einen Sonntag, steht die Zeit nur unter Feiertag. Die Stunden am 25.12., 26.12., 01.05. und am 24.12. ab 14:00 Uhr stehen unter Feiertag und zusätzlich unter Weihn. / 1. Mai (dieselben Stunden, höherer Satz); der 31.12. ab 14:00 Uhr steht nur unter Feiertag.',
   'Jede Zeile ist mit dem Stundennachweis des Fahrers (eine Seite je Fahrer, Tag für Tag) abgestimmt – eine Quelle, gleiche Zahlen.',
-  'Nacht 00–04 zählt nur Arbeit, die vor 0 Uhr begann; begann sie ab 0 Uhr, stehen diese Stunden unter Nacht 20–06. Begann die Arbeit an einem Sonntag oder Feiertag vor 0 Uhr, stehen ihre Stunden bis 04:00 Uhr des Folgetags unter Sonntag bzw. Feiertag (§ 3b Abs. 3 EStG).',
+  'Nacht 00–04 zählt nur Arbeit, die vor 0 Uhr begann; begann sie ab 0 Uhr, stehen diese Stunden unter Nacht 23–06. Begann die Arbeit an einem Sonntag oder Feiertag vor 0 Uhr, stehen ihre Stunden bis 04:00 Uhr des Folgetags unter Sonntag bzw. Feiertag (§ 3b Abs. 3 EStG).',
 ];
 
 export type HoursSummaryProvenance =

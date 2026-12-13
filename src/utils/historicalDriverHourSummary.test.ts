@@ -107,7 +107,7 @@ describe('duty rule (§ 3b Abs. 3)', () => {
     const earlier = trip(B, '2026-11-10', '22:30', '23:55');
     const rows = summarize([earlier, late], new Map([[late.id, B]]));
     expect(rowOf(rows, B).night40Sec).toBe(50 * 60);
-    expect(rowOf(rows, B).night25Sec).toBe(85 * 60); // only the earlier ride's 22:30-23:55
+    expect(rowOf(rows, B).night25Sec).toBe(55 * 60); // only the earlier ride's 23:00-23:55 (22:30-23:00 is base)
   });
 
   it('5: a vehicle switch across midnight stays one duty', () => {
