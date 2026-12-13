@@ -44,6 +44,7 @@ export const ar: PartialDictionary = {
   'nav.billing': 'الاشتراك',
   'nav.settings': 'الإعدادات',
   'nav.section.finance': 'المالية',
+  'nav.section.general': 'عام',
   'nav.section.management': 'الإدارة',
   'nav.section.operations': 'التشغيل',
   'nav.section.planning': 'التخطيط والمستندات',

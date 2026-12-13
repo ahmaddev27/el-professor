@@ -32,6 +32,7 @@ export const en: PartialDictionary = {
   'nav.billing':            'Subscription',
   'nav.settings':           'Settings',
   'nav.section.finance':    'Finance',
+  'nav.section.general': 'General',
   'nav.section.management': 'Management',
   'nav.section.operations': 'Operations',
   'nav.section.planning':   'Planning & documents',
