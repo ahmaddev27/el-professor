@@ -1,7 +1,7 @@
 import { CONTRACT_LIMITS, CONTRACT_VERSION, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { ConstraintDecision } from '../constraintDecisionLog';
 import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from './fareTariff';
-import type { CapacityReason, FullMonthResult, GrossUpStatus } from './fullMonth';
+import type { CapacityReason, FullMonthResult, GrossUpMeanFareSource, GrossUpStatus } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
   SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
@@ -545,8 +545,12 @@ export function fareTariffLines(record: FareTariffRecord): Row[] {
 
 const GROSS_UP_STATUS_TEXT: Record<GrossUpStatus, string> = {
   reduced: 'weniger Fahrten (laengere Wartezeit auf den naechsten Auftrag, Dienstzeiten unveraendert)',
-  not_reduced: 'Fahrtenzahl unveraendert (keine laengere Wartezeit kam dem Ziel naeher)',
-  standard_tariff: 'Fahrtenzahl unveraendert (Standardtarif, kein gemessener Fahrpreis)',
+  not_reduced: 'Fahrtenzahl unveraendert (der Monat hat nicht mehr Fahrten als das Ziel, oder keine laengere Wartezeit kam ihm naeher)',
+};
+
+const MEAN_FARE_SOURCE_TEXT: Record<GrossUpMeanFareSource, string> = {
+  measured_band: 'echte Fahrten der Firma (gemessenes Band)',
+  month_fares: 'Fahrpreise des Monats zum Standardtarif (keine echten Fahrten gemessen)',
 };
 
 const euros = (cents: number): string => (cents / 100).toFixed(2);
@@ -565,8 +569,10 @@ export function grossUpLines(p: FullMonthResult['provenance']): Row[] {
     ['Uber-Provision r (%)', g.rateBasisPoints / 100],
     ['Umsatz netto laut Uber (EUR)', euros(g.netUmsatzCents)],
     ['Ziel Fahrpreise brutto = Umsatz / (1 - r) (EUR)', euros(g.grossTargetCents)],
-    ['Fahrten bei bisheriger Wartezeit', g.rideCountBefore ?? 'nicht ermittelt (Standardtarif)'],
-    ['Fahrten Ziel (Brutto / mittlerer echter Fahrpreis)', g.rideCountTarget ?? 'nicht ermittelt (Standardtarif)'],
+    ['Mittlerer Fahrpreis (EUR)', g.meanFareCents === null ? 'nicht ermittelt (keine abgeschlossene Fahrt)' : euros(g.meanFareCents)],
+    ['Mittlerer Fahrpreis, Herkunft', MEAN_FARE_SOURCE_TEXT[g.meanFareSource]],
+    ['Fahrten bei bisheriger Wartezeit', g.rideCountBefore],
+    ['Fahrten Ziel (Brutto / mittlerer Fahrpreis)', g.rideCountTarget ?? 'nicht ermittelt (keine abgeschlossene Fahrt)'],
     ['Fahrten im Monat (abgeschlossen)', g.rideCountAfter],
     ['Wartezeit-Faktor (Median bis zum naechsten Auftrag)', g.waitMedianScale],
     ['Durchschnitt je Fahrt im gemessenen Band (25.-75. Perzentil)', g.averageInBand === null ? 'nicht gemessen' : yesNo(g.averageInBand)],
