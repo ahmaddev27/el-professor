@@ -8194,5 +8194,5 @@ export const de = {
   'stn.step2.premiumHintAbs3':     'Zuschläge: Nachtarbeit 20–6 Uhr: +{night25}%, davon 0–4 Uhr bei Arbeitsbeginn vor 0 Uhr: +{night40}% | Sonntag: +{sunday}% | Feiertag statt Sonntag: +{holiday125}% | 24.12. ab 14 Uhr, 25.12., 26.12., 1. Mai: +{holiday150}% | Nachtzuschlag zusätzlich zu Sonntag und Feiertag | Samstag: kein Zuschlag',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.settings.autoInfo': 'Der Unternehmensanteil und die Kalibrierung der Fahrpreise auf den echten Uber-Umsatz des Monats laufen jetzt automatisch und sind nicht mehr einstellbar.',
+  'simrides.settings.autoInfo': 'Der Unternehmensanteil und die Kalibrierung der Fahrpreise auf den echten Uber-Umsatz des Monats laufen jetzt automatisch und sind nicht mehr einstellbar. Die Fahrpreise zeigen den Bruttopreis vor der Uber-Provision: den echten Uber-Umsatz des Monats geteilt durch (1 − Satz des Unternehmensanteils), erreicht mit weniger, teureren Fahrten.',
 } as const;

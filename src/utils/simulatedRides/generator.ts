@@ -132,6 +132,15 @@ export interface Context {
    * and every golden over it stay byte-identical.
    */
   pickupUsage?: Map<string, number>;
+  /**
+   * Stretches the median of the wait for the next order (owner, 13.12.2026:
+   * the calendar month's fares are the gross the customer paid, reached with
+   * fewer and dearer rides). The draw is the same `logNormal` call on the same
+   * stream, only its median is multiplied, and the ceiling (`maxWaitSeconds`)
+   * stays where it is, so a duty keeps its hours and holds fewer rides. Absent
+   * or 1: the draw is today's, byte for byte. The weeks generator never sets it.
+   */
+  waitMedianScale?: number;
 }
 
 export const travelOf = (ctx: Context): TravelModel => ctx.travel ?? ESTIMATE_TRAVEL_MODEL;
@@ -434,7 +443,7 @@ function firstApproach(ctx: Context, plan: PlannedShift): Approach | null {
   if (!chosen) return null;
   const drive = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
   const room = Math.max(0, Math.floor((plan.plannedEndMs - plan.startMs - JITTER_MARGIN_MS) / 1000 - drive - MIN_RIDE_BUDGET_SECONDS));
-  const wait = clampSeconds(logNormal(ctx.rng, WAIT_MEDIAN_SECONDS, WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
+  const wait = clampSeconds(logNormal(ctx.rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
   const transmitMs = plan.startMs + Math.min(wait, room) * 1000 + ctx.rng.int(0, 999);
   // Measured from the order, rounded up to the second, like approachAfterRide.
   const fromOrder = Math.ceil((transmitMs + drive * 1000) / 1000) * 1000;
@@ -490,7 +499,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
   const legTwo = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
   const earliestStart = prev.endMs + Math.max(legOne + legTwo, pickupDriveSeconds(direct.seconds, ctx.opts)) * 1000;
   if (earliestStart + JITTER_MARGIN_MS > latestStartMs) return null;
-  const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS, WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
+  const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
   const waitMs = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
   const transmitMs = prev.endMs + legOne * 1000 + waitMs + rng.int(0, 999);
   // The drive to the Abholort starts when the order comes, so it is measured

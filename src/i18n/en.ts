@@ -8120,5 +8120,5 @@ export const en: PartialDictionary = {
   'stn.step2.premiumHintAbs3':     'Premiums: night work 20:00–06:00: +{night25}%, of which 00:00–04:00 when work began before midnight: +{night40}% | Sunday: +{sunday}% | public holiday instead of Sunday: +{holiday125}% | 24 Dec from 14:00, 25 Dec, 26 Dec, 1 May: +{holiday150}% | night premium on top of Sunday and holiday | Saturday: no premium',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.settings.autoInfo': 'The company share and the calibration of fares to the month\'s real Uber revenue now run automatically and can no longer be configured.',
+  'simrides.settings.autoInfo': 'The company share and the calibration of fares to the month\'s real Uber revenue now run automatically and can no longer be configured. The fares show the gross price before Uber\'s commission: the month\'s real Uber revenue divided by (1 − the company share\'s rate), reached with fewer, pricier rides.',
 };
