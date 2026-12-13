@@ -37,6 +37,7 @@ export interface DriverPlanningFields {
   planning_max_salary: string;
   planning_hourly_rate: string;
   planning_priority: string;
+  planning_full_salary: boolean;
   planning_enabled: boolean;
   can_cover_other_drivers: boolean;
   work_window_start: string;
@@ -89,6 +90,7 @@ const DEFAULT_PLANNING: DriverPlanningFields = {
   planning_max_salary: '',
   planning_hourly_rate: '',
   planning_priority: '100',
+  planning_full_salary: false,
   planning_enabled: true,
   can_cover_other_drivers: true,
   work_window_start: '',
@@ -188,6 +190,7 @@ const DriverModal: React.FC<DriverModalProps> = ({
           : driver.planning_target_salary != null ? String(driver.planning_target_salary) : '',
         planning_hourly_rate: driver.planning_hourly_rate != null ? String(driver.planning_hourly_rate) : '',
         planning_priority: String(driver.planning_priority ?? 100),
+        planning_full_salary: driver.planning_full_salary ?? false,
         planning_enabled: driver.planning_enabled ?? true,
         can_cover_other_drivers: driver.can_cover_other_drivers ?? true,
         work_window_start: driver.work_window_start ?? '',
@@ -216,7 +219,7 @@ const DriverModal: React.FC<DriverModalProps> = ({
     if (name.trim()) {
       const minSal = planning.planning_min_salary !== '' ? parseFloat(planning.planning_min_salary) : null;
       const maxSal = planning.planning_max_salary !== '' ? parseFloat(planning.planning_max_salary) : null;
-      if (minSal != null && maxSal != null && maxSal < minSal) {
+      if (!planning.planning_full_salary && minSal != null && maxSal != null && maxSal < minSal) {
         setSalaryRangeError(t('fleet.salaryRangeInvalid'));
         return;
       }
@@ -430,6 +433,7 @@ const DriverModal: React.FC<DriverModalProps> = ({
                       <Input
                         type="number"
                         value={planning.planning_min_salary}
+                        disabled={planning.planning_full_salary}
                         onChange={e => { setPlanning(p => ({ ...p, planning_min_salary: e.target.value })); setSalaryRangeError(''); }}
                         invalid={Boolean(salaryRangeError)}
                         placeholder={t('fleet.minSalaryPlaceholder')}
@@ -441,6 +445,7 @@ const DriverModal: React.FC<DriverModalProps> = ({
                       <Input
                         type="number"
                         value={planning.planning_max_salary}
+                        disabled={planning.planning_full_salary}
                         onChange={e => { setPlanning(p => ({ ...p, planning_max_salary: e.target.value })); setSalaryRangeError(''); }}
                         invalid={Boolean(salaryRangeError)}
                         placeholder={t('fleet.maxSalaryPlaceholder')}
@@ -464,17 +469,24 @@ const DriverModal: React.FC<DriverModalProps> = ({
                         step="0.01"
                       />
                     </Field>
-                    <Field label={t('fleet.planningPriority')} hint={t('fleet.planningPriorityHint')}>
-                      <Input
-                        type="number"
-                        value={planning.planning_priority}
-                        onChange={e => setPlanning(p => ({ ...p, planning_priority: e.target.value }))}
-                        placeholder="100"
-                        min="1"
-                        max="999"
-                      />
-                    </Field>
                   </div>
+
+                  {/* "Everything on the bank": the plan targets the driver's full
+                      computed salary for the Uber business month, so Min/Max are
+                      ignored (owner, 13.12.2026). planning_priority keeps its DB
+                      column and the engine tie-break; only its input is removed. */}
+                  <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-fg">
+                    <input
+                      type="checkbox"
+                      checked={planning.planning_full_salary}
+                      onChange={e => { setPlanning(p => ({ ...p, planning_full_salary: e.target.checked })); setSalaryRangeError(''); }}
+                      className={checkboxClass}
+                    />
+                    <span>
+                      <span className="font-medium">{t('fleet.planningFullSalary')}</span>
+                      <span className="block text-fg-muted">{t('fleet.planningFullSalaryHint')}</span>
+                    </span>
+                  </label>
 
                   <fieldset className="grid gap-3">
                     <legend className="sr-only">{t('fleet.planningSettings')}</legend>

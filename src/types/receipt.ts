@@ -136,6 +136,7 @@ export interface Driver {
   planning_max_salary?: number | null;
   planning_hourly_rate?: number | null;
   planning_priority?: number;
+  planning_full_salary?: boolean;
   planning_enabled?: boolean;
   can_cover_other_drivers?: boolean;
   allowed_weekdays?: number[] | null;

@@ -1585,6 +1585,8 @@ export const de = {
   'fleet.planUsageHint':                   'Deckungsfahrer erhalten Fahrten nur im Planungsvorschlag, wenn reguläre Fahrer überlastet sind.',
   'fleet.planningActive':                  'Planung aktiv',
   'fleet.planningEnabled':                 'Für Planung aktiv',
+  'fleet.planningFullSalary':              'Volles Gehalt (alles auf die Bank)',
+  'fleet.planningFullSalaryHint':          'Die Planung zielt auf das volle berechnete Monatsgehalt (Uber-Monat). Min/Max werden ignoriert.',
   'fleet.planningPriority':                'Planungspriorität',
   'fleet.planningPriorityHint':            'Niedrigere Zahl = höhere Priorität',
   'fleet.planningSettings':                'Planungseinstellungen',

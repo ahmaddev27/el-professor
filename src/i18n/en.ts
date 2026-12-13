@@ -1561,6 +1561,8 @@ export const en: PartialDictionary = {
   'fleet.planUsageHint':                   'Coverage drivers only receive trips in the planning proposal when regular drivers are overloaded.',
   'fleet.planningActive':                  'Planning active',
   'fleet.planningEnabled':                 'Active for planning',
+  'fleet.planningFullSalary':              'Full salary (all on the bank)',
+  'fleet.planningFullSalaryHint':          'Planning targets the full computed monthly salary (Uber month). Min/Max are ignored.',
   'fleet.planningPriority':                'Planning priority',
   'fleet.planningPriorityHint':            'Lower number = higher priority',
   'fleet.planningSettings':                'Planning settings',

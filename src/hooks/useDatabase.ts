@@ -177,6 +177,7 @@ export const useDatabase = () => {
       planning_max_salary:    p.planning_max_salary !== '' ? parseFloat(p.planning_max_salary) : null,
       planning_hourly_rate:   p.planning_hourly_rate !== '' ? parseFloat(p.planning_hourly_rate) : null,
       planning_priority:      parseInt(p.planning_priority) || 100,
+      planning_full_salary:   !!p.planning_full_salary,
       planning_enabled:       p.planning_enabled,
       can_cover_other_drivers: p.can_cover_other_drivers,
       work_window_start:      p.work_window_start && p.work_window_start.trim() !== '' ? p.work_window_start.trim() : null,
