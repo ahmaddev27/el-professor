@@ -11,7 +11,7 @@ import { premiumPayFor } from '../utils/premiumRates';
  *
  * Hand values (15,00 EUR per hour):
  *  - Sat 07.03.2026 22:00 to Sun 05:00 and Sun 08.03. 22:00 to Mon 09.03. 03:00: night25 =
- *    Sat 2 h + Sun 04-05 1 h + Sun 22-24 2 h = 5 h, night40 = 4 h + 3 h = 7 h (begun before 0 Uhr),
+ *    Sat 1 h (23-24) + Sun 04-05 1 h + Sun 23-24 1 h = 3 h, night40 = 4 h + 3 h = 7 h (begun before 0 Uhr),
  *    Sunday = 5 h (Sun 00-05) + 2 h (22-24) + 3 h (Mon 00-03, Nr. 2 carry) = 10 h.
  *  - 24.12.2026 12:00 to 18:00: 150 class from 14:00 = 4 h, Feiertag column 4 h as well.
  *  - 31.12.2026 22:00 to 24:00: Feiertag 2 h (31.12. from 14:00), no 150.
@@ -54,7 +54,7 @@ describe('D: printed columns equal what is paid', () => {
   const { totals } = buildPdfRows(g, 3, 2026, 'NW');
 
   it('prints the hand-worked hours', () => {
-    expect(totals.nachtarbeit).toBe(5 * H);
+    expect(totals.nachtarbeit).toBe(3 * H);
     expect(totals.nacht04).toBe(7 * H);
     expect(totals.sonntag).toBe(10 * H);
     expect(totals.feiertag).toBe(0);
@@ -116,11 +116,11 @@ describe('D: merged and compressed rows keep each block\'s own buckets', () => {
     ]);
     const { rows, totals } = buildPdfRows(g, 3, 2026, 'NW');
     expect(rows[16].von3).not.toBe('');
-    // 1 h (05-06) + 1 h (20-21) + 1 h (21:30-22:30) + 0,5 h (23:00-23:30); the 30 minutes between 21:00 and 21:30 are not paid.
-    expect([totals.nachtarbeit, totals.nacht04]).toEqual([210, 0]);
+    // 1 h (05-06) + 0,5 h (23:00-23:30) are night (23:00 window); 20-21 and 21:30-22:30 are Grundlohn now; the 21:00-21:30 gap is unpaid.
+    expect([totals.nachtarbeit, totals.nacht04]).toEqual([90, 0]);
     const base = (totals.grundlohn * 1500) / 60;
-    // night25 3,5 h x 15,00 x 25 % = 1312,5 -> 1313 cents
-    expect(printedPremium(totals)).toBe(1313);
+    // night25 1,5 h x 15,00 x 25 % = 562,5 -> 563 cents
+    expect(printedPremium(totals)).toBe(563);
     // Grundlohn prints the bridged span (display convention); the premium is what is paid.
     const paidBase = g.shifts.reduce((sum, x) => sum + (x.paid_duration_minutes * 1500) / 60, 0);
     expect(Math.round(paidBase + printedPremium(totals)) / 100).toBe(calcExpectedBrutto(g.shifts, 15, 'NW'));
@@ -152,12 +152,12 @@ describe('D: the holiday carry past midnight is printed', () => {
 /**
  * The Prüfexport's PDF night columns are the engine's buckets, so the two checks hold for a block begun
  * 01:00 (all of 01-04 is 25 %) and one begun 22:00 (00-04 is 40 %), and the columns equal the printed row.
- * Clock windows are written by hand: 01:00-05:00 = 00-04 180 min + 04-06 60 min; 22:00-03:00 = 20-24 120 + 00-04 180.
+ * Clock windows are written by hand: 01:00-05:00 = 00-04 180 min + 04-06 60 min; 22:00-03:00 = 23-24 60 + 00-04 180.
  * Mutation control (run by hand): read the clock buckets again for the PDF columns; the first assertion fails.
  */
 describe('D: the Prüfexport PDF night columns are the printed ones', () => {
   const early = { ...shift('e', '2026-03-04', '01:00:00', '2026-03-04', '05:00:00'), night_00_04: 180, night_04_06: 60 };
-  const late = { ...shift('l', '2026-03-10', '22:00:00', '2026-03-11', '03:00:00'), night_23_00: 120, night_00_04: 180 };
+  const late = { ...shift('l', '2026-03-10', '22:00:00', '2026-03-11', '03:00:00'), night_23_00: 60, night_00_04: 180 };
 
   it('no Inkonsistenz and the columns equal the printed row', () => {
     for (const s of [early, late]) {
@@ -168,6 +168,6 @@ describe('D: the Prüfexport PDF night columns are the printed ones', () => {
       expect([n.nachtarbeitMin, n.nacht0bis4Min]).toEqual([totals.nachtarbeit, totals.nacht04]);
     }
     expect(pruefPdfNight(early, 'NW')).toMatchObject({ nachtarbeitMin: 240, nacht0bis4Min: 0 });
-    expect(pruefPdfNight(late, 'NW')).toMatchObject({ nachtarbeitMin: 120, nacht0bis4Min: 180 });
+    expect(pruefPdfNight(late, 'NW')).toMatchObject({ nachtarbeitMin: 60, nacht0bis4Min: 180 });
   });
 });

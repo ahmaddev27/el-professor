@@ -43,8 +43,8 @@ describe('the four rules', () => {
     expect(r.sundaySec).toBe(H);
   });
 
-  it('night cumulates with a holiday: 01.05. 21:00-22:00 is night25 and holiday150', () => {
-    const r = computeLohnartSeconds(at(2026, 5, 1, 21), at(2026, 5, 1, 22), getGermanNationalHolidays(2026));
+  it('night cumulates with a holiday: 01.05. 23:00-24:00 is night25 and holiday150', () => {
+    const r = computeLohnartSeconds(at(2026, 5, 1, 23), at(2026, 5, 2, 0), getGermanNationalHolidays(2026));
     expect([r.night25Sec, r.holiday150Sec]).toEqual([H, H]);
   });
 
@@ -102,16 +102,16 @@ describe('the two afternoons', () => {
 describe('cents on a fixed shift', () => {
   it('Sat 07.03.2026 22:00 -> Sun 08.03.2026 05:00 at 15,00 EUR/h, written out by hand', () => {
     const r = computeLohnartSeconds(at(2026, 3, 7, 22), at(2026, 3, 8, 5), NONE);
-    // 7 h in all. night25: Sat 22-24 (2 h) + Sun 04-05 (1 h) = 3 h. night40: Sun 00-04 = 4 h.
-    // sunday: Sun 00-05 = 5 h. Rate 1500 cents.
-    expect([r.night25Sec / H, r.night40Sec / H, r.sundaySec / H]).toEqual([3, 4, 5]);
+    // 7 h in all. night25: Sat 23-24 (1 h) + Sun 04-05 (1 h) = 2 h. night40: Sun 00-04 = 4 h.
+    // sunday: Sun 00-05 = 5 h. Rate 1500 cents. (22-23 is base.)
+    expect([r.night25Sec / H, r.night40Sec / H, r.sundaySec / H]).toEqual([2, 4, 5]);
     const pay = premiumPayFor(r, 1500);
-    expect(pay.night25).toBe(1125);   // 3 h x 1500 x 25 % = 1125
+    expect(pay.night25).toBe(750);    // 2 h x 1500 x 25 % = 750
     expect(pay.night40).toBe(2400);   // 4 h x 1500 x 40 % = 2400
     expect(pay.sunday).toBe(3750);    // 5 h x 1500 x 50 % = 3750
     expect(pay.holiday125).toBe(0);
     expect(pay.holiday150).toBe(0);
-    expect(pay.zuschlaegeCents).toBe(7275);
+    expect(pay.zuschlaegeCents).toBe(6900);
   });
 
   it('a holiday on a Sunday pays 125 only: 4 h at 15,00 EUR/h', () => {
@@ -134,13 +134,13 @@ describe('cents under § 3b Abs. 3 EStG (owner, 09.12.2026)', () => {
 
   it('Sun 08.03.2026 22:00 -> Mon 09.03.2026 03:00 at 15,00 EUR/h: Monday 00-03 is Sunday work', () => {
     const r = computeLohnartSeconds(at(2026, 3, 8, 22), at(2026, 3, 9, 3), NONE);
-    // 5 h in all. night25: Sun 22-24 = 2 h. night40: Mon 00-03 = 3 h (begun before 0 Uhr).
-    // sunday: Sun 22-24 (2 h) + Mon 00-03 (3 h) = 5 h.
-    expect([r.night25Sec / H, r.night40Sec / H, r.sundaySec / H]).toEqual([2, 3, 5]);
+    // 5 h in all. night25: Sun 23-24 = 1 h. night40: Mon 00-03 = 3 h (begun before 0 Uhr).
+    // sunday: Sun 22-24 (2 h) + Mon 00-03 (3 h) = 5 h. (Sun 22-23 is base.)
+    expect([r.night25Sec / H, r.night40Sec / H, r.sundaySec / H]).toEqual([1, 3, 5]);
     const pay = premiumPayFor(r, 1500);
-    expect(pay.night25).toBe(750);    // 2 h x 1500 x 25 % = 750
+    expect(pay.night25).toBe(375);    // 1 h x 1500 x 25 % = 375
     expect(pay.night40).toBe(1800);   // 3 h x 1500 x 40 % = 1800
     expect(pay.sunday).toBe(3750);    // 5 h x 1500 x 50 % = 3750 (before 09.12.2026: 2 h = 1500)
-    expect(pay.zuschlaegeCents).toBe(6300);
+    expect(pay.zuschlaegeCents).toBe(5925);
   });
 });

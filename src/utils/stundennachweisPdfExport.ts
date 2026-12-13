@@ -824,7 +824,7 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
           drawGrossRow([`${name} (${PREMIUM_RATES[k].percent} %)`, fmtH(h), fmtEur(cents)], ny, tblRowH2, false);
           ny += tblRowH2;
         };
-        rateRow('night25', gr.nachtarbeitH, gr.nachtarbeitCents, 'Nachtarbeit-Zuschlag 20–06 Uhr, ohne LA 1501');
+        rateRow('night25', gr.nachtarbeitH, gr.nachtarbeitCents, 'Nachtarbeit-Zuschlag 23–06 Uhr, ohne LA 1501');
         rateRow('night40', gr.nacht04H, gr.nacht04Cents, 'Nacht-Zuschlag 00–04 Uhr, Beginn vor 0 Uhr');
         rateRow('sunday', gr.sonntagH, gr.sonntagCents, 'Sonntag-Zuschlag');
         rateRow('holiday125', gr.feiertagH, gr.feiertagCents, 'Feiertag-Zuschlag');

@@ -5,7 +5,7 @@
  * makes mandatory (Sunday, holiday) included. They are the § 3b EStG tax-free
  * ceilings, as whole percents of the Grundlohn:
  *
- *   night25     § 3b Abs. 1 Nr. 1   20:00-24:00 and 04:00-06:00        25 %
+ *   night25     § 3b Abs. 1 Nr. 1   23:00-24:00 and 04:00-06:00        25 %
  *                                   (and 00:00-04:00 of work begun at or after 0 Uhr)
  *   night40     § 3b Abs. 1 Nr. 1 + Abs. 3 Nr. 1   00:00-04:00 of work begun before 0 Uhr   40 %
  *   sunday      § 3b Abs. 1 Nr. 2   Sunday 00:00-24:00                 50 %
@@ -68,10 +68,20 @@ export interface PremiumRate {
   window: string;
 }
 
+/**
+ * The hour the 25 % night band (Lohnart 1500) opens, for every company (owner,
+ * 13.12.2026). The § 3b EStG statutory night window is 20:00–06:00; paying the
+ * surcharge only from 23:00 is inside it, so the hours stay fully tax-free. One
+ * source: the clean engine and the Stundennachweis preview both read this.
+ */
+export const NIGHT_PREMIUM_START_HOUR = 23;
+/** The hour the night band closes; 04:00–06:00 is the early night-25 stretch. */
+export const NIGHT_PREMIUM_END_HOUR = 6;
+
 export const PREMIUM_RATES: Readonly<Record<PremiumKey, PremiumRate>> = {
   night25: {
-    percent: 25, lohnart: '1500', label: 'Nacht 20–06 (LA 1500)',
-    window: '20:00–24:00 und 04:00–06:00 Uhr; 00:00–04:00 Uhr, wenn die Nachtarbeit ab 0 Uhr begann',
+    percent: 25, lohnart: '1500', label: 'Nacht 23–06 (LA 1500)',
+    window: '23:00–24:00 und 04:00–06:00 Uhr; 00:00–04:00 Uhr, wenn die Nachtarbeit ab 0 Uhr begann',
   },
   night40: {
     percent: 40, lohnart: '1501', label: 'Nacht 00–04 (LA 1501)',

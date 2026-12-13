@@ -49,8 +49,8 @@ describe('Finalize: holidays on the sheet', () => {
 describe('Finalize: columns are the classifier\'s buckets', () => {
   it('Sun 22:00 to Mon 03:00 split at midnight: night 25 / 40 by the block start, Nr. 2 carry as Sunday', () => {
     const { rows, totals } = buildDriverDayRows(dateMapOf(piecesOf('d', at('2026-03-08', '22:00:00'), at('2026-03-09', '03:00:00'), 'NW')), 'NW');
-    // Sun 22-24 night25 2 h; Mon 00-03 night40 3 h (begun before 0 Uhr), and Sunday (Nr. 2) 3 h on Monday.
-    expect([totals.nachtarbeit, totals.nacht04, totals.sonntag]).toEqual([120, 180, 300]);
+    // Sun 23-24 night25 1 h; Mon 00-03 night40 3 h (begun before 0 Uhr), and Sunday (Nr. 2) 3 h on Monday.
+    expect([totals.nachtarbeit, totals.nacht04, totals.sonntag]).toEqual([60, 180, 300]);
     expect(rows[1].sonntag).toBe('3,00');
   });
 });

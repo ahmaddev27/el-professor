@@ -59,8 +59,8 @@ function oldLohnart(startMs: number, endMs: number) {
     const early = overlap(startMs, endMs, dMs, dMs + 4 * H) / 1000;
     if (begunBefore) night40Sec += early; else night25Sec += early;
     night25Sec += (overlap(startMs, endMs, dMs + 4 * H, dMs + 6 * H)
-                 + overlap(startMs, endMs, dMs + 20 * H, nextMs)) / 1000;
-    baseSec    += overlap(startMs, endMs, dMs + 6 * H, dMs + 20 * H) / 1000;
+                 + overlap(startMs, endMs, dMs + 23 * H, nextMs)) / 1000;
+    baseSec    += overlap(startMs, endMs, dMs + 6 * H, dMs + 23 * H) / 1000;
     if (d.getDay() === 0) sundaySec += overlap(startMs, endMs, dMs, nextMs) / 1000;
     else if (begunBefore && d.getDay() === 1) sundaySec += early;
 
@@ -87,12 +87,12 @@ describe('the spring-forward night — 28./29.03.2026, a 23-hour day', () => {
 
   it('credits the 40 % band the 3 hours that exist between 00:00 and 04:00', () => {
     // Local 00:00 → 04:00 on a 23-hour day is 3 real hours. The 40 % band gets
-    // those; the 25 % band gets 22:00–24:00 on the 28th plus 04:00–06:00 on the
-    // 29th, i.e. 2 + 2 = 4 hours.
+    // those; the 25 % band gets 23:00–24:00 on the 28th plus 04:00–06:00 on the
+    // 29th, i.e. 1 + 2 = 3 hours; 22:00–23:00 is base.
     const r = fresh(startMs, endMs);
     expect(r.night40Sec).toBe(3 * 3600);
-    expect(r.night25Sec).toBe(4 * 3600);
-    expect(r.baseSec).toBe(0);
+    expect(r.night25Sec).toBe(3 * 3600);
+    expect(r.baseSec).toBe(1 * 3600);
   });
 
   it('OLD CODE over-paid: an hour sat in the 40 % band that belongs in the 25 %', () => {
@@ -102,7 +102,7 @@ describe('the spring-forward night — 28./29.03.2026, a 23-hour day', () => {
     // `midnight + 4h` was local 05:00, so the 40 % band ran an hour long and
     // took it from the 25 % band. One hour moved from 25 % to 40 %.
     expect(old.night40Sec).toBe(4 * 3600);
-    expect(old.night25Sec).toBe(3 * 3600);
+    expect(old.night25Sec).toBe(2 * 3600);
     expect(now.night40Sec).toBe(old.night40Sec - 3600);
     expect(now.night25Sec).toBe(old.night25Sec + 3600);
 
@@ -127,11 +127,11 @@ describe('the fall-back night — 24./25.10.2026, a 25-hour day', () => {
 
   it('credits the 40 % band both occurrences of 02:00–03:00', () => {
     // Local 00:00 → 04:00 on a 25-hour day is 5 real hours, and the driver was
-    // present for all five. 25 % gets 22:00–24:00 plus 04:00–06:00 = 4 hours.
+    // present for all five. 25 % gets 23:00–24:00 plus 04:00–06:00 = 3 hours; 22:00–23:00 is base.
     const r = fresh(startMs, endMs);
     expect(r.night40Sec).toBe(5 * 3600);
-    expect(r.night25Sec).toBe(4 * 3600);
-    expect(r.baseSec).toBe(0);
+    expect(r.night25Sec).toBe(3 * 3600);
+    expect(r.baseSec).toBe(1 * 3600);
   });
 
   /**
@@ -151,8 +151,8 @@ describe('the fall-back night — 24./25.10.2026, a 25-hour day', () => {
     // `midnight + 6h` was local 05:00, so the base band opened an hour early and
     // took it. **This is the transition of 25.10.2026.**
     expect(old.night40Sec).toBe(4 * 3600);
-    expect(old.baseSec).toBe(1 * 3600);
-    expect(old.night25Sec).toBe(4 * 3600);
+    expect(old.baseSec).toBe(2 * 3600);
+    expect(old.night25Sec).toBe(3 * 3600);
 
     expect(now.night40Sec).toBe(old.night40Sec + 3600);
     expect(now.baseSec).toBe(old.baseSec - 3600);

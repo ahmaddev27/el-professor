@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { exportStundennachweisAsPdf } from '../utils/stundennachweisPdfExport';
-import { PREMIUM_RATES, premiumDaySegments, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
+import { NIGHT_PREMIUM_START_HOUR, PREMIUM_RATES, premiumDaySegments, premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates';
 import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { resolveNoteBehavior } from '../utils/noteBehavior';
 import { absenceDays, findNoteConflicts, planNoteDays, type NoteConflict } from '../utils/stundennachweisNoteDays';
@@ -351,7 +351,7 @@ function segDuration(from: string, to: string): number {
   return t >= f ? t - f : 1440 - f + t;
 }
 
-// Returns the night-window minutes (20:00-06:00) of a shift segment: the Nachtarbeit column,
+// Returns the night-window minutes (23:00-06:00) of a shift segment: the Nachtarbeit column,
 // of which Nacht 0-4 is a subset (nachtarbeit04). The money does not read these columns;
 // salaryInCents prices the engine's buckets (premiumRates.ts).
 // Until 09.12.2026 this had no term for the part of a shift lying in 00:00-06:00 of its own
@@ -361,7 +361,7 @@ function nightMinsForSeg(from: string, to: string): number {
   const f = toMins(from), t = toMins(to);
   const absTo = t >= f ? t : t + 1440;
   const inWindow = (a: number, b: number) => Math.max(0, Math.min(absTo, b) - Math.max(f, a));
-  return inWindow(0, 6 * 60) + inWindow(20 * 60, 30 * 60);
+  return inWindow(0, 6 * 60) + inWindow(NIGHT_PREMIUM_START_HOUR * 60, 30 * 60);
 }
 
 // Returns minutes overlapping with 00:00–04:00 for a shift segment.
@@ -699,7 +699,7 @@ function enforceMandatorySplit(rows: DayRow[], rngSeed: number): void {
     const total = segDuration(r.von1, r.bis1);
     if (total <= THRESHOLD) continue;           // ≤ 5h00 may stay single
     // Skip night-window-only rows (they're capped < 5h by construction):
-    // nachtarbeit (20:00–23:59) and nacht04 (00:00–04:00).
+    // nachtarbeit (23:00–23:59) and nacht04 (00:00–04:00).
     if (toMins(r.nachtarbeit04) > 0) continue;
     const origStart = toMins(r.von1);
     const origEnd   = toMins(r.bis1);
