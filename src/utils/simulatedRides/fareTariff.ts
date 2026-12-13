@@ -121,8 +121,26 @@ export type TariffWindowText = Pick<TariffWindow, 'firstDay' | 'lastDay' | 'time
 
 interface MeasuredBasis { trips: number; window: TariffWindowText; excluded: TariffExclusions }
 
+/**
+ * What the company's real completed trips in the window cost (13.12.2026): the
+ * mean, and the middle half of them (25th to 75th percentile), in cents. It is
+ * a measurement of the trips the tariff was fitted on and nothing else; the
+ * calendar month reads it to decide how many rides a gross month holds (the
+ * owner's "fewer, dearer rides"), and a reader holds the month's average fare
+ * against it.
+ */
+export interface FareBand {
+  meanCents: number;
+  lowCents: number;
+  highCents: number;
+}
+
+/** The percentiles that bound the band. */
+export const FARE_BAND_LOW_PERCENTILE = 25;
+export const FARE_BAND_HIGH_PERCENTILE = 75;
+
 export type FareTariffRecord =
-  | ({ source: 'measured'; tariff: FareTariff; method: 'lad_irls' } & MeasuredBasis)
+  | ({ source: 'measured'; tariff: FareTariff; method: 'lad_irls'; fareBand: FareBand } & MeasuredBasis)
   | ({ source: 'standard'; tariff: FareTariff; reason: 'too_few_trips' | 'implausible_fit' } & MeasuredBasis)
   | { source: 'standard'; tariff: FareTariff; reason: 'not_read'; trips: null; window: null; excluded: null };
 
@@ -322,5 +340,15 @@ export function measureFareTariff(input: { rows: readonly TariffTripRow[]; year:
     base: roundTo(line[0], 2), perKm: roundTo(line[1], 3), perMin: roundTo(line[2], 3),
     minFare: percentileCents(samples, TARIFF_MIN_FARE_PERCENTILE) / 100,
   };
-  return { source: 'measured', tariff, method: 'lad_irls', ...basis };
+  return { source: 'measured', tariff, method: 'lad_irls', fareBand: fareBandOf(samples), ...basis };
+}
+
+/** The band of the trips the tariff was fitted on; `samples` is never empty here. */
+export function fareBandOf(samples: readonly TariffSample[]): FareBand {
+  const sum = samples.reduce((n, s) => n + s.fareCents, 0);
+  return {
+    meanCents: Math.round(sum / samples.length),
+    lowCents: percentileCents(samples, FARE_BAND_LOW_PERCENTILE),
+    highCents: percentileCents(samples, FARE_BAND_HIGH_PERCENTILE),
+  };
 }

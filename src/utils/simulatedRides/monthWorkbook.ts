@@ -1,7 +1,7 @@
 import { CONTRACT_LIMITS, CONTRACT_VERSION, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { ConstraintDecision } from '../constraintDecisionLog';
 import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from './fareTariff';
-import type { CapacityReason, FullMonthResult } from './fullMonth';
+import type { CapacityReason, FullMonthResult, GrossUpStatus } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
   SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
@@ -543,6 +543,37 @@ export function fareTariffLines(record: FareTariffRecord): Row[] {
   ];
 }
 
+const GROSS_UP_STATUS_TEXT: Record<GrossUpStatus, string> = {
+  reduced: 'weniger Fahrten (laengere Wartezeit auf den naechsten Auftrag, Dienstzeiten unveraendert)',
+  not_reduced: 'Fahrtenzahl unveraendert (keine laengere Wartezeit kam dem Ziel naeher)',
+  standard_tariff: 'Fahrtenzahl unveraendert (Standardtarif, kein gemessener Fahrpreis)',
+};
+
+const euros = (cents: number): string => (cents / 100).toFixed(2);
+
+/**
+ * The gross-up of the month (owner, 13.12.2026), only when the month has one:
+ * the fares show what the customer paid before Uber's commission, Umsatz / (1 - r),
+ * with r the month's rate (the same figure the share line uses). A month without
+ * a gross-up writes no row here, as a month without typed rides writes none.
+ */
+export function grossUpLines(p: FullMonthResult['provenance']): Row[] {
+  const g = p.grossUp;
+  if (!g) return [];
+  return [
+    ['Fahrpreise als Brutto (Kundenpreis vor Uber-Provision)', 'Ja'],
+    ['Uber-Provision r (%)', g.rateBasisPoints / 100],
+    ['Umsatz netto laut Uber (EUR)', euros(g.netUmsatzCents)],
+    ['Ziel Fahrpreise brutto = Umsatz / (1 - r) (EUR)', euros(g.grossTargetCents)],
+    ['Fahrten bei bisheriger Wartezeit', g.rideCountBefore ?? 'nicht ermittelt (Standardtarif)'],
+    ['Fahrten Ziel (Brutto / mittlerer echter Fahrpreis)', g.rideCountTarget ?? 'nicht ermittelt (Standardtarif)'],
+    ['Fahrten im Monat (abgeschlossen)', g.rideCountAfter],
+    ['Wartezeit-Faktor (Median bis zum naechsten Auftrag)', g.waitMedianScale],
+    ['Durchschnitt je Fahrt im gemessenen Band (25.-75. Perzentil)', g.averageInBand === null ? 'nicht gemessen' : yesNo(g.averageInBand)],
+    ['Brutto Fahrtenzahl', GROSS_UP_STATUS_TEXT[g.status]],
+  ];
+}
+
 export const BASE_SOURCE_TEXT: Record<NonNullable<FullMonthResult['provenance']['base']['source']> | 'none', string> = {
   saved_point: 'gespeicherter Punkt (Fahrtenanalyse)',
   company_address: 'aus der Firmenadresse abgeleitet, auf Hausnummer genau geocodiert',
@@ -599,6 +630,8 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Studienmodus', p.studyMode ? (p.studyMode.enabled ? 'JA' : 'NEIN') : 'nicht uebergeben'],
     ['Ziel-Umsatz (EUR)', p.studyMode?.enabled && p.studyMode.targetUmsatzCents ? (p.studyMode.targetUmsatzCents / 100).toFixed(2) : ''],
     ['Skalierungsfaktor', p.studyMode?.enabled && p.studyMode.scaleFactor ? p.studyMode.scaleFactor.toFixed(4) : ''],
+    // The gross-up (owner, 13.12.2026): the target above is Umsatz / (1 - r), not the Umsatz.
+    ...grossUpLines(p),
     // Section 5 and 6: the money against Uber, a status of its own beside the export status (D10).
     ...financialLines(result),
     ...settingLines('Einstellung ', p.settings),

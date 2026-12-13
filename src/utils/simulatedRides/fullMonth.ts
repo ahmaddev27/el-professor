@@ -35,7 +35,8 @@ import {
   type RepositioningLeg,
   type RepositioningSummary,
 } from './repositioningLegs';
-import type { ShareSetting } from './monthlyRate';
+import { resolveShareRate, shareSettingProblem, type ShareSetting } from './monthlyRate';
+import { grossUpCents } from './grossUp';
 import { allocateImportedTips, reconcileMonth, type FinancialReconciliation, type ReconcileUber } from './reconciliation';
 import { resolveSettings, type SettingsProblem, type SimulationTenantSettings } from './tenantSettings';
 import { routeChecks, summariseRouteChecks, type RouteCheck, type RouteCheckSummary } from './routeCheck';
@@ -379,6 +380,12 @@ export interface Provenance {
   /** Study mode info: whether it was enabled, the target Umsatz, and the scale factor applied. */
   studyMode: { enabled: boolean; targetUmsatzCents: number | null; scaleFactor: number | null } | null;
   /**
+   * Present only when the month's fares were grossed up (owner, 13.12.2026): the
+   * net Uber paid, the rate, the gross target the study calibration then aimed at,
+   * and how the ride count was brought down to reach it.
+   */
+  grossUp?: GrossUpRecord;
+  /**
    * What the notes' vehicle bindings came to (07.12.2026): driver-days a note bound to a
    * car (`seen`, a conflict included), the ones not carried out (`notHonoured`: a conflict,
    * a car that was not free, a day with no duty, a time the duty did not cover) and the rest.
@@ -417,7 +424,9 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.7.0 (08.12.2026): fare noise after the floor; a duty's first order comes after an idle lead-in.
 // 4.8.0 (11.12.2026): the per-day minutes are varied day to day (seeded; same total, floor and week cap), so a month is not the same shift on every worked day.
 // 4.9.0 (11.12.2026): the calendar month always calibrates fares to the month's real Uber earnings and always draws a random 30-33 % company share; the Fahrtenbuch day is a plain calendar day (operating-day start 0). SIMULIERT and the import refusal are untouched.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.10.0';
+// 4.10.0 (12.12.2026): each approach to the next order lands on the least-used near address of the pool, never the previous dropoff.
+// 4.11.0 (13.12.2026): the fares show the gross the customer paid, net / (1 - r) with r the month's share rate, reached with fewer rides inside the measured fare band. SIMULIERT and the import refusal are untouched.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.11.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -569,9 +578,145 @@ export function checkRealTrips(month: GeneratedMonth, real: RealTripsRead | null
 /** The smallest address pool that does not repeat itself. */
 const MIN_POOL = 8;
 
-export function generateFullMonth(
-  input: FullMonthInput,
-): { ok: true; result: FullMonthResult } | { ok: false; failure: FullMonthFailure } {
+export type FullMonthOutcome = { ok: true; result: FullMonthResult } | { ok: false; failure: FullMonthFailure };
+
+/** Why the ride count is what it is in a grossed-up month. */
+export type GrossUpStatus =
+  /** The wait for the next order was lengthened, so fewer and dearer rides reach the gross. */
+  | 'reduced'
+  /** Today's wait already gives no more rides than the measured mean fare asks for, or no longer wait comes closer. */
+  | 'not_reduced'
+  /** No fare band was measured, so the fares are grossed up and the count is today's. */
+  | 'standard_tariff';
+
+export interface GrossUpRecord {
+  /** Uber's net for the month: the study target before the gross-up. */
+  netUmsatzCents: number;
+  /** r: the month's share rate, the same draw the share line shows. */
+  rateBasisPoints: number;
+  /** net / (1 - r), half-cent rounded away from zero: the target the fares are calibrated to. */
+  grossTargetCents: number;
+  /** Completed rides at today's wait; null on the standard tariff, where no count is sought. */
+  rideCountBefore: number | null;
+  /** The gross target over the measured mean fare; null on the standard tariff. */
+  rideCountTarget: number | null;
+  /** Completed rides of the month as built. */
+  rideCountAfter: number;
+  /** The factor on the median wait for the next order (1: today's wait). */
+  waitMedianScale: number;
+  /** Whether the month's average fare lies inside the measured band; null on the standard tariff. */
+  averageInBand: boolean | null;
+  status: GrossUpStatus;
+}
+
+/**
+ * The factors on the median wait for the next order that a grossed-up month
+ * chooses from, weakest first. The 30-minute ceiling of one wait
+ * (CALENDAR_MAX_WAIT_SECONDS) still holds and the duty's hours never change, so
+ * a long factor lowers the count less than its size suggests: at 10 the median
+ * wait is three times the ceiling, and a larger factor only moves the few waits
+ * left below it.
+ */
+export const GROSS_UP_WAIT_SCALES: readonly number[] = [1.25, 1.5, 2, 3, 4, 6, 10];
+
+type GrossUpBasis = Pick<GrossUpRecord, 'netUmsatzCents' | 'rateBasisPoints' | 'grossTargetCents'>;
+
+/**
+ * The gross-up of a month (owner, 13.12.2026), or null where none applies. The
+ * customer paid 10, Uber kept 3 (30 % of the 10) and paid 7, and the month's
+ * umsatz is 7: the Fahrtenbuch shows the 10, net / (1 - r), never net x (1 + r).
+ * r is the month's share rate, resolved exactly as the share line resolves it,
+ * so the figure on the screen and the factor agree. It applies only where study
+ * mode has a target to raise and the rate is one for the whole month: a fixed
+ * share, or a random share drawn per month. A per-day draw (no longer offered by
+ * the screen) has no single r, and its month keeps the net target.
+ */
+function grossUpBasisOf(input: FullMonthInput): GrossUpBasis | null {
+  const study = input.studyMode;
+  if (!study?.enabled || study.targetUmsatzCents === null || !(study.targetUmsatzCents > 0)) return null;
+  const setting = input.shareSetting;
+  if (!setting || shareSettingProblem(setting)) return null;
+  if (setting.mode === 'random' && setting.scope !== 'month') return null;
+  const rateBasisPoints = resolveShareRate(setting, { year: input.year, month: input.month, day: 1 }).rateBasisPoints;
+  const grossTargetCents = grossUpCents(study.targetUmsatzCents, rateBasisPoints);
+  if (grossTargetCents === null) return null;
+  return { netUmsatzCents: study.targetUmsatzCents, rateBasisPoints, grossTargetCents };
+}
+
+export function generateFullMonth(input: FullMonthInput): FullMonthOutcome {
+  const basis = grossUpBasisOf(input);
+  if (!basis) return runFullMonth(input, { grossUp: null });
+  const fareTariff = input.fareTariff ?? notReadFareTariff();
+  if (fareTariff.source !== 'measured' || !(fareTariff.fareBand.meanCents > 0)) {
+    return runFullMonth(input, {
+      grossUp: { ...basis, rideCountBefore: null, rideCountTarget: null, waitMedianScale: 1, status: 'standard_tariff' },
+    });
+  }
+  // Fewer, dearer rides: as many as the gross target over the company's own
+  // mean fare. The count is moved only through the wait for the next order, the
+  // same draw with a longer median, so every month stays seed-deterministic.
+  const rideCountTarget = Math.max(1, Math.round(basis.grossTargetCents / fareTariff.fareBand.meanCents));
+  const before = countCompletedRides(input, 1);
+  if (before === null) return runFullMonth(input, { grossUp: null });
+  const probes = before > rideCountTarget ? probeWaitScales(input, rideCountTarget, before) : [{ scale: 1, count: before }];
+  // The probe closest to the target; on a tie the weaker factor.
+  const chosen = probes.reduce((best, p) =>
+    Math.abs(p.count - rideCountTarget) < Math.abs(best.count - rideCountTarget)
+    || (Math.abs(p.count - rideCountTarget) === Math.abs(best.count - rideCountTarget) && p.scale < best.scale) ? p : best);
+  return runFullMonth(input, {
+    waitMedianScale: chosen.scale,
+    grossUp: {
+      ...basis, rideCountBefore: before, rideCountTarget, waitMedianScale: chosen.scale,
+      status: chosen.scale > 1 ? 'reduced' : 'not_reduced',
+    },
+  });
+}
+
+/**
+ * The wait factors tried for a month that has more rides than its target, with
+ * the count each gave. The strongest factor first: if it still leaves the month
+ * at or above the target, no weaker one can come closer and it is the answer
+ * (two passes). Otherwise a halving search over the ladder, because every pass
+ * builds the whole month and the screen builds it in the browser.
+ */
+function probeWaitScales(input: FullMonthInput, target: number, before: number): { scale: number; count: number }[] {
+  const probes = [{ scale: 1, count: before }];
+  const ladder = GROSS_UP_WAIT_SCALES;
+  const strongest = countCompletedRides(input, ladder[ladder.length - 1]);
+  if (strongest === null) return probes;
+  probes.push({ scale: ladder[ladder.length - 1], count: strongest });
+  if (strongest >= target) return probes;
+  // Index -1 stands for the factor 1, whose count is above the target.
+  let above = -1;
+  let below = ladder.length - 1;
+  while (below - above > 1) {
+    const mid = Math.floor((above + below) / 2);
+    const count = countCompletedRides(input, ladder[mid]);
+    if (count === null) break;
+    probes.push({ scale: ladder[mid], count });
+    if (count === target) break;
+    if (count > target) above = mid; else below = mid;
+  }
+  return probes;
+}
+
+/** The completed rides a month would have with this wait factor, or null when it cannot be built. */
+function countCompletedRides(input: FullMonthInput, waitMedianScale: number): number | null {
+  const out = runFullMonth(input, { grossUp: null, waitMedianScale, countOnly: true });
+  return typeof out === 'number' ? out : null;
+}
+
+interface MonthPass {
+  /** The gross-up to apply, without the count the pass itself produces. */
+  grossUp: Omit<GrossUpRecord, 'rideCountAfter' | 'averageInBand'> | null;
+  waitMedianScale?: number;
+  /** Stop once the rides are numbered and answer their completed count. */
+  countOnly?: boolean;
+}
+
+function runFullMonth(input: FullMonthInput, pass: MonthPass & { countOnly: true }): FullMonthOutcome | number;
+function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome;
+function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome | number {
   if (!Number.isInteger(input.month) || input.month < 1 || input.month > 12) {
     return { ok: false, failure: { kind: 'month_out_of_range' } };
   }
@@ -599,6 +744,7 @@ export function generateFullMonth(
     maxWaitSeconds: CALENDAR_MAX_WAIT_SECONDS,
     fareTariff: fareTariff.tariff,
     pickupUsage: new Map(),
+    ...(pass.waitMedianScale !== undefined ? { waitMedianScale: pass.waitMedianScale } : {}),
   };
   const travel = input.travel ?? ESTIMATE_TRAVEL_MODEL;
   const baseLabel = input.baseLabel ?? 'Betriebssitz';
@@ -904,6 +1050,8 @@ export function generateFullMonth(
   // in transmission order.
   let rideNo = 0;
   for (const ride of month.rides) ride.tripId = `F${String(++rideNo).padStart(5, '0')}`;
+  const completedRides = month.rides.filter(r => r.status === 'completed').length;
+  if (pass.countOnly) return completedRides;
 
   // Study mode (owner, 02.12.2026): the fares are scaled to the target BEFORE
   // anything reads them. Until 03.12.2026 this block sat after reconcileMonth and
@@ -911,15 +1059,27 @@ export function generateFullMonth(
   // before scaling while the rides and the sheets carried the scaled ones; the
   // study-mode test in fullMonth.test.ts pins the order. Tips are not scaled and
   // their allocation never reads a fare, so it runs after this block unchanged.
+  // Since 13.12.2026 a grossed-up month aims at the gross (net / (1 - r)), not the net.
   let studyModeProvenance: Provenance['studyMode'] = null;
-  if (input.studyMode?.enabled && input.studyMode.targetUmsatzCents !== null && input.studyMode.targetUmsatzCents > 0) {
-    const calibratedTariff = calibrateTariffToTarget(DEFAULT_BASE_TARIFF, month, input.studyMode.targetUmsatzCents);
+  let grossUpProvenance: GrossUpRecord | null = null;
+  const studyTargetCents = pass.grossUp ? pass.grossUp.grossTargetCents : input.studyMode?.targetUmsatzCents ?? null;
+  if (input.studyMode?.enabled && studyTargetCents !== null && studyTargetCents > 0) {
+    const calibratedTariff = calibrateTariffToTarget(DEFAULT_BASE_TARIFF, month, studyTargetCents);
     applyCalibratedTariff(month, calibratedTariff);
     studyModeProvenance = {
       enabled: true,
-      targetUmsatzCents: input.studyMode.targetUmsatzCents,
+      targetUmsatzCents: studyTargetCents,
       scaleFactor: calibratedTariff.scaleFactor,
     };
+    if (pass.grossUp) {
+      const band = fareTariff.source === 'measured' ? fareTariff.fareBand : null;
+      const average = completedRides > 0 ? studyTargetCents / completedRides : null;
+      grossUpProvenance = {
+        ...pass.grossUp,
+        rideCountAfter: completedRides,
+        averageInBand: band && average !== null ? average >= band.lowCents && average <= band.highCents : null,
+      };
+    }
   } else {
     studyModeProvenance = {
       enabled: false,
@@ -1008,6 +1168,7 @@ export function generateFullMonth(
     fareTariff,
     financial: { uberDigest: uberDigestOf(input.uber), shareSetting: input.shareSetting ?? null, settingsSource: input.settingsSource ?? 'company_settings' },
     studyMode: studyModeProvenance,
+    ...(grossUpProvenance ? { grossUp: grossUpProvenance } : {}),
     vehicleBindings: bindingTally(binds, bindingReviews),
     ...(noteMonth.report.seen > 0 ? { noteRides: { seen: noteMonth.report.seen, placed: noteMonth.report.placed, notPlaced: noteMonth.report.notPlaced } } : {}),
     vehiclesWithoutType: [...(input.vehiclesWithoutType ?? [])],
@@ -1266,7 +1427,9 @@ function runIdOf(p: Provenance): string {
     // Only a month that has a binding names it, so a month without one keeps the id it had.
     ...(p.vehicleBindings.seen > 0 ? [p.vehicleBindings] : []),
     // Same rule for typed rides: a month without any keeps the id it had.
-    ...(p.noteRides ? [p.noteRides] : [])]);
+    ...(p.noteRides ? [p.noteRides] : []),
+    // And for the gross-up (13.12.2026): a month that has none keeps the id it had.
+    ...(p.grossUp ? [p.grossUp] : [])]);
   return `SIM-${p.year}-${mm}-${p.seed}-${fnv1a(basis)}`;
 }
 

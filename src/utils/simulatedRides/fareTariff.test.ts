@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildFixtureMonth, closingExtra } from '../../../scripts/lib/reportFixture';
 import {
-  STANDARD_FARE_TARIFF, TARIFF_MIN_SAMPLE, fitLad, measureFareTariff, notReadFareTariff, readTariffTrips, tariffWindow,
+  STANDARD_FARE_TARIFF, TARIFF_MIN_SAMPLE, fareBandOf, fitLad, measureFareTariff, notReadFareTariff, readTariffTrips, tariffWindow,
   type FareTariffRecord, type TariffSample, type TariffTripRow,
 } from './fareTariff';
 import { fareTariffLines } from './monthWorkbook';
@@ -120,6 +120,35 @@ describe('the fit recovers a known tariff and ignores gross outliers', () => {
   it('control: the same sample with spread in km and minutes fits', () => {
     const spread: TariffSample[] = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, km: 2 + i, minutes: 5 + ((i * 7) % 11), fareCents: 400 + 115 * (2 + i) + 25 * (5 + ((i * 7) % 11)) }));
     expect(fitLad(spread)).not.toBeNull();
+  });
+});
+
+describe('the fare band (13.12.2026): the mean and the middle half of the real fares, nothing else', () => {
+  const rows = syntheticTrips(600, 4242, 0.08);
+  const sample = (fareCents: number, i: number): TariffSample => ({ id: `t${i}`, km: 5, minutes: 12, fareCents });
+
+  it('a measured record carries the band of the trips it was fitted on', () => {
+    const fares = samplesOf(rows).map(s => s.fareCents).sort((a, b) => a - b);
+    const band = measured(measure(rows)).fareBand;
+    expect(band.meanCents).toBe(Math.round(fares.reduce((n, f) => n + f, 0) / fares.length));
+    expect(band.lowCents).toBe(fares[Math.ceil(0.25 * fares.length) - 1]);
+    expect(band.highCents).toBe(fares[Math.ceil(0.75 * fares.length) - 1]);
+    expect(band.lowCents).toBeLessThanOrEqual(band.meanCents);
+    expect(band.meanCents).toBeLessThanOrEqual(band.highCents);
+  });
+
+  it('nearest rank on a small sample, whatever the order', () => {
+    const band = fareBandOf([1000, 400, 2500, 1600, 700, 3100, 1200, 900].map(sample));
+    // Sorted: 400 700 900 1000 1200 1600 2500 3100; rank 2 and rank 6.
+    expect(band).toEqual({ meanCents: 1425, lowCents: 700, highCents: 1600 });
+  });
+
+  it('control: dearer trips give a dearer band, and the band reads no figure but the fare', () => {
+    const cheap = fareBandOf([1000, 400, 2500, 1600, 700, 3100, 1200, 900].map(sample));
+    const dear = fareBandOf([1000, 400, 2500, 1600, 700, 3100, 1200, 900].map((f, i) => sample(f * 2, i)));
+    expect(dear).toEqual({ meanCents: cheap.meanCents * 2, lowCents: cheap.lowCents * 2, highCents: cheap.highCents * 2 });
+    const longer = fareBandOf([1000, 400, 2500, 1600, 700, 3100, 1200, 900].map((f, i) => ({ ...sample(f, i), km: 50, minutes: 90 })));
+    expect(longer).toEqual(cheap);
   });
 });
 
