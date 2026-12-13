@@ -30,6 +30,7 @@ export const de = {
   'nav.billing':            'Abonnement',
   'nav.settings':           'Einstellungen',
   'nav.section.finance':    'Finanzen',
+  'nav.section.general': 'Allgemein',
   'nav.section.management': 'Verwaltung',
   'nav.section.operations': 'Betrieb',
   'nav.section.planning':   'Planung & Dokumente',

@@ -29,29 +29,38 @@ interface NavItem {
   icon: React.ElementType;
   labelKey: TranslationKey;
   feature: FeatureKey;
+  // Set on the company list only; the admin list is one group of its own.
+  group?: 'general' | 'operations' | 'finance';
 }
 
+// Top-to-bottom order of the company sidebar's headings.
+const NAV_GROUPS: { group: NonNullable<NavItem['group']>; labelKey: TranslationKey }[] = [
+  { group: 'general', labelKey: 'nav.section.general' },
+  { group: 'operations', labelKey: 'nav.section.operations' },
+  { group: 'finance', labelKey: 'nav.section.finance' },
+];
+
 export const NAV_ITEMS: NavItem[] = [
-  { path: '/overview',       icon: LayoutDashboard, labelKey: 'nav.overview',       feature: 'overview' },
-  { path: '/belege',         icon: FileText,        labelKey: 'nav.belege',         feature: 'belege' },
-  { path: '/fahrer',         icon: Users,           labelKey: 'nav.fahrer',         feature: 'fahrer' },
-  { path: '/cars',           icon: Car,             labelKey: 'nav.cars',           feature: 'fahrzeuge' },
-  { path: '/umsaetze',       icon: Plus,            labelKey: 'nav.umsaetze',       feature: 'umsaetze' },
-  { path: '/fixkosten',      icon: Receipt,         labelKey: 'nav.fixkosten',      feature: 'fixkosten' },
-  { path: '/bargeldbestand', icon: DollarSign,      labelKey: 'nav.bargeldbestand', feature: 'bargeldbestand' },
-  { path: '/werkstatt',      icon: Wrench,          labelKey: 'nav.werkstatt',      feature: 'werkstatt' },
-  { path: '/abrechnung',     icon: Calculator,      labelKey: 'nav.abrechnung',     feature: 'abrechnung' },
-  { path: '/notes',              icon: StickyNote,  labelKey: 'nav.notes',          feature: 'notizen' },
-  { path: '/benachrichtigungen', icon: Bell,        labelKey: 'nav.notifications',  feature: 'benachrichtigungen' },
-  { path: '/salaries',           icon: Wallet,      labelKey: 'nav.salaries',       feature: 'gehaelter' },
-  { path: '/dokumente',       icon: FileText,       labelKey: 'nav.documents',      feature: 'dokumente' },
-  { path: '/fahrtenbuch',     icon: BookOpen,       labelKey: 'doc.fahrtenbuch',    feature: 'dokumente' },
-  { path: '/company-planner', icon: CalendarDays,   labelKey: 'nav.planner',        feature: 'dokumente' },
+  { path: '/overview',       icon: LayoutDashboard, labelKey: 'nav.overview',       feature: 'overview',       group: 'general' },
+  { path: '/belege',         icon: FileText,        labelKey: 'nav.belege',         feature: 'belege',         group: 'general' },
+  { path: '/fahrer',         icon: Users,           labelKey: 'nav.fahrer',         feature: 'fahrer',         group: 'operations' },
+  { path: '/cars',           icon: Car,             labelKey: 'nav.cars',           feature: 'fahrzeuge',      group: 'operations' },
+  { path: '/werkstatt',      icon: Wrench,          labelKey: 'nav.werkstatt',      feature: 'werkstatt',      group: 'operations' },
+  { path: '/abrechnung',     icon: Calculator,      labelKey: 'nav.abrechnung',     feature: 'abrechnung',     group: 'operations' },
+  { path: '/salaries',           icon: Wallet,      labelKey: 'nav.salaries',       feature: 'gehaelter',          group: 'operations' },
+  { path: '/notes',              icon: StickyNote,  labelKey: 'nav.notes',          feature: 'notizen',            group: 'operations' },
+  { path: '/benachrichtigungen', icon: Bell,        labelKey: 'nav.notifications',  feature: 'benachrichtigungen', group: 'operations' },
+  { path: '/dokumente',       icon: FileText,       labelKey: 'nav.documents',      feature: 'dokumente',      group: 'operations' },
+  { path: '/fahrtenbuch',     icon: BookOpen,       labelKey: 'doc.fahrtenbuch',    feature: 'dokumente',      group: 'operations' },
+  { path: '/company-planner', icon: CalendarDays,   labelKey: 'nav.planner',        feature: 'dokumente',      group: 'operations' },
   // `/monatsplan` is listed only where it is meant to be seen — see
   // `monthlyPlanInNav`. The route is registered in every environment regardless.
   ...(monthlyPlanInNav(import.meta.env.VITE_DEPLOY_ENV, import.meta.env.DEV)
-    ? [{ path: '/monatsplan', icon: ListChecks, labelKey: 'nav.monthlyPlan' as const, feature: 'dokumente' as const }]
+    ? [{ path: '/monatsplan', icon: ListChecks, labelKey: 'nav.monthlyPlan' as const, feature: 'dokumente' as const, group: 'operations' as const }]
     : []),
+  { path: '/umsaetze',       icon: Plus,            labelKey: 'nav.umsaetze',       feature: 'umsaetze',       group: 'finance' },
+  { path: '/fixkosten',      icon: Receipt,         labelKey: 'nav.fixkosten',      feature: 'fixkosten',      group: 'finance' },
+  { path: '/bargeldbestand', icon: DollarSign,      labelKey: 'nav.bargeldbestand', feature: 'bargeldbestand', group: 'finance' },
 ];
 
 // `feature: 'overview'` is this file's existing spelling for "on every plan":
@@ -184,7 +193,17 @@ const Sidebar: React.FC<SidebarProps> = ({ isSupportAdmin }) => {
 
       {/* Nav */}
       <nav className={cn('flex-1 space-y-0.5 overflow-y-auto py-2', rail && '[scrollbar-width:none]')}>
-        {NAV_ITEMS.map(renderNavItem)}
+        {NAV_GROUPS.map(({ group, labelKey }) => {
+          const rendered = NAV_ITEMS.filter(item => item.group === group).map(renderNavItem);
+          // A heading with every entry hidden is dropped, as the panel's sidebar does.
+          if (rendered.every(node => node === null)) return null;
+          return (
+            <React.Fragment key={group}>
+              {sectionLabel(t(labelKey))}
+              {rendered}
+            </React.Fragment>
+          );
+        })}
 
         {/* `isSupportAdmin` is the profile's `admin` role. A platform account
             inside a company carries `viewer` on its profile and still belongs
