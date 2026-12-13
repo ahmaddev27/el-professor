@@ -59,7 +59,7 @@ import type { BaseSource } from './baseSelection';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import { plateKey, type RealTrip, type RealTripsRead } from './realTrips';
 import { notReadFareTariff, type FareTariffRecord } from './fareTariff';
-import { calibrateTariffToTarget, applyCalibratedTariff, type StudyModeConfig, DEFAULT_BASE_TARIFF } from './studyMode';
+import { calibrateTariffToTarget, applyCalibratedTariff, computeSimulatedFareCents, type StudyModeConfig, DEFAULT_BASE_TARIFF } from './studyMode';
 
 /**
  * A full calendar month of simulated rides (external audit round 3, section 2).
@@ -426,7 +426,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.9.0 (11.12.2026): the calendar month always calibrates fares to the month's real Uber earnings and always draws a random 30-33 % company share; the Fahrtenbuch day is a plain calendar day (operating-day start 0). SIMULIERT and the import refusal are untouched.
 // 4.10.0 (12.12.2026): each approach to the next order lands on the least-used near address of the pool, never the previous dropoff.
 // 4.11.0 (13.12.2026): the fares show the gross the customer paid, net / (1 - r) with r the month's share rate, reached with fewer rides inside the measured fare band. SIMULIERT and the import refusal are untouched.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.11.0';
+// 4.12.0 (13.12.2026): a grossed-up month reaches its count. The orders that reach a car during a ride are thinned with the same factor as the wait (the share 0.34 alone kept the count 28 % over target); without a measured band the mean fare is the month's own fares at the standard tariff; sheet 4's gap sets the fares against the gross of the Umsatz. A month without the gross-up draws the same rides as 4.11.0.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.12.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -584,10 +585,18 @@ export type FullMonthOutcome = { ok: true; result: FullMonthResult } | { ok: fal
 export type GrossUpStatus =
   /** The wait for the next order was lengthened, so fewer and dearer rides reach the gross. */
   | 'reduced'
-  /** Today's wait already gives no more rides than the measured mean fare asks for, or no longer wait comes closer. */
-  | 'not_reduced'
-  /** No fare band was measured, so the fares are grossed up and the count is today's. */
-  | 'standard_tariff';
+  /** Today's wait already gives no more rides than the mean fare asks for, or no longer wait comes closer. */
+  | 'not_reduced';
+
+/**
+ * Where the mean fare that sets the ride count comes from (4.12.0).
+ * `measured_band`: the mean of the band measured from the company's own real
+ * trips. `month_fares`: no band was measured, so the mean of the month's own
+ * completed fares at its tariff (the declared standard tariff), before they are
+ * calibrated to the gross. Until 4.12.0 a month without a band kept its count
+ * and only dearer fares reached the gross.
+ */
+export type GrossUpMeanFareSource = 'measured_band' | 'month_fares';
 
 export interface GrossUpRecord {
   /** Uber's net for the month: the study target before the gross-up. */
@@ -596,15 +605,18 @@ export interface GrossUpRecord {
   rateBasisPoints: number;
   /** net / (1 - r), half-cent rounded away from zero: the target the fares are calibrated to. */
   grossTargetCents: number;
-  /** Completed rides at today's wait; null on the standard tariff, where no count is sought. */
-  rideCountBefore: number | null;
-  /** The gross target over the measured mean fare; null on the standard tariff. */
+  /** Completed rides at today's wait. */
+  rideCountBefore: number;
+  /** The mean fare the count is set by, in cents; null only when the month has no completed ride to take it from. */
+  meanFareCents: number | null;
+  meanFareSource: GrossUpMeanFareSource;
+  /** The gross target over the mean fare; null where the mean fare is. */
   rideCountTarget: number | null;
   /** Completed rides of the month as built. */
   rideCountAfter: number;
   /** The factor on the median wait for the next order (1: today's wait). */
   waitMedianScale: number;
-  /** Whether the month's average fare lies inside the measured band; null on the standard tariff. */
+  /** Whether the month's average fare lies inside the measured band; null where no band was measured. */
   averageInBand: boolean | null;
   status: GrossUpStatus;
 }
@@ -612,12 +624,14 @@ export interface GrossUpRecord {
 /**
  * The factors on the median wait for the next order that a grossed-up month
  * chooses from, weakest first. The 30-minute ceiling of one wait
- * (CALENDAR_MAX_WAIT_SECONDS) still holds and the duty's hours never change, so
- * a long factor lowers the count less than its size suggests: at 10 the median
- * wait is three times the ceiling, and a larger factor only moves the few waits
- * left below it.
+ * (CALENDAR_MAX_WAIT_SECONDS, the owner's rule of 27.11.2026) still holds and
+ * the duty's hours never change, so a long factor lowers the count less than
+ * its size suggests: from 10 on most waits sit at the ceiling, and what still
+ * moves is the share of orders reaching the car during a ride, which thins with
+ * the factor (`duringRideShare`). 20 and 50 are there for that share (4.12.0):
+ * on the test month they took the count from 28 % above its target to 2 %.
  */
-export const GROSS_UP_WAIT_SCALES: readonly number[] = [1.25, 1.5, 2, 3, 4, 6, 10];
+export const GROSS_UP_WAIT_SCALES: readonly number[] = [1.25, 1.5, 2, 3, 4, 6, 10, 20, 50];
 
 type GrossUpBasis = Pick<GrossUpRecord, 'netUmsatzCents' | 'rateBasisPoints' | 'grossTargetCents'>;
 
@@ -646,19 +660,31 @@ function grossUpBasisOf(input: FullMonthInput): GrossUpBasis | null {
 export function generateFullMonth(input: FullMonthInput): FullMonthOutcome {
   const basis = grossUpBasisOf(input);
   if (!basis) return runFullMonth(input, { grossUp: null });
-  const fareTariff = input.fareTariff ?? notReadFareTariff();
-  if (fareTariff.source !== 'measured' || !(fareTariff.fareBand.meanCents > 0)) {
-    return runFullMonth(input, {
-      grossUp: { ...basis, rideCountBefore: null, rideCountTarget: null, waitMedianScale: 1, status: 'standard_tariff' },
-    });
-  }
-  // Fewer, dearer rides: as many as the gross target over the company's own
-  // mean fare. The count is moved only through the wait for the next order, the
-  // same draw with a longer median, so every month stays seed-deterministic.
-  const rideCountTarget = Math.max(1, Math.round(basis.grossTargetCents / fareTariff.fareBand.meanCents));
   const before = countCompletedRides(input, 1);
   if (before === null) return runFullMonth(input, { grossUp: null });
-  const probes = before > rideCountTarget ? probeWaitScales(input, rideCountTarget, before) : [{ scale: 1, count: before }];
+  // Fewer, dearer rides: as many as the gross target over a mean fare. The mean
+  // is the company's own measured band; without one it is the month's own
+  // fares at its tariff, before calibration (4.12.0), so neither a band nor a
+  // count is invented. The count is moved only through the wait for the next
+  // order, the same draws with a longer median, so every month stays
+  // seed-deterministic.
+  const fareTariff = input.fareTariff ?? notReadFareTariff();
+  const band = fareTariff.source === 'measured' && fareTariff.fareBand.meanCents > 0 ? fareTariff.fareBand : null;
+  const meanFareSource: GrossUpMeanFareSource = band ? 'measured_band' : 'month_fares';
+  const meanFareCents = band ? band.meanCents
+    : before.completed > 0 && before.fareCents > 0 ? Math.round(before.fareCents / before.completed) : null;
+  if (meanFareCents === null) {
+    return runFullMonth(input, {
+      grossUp: {
+        ...basis, rideCountBefore: before.completed, meanFareCents, meanFareSource, rideCountTarget: null,
+        waitMedianScale: 1, status: 'not_reduced',
+      },
+    });
+  }
+  const rideCountTarget = Math.max(1, Math.round(basis.grossTargetCents / meanFareCents));
+  const probes = before.completed > rideCountTarget
+    ? probeWaitScales(input, rideCountTarget, before.completed)
+    : [{ scale: 1, count: before.completed }];
   // The probe closest to the target; on a tie the weaker factor.
   const chosen = probes.reduce((best, p) =>
     Math.abs(p.count - rideCountTarget) < Math.abs(best.count - rideCountTarget)
@@ -666,8 +692,8 @@ export function generateFullMonth(input: FullMonthInput): FullMonthOutcome {
   return runFullMonth(input, {
     waitMedianScale: chosen.scale,
     grossUp: {
-      ...basis, rideCountBefore: before, rideCountTarget, waitMedianScale: chosen.scale,
-      status: chosen.scale > 1 ? 'reduced' : 'not_reduced',
+      ...basis, rideCountBefore: before.completed, meanFareCents, meanFareSource, rideCountTarget,
+      waitMedianScale: chosen.scale, status: chosen.scale > 1 ? 'reduced' : 'not_reduced',
     },
   });
 }
@@ -682,7 +708,7 @@ export function generateFullMonth(input: FullMonthInput): FullMonthOutcome {
 function probeWaitScales(input: FullMonthInput, target: number, before: number): { scale: number; count: number }[] {
   const probes = [{ scale: 1, count: before }];
   const ladder = GROSS_UP_WAIT_SCALES;
-  const strongest = countCompletedRides(input, ladder[ladder.length - 1]);
+  const strongest = countCompletedRides(input, ladder[ladder.length - 1])?.completed ?? null;
   if (strongest === null) return probes;
   probes.push({ scale: ladder[ladder.length - 1], count: strongest });
   if (strongest >= target) return probes;
@@ -691,7 +717,7 @@ function probeWaitScales(input: FullMonthInput, target: number, before: number):
   let below = ladder.length - 1;
   while (below - above > 1) {
     const mid = Math.floor((above + below) / 2);
-    const count = countCompletedRides(input, ladder[mid]);
+    const count = countCompletedRides(input, ladder[mid])?.completed ?? null;
     if (count === null) break;
     probes.push({ scale: ladder[mid], count });
     if (count === target) break;
@@ -700,23 +726,30 @@ function probeWaitScales(input: FullMonthInput, target: number, before: number):
   return probes;
 }
 
+/** What a pass that stops at the numbered rides answers: the completed rides and their fares before calibration. */
+interface MonthCount {
+  completed: number;
+  /** The completed rides' fares in cents, before any calibration (the sum calibration starts from). */
+  fareCents: number;
+}
+
 /** The completed rides a month would have with this wait factor, or null when it cannot be built. */
-function countCompletedRides(input: FullMonthInput, waitMedianScale: number): number | null {
+function countCompletedRides(input: FullMonthInput, waitMedianScale: number): MonthCount | null {
   const out = runFullMonth(input, { grossUp: null, waitMedianScale, countOnly: true });
-  return typeof out === 'number' ? out : null;
+  return 'completed' in out ? out : null;
 }
 
 interface MonthPass {
   /** The gross-up to apply, without the count the pass itself produces. */
   grossUp: Omit<GrossUpRecord, 'rideCountAfter' | 'averageInBand'> | null;
   waitMedianScale?: number;
-  /** Stop once the rides are numbered and answer their completed count. */
+  /** Stop once the rides are numbered and answer their completed count and fares. */
   countOnly?: boolean;
 }
 
-function runFullMonth(input: FullMonthInput, pass: MonthPass & { countOnly: true }): FullMonthOutcome | number;
+function runFullMonth(input: FullMonthInput, pass: MonthPass & { countOnly: true }): FullMonthOutcome | MonthCount;
 function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome;
-function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome | number {
+function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome | MonthCount {
   if (!Number.isInteger(input.month) || input.month < 1 || input.month > 12) {
     return { ok: false, failure: { kind: 'month_out_of_range' } };
   }
@@ -1051,7 +1084,9 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   let rideNo = 0;
   for (const ride of month.rides) ride.tripId = `F${String(++rideNo).padStart(5, '0')}`;
   const completedRides = month.rides.filter(r => r.status === 'completed').length;
-  if (pass.countOnly) return completedRides;
+  if (pass.countOnly) {
+    return { completed: completedRides, fareCents: computeSimulatedFareCents(month) };
+  }
 
   // Study mode (owner, 02.12.2026): the fares are scaled to the target BEFORE
   // anything reads them. Until 03.12.2026 this block sat after reconcileMonth and

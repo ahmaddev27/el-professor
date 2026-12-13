@@ -29,6 +29,7 @@ import type { RealTrip } from './realTrips';
 import { SHARE_MEANING_TEXT, type DriverDayNote, type DriverDayReconciliation, type PeriodNote, type PeriodReconciliation, type TipOutcome } from './reconciliation';
 import type { RepositioningLeg, RepositioningPurpose } from './repositioningLegs';
 import { cancellationFeeOf } from './revenue';
+import { grossUpCents } from './grossUp';
 import type { ShareSetting } from './monthlyRate';
 import { BREAK_MINUTES, MAX_DAY_WORK_MINUTES, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
 import { formatStamp } from './time';
@@ -368,6 +369,14 @@ export const SHARE_HEADER = 'Unternehmensanteil (EUR, berechnet, nicht gebucht)'
  */
 export const FARE_GAP_HEADER = 'Differenz Umsatz - Fahrpreise (EUR, angezeigt, nicht ausgeglichen)';
 
+/**
+ * The same gap in a grossed-up month (4.12.0): the fares there are the gross the
+ * customer paid, so the Umsatz is grossed up with the month's rate before the
+ * fares are taken off it, Umsatz / (1 - r) minus the fares. Set against the net,
+ * every day read as a shortfall of about r of its Umsatz.
+ */
+export const FARE_GAP_GROSS_HEADER = 'Differenz Umsatz brutto - Fahrpreise (EUR, angezeigt, nicht ausgeglichen)';
+
 export const UBER_HEADERS: readonly string[] = [
   LABEL_HEADER, 'Zeilenart', 'Datum', 'Bis', 'Fahrer-ID', 'Fahrer', 'Umsatz (EUR, importiert)', 'Aktionen (EUR, importiert)',
   'Bargeld (EUR, importiert)', 'Basis (EUR)', 'Satz (%)', SHARE_HEADER,
@@ -410,16 +419,38 @@ function realFaresByDriverDay(result: FullMonthResult): Map<string, number | nul
 
 export const FARE_UNREADABLE = 'unlesbar';
 
+/** The month's gross-up rate, or null for a month whose fares are not grossed up. */
+function grossRateOf(result: FullMonthResult): number | null {
+  return result.provenance.grossUp?.rateBasisPoints ?? null;
+}
+
+/** The headers of sheet 4 for this month: a grossed-up month names its gap as the gross one. */
+function uberHeadersOf(result: FullMonthResult): string[] {
+  return grossRateOf(result) === null ? [...UBER_HEADERS]
+    : UBER_HEADERS.map(h => (h === FARE_GAP_HEADER ? FARE_GAP_GROSS_HEADER : h));
+}
+
+/** The Umsatz the fares are set against: as imported, or its gross in a grossed-up month (a negative figure keeps its sign). */
+function umsatzAgainstFares(umsatzCents: number, grossRate: number | null): number | null {
+  if (grossRate === null) return umsatzCents;
+  const gross = grossUpCents(Math.abs(umsatzCents), grossRate);
+  return gross === null ? null : Math.sign(umsatzCents) * gross;
+}
+
 /**
  * Umsatz minus simulated and real fares for one driver-day, in cents, or the
  * word for why there is none: Uber not read, no Uber row, or a real fare that
- * could not be read. A day with no real trip counts its real fares as 0.
+ * could not be read. A day with no real trip counts its real fares as 0. In a
+ * grossed-up month the Umsatz is its gross, Umsatz / (1 - r), each day rounded
+ * on its own.
  */
 function dayFareGap(result: FullMonthResult, d: DriverDayReconciliation, real: number | null | undefined): number | string {
   if (!result.financial.uberRead) return UBER_NOT_READ;
   if (d.notes.includes('no_uber_row')) return NO_UBER_ROW;
   if (real === null) return FARE_UNREADABLE;
-  return d.umsatzCents - d.simulatedFareCents - (real ?? 0);
+  const umsatz = umsatzAgainstFares(d.umsatzCents, grossRateOf(result));
+  if (umsatz === null) return FARE_UNREADABLE;
+  return umsatz - d.simulatedFareCents - (real ?? 0);
 }
 
 /** Every day's gap, in the order of `financial.days`. */
@@ -494,7 +525,7 @@ export function uberSheetRows(result: FullMonthResult): Row[] {
     euro(t.importedCents), euro(t.allocatedCents), euro(t.importedCents - t.allocatedCents), t.completedRides, '', '', '', '',
     TIP_OUTCOME_TEXT[t.outcome] ?? t.outcome, 'INCOMPLETE',
   ]);
-  return [[...UBER_HEADERS], ...days, ...periods, ...unallocated];
+  return [uberHeadersOf(result), ...days, ...periods, ...unallocated];
 }
 
 // ── Sheet 5: Fahrzeuge und Leerfahrten ─────────────────────────────────────
@@ -685,6 +716,10 @@ function distinct(values: readonly string[]): string {
 }
 
 export const FARE_GAP_TOTAL_LABEL = 'Differenz Umsatz - Fahrpreise (EUR, Summe der Tage mit Uber-Wert)';
+export const FARE_GAP_GROSS_TOTAL_LABEL = 'Differenz Umsatz brutto - Fahrpreise (EUR, Summe der Tage mit Uber-Wert)';
+
+const FARE_GAP_RULE: [string, string] = ['Differenz Umsatz - Fahrpreise', 'Umsatz (importiert) minus simulierte und echte Fahrpreise, je Fahrer und Betriebstag; angezeigt, nicht ausgeglichen: kein Fahrpreis wird an den Uber-Wert angepasst (D1, 27.11.2026)'];
+const FARE_GAP_GROSS_RULE: [string, string] = ['Differenz Umsatz brutto - Fahrpreise', 'Umsatz (importiert) brutto = Umsatz / (1 - r), je Fahrer und Betriebstag auf Cent gerundet, minus simulierte und echte Fahrpreise; die Fahrpreise sind Bruttopreise (Inhaber, 13.12.2026), darum der Vergleich mit dem Brutto; angezeigt, nicht ausgeglichen: kein einzelner Fahrpreis wird an den Uber-Wert eines Tages angepasst'];
 
 /** Sheet 7's rule for the simulated fares: the tariff is measured, never fitted to a figure (01.12.2026). */
 export const TARIFF_RULE_LABEL = 'Fahrpreis';
@@ -750,7 +785,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Betriebstag', `${p.settings.operatingDayStartHour}:00 bis ${p.settings.operatingDayStartHour}:00 (${p.settings.timeZone})`],
       ['Anteil', 'Umsatz (importiert) x Satz, je Fahrer und Betriebstag; berechnet und angezeigt, nicht gebucht'],
       ['Anteil: Bedeutung', `${SHARE_MEANING_TEXT[f.share.meaning]} (D1, Entscheidung des Inhabers vom 27.11.2026); ein Prozentsatz des Umsatzes, kein Faktor auf die Fahrpreise`],
-      ['Differenz Umsatz - Fahrpreise', 'Umsatz (importiert) minus simulierte und echte Fahrpreise, je Fahrer und Betriebstag; angezeigt, nicht ausgeglichen: kein Fahrpreis wird an den Uber-Wert angepasst (D1, 27.11.2026)'],
+      grossRateOf(result) === null ? FARE_GAP_RULE : FARE_GAP_GROSS_RULE,
       [TARIFF_RULE_LABEL, TARIFF_RULE_TEXT],
       ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein simulierter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die simulierten Dienste dieses Monats: eine Woche ueber die Monatsgrenze nur mit ihren Tagen im Monat, Stunden aus importierten Fahrten nicht eingerechnet`],
       ['Stundenrahmen', `Mindest- und Hoechstgehalt / Stundenlohn (D5), ohne Zuschlaege: ${NO_PREMIUM}`],
@@ -778,7 +813,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Regelverletzungen beim Zuruecklesen', result.violations.length === 0 ? 'keine' : result.violations.join('; ')],
       ['Finanzabgleich: Befunde', f.violations.length === 0 ? 'keine' : f.violations.join('; ')],
       ['Trinkgeldwerte nicht verteilt', `${tipsOpen.length} (${euro(tipsOpen.reduce((n, t) => n + t.importedCents, 0))} EUR)`],
-      [FARE_GAP_TOTAL_LABEL, fareGapTotalText(result)],
+      [grossRateOf(result) === null ? FARE_GAP_TOTAL_LABEL : FARE_GAP_GROSS_TOTAL_LABEL, fareGapTotalText(result)],
       ['Fahrer ausserhalb ihres Stundenrahmens', outsideRange.length === 0 ? 'keine' : outsideRange.map(o => o.driverName).join(', ')],
       ['Abgelehnte Fahrertage', result.refusals.length === 0 ? 'keine'
         : distinct(result.refusals.map(r => REASON_TEXT[r.reason] ?? r.reason))],

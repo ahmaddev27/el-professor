@@ -3,6 +3,7 @@
     python scripts/fleetbook-report-verify.py <SIMULIERT_Monatsbericht_….xlsx> <SIMULIERT_Betriebsbericht_….xlsx>
     python scripts/fleetbook-report-verify.py <SIMULIERT_Monatsabschluss_….xlsx>
     python scripts/fleetbook-report-verify.py --cents < values.json   (the rounding seam its vitest uses)
+    python scripts/fleetbook-report-verify.py --gross < pairs.json    ([net cents, basis points] -> Umsatz / (1 - r), the gross seam)
 
 External audit round 6. The month comes as two files: the Fahrtenbuch report
 (one sheet, `Sheet1`, like Uber's export since 07.12.2026, in Uber's 18 columns plus the label column S, since
@@ -55,7 +56,11 @@ row, no declined order in its Fahrtenbuch, the fares and Uber's turnover
 re-summed against the calendar total, every shift's empty kilometres against
 its drives, the return drives against the base of sheet 7, every pay header
 saying it is configuration, simulated or not booked, no share but D1's, and
-the verdict in the file name equal to sheet 7's.
+the verdict in the file name equal to sheet 7's. Sheet 4's gap is Umsatz minus
+the fares; in a grossed-up month (owner, 13.12.2026) it is Umsatz / (1 - r)
+minus the fares, under its own header, with r read from the source rows'
+"Uber-Provision r (%)" and each day grossed in integer cents, half away from
+zero, as the workbook does (--gross is that seam).
 
 One line per check; a check it cannot make says so and is never counted as
 passed. Exit 1 when any check fails.
@@ -578,6 +583,15 @@ def verify(report_path, ops_path):
     return check, summary
 
 
+def gross_cents(net, bp):
+    # Umsatz / (1 - r) in integer cents, half away from zero, as grossUpCents (grossUp.ts) computes it;
+    # a negative Umsatz keeps its sign. Integer arithmetic only: a float division would round some ties wrong.
+    denominator = 10_000 - bp
+    quotient, remainder = divmod(abs(net) * 10_000, denominator)
+    gross = quotient + 1 if 2 * remainder >= denominator else quotient
+    return -gross if net < 0 else gross
+
+
 def verify_closing(path):
     check = Checks()
     book = load_workbook(path, read_only=False)
@@ -635,13 +649,25 @@ def verify_closing(path):
         check(all(r["Umsatz (EUR, importiert)"] == "nicht gelesen" for r in counted_rows),
               "4: Uber not read, and no row pretends a figure")
     # The gap (D1, 27.11.2026) is shown, never closed: Umsatz minus simulated and real fares, on every day with figures.
-    gap_header = "Differenz Umsatz - Fahrpreise (EUR, angezeigt, nicht ausgeglichen)"
-    gap_rows = [r for r in uber if r["Zeilenart"] == "Tag" and isinstance(r.get(gap_header), (int, float))]
-    wrong_gap = [r for r in gap_rows if cents(r[gap_header]) != cents(r["Umsatz (EUR, importiert)"])
+    # In a grossed-up month (4.12.0) the fares are gross, so the gap sets them against Umsatz / (1 - r), each day rounded on its own.
+    net_header = "Differenz Umsatz - Fahrpreise (EUR, angezeigt, nicht ausgeglichen)"
+    gross_header = "Differenz Umsatz brutto - Fahrpreise (EUR, angezeigt, nicht ausgeglichen)"
+    present = [h for h in (net_header, gross_header) if h in (uber[0] if uber else {})]
+    gross_rate = facts.get("Uber-Provision r (%)")
+    gap_header = present[0] if len(present) == 1 else None
+    gross_ok = gap_header != gross_header or isinstance(gross_rate, (int, float))
+    bp = round(gross_rate * 100) if gap_header == gross_header and gross_ok else None
+
+    def against(umsatz):
+        return cents(umsatz) if bp is None else gross_cents(cents(umsatz), bp)
+
+    gap_rows = [r for r in uber if gap_header and r["Zeilenart"] == "Tag" and isinstance(r.get(gap_header), (int, float))]
+    wrong_gap = [r for r in gap_rows if gross_ok and cents(r[gap_header]) != against(r["Umsatz (EUR, importiert)"])
                  - cents(r["Simulierte Fahrpreise (EUR, nicht tatsaechlich)"])
                  - (0 if r["Echte Fahrpreise (EUR, importiert)"] in ("", None) else cents(r["Echte Fahrpreise (EUR, importiert)"]))]
-    check(gap_header in (uber[0] if uber else {}) and not wrong_gap, "4: the gap is Umsatz minus simulated and real fares",
-          f"{len(gap_rows)} days, {len(wrong_gap)} wrong")
+    check(gap_header is not None and gross_ok and not wrong_gap,
+          "4: the gap is Umsatz (gross in a grossed-up month) minus simulated and real fares",
+          f"{'gross' if bp is not None else 'net'}, {len(gap_rows)} days, {len(wrong_gap)} wrong")
     across = [r for r in uber if str(r["Zeilenart"]).startswith("Woche ueber die Monatsgrenze")]
     check(all(r["Status"] == "INCOMPLETE" for r in across), "4: a week across the month boundary stays INCOMPLETE", f"{len(across)} weeks")
     failed = [r for r in uber if r["Status"] == "FAILED"]
@@ -710,6 +736,9 @@ def main(argv):
         sys.stdout.reconfigure(encoding="utf-8")
     if len(argv) == 2 and argv[1] == "--cents":
         print(json.dumps([cents(v) for v in json.load(sys.stdin)]))
+        return 0
+    if len(argv) == 2 and argv[1] == "--gross":
+        print(json.dumps([gross_cents(net, bp) for net, bp in json.load(sys.stdin)]))
         return 0
     if len(argv) == 2 and "Monatsabschluss" in Path(argv[1]).name:
         check, summary = verify_closing(argv[1])
