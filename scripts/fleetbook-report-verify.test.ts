@@ -8,7 +8,10 @@ import { generateFullMonth } from '../src/utils/simulatedRides/fullMonth';
 import { noRealTrips } from '../src/utils/simulatedRides/realTrips';
 import { verifyMonth } from '../src/utils/simulatedRides/monthVerification';
 import { buildMonthReport } from '../src/utils/simulatedRides/monthWorkbook';
+import { buildMonthClosing, FARE_GAP_GROSS_HEADER } from '../src/utils/simulatedRides/monthClosing';
+import type { UberDriverDay } from '../src/utils/simulatedRides/uberImport';
 import { buildOperationalReport } from '../src/utils/simulatedRides/operationalReport';
+import { grossUpCents } from '../src/utils/simulatedRides/grossUp';
 import type { NoteRide } from '../src/utils/simulatedRides/noteRides';
 
 /**
@@ -54,6 +57,43 @@ describe('the verifier rounds to hundredths as the workbook does', () => {
     // 1.005 × 100 is 100.49999999999999 as a double: below the half, as Math.round sees it,
     // so rounding the decimal text instead would read 101 where the file wrote 100.
     expect(belowHalf).toBe(100);
+  });
+});
+
+/**
+ * 13.12.2026 (4.12.0): in a grossed-up month sheet 4 sets the fares against the
+ * gross of the Umsatz, Umsatz / (1 - r) per driver-day, rounded half away from
+ * zero in integer cents (`grossUpCents`); a negative Umsatz keeps its sign. The
+ * verifier recomputes that gross and must reach the same cent, or it fails a
+ * right gap. At the month's rates, 30 to 33 %, no amount lands on half a cent
+ * (net x 10000 over 7000, 6900, 6800 or 6700 never leaves half the divisor), so
+ * 20 % is checked too, where every net of 2 mod 4 cents is a tie. Mutation
+ * controls: a verifier that multiplies by (1 + r) fails both tests, one that
+ * rounds half to even fails the first.
+ */
+function verifierGross(pairs: [number, number][]): number[] {
+  const run = spawnSync('python3', ['-I', VERIFIER, '--gross'], { input: JSON.stringify(pairs), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (run.error) throw new Error(`python3 could not be started: ${run.error.message}`);
+  expect(run.status, run.stderr).toBe(0);
+  return JSON.parse(run.stdout) as number[];
+}
+
+describe('the verifier grosses up the Umsatz as the workbook does', () => {
+  const pairs: [number, number][] = [];
+  for (const bp of [2000, 3000, 3100, 3200, 3300]) {
+    for (let net = 0; net <= 30_000; net++) pairs.push([net, bp], [-net, bp]);
+  }
+  const python = verifierGross(pairs);
+
+  it('agrees with grossUpCents on every amount and rate, a negative Umsatz keeping its sign', () => {
+    expect(python).toHaveLength(pairs.length);
+    const product = ([net, bp]: [number, number]) => Math.sign(net) * grossUpCents(Math.abs(net), bp)!;
+    const differ = pairs.map((p, i) => ({ p, js: product(p), py: python[i] })).filter(x => x.js !== x.py);
+    expect(differ.slice(0, 10)).toEqual([]);
+  });
+
+  it("reads the owner's example: 7,00 at 30 % is 10,00, at 33 % 10,45", () => {
+    expect(verifierGross([[700, 3000], [700, 3300], [-700, 3000]])).toEqual([1000, 1045, -1000]);
   });
 });
 
@@ -123,4 +163,76 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a month with a ride typed on 
     expect(run.status).toBe(1);
     expect(run.out).toContain("FAIL A: every placed ride typed on a note carries its sheet H row's addresses");
   });
+});
+
+/**
+ * 13.12.2026: in a grossed-up month the fares are what the customer paid, so sheet 4 of the Monatsabschluss sets them
+ * against Umsatz / (1 - r) under a header of its own, and the verifier must recompute that gap from the rate the source
+ * rows print rather than read a right file as wrong. Two invented drivers, Uber figures for both on every day of September,
+ * the share fixed at 30 %. Mutation control: one gap cell a cent off must fail check 4.
+ */
+function verifyGrossClosing(tamper: boolean): { status: number | null; out: string } {
+  const drivers = [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...FULL_TIME }, { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Fahrer Beta', ...FULL_TIME }];
+  const days: UberDriverDay[] = [];
+  for (let d = 1; d <= 30; d++) {
+    for (const driver of drivers) {
+      const date = `2026-09-${String(d).padStart(2, '0')}`;
+      days.push({
+        driverId: driver.id, driverName: driver.name, date,
+        figures: { umsatzCents: 9_000 + d * 17, aktionenCents: 0, trinkgeldCents: 0, bargeldCents: 0, tripCount: null },
+        identity: 'partner_link', rowIds: [`${driver.id}-${date}`], negativeTypes: [], overlapsPeriod: false,
+      });
+    }
+  }
+  const net = days.reduce((sum, d) => sum + d.figures.umsatzCents, 0);
+  const out = generateFullMonth({
+    year: 2026, month: 9, base: BASE, pool: POOL, drivers,
+    vehicles: [{ id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' }, { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' }],
+    driverNotesMap: new Map(), seed: 4243, shiftsPerVehicleDay: 3, realTrips: noRealTrips(),
+    uber: { days, periods: [] }, shareSetting: { mode: 'fixed', percent: 30 }, studyMode: { enabled: true, targetUmsatzCents: net },
+  });
+  if (!out.ok) throw new Error('generation refused');
+  expect(out.result.provenance.grossUp?.rateBasisPoints).toBe(3000);
+  const closing = buildMonthClosing(out.result, verifyMonth(out.result));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'verify-gross-'));
+  try {
+    const file = path.join(dir, closing.fileName);
+    writeFileSync(path.join(dir, 'closing.json'), JSON.stringify(closing.payload));
+    const script = [
+      'import sys', `sys.path.insert(0, ${JSON.stringify(SERVICE)})`, 'import openpyxl',
+      'from export_service.contract import parse_payload', 'from export_service.writer import build_xlsx',
+      `d = ${JSON.stringify(dir)}; f = ${JSON.stringify(file)}`,
+      'open(f, "wb").write(build_xlsx(parse_payload(open(f"{d}/closing.json", "rb").read())))',
+      tamper ? [
+        'wb = openpyxl.load_workbook(f)', 'ws = next(w for w in wb.worksheets if any(c.value == ' + JSON.stringify(FARE_GAP_GROSS_HEADER) + ' for c in w[1]))',
+        'col = [c.value for c in ws[1]].index(' + JSON.stringify(FARE_GAP_GROSS_HEADER) + ') + 1',
+        'row = next(r for r in range(2, ws.max_row + 1) if isinstance(ws.cell(r, col).value, (int, float)))',
+        'ws.cell(row, col).value = round(ws.cell(row, col).value + 0.01, 2)', 'wb.save(f)',
+      ].join('\n') : '',
+    ].join('\n');
+    const made = spawnSync('python3', ['-I', '-c', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    expect(made.status, made.stderr).toBe(0);
+    const run = spawnSync('python3', ['-I', VERIFIER, file], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return { status: run.status, out: run.stdout };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe.skipIf(!HAS_OPENPYXL)('the verifier reads a grossed-up month', () => {
+  it('passes: sheet 4 sets the fares against Umsatz / (1 - r), recomputed from the rate the source rows print', () => {
+    const run = verifyGrossClosing(false);
+    expect(run.out).toContain('4: the gap is Umsatz (gross in a grossed-up month) minus simulated and real fares');
+    expect(run.out).toMatch(/gross, 60 days, 0 wrong/);
+    // One recorded exemption, older than the gross-up (base 1df2909c has both rows): a month generated without a routing
+    // record, which the screen never makes, prints a second `Routing` row in its settings, and the verifier's facts keep the
+    // later one, so it misreads the estimate. Exact, so that the day it is fixed this line fails and is removed.
+    expect(run.out.split('\n').filter(l => l.startsWith('FAIL'))).toEqual(['FAIL 7 = file name: an estimate says so in the name']);
+  }, 300_000);
+
+  it('fails when one day\'s gap is a cent off (mutation control)', () => {
+    const run = verifyGrossClosing(true);
+    expect(run.status).toBe(1);
+    expect(run.out).toMatch(/FAIL 4: the gap is Umsatz \(gross in a grossed-up month\)[^\n]*1 wrong/);
+  }, 300_000);
 });

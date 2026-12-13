@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { FULL_MONTH_GENERATOR_VERSION, generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
+import {
+  CALENDAR_MAX_WAIT_SECONDS, FULL_MONTH_GENERATOR_VERSION, generateFullMonth,
+  type FullMonthDriver, type FullMonthInput, type FullMonthResult,
+} from './fullMonth';
 import type { UberDriverDay } from './uberImport';
 import { measureFareTariff, type FareTariffRecord, type TariffTripRow } from './fareTariff';
 import { grossUpCents } from './grossUp';
 import { applyMonthlyShare, resolveShareRate, type ShareSetting } from './monthlyRate';
 import { createRng } from './rng';
+import { duringRideShare } from './generator';
 import { toCents } from './figures';
 import { sourceSheetRows } from './monthWorkbook';
-import { checksSheetRows as closingChecksRows } from './monthClosing';
+import {
+  FARE_GAP_GROSS_HEADER, FARE_GAP_GROSS_TOTAL_LABEL, FARE_GAP_HEADER, FARE_GAP_TOTAL_LABEL,
+  checksSheetRows as closingChecksRows, uberSheetRows,
+} from './monthClosing';
 import { verifyMonth } from './monthVerification';
 import type { GeoPoint, PoolAddress } from './types';
 
@@ -26,7 +33,13 @@ import type { GeoPoint, PoolAddress } from './types';
  * Controls, each run once by hand against this file:
  * - the rejected rule `net × (1 + r)` as the target: the total test fails;
  * - `waitMedianScale` left out of both wait draws: the count tests fail;
- * - the band check reading the standard tariff: the band test fails.
+ * - the band check reading the standard tariff: the band test fails;
+ * - the share of orders taken during a ride left at its unscaled 34 %: the
+ *   count stays far above the target and the 3 % test fails (4.12.0);
+ * - the standard tariff's month left without a reference fare: the
+ *   standard-tariff tests fail (4.12.0);
+ * - sheet 4's gap computed on the net in a gross month: the gap tests fail
+ *   (4.12.0).
  */
 
 const BASE: GeoPoint = { lat: 51.172, lon: 7.085 };
@@ -104,6 +117,12 @@ const fareTotal = (r: FullMonthResult) => completed(r).reduce((s, x) => s + (toC
 /** Every completed fare is rounded to the cent on its own, so the total may miss the target by half a cent per ride. */
 const tolerance = (r: FullMonthResult) => Math.ceil(completed(r).length / 2);
 
+/** A figure the record may leave empty: the test fails here, by name, when it is. */
+function known(value: number | null): number {
+  expect(value).not.toBeNull();
+  return value as number;
+}
+
 const band = (() => {
   if (MEASURED.source !== 'measured') throw new Error('the invented trips must give a measured tariff');
   return MEASURED.fareBand;
@@ -111,7 +130,7 @@ const band = (() => {
 
 describe('the calendar month shows the gross the customer paid (owner, 13.12.2026)', () => {
   it('is a new generator version', () => {
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.11.0');
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.12.0');
   });
 
   it('reaches umsatz / (1 - r) with fewer rides, each inside the measured band on average', () => {
@@ -131,6 +150,27 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
       rideCountBefore: COMPLETED_4_10_0, rideCountAfter: completed(r).length, status: 'reduced',
     });
     expect(r.provenance.grossUp!.waitMedianScale).toBeGreaterThan(1);
+    expect(r.provenance.grossUp).toMatchObject({ meanFareCents: band.meanCents, meanFareSource: 'measured_band', averageInBand: true });
+  }, 180_000);
+
+  it('thins the orders that reach a car during a ride with the same factor as the wait', () => {
+    // A month without the factor keeps today's third, exactly.
+    expect(duringRideShare(undefined)).toBe(0.34);
+    expect(duringRideShare(1)).toBe(0.34);
+    // A stream of orders thinned by s: P(none during the ride) = 0.66^(1/s).
+    expect(duringRideShare(2)).toBeCloseTo(1 - Math.sqrt(0.66), 12);
+    expect(duringRideShare(10)).toBeCloseTo(1 - 0.66 ** 0.1, 12);
+    expect(duringRideShare(50)).toBeLessThan(duringRideShare(10));
+  });
+
+  it('lands within 3 % of the ride count the band asks for, and the 30-minute wait cap stays', () => {
+    // The owner's rule of 27.11.2026: the next order comes within 30 minutes of a ride.
+    expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1800);
+    const r = run({ shareSetting: FIXED_30 });
+    const g = r.provenance.grossUp!;
+    expect(g.rideCountTarget).toBe(Math.max(1, Math.round(g.grossTargetCents / band.meanCents)));
+    const asked = known(g.rideCountTarget);
+    expect(Math.abs(completed(r).length - asked) / asked).toBeLessThanOrEqual(0.03);
   }, 180_000);
 
   it('is the same month for the same seed', () => {
@@ -141,18 +181,7 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
   }, 180_000);
 
   it('grosses up with the rate the share line shows, drawn for the month', () => {
-    // Uber reports every driver on every day; the net is their sum, as the screen passes it.
-    const days: UberDriverDay[] = [];
-    for (let d = 1; d <= 30; d++) {
-      for (const driver of DRIVERS) {
-        const date = `${YEAR}-${String(MONTH).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        days.push({
-          driverId: driver.id, driverName: driver.name, date,
-          figures: { umsatzCents: 7_000 + d * 10, aktionenCents: 0, trinkgeldCents: 0, bargeldCents: 0, tripCount: null },
-          identity: 'partner_link', rowIds: [`${driver.id}-${date}`], negativeTypes: [], overlapsPeriod: false,
-        });
-      }
-    }
+    const days = everyDriverEveryDay();
     const net = days.reduce((s, d) => s + d.figures.umsatzCents, 0);
     const setting: ShareSetting = { mode: 'random', scope: 'month', seed: 41 };
     const rate = resolveShareRate(setting, { year: YEAR, month: MONTH, day: 1 }).rateBasisPoints;
@@ -185,8 +214,10 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
       expect(value('Ziel Fahrpreise brutto = Umsatz / (1 - r) (EUR)')).toBe('30800.00');
       expect(value('Fahrten bei bisheriger Wartezeit')).toBe(COMPLETED_4_10_0);
       expect(value('Fahrten im Monat (abgeschlossen)')).toBe(completed(r).length);
+      expect(value('Mittlerer Fahrpreis (EUR)')).toBe((band.meanCents / 100).toFixed(2));
+      expect(value('Mittlerer Fahrpreis, Herkunft')).toBe('echte Fahrten der Firma (gemessenes Band)');
       const grossRows = labels.slice(labels.indexOf('Fahrpreise als Brutto (Kundenpreis vor Uber-Provision)'), labels.indexOf('Brutto Fahrtenzahl') + 1);
-      expect(grossRows).toHaveLength(10);
+      expect(grossRows).toHaveLength(12);
       expect(grossRows.filter(l => shareLabel.test(l) || oldShare.test(l))).toEqual([]);
     }
   }, 180_000);
@@ -200,10 +231,98 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
     expect(JSON.stringify(sourceSheetRows(r))).not.toContain('Uber-Provision');
   }, 180_000);
 
-  it('grosses up without fewer rides when the tariff is the standard one, and says so', () => {
+  it('with the standard tariff, keeps the count when the month\'s own fares already need more rides than it has', () => {
     const r = run({ shareSetting: FIXED_30, fareTariff: undefined });
     const target = grossUpCents(NET_UMSATZ_CENTS, 3000)!;
+    const g = r.provenance.grossUp!;
     expect(Math.abs(fareTotal(r) - target)).toBeLessThanOrEqual(tolerance(r));
-    expect(r.provenance.grossUp).toMatchObject({ grossTargetCents: target, status: 'standard_tariff', waitMedianScale: 1, rideCountBefore: null });
+    expect(g).toMatchObject({
+      grossTargetCents: target, meanFareSource: 'month_fares', rideCountBefore: COMPLETED_4_10_0,
+      rideCountAfter: COMPLETED_4_10_0, waitMedianScale: 1, averageInBand: null, status: 'not_reduced',
+    });
+    expect(g.meanFareCents).toBeGreaterThan(0);
+    expect(g.rideCountTarget).toBe(Math.max(1, Math.round(target / known(g.meanFareCents))));
+    expect(g.rideCountTarget).toBeGreaterThan(COMPLETED_4_10_0);
+  }, 180_000);
+
+  it('with the standard tariff, has fewer rides when the gross needs fewer than the month holds', () => {
+    const net = 1_000_000;
+    const r = run({ shareSetting: FIXED_30, fareTariff: undefined, studyMode: { enabled: true, targetUmsatzCents: net } });
+    const target = grossUpCents(net, 3000)!;
+    const g = r.provenance.grossUp!;
+    expect(Math.abs(fareTotal(r) - target)).toBeLessThanOrEqual(tolerance(r));
+    expect(g).toMatchObject({
+      grossTargetCents: target, meanFareSource: 'month_fares', rideCountBefore: COMPLETED_4_10_0,
+      rideCountAfter: completed(r).length, averageInBand: null, status: 'reduced',
+    });
+    expect(g.rideCountTarget).toBe(Math.max(1, Math.round(target / known(g.meanFareCents))));
+    expect(completed(r).length).toBeLessThan(COMPLETED_4_10_0);
+    expect(g.waitMedianScale).toBeGreaterThan(1);
+  }, 180_000);
+});
+
+/** Uber reports every driver on every day of November: the net the screen passes is their sum. */
+function everyDriverEveryDay(): UberDriverDay[] {
+  const days: UberDriverDay[] = [];
+  for (let d = 1; d <= 30; d++) {
+    for (const driver of DRIVERS) {
+      const date = `${YEAR}-${String(MONTH).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      days.push({
+        driverId: driver.id, driverName: driver.name, date,
+        figures: { umsatzCents: 7_000 + d * 10, aktionenCents: 0, trinkgeldCents: 0, bargeldCents: 0, tripCount: null },
+        identity: 'partner_link', rowIds: [`${driver.id}-${date}`], negativeTypes: [], overlapsPeriod: false,
+      });
+    }
+  }
+  return days;
+}
+
+describe("sheet 4's gap compares like with like (4.12.0)", () => {
+  const days = everyDriverEveryDay();
+  const net = days.reduce((s, d) => s + d.figures.umsatzCents, 0);
+  const uber = { days, periods: [] };
+  const gapsOf = (r: FullMonthResult, header: string) => {
+    const rows = uberSheetRows(r);
+    const at = rows[0].indexOf(header);
+    const kind = rows[0].indexOf('Zeilenart');
+    expect(at).toBeGreaterThan(-1);
+    return rows.slice(1).filter(row => row[kind] === 'Tag').map(row => row[at]);
+  };
+  const checkValue = (r: FullMonthResult, label: string) =>
+    closingChecksRows(r, verifyMonth(r)).find(row => row[2] === label)?.[3];
+
+  it('in a gross month, is the gross of the Umsatz minus the fares, and sums to about nothing', () => {
+    const r = run({ shareSetting: FIXED_30, uber, studyMode: { enabled: true, targetUmsatzCents: net } });
+    const header = uberSheetRows(r)[0];
+    expect(header).toContain(FARE_GAP_GROSS_HEADER);
+    expect(header).not.toContain(FARE_GAP_HEADER);
+    const gaps = gapsOf(r, FARE_GAP_GROSS_HEADER);
+    expect(gaps.every(g => typeof g === 'number')).toBe(true);
+    const sumCents = (gaps as number[]).reduce((s, g) => s + toCents(g)!, 0);
+    // Each day is grossed and rounded on its own (half a cent a row), each fare too (half a cent a ride).
+    expect(Math.abs(sumCents)).toBeLessThanOrEqual(Math.ceil(days.length / 2) + tolerance(r));
+    // Every day's gap is that day's gross minus its fares, to the cent.
+    const rows = uberSheetRows(r);
+    const col = (name: string) => rows[0].indexOf(name);
+    for (const row of rows.slice(1).filter(x => x[col('Zeilenart')] === 'Tag')) {
+      const umsatz = toCents(row[col('Umsatz (EUR, importiert)')] as number)!;
+      const sim = toCents(row[col('Simulierte Fahrpreise (EUR, nicht tatsaechlich)')] as number)!;
+      expect(toCents(row[col(FARE_GAP_GROSS_HEADER)] as number)).toBe(grossUpCents(umsatz, 3000)! - sim);
+    }
+    expect(String(checkValue(r, FARE_GAP_GROSS_TOTAL_LABEL))).toMatch(/EUR ueber 300 Fahrertage$/);
+    expect(checkValue(r, FARE_GAP_TOTAL_LABEL)).toBeUndefined();
+    const rule = closingChecksRows(r, verifyMonth(r)).find(row => row[2] === 'Differenz Umsatz brutto - Fahrpreise');
+    expect(String(rule?.[3])).toContain('Umsatz / (1 - r)');
+  }, 180_000);
+
+  it('in a month without the gross-up, keeps the net header, the net gap and its label', () => {
+    const r = run({ uber, studyMode: { enabled: true, targetUmsatzCents: net } });
+    const header = uberSheetRows(r)[0];
+    expect(header).toContain(FARE_GAP_HEADER);
+    expect(header).not.toContain(FARE_GAP_GROSS_HEADER);
+    const sumCents = (gapsOf(r, FARE_GAP_HEADER) as number[]).reduce((s, g) => s + toCents(g)!, 0);
+    expect(Math.abs(sumCents)).toBeLessThanOrEqual(tolerance(r));
+    expect(checkValue(r, FARE_GAP_GROSS_TOTAL_LABEL)).toBeUndefined();
+    expect(String(checkValue(r, FARE_GAP_TOTAL_LABEL))).toMatch(/EUR ueber 300 Fahrertage$/);
   }, 180_000);
 });

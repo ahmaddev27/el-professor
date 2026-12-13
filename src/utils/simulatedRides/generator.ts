@@ -137,8 +137,10 @@ export interface Context {
    * the calendar month's fares are the gross the customer paid, reached with
    * fewer and dearer rides). The draw is the same `logNormal` call on the same
    * stream, only its median is multiplied, and the ceiling (`maxWaitSeconds`)
-   * stays where it is, so a duty keeps its hours and holds fewer rides. Absent
-   * or 1: the draw is today's, byte for byte. The weeks generator never sets it.
+   * stays where it is, so a duty keeps its hours and holds fewer rides. The
+   * share of orders reaching the car during a ride thins with it
+   * (`duringRideShare`). Absent or 1: the draws are today's, byte for byte. The
+   * weeks generator never sets it.
    */
   waitMedianScale?: number;
 }
@@ -412,6 +414,22 @@ function stampsAreUnique(r: SimRide): boolean {
 
 /** A third of the real orders reach the car before its previous passenger is out. */
 const DURING_RIDE_SHARE = 0.34;
+
+/**
+ * The share of next orders that reach the car during the ride, for a month
+ * whose wait for the next order is stretched by `waitMedianScale` (4.12.0).
+ * Orders reach a car as a stream; a median wait `s` times as long is that
+ * stream thinned to `1/s` of its rate, and an order arriving during the ride
+ * belongs to the same stream, so it thins too: the chance of none during the
+ * ride goes from `0.66` to `0.66^(1/s)`. Left at a third, every third ride's
+ * successor skipped the stretched wait and a gross month kept far more rides
+ * than its target. Absent or 1: the constant itself, so every other month draws
+ * exactly what it drew before (the draw is one `chance` call either way).
+ */
+export function duringRideShare(waitMedianScale: number | undefined): number {
+  if (waitMedianScale === undefined || waitMedianScale === 1) return DURING_RIDE_SHARE;
+  return 1 - (1 - DURING_RIDE_SHARE) ** (1 / waitMedianScale);
+}
 /** The wait for an order after a ride: median 9 minutes, a long tail, none beyond 100 unless the context says less. */
 const WAIT_MEDIAN_SECONDS = 540;
 const WAIT_SIGMA = 1.5;
@@ -514,7 +532,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
 function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null): Approach | null {
   if (prev === null) return firstApproach(ctx, plan);
   const latestStartMs = plan.plannedEndMs - MIN_RIDE_BUDGET_SECONDS * 1000;
-  if (ctx.rng.chance(DURING_RIDE_SHARE)) return approachDuringRide(ctx, prev, latestStartMs);
+  if (ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs);
   return approachAfterRide(ctx, prev, latestStartMs);
 }
 
