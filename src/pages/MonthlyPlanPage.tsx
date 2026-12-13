@@ -77,6 +77,8 @@ import {
 import { useCompanySettings } from '../contexts/CompanySettingsContext';
 import { storedPlanFromGenerated } from '../utils/monthlyPlanDocuments';
 import { ownerFreeTime } from '../utils/monthlyPlan/ownerFreeTime';
+import { getBusinessMonthRange } from '../utils/weekCalculations';
+import { calcSalaryFromIncome, sumIncomeAmount } from '../utils/salaryDue';
 import {
   savePlanAndConfirm,
   type ConfirmResult,
@@ -264,6 +266,11 @@ interface DriverPlanExtras {
   personalnummer: string | null;
   planning_priority: number | null;
   can_cover_other_drivers: boolean | null;
+  // "All on the bank": plan to the full computed salary for the Uber business
+  // month. salary_ratio is read here (not on the pool mapper, kept unchanged per
+  // §1) because the full-salary target is computed from this month's income.
+  planning_full_salary: boolean | null;
+  salary_ratio: number | null;
 }
 
 /**
@@ -773,7 +780,7 @@ export default function MonthlyPlanPage() {
         extras = await fetchAll<DriverPlanExtras>(async (from, to) =>
           await supabase
             .from('drivers')
-            .select('id, personalnummer, planning_priority, can_cover_other_drivers')
+            .select('id, personalnummer, planning_priority, can_cover_other_drivers, planning_full_salary, salary_ratio')
             .eq('company_id', companyId)
             .order('id', { ascending: true })
             .range(from, to),
@@ -784,6 +791,45 @@ export default function MonthlyPlanPage() {
       }
       const extraById = new Map(extras.map(e => [e.id, e]));
       setPersonalnummerByDriverId(new Map(extras.flatMap(e => (e.personalnummer?.trim() ? [[e.id, e.personalnummer.trim()] as [string, string]] : []))));
+
+      // Drivers set to "full salary / all on the bank" plan to exactly their
+      // full computed salary for the Uber business month, so Min = Max = that
+      // salary. Rule preserved: salary = (Umsatz + Aktionen) * salary_ratio +
+      // Trinkgeld (utils/salaryDue.ts), over the business month (Monday-owns-the-
+      // month, utils/weekCalculations.ts). Read-only; fahrtenbuch_trips untouched.
+      const fullSalaryByDriverId = new Map<string, number>();
+      if (extras.some(e => e.planning_full_salary && selectedDriverIds.has(e.id))) {
+        const { start, end } = getBusinessMonthRange(selectedMonth.month - 1, selectedMonth.year);
+        const ymd = (d: Date) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        let income: { driver_name: string; type: string; amount: number }[];
+        try {
+          income = await fetchAll<{ driver_name: string; type: string; amount: number }>(async (from, to) =>
+            await supabase
+              .from('income')
+              .select('driver_name, type, amount')
+              .eq('company_id', companyId)
+              .gte('date', ymd(start))
+              .lte('date', ymd(end))
+              .order('id', { ascending: true })
+              .range(from, to),
+          );
+        } catch {
+          // Part of the driver-planning read; surfaced by the same alert as the
+          // extras load rather than inventing a second failure state.
+          setExtrasFailed(true);
+          return;
+        }
+        for (const d of poolDrivers) {
+          const extra = extraById.get(d.id);
+          if (!extra?.planning_full_salary || !selectedDriverIds.has(d.id)) continue;
+          const rows = income.filter(r => r.driver_name === d.name);
+          const revenue = sumIncomeAmount(rows, ['umsatz', 'aktionen']);
+          const tips = sumIncomeAmount(rows, ['trinkgeld']);
+          const { amountDue } = calcSalaryFromIncome({ revenue, tips, salaryRatio: extra.salary_ratio });
+          fullSalaryByDriverId.set(d.id, amountDue);
+        }
+      }
 
       const engineTrips: PlanTripInput[] = trips.map(r => ({
         id: r.id,
@@ -804,12 +850,16 @@ export default function MonthlyPlanPage() {
         .filter(d => selectedDriverIds.has(d.id))
         .map(d => {
           const extra = extraById.get(d.id);
+          // Min = Max = the full computed salary when the driver is "all on the
+          // bank"; otherwise the stored range. 0 (no income that month) is a real
+          // target of zero, so `?? ` only falls back when the flag is off (null).
+          const fullSalary = extra?.planning_full_salary ? (fullSalaryByDriverId.get(d.id) ?? 0) : null;
           return {
             id: d.id,
             name: d.name,
             isOwner: d.employment_type === 'company_owner',
-            minSalary: d.planning_min_salary,
-            maxSalary: d.planning_max_salary,
+            minSalary: fullSalary ?? d.planning_min_salary,
+            maxSalary: fullSalary ?? d.planning_max_salary,
             hourlyRate: d.planning_hourly_rate,
             planningPriority: extra?.planning_priority ?? null,
             canCoverOtherDrivers: extra?.can_cover_other_drivers ?? null,
