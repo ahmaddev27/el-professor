@@ -35,9 +35,9 @@
  * **no** premium hours, no rates and no bucket names, because this product
  * carries four competing premium models and picking between them is the owner's
  * decision, not a side effect of a timezone fix. Each caller keeps its own hours
- * — the clean engine's night band opens at 20:00 and the Stundennachweis
- * preview's at 23:00, and they still disagree after this change exactly as they
- * did before it.
+ * — the clean engine's night band and the Stundennachweis preview's both open
+ * at 23:00 (premiumRates.NIGHT_PREMIUM_START_HOUR, owner 13.12.2026), the one
+ * hour each caller reads.
  *
  * It is a module rather than a helper copied into both callers because the two
  * copies would be byte-identical and this repository already pays for that

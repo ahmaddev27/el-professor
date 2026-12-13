@@ -70,14 +70,14 @@
  *
  * Two consequences a reader must know, because they are visible on the paper:
  *
- *   · **The night window starts at 20:00 here, not 23:00.** The clean engine's
- *     `night25Sec` is 20:00–24:00 plus 04:00–06:00; `computeNightBuckets` in
- *     `MonatsplanungStundennachweisPreview` uses 23:00–24:00 plus 04:00–06:00.
- *     The two disagree (Docs/audit/FINDINGS.md H20) and the 20:00 boundary is
- *     the one §3b EStG names. Nobody in this project has checked either against
- *     the statute, so this is a recorded difference, not a claim of correctness:
- *     a planning Stundennachweis shows more Nachtarbeit than the `new_month`
- *     one for the same evening shift.
+ *   · **The 25 % night window starts at 23:00, here and everywhere.** The clean
+ *     engine's `night25Sec` is 23:00–24:00 plus 04:00–06:00, and
+ *     `computeNightBuckets` in `MonatsplanungStundennachweisPreview` uses the
+ *     same, so the two agree. This closes the old 20:00/23:00 split
+ *     (Docs/audit/FINDINGS.md H20): the owner moved the §3b 25 % window start
+ *     from 20:00 to 23:00 for all companies on 13.12.2026, so a planning
+ *     Stundennachweis and the `new_month` one now show the same Nachtarbeit for
+ *     the same evening shift.
  *   · **`night25Sec` and `night40Sec` are already mutually exclusive**, which is
  *     CLAUDE.md's rule for Lohnart 1500 and 1501 exactly: `1500 = nightSec −
  *     night0to4Sec` is the clean engine's `night25Sec`, and `1501 =

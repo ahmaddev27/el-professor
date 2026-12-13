@@ -190,12 +190,12 @@ describe('6. a night duty keeps Lohnart 1500 and 1501 exclusive', () => {
   const sheet = buildSimulatedStundennachweise(withMonth({ shifts: [night] }), GENERATED_AT).sheets[0];
   const day = (iso: string) => sheet.exportData.rows.find(x => x.date.getDate() === Number(iso.slice(8)))!;
 
-  it('22:00 to 03:00 is 2 h of 1500 before midnight and 3 h of 1501 after, never both', () => {
-    expect(day('2026-09-15').nachtarbeit).toBe('2,00');
+  it('22:00 to 03:00 is 1 h of 1500 before midnight and 3 h of 1501 after, never both', () => {
+    expect(day('2026-09-15').nachtarbeit).toBe('1,00');
     expect(day('2026-09-15').nachtarbeit04).toBe('');
     expect(day('2026-09-16').nachtarbeit).toBe('');
     expect(day('2026-09-16').nachtarbeit04).toBe('3,00');
-    expect(sheet.exportData.totals).toMatchObject({ grundlohn: 300, nachtarbeit: 120, nacht04: 180 });
+    expect(sheet.exportData.totals).toMatchObject({ grundlohn: 300, nachtarbeit: 60, nacht04: 180 });
   });
 
   it('no day of the month double-counts the two', () => {

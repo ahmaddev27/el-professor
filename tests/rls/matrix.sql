@@ -4438,6 +4438,18 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('fahrtenbuch_uber_trips_apply(no trips)',
      $q$SELECT fahrtenbuch_uber_trips_apply({co}, DATE '2026-12-01', DATE '2026-12-01', ARRAY[]::date[], '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
+    -- The Uber trips backfill (20261213160000): the same as the window pull
+    -- above, service_role's alone. A client that could call the picker or the
+    -- claim would make the pull fill a company's old Fahrtenbuch with no person
+    -- looking. Behaviour: tests/rls/uber-trips-backfill.sql.
+    ('uber_trip_backfill_days(company A)',
+     $q$SELECT uber_trip_backfill_days({co})::text$q$,
+     'PPPPPPP', NULL),
+    ('uber_trip_backfill_claim(company A, an old day)',
+     $q$SELECT uber_trip_backfill_claim({co},
+          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 20,
+          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date)::text$q$,
+     'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
     -- active drivers with no person looking. Behaviour: tests/rls/driver-defaults.sql.

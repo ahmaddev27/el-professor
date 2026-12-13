@@ -68,10 +68,10 @@ describe('computeLohnartSeconds — a plain weekday shift', () => {
     const r = computeLohnartSeconds(at(2026, 3, 10, 18), at(2026, 3, 10, 23, 30), NO_HOLIDAYS);
     expect(asHours(r)).toMatchInlineSnapshot(`
       {
-        "base": 2,
+        "base": 5,
         "holiday": 0,
         "holiday150": 0,
-        "night25": 3.5,
+        "night25": 0.5,
         "night40": 0,
         "sunday": 0,
         "total": 5.5,
@@ -85,10 +85,10 @@ describe('computeLohnartSeconds — crossing midnight', () => {
     const r = computeLohnartSeconds(at(2026, 3, 10, 22), at(2026, 3, 11, 6), NO_HOLIDAYS);
     expect(asHours(r)).toMatchInlineSnapshot(`
       {
-        "base": 0,
+        "base": 1,
         "holiday": 0,
         "holiday150": 0,
-        "night25": 4,
+        "night25": 3,
         "night40": 4,
         "sunday": 0,
         "total": 8,
@@ -137,10 +137,10 @@ describe('computeLohnartSeconds — Sunday attribution', () => {
     const r = computeLohnartSeconds(at(2026, 3, 8, 20), at(2026, 3, 9, 4), NO_HOLIDAYS);
     expect(asHours(r)).toMatchInlineSnapshot(`
       {
-        "base": 0,
+        "base": 3,
         "holiday": 0,
         "holiday150": 0,
-        "night25": 4,
+        "night25": 1,
         "night40": 4,
         "sunday": 8,
         "total": 8,
@@ -196,10 +196,10 @@ describe('computeLohnartSeconds — holidays', () => {
     const r = computeLohnartSeconds(at(2026, 12, 26, 20), at(2026, 12, 27, 4), holidays2026);
     expect(asHours(r)).toMatchInlineSnapshot(`
       {
-        "base": 0,
+        "base": 3,
         "holiday": 8,
         "holiday150": 8,
-        "night25": 4,
+        "night25": 1,
         "night40": 4,
         "sunday": 0,
         "total": 8,
@@ -261,29 +261,29 @@ describe('computeLohnartSeconds — § 3b Abs. 3 EStG, work begun before 0 Uhr (
 
   it('Sunday 22:00 -> Monday 03:00: Monday 00:00–03:00 is Sunday work (sunday 5 h)', () => {
     const r = computeLohnartSeconds(at(2026, 3, 8, 22), at(2026, 3, 9, 3), NO_HOLIDAYS);
-    expect(asHours(r)).toEqual({ base: 0, night25: 2, night40: 3, sunday: 5, holiday: 0, holiday150: 0, total: 5 });
+    expect(asHours(r)).toEqual({ base: 1, night25: 1, night40: 3, sunday: 5, holiday: 0, holiday150: 0, total: 5 });
   });
 
   it('Saturday 22:00 -> Sunday 03:00 is unchanged: Sunday is Sunday itself, Saturday gains nothing', () => {
     const r = computeLohnartSeconds(at(2026, 3, 7, 22), at(2026, 3, 8, 3), NO_HOLIDAYS);
-    expect(asHours(r)).toEqual({ base: 0, night25: 2, night40: 3, sunday: 3, holiday: 0, holiday150: 0, total: 5 });
+    expect(asHours(r)).toEqual({ base: 1, night25: 1, night40: 3, sunday: 3, holiday: 0, holiday150: 0, total: 5 });
   });
 
   it('holiday 22:00 -> next day 05:00: holiday 6 h, 04:00–05:00 is not (Christi Himmelfahrt, 14.05.2026)', () => {
     const r = computeLohnartSeconds(at(2026, 5, 14, 22), at(2026, 5, 15, 5), holidays2026);
-    expect(asHours(r)).toEqual({ base: 0, night25: 3, night40: 4, sunday: 0, holiday: 6, holiday150: 0, total: 7 });
+    expect(asHours(r)).toEqual({ base: 1, night25: 2, night40: 4, sunday: 0, holiday: 6, holiday150: 0, total: 7 });
   });
 
   it('1. Mai 20:00 -> 2. Mai 02:00: holiday150 6 h (Friday into Saturday)', () => {
     const r = computeLohnartSeconds(at(2026, 5, 1, 20), at(2026, 5, 2, 2), holidays2026);
-    expect(asHours(r)).toEqual({ base: 0, night25: 4, night40: 2, sunday: 0, holiday: 6, holiday150: 6, total: 6 });
+    expect(asHours(r)).toEqual({ base: 3, night25: 1, night40: 2, sunday: 0, holiday: 6, holiday150: 6, total: 6 });
   });
 
   it('1. Mai 2027 is a Saturday: into Sunday 02:00, the carried hours are holiday 150 and leave Sunday', () => {
     // The same reading as the 26.12. -> 27.12. snapshot above: holiday replaces
     // Sunday also for the hours § 3b Abs. 3 Nr. 2 carries into a Sunday.
     const r = computeLohnartSeconds(at(2027, 5, 1, 20), at(2027, 5, 2, 2), getGermanNationalHolidays(2027));
-    expect(asHours(r)).toEqual({ base: 0, night25: 4, night40: 2, sunday: 0, holiday: 6, holiday150: 6, total: 6 });
+    expect(asHours(r)).toEqual({ base: 3, night25: 1, night40: 2, sunday: 0, holiday: 6, holiday150: 6, total: 6 });
   });
 
   it('a piece cut at midnight is classified by when its work began (begunAtMs)', () => {

@@ -166,9 +166,9 @@ const DRIVER_READS: Record<string, readonly DeclaredRead[]> = {
   ],
   'pages/MonthlyPlanPage.tsx': [
     {
-      statement: "select('id, personalnummer, planning_priority, can_cover_other_drivers')",
+      statement: "select('id, personalnummer, planning_priority, can_cover_other_drivers, planning_full_salary, salary_ratio')",
       kind: 'record',
-      why: "Two planning columns the pool's mapper does not carry, consulted only as `extraById.get(d.id)` for drivers the pool already admitted. The pool is the boundary; a second filter here would be a second place the rule lives.",
+      why: "Four planning columns the pool's mapper does not carry, consulted only as `extraById.get(d.id)` for drivers the pool already admitted: planning_priority and can_cover_other_drivers, plus planning_full_salary and salary_ratio, which the full-salary checkbox needs to target the driver's full computed salary for the Uber month. The pool is the boundary; a second filter here would be a second place the rule lives.",
     },
   ],
   'pages/SalariesPage.tsx': [

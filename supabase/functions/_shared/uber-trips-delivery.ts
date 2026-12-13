@@ -33,6 +33,8 @@ export type UberTripsRunMode = 'dry_run' | 'send';
 
 export interface UberTripsRunItem {
   company_id: string;
+  /** Which pass claimed the days: the window (default) or the backfill. */
+  pass?: 'window' | 'backfill';
   /** Days the run would claim (dry run) or did claim (send). */
   days: number;
   /** Outcome code to count of days. Send mode only. */
@@ -49,6 +51,11 @@ export interface UberTripsRunReport {
   failed: number;
   /** Companies the run did not reach (budget or Reidey unavailable): never claimed, so the next tick takes them. */
   deferred: number;
+  /** The backfill pass over older empty days (20261213160000), on the same run and budget. */
+  backfill_claimed: number;
+  backfill_already_held: number;
+  backfill_claim_failed: number;
+  backfill_deferred: number;
   /** Outcome code to count of days, over every company. */
   outcomes: Record<string, number>;
   items: UberTripsRunItem[];
@@ -72,11 +79,17 @@ export async function runUberTripsJob(
   const { today, days } = windowDays(now);
   const report: UberTripsRunReport = {
     mode, today, companies_scanned: 0, claimed: 0, already_held: 0, claim_failed: 0,
-    failed: 0, deferred: 0, outcomes: {}, items: [],
+    failed: 0, deferred: 0, backfill_claimed: 0, backfill_already_held: 0,
+    backfill_claim_failed: 0, backfill_deferred: 0, outcomes: {}, items: [],
   };
   const companies = await listCompanies(admin, report);
   if (mode === 'dry_run') {
-    for (const id of companies) report.items.push({ company_id: id, days: days.length });
+    for (const id of companies) {
+      report.items.push({ company_id: id, pass: 'window', days: days.length });
+      const { data: pick } = await admin.rpc('uber_trip_backfill_days', { p_company_id: id });
+      const n = Array.isArray(pick) ? pick.length : 0;
+      if (n > 0) report.items.push({ company_id: id, pass: 'backfill', days: n });
+    }
     return report;
   }
 
@@ -98,6 +111,28 @@ export async function runUberTripsJob(
     } catch (err) {
       report.failed += 1;
       logFailure(FN, 'company', { ...LOG_CONTEXT, company_id: companyId }, err);
+      await settleAll(admin, list, simple('failed', 'exception'), report, item);
+    }
+  }
+
+  // The backfill pass: older empty days (20261213160000), on the same run, under
+  // the same budget and the same Reidey-unavailable stop as the window pass.
+  for (let i = 0; i < companies.length; i++) {
+    if (!mayReachNextCompany(startedAt, Date.now(), unavailable)) {
+      report.backfill_deferred += companies.length - i;
+      break;
+    }
+    const companyId = companies[i];
+    const list = await claimBackfill(admin, companyId, today, report);
+    if (list.length === 0) continue;
+    const item: UberTripsRunItem = { company_id: companyId, pass: 'backfill', days: list.length, outcomes: {} };
+    report.items.push(item);
+    try {
+      const outcome = await runCompany(ctx, companyId, list, report, item);
+      if (outcome === 'partner_unavailable') unavailable += 1;
+    } catch (err) {
+      report.failed += 1;
+      logFailure(FN, 'company_backfill', { ...LOG_CONTEXT, company_id: companyId }, err);
       await settleAll(admin, list, simple('failed', 'exception'), report, item);
     }
   }
@@ -134,6 +169,34 @@ async function claimCompany(
     }
     if (typeof data !== 'string') { report.already_held += 1; continue; }
     report.claimed += 1;
+    list.push({ day, runId: data });
+  }
+  return list;
+}
+
+/** One company's old empty days (the SQL picker decides the batch), claimed for this morning. */
+async function claimBackfill(
+  admin: SupabaseClient, companyId: string, today: string, report: UberTripsRunReport,
+): Promise<Claimed[]> {
+  const { data: pick, error } = await admin.rpc('uber_trip_backfill_days', { p_company_id: companyId });
+  if (error) {
+    report.backfill_claim_failed += 1;
+    logFailure(FN, 'backfill_days', { ...LOG_CONTEXT, company_id: companyId }, error);
+    return [];
+  }
+  const batch = Array.isArray(pick) ? (pick as string[]) : [];
+  const list: Claimed[] = [];
+  for (const day of batch) {
+    const { data, error: claimError } = await admin.rpc('uber_trip_backfill_claim', {
+      p_company_id: companyId, p_day: day, p_occurrence: today,
+    });
+    if (claimError) {
+      report.backfill_claim_failed += 1;
+      logFailure(FN, 'backfill_claim', { ...LOG_CONTEXT, company_id: companyId }, claimError);
+      continue;
+    }
+    if (typeof data !== 'string') { report.backfill_already_held += 1; continue; }
+    report.backfill_claimed += 1;
     list.push({ day, runId: data });
   }
   return list;

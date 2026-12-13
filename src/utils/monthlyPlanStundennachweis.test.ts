@@ -143,9 +143,13 @@ describe('compression merges for display and changes no figure', () => {
   });
 
   it('takes the night buckets from the real periods, not the compressed window', () => {
-    const day = dayOf(buildCompressedDay(), '2026-05-04');
-    // 20:15–21:00 is 45 minutes of Nachtarbeit. The compressed 19:30–21:00
+    // Two real periods 22:30–23:00 and 23:15–24:00 compress (gap 15 min) to 22:30–24:00.
+    // Real Nachtarbeit (from 23:00) is 23:15–24:00 = 45 min; the compressed 22:30–24:00
     // window would give 60.
+    const day = dayOf(build(plan([
+      block(at(2026, 5, 4, 22, 30), at(2026, 5, 4, 23)),
+      block(at(2026, 5, 4, 23, 15), at(2026, 5, 5, 0)),
+    ])), '2026-05-04');
     expect(day.nachtarbeitMinutes).toBe(45);
     expect(day.nacht0bis4Minutes).toBe(0);
   });
@@ -156,7 +160,7 @@ describe('compression merges for display and changes no figure', () => {
       .toEqual(['06:00', '10:00', '12:00', '13:00', '19:30', '21:00']);
     expect(row.marker).toBe('(5)');
     expect(row.grundlohn).toBe('4,25');
-    expect(row.nachtarbeit).toBe('0,75');
+    expect(row.nachtarbeit).toBe('');
   });
 
   it('notes the merge on the sheet, naming the day and the real count', () => {
@@ -214,10 +218,10 @@ describe('a shift across midnight becomes two rows and loses no minute', () => {
     expect(second.shifts[0].endLabel).toBe('02:00');
   });
 
-  it('splits the premium buckets with it — 22:00–24:00 is 25%, 00:00–02:00 is 40%', () => {
+  it('splits the premium buckets with it — 23:00–24:00 is 25%, 00:00–02:00 is 40%', () => {
     // The 00:00 row is a piece of work begun at 22:00, before 0 Uhr, so it stays 40 %
     // under § 3b Abs. 3 Nr. 1: the sheet tells the classifier when the span began.
-    expect(dayOf(set, '2026-05-20').nachtarbeitMinutes).toBe(120);
+    expect(dayOf(set, '2026-05-20').nachtarbeitMinutes).toBe(60);
     expect(dayOf(set, '2026-05-20').nacht0bis4Minutes).toBe(0);
     expect(dayOf(set, '2026-05-21').nachtarbeitMinutes).toBe(0);
     expect(dayOf(set, '2026-05-21').nacht0bis4Minutes).toBe(120);
@@ -371,15 +375,21 @@ describe('the Sonntag column yields to Feiertag, and nothing is hidden', () => {
   });
 });
 
-describe('the night boundary is the clean engine\'s 20:00, not the monthly pipeline\'s 23:00', () => {
-  it('reads 19:00–23:00 as three hours of Nachtarbeit', () => {
-    // `computeNightBuckets` in MonatsplanungStundennachweisPreview counts
-    // 23:00–24:00 only and would answer 0 here. §3b EStG names 20:00; neither
-    // implementation has been checked against the statute, so this pins the
-    // choice rather than claiming it is the right one.
+describe('the night boundary is 23:00 in both the clean engine and the monthly pipeline', () => {
+  it('reads 19:00–23:00 as no Nachtarbeit — the §3b 25% window opens at 23:00', () => {
+    // The §3b 25% window start moved to 23:00 (owner, 13.12.2026). The monthly
+    // pipeline delegates premium to the clean engine's computeLohnartSeconds, and
+    // MonatsplanungStundennachweisPreview's computeNightBuckets already counted
+    // from 23:00, so the two now agree: nothing before 23:00 is Nachtarbeit.
     const day = dayOf(build(plan([block(at(2026, 5, 6, 19), at(2026, 5, 6, 23))])), '2026-05-06');
     expect(day.workedMinutes).toBe(240);
-    expect(day.nachtarbeitMinutes).toBe(180);
+    expect(day.nachtarbeitMinutes).toBe(0);
+    expect(day.nacht0bis4Minutes).toBe(0);
+  });
+
+  it('reads 22:00–23:30 as thirty minutes of Nachtarbeit, from 23:00', () => {
+    const day = dayOf(build(plan([block(at(2026, 5, 6, 22), at(2026, 5, 6, 23, 30))])), '2026-05-06');
+    expect(day.nachtarbeitMinutes).toBe(30);
     expect(day.nacht0bis4Minutes).toBe(0);
   });
 
@@ -564,7 +574,7 @@ describe('the preview reads the same cells the PDF prints', () => {
     // A screen drawing `row[col.key]` gets exactly the printed cell, so the
     // preview and the paper cannot disagree about a figure.
     expect(PLAN_STUNDENNACHWEIS_COLUMNS.map(c => row[c.key]))
-      .toEqual(['4,00', '3,00', '', '', '', '']);
+      .toEqual(['4,00', '', '', '', '', '']);
   });
 
   it('formats the totals row the way the cells are formatted', () => {

@@ -17,7 +17,7 @@ import type { FahrtenbuchTrip } from '../hooks/useFahrtenbuch';
 // never resolves one. See src/i18n/engineMessage.ts.
 import type { EngineMessageKey, EngineMessageVars } from '../i18n/engineMessageTypes';
 import { localHourMs } from './localDayWindow';
-import { premiumDaySegments, spanOverlapMs } from './premiumRates';
+import { NIGHT_PREMIUM_START_HOUR, premiumDaySegments, spanOverlapMs } from './premiumRates';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -79,8 +79,8 @@ export type VehicleBlockStatus = 'valid' | 'short' | 'long' | 'invalid';
 // ── Lohnart second buckets ────────────────────────────────────────────────────
 
 export interface LohnartSeconds {
-  baseSec: number;       // 1000 Std (06:00–20:00, non-night)
-  night25Sec: number;    // 1500 N25% (04:00–06:00 and 20:00–00:00; 00:00–04:00 of a block begun at or after 0 Uhr)
+  baseSec: number;       // 1000 Std (06:00–23:00, non-night)
+  night25Sec: number;    // 1500 N25% (04:00–06:00 and 23:00–00:00; 00:00–04:00 of a block begun at or after 0 Uhr)
   night40Sec: number;    // 1501 N40% (00:00–04:00, night work begun before 0 Uhr, § 3b Abs. 3 Nr. 1)
   sundaySec: number;     // 1510 Son (any time on Sunday, holiday time excluded; plus 00:00–04:00 after a Sunday, § 3b Abs. 3 Nr. 2)
   holidaySec: number;    // Feiertag (public holiday; plus 24.12. and 31.12. from 14:00; plus 00:00–04:00 after a holiday, Abs. 3 Nr. 2)
@@ -197,20 +197,21 @@ export function computeLohnartSeconds(
     // away to 1500 instead. 26 production trips sit on 29.03.2026 and the next
     // transition is 25.10.2026. `localHourMs` answers the instant local hour N
     // begins, whatever the day is worth. The hours themselves are unchanged —
-    // this engine's night band still opens at 20:00 and the Stundennachweis
-    // preview's still at 23:00, because choosing between them is a decision
-    // about §3b EStG and not about timezones.
+    // both this engine and the Stundennachweis preview open their night band at
+    // NIGHT_PREMIUM_START_HOUR (23:00) from the one source in premiumRates.ts
+    // (owner, 13.12.2026); choosing that hour is a §3b EStG decision, not a
+    // timezone one.
     // N40: 00:00–04:00
     const n40Start = dMs;
     const n40End   = localHourMs(dMs, 4);
     // N25 early: 04:00–06:00
     const n25eStart = localHourMs(dMs, 4);
     const n25eEnd   = localHourMs(dMs, 6);
-    // Base: 06:00–20:00
+    // Base: 06:00–23:00
     const baseStart = localHourMs(dMs, 6);
-    const baseEnd   = localHourMs(dMs, 20);
-    // N25 late: 20:00–24:00
-    const n25lStart = localHourMs(dMs, 20);
+    const baseEnd   = localHourMs(dMs, NIGHT_PREMIUM_START_HOUR);
+    // N25 late: 23:00–24:00
+    const n25lStart = localHourMs(dMs, NIGHT_PREMIUM_START_HOUR);
     const n25lEnd   = nextDayMs;
 
     const dayOverlap = msOverlap(startMs, endMs, dMs, nextDayMs);

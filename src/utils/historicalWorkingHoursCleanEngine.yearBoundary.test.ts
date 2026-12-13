@@ -31,7 +31,7 @@ describe('year boundary in finalizeBlock', () => {
     expect(l.totalSec).toBe(h(7));
     expect(l.holidaySec).toBe(h(7));
     expect(l.holiday150Sec).toBe(0);
-    expect(l.night25Sec).toBe(h(3));   // 22-24 on 31.12. and 04-05 on 01.01.
+    expect(l.night25Sec).toBe(h(2));   // 23-24 on 31.12. and 04-05 on 01.01.
     expect(l.night40Sec).toBe(h(4));   // 00-04 on 01.01., begun before 0 Uhr
   });
 });

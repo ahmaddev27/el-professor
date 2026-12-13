@@ -11,7 +11,8 @@ import { premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates'
  * export's component sum cannot differ by rounding. `calcShiftBrutto` (one shift, transfer
  * candidates) stays per shift.
  *
- * Eight weekday shifts 22:00 to 23:01 at 13,50 EUR per hour: each shift's night-25 is 3660 s,
+ * Eight weekday shifts 04:00 to 05:01 at 13,50 EUR per hour (the 04:00-06:00 25% band is
+ * unchanged by the 23:00 move): each shift's night-25 is 3660 s,
  * 3660 / 3600 x 1350 x 25 % = 343,125 -> 343 cents, 8 x 343 = 2744; summed, 29280 s is
  * 2745,0 cents. Per-shift rounding would be one cent short.
  *
@@ -21,8 +22,8 @@ import { premiumPayFor, type PremiumBucketSeconds } from '../utils/premiumRates'
 describe('D: calcExpectedBrutto rounds once per driver', () => {
   const days = [7, 8, 9, 10, 14, 15, 16, 17];
   const shifts = days.map(d => {
-    const start = new Date(2026, 11, d, 22, 0).getTime();
-    const end = new Date(2026, 11, d, 23, 1).getTime();
+    const start = new Date(2026, 11, d, 4, 0).getTime();
+    const end = new Date(2026, 11, d, 5, 1).getTime();
     return { block_start_ms: start, paid_end_ms: end, paid_duration_minutes: 61 };
   }) as unknown as Parameters<typeof calcExpectedBrutto>[0];
 

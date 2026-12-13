@@ -30,6 +30,7 @@ export const de = {
   'nav.billing':            'Abonnement',
   'nav.settings':           'Einstellungen',
   'nav.section.finance':    'Finanzen',
+  'nav.section.general': 'Allgemein',
   'nav.section.management': 'Verwaltung',
   'nav.section.operations': 'Betrieb',
   'nav.section.planning':   'Planung & Dokumente',
@@ -1585,6 +1586,8 @@ export const de = {
   'fleet.planUsageHint':                   'Deckungsfahrer erhalten Fahrten nur im Planungsvorschlag, wenn reguläre Fahrer überlastet sind.',
   'fleet.planningActive':                  'Planung aktiv',
   'fleet.planningEnabled':                 'Für Planung aktiv',
+  'fleet.planningFullSalary':              'Volles Gehalt (alles auf die Bank)',
+  'fleet.planningFullSalaryHint':          'Die Planung zielt auf das volle berechnete Monatsgehalt (Uber-Monat). Min/Max werden ignoriert.',
   'fleet.planningPriority':                'Planungspriorität',
   'fleet.planningPriorityHint':            'Niedrigere Zahl = höhere Priorität',
   'fleet.planningSettings':                'Planungseinstellungen',
@@ -4722,7 +4725,7 @@ export const de = {
   'stn.step2.hoursPlaceholder4':           'z.B. 4,00',
   'stn.step2.night04HoursLabel':           'Nacht 0–4 Uhr (Std.)',
   'stn.step2.nightHoursLabel':             'Nachtarbeit (Std.)',
-  'stn.step2.nightWindowHint':             '20–06 Uhr',
+  'stn.step2.nightWindowHint':             '23–06 Uhr',
   'stn.step2.noWorkWindowHint':            'Bitte im Fahrerprofil ergänzen, bevor ein Stundennachweis erstellt wird.',
   'stn.step2.noWorkWindowTitle':           'Kein Arbeitszeitfenster im Fahrerprofil hinterlegt.',
   'stn.step2.noWorkdaysStored':            'Keine Arbeitstage hinterlegt',
@@ -8189,9 +8192,9 @@ export const de = {
   'rec2.breakdownSundayRate':     'Sonntag-Zuschlag ({percent}%)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'rec2.breakdownNightLa1500Rate': 'Nachtarbeit-Zuschlag 20–6 Uhr ohne LA 1501 ({percent}%)',
+  'rec2.breakdownNightLa1500Rate': 'Nachtarbeit-Zuschlag 23–6 Uhr ohne LA 1501 ({percent}%)',
   'rec2.breakdownNightLa1501Rate': 'Nacht-Zuschlag 0–4 Uhr bei Arbeitsbeginn vor 0 Uhr ({percent}%)',
-  'stn.step2.premiumHintAbs3':     'Zuschläge: Nachtarbeit 20–6 Uhr: +{night25}%, davon 0–4 Uhr bei Arbeitsbeginn vor 0 Uhr: +{night40}% | Sonntag: +{sunday}% | Feiertag statt Sonntag: +{holiday125}% | 24.12. ab 14 Uhr, 25.12., 26.12., 1. Mai: +{holiday150}% | Nachtzuschlag zusätzlich zu Sonntag und Feiertag | Samstag: kein Zuschlag',
+  'stn.step2.premiumHintAbs3':     'Zuschläge: Nachtarbeit 23–6 Uhr: +{night25}%, davon 0–4 Uhr bei Arbeitsbeginn vor 0 Uhr: +{night40}% | Sonntag: +{sunday}% | Feiertag statt Sonntag: +{holiday125}% | 24.12. ab 14 Uhr, 25.12., 26.12., 1. Mai: +{holiday150}% | Nachtzuschlag zusätzlich zu Sonntag und Feiertag | Samstag: kein Zuschlag',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.autoInfo': 'Der Unternehmensanteil und die Kalibrierung der Fahrpreise auf den echten Uber-Umsatz des Monats laufen jetzt automatisch und sind nicht mehr einstellbar. Die Fahrpreise zeigen den Bruttopreis vor der Uber-Provision: den echten Uber-Umsatz des Monats geteilt durch (1 − Satz des Unternehmensanteils), erreicht mit weniger, teureren Fahrten.',

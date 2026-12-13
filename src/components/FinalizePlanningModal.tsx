@@ -794,7 +794,7 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
       }
       // Accumulate the summary from the day-split pieces: `workMinutes` is the pieces' minutes;
       // `nightMinutes` and `sundayMinutes` are the classifier's buckets (night25 + night40, the table's
-      // 20:00 window, and Sunday without holiday time), so the modal and both PDFs agree.
+      // 23:00 window, and Sunday without holiday time), so the modal and both PDFs agree.
       for (const b of finDayBlocks) {
         const d = driverMap.get(b.driver_id);
         if (!d) continue;
