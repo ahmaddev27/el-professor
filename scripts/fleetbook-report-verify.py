@@ -22,7 +22,10 @@ zoneinfo):
     company setting in I; the report's revenue in F re-derived from A;
   - one share only (owner, 29.11.2026): D1's company share on the imported
     Uber umsatz. No cell of any sheet may name the seeded share on the
-    simulated fares that F used to print (basis, rate, amount, remainder);
+    simulated fares that F used to print (basis, rate, amount, remainder).
+    Since 13.12.2026 (owner) the month's share rate grosses the fares up to
+    Umsatz / (1 - r); that is printed as the source sheet's gross-up rows and
+    is no second share row, so this check is unchanged;
   - the calendar: every day of the month a row of B, 24 h or 23/25;
   - overlaps: no vehicle and no driver (by id) holds two rides at once;
   - shifts (parts) at most 360 minutes (no universal floor since Round 8: a
@@ -186,6 +189,8 @@ def labels(check, book, sheets, which):
 # The seeded 30 to 33 % on the simulated fares that sheet F printed until then
 # is gone, and a cell naming it, in any sheet of any of the files, is a failure.
 # "Satz (%)" is D1's per-day rate in the closing's Uber sheet and nowhere else.
+# The gross-up of 13.12.2026 (fares = Umsatz / (1 - r)) prints its rate as
+# "Uber-Provision r (%)" in the source rows, which none of these words names.
 OLD_SHARE = re.compile(
     r"monatsanteil|einnahmengrundlage|anspruchsberechtigt|rest, falls abzug|beteiligung|in grundlage|revenueshare|basisincludes",
     re.IGNORECASE)
@@ -277,7 +282,7 @@ def verify(report_path, ops_path):
     check(cents(posten.get("Zahlung App (EUR)")) + cents(posten.get("Zahlung Bar (EUR)")) == fare,
           "F: App + Bar = the fares of A")
     seconds = second_share(ops) + [f"(report) {c}" for c in second_share(report)]
-    check(not seconds, "report and operational: no share on the simulated fares, only D1's on the imported umsatz",
+    check(not seconds, "report and operational: no second share row on the simulated fares, only D1's on the imported umsatz",
           "; ".join(seconds[:6]) or "none")
     verdict = verify_rows.get("Exportstatus", {}).get("Wert / Summe der Teile")
     check(verdict in ("VALIDATED_FOR_EXPORT", "VERIFICATION_INCOMPLETE", "NOT_VALIDATED"), "F: states a verdict", str(verdict))
@@ -587,7 +592,7 @@ def verify_closing(path):
     _, info = table(book, "Pruefung und Herkunft")
     facts = {r["Angabe"]: r["Wert"] for r in info}
     seconds = second_share(book)
-    check(not seconds, "closing: no share on the simulated fares, only D1's on the imported umsatz", "; ".join(seconds[:6]) or "none")
+    check(not seconds, "closing: no second share row on the simulated fares, only D1's on the imported umsatz", "; ".join(seconds[:6]) or "none")
 
     _, rides = table(book, "Fahrtenbuch")
     statuses = Counter(r["Status"] for r in rides)

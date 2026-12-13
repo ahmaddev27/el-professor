@@ -15,6 +15,7 @@ import {
   payloadCost,
   reportFileName,
   reportRides,
+  grossUpLines,
   routingLines,
   settingLines,
   toPayloadCell,
@@ -799,6 +800,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Studienmodus', p.studyMode ? (p.studyMode.enabled ? 'JA' : 'NEIN') : 'nicht uebergeben'],
       ['Ziel-Umsatz (EUR)', p.studyMode?.enabled && p.studyMode.targetUmsatzCents ? (p.studyMode.targetUmsatzCents / 100).toFixed(2) : ''],
       ['Skalierungsfaktor', p.studyMode?.enabled && p.studyMode.scaleFactor ? p.studyMode.scaleFactor.toFixed(4) : ''],
+      ...grossUpLines(p),
       ...routingLines(result),
     ]),
   ];
