@@ -2,7 +2,15 @@
 
 Last updated: **14.12.2026**
 
-- **14.12.2026 (latest) — the company sidebar is four collapsible groups, the standalone items unchanged** (branch `feat/sidebar-collapsible-groups`, PR #520 into `staging`; **no migration**, no edge function, no host step; navigation only).
+- **14.12.2026 (latest) — the driver profile shows the computed full salary beside the "full salary" box** (branch `feat/driver-full-salary-preview`, PR into `staging`; **no migration**, no edge function, no host step; one file + one i18n key).
+  - The "Volles Gehalt (alles auf die Bank)" box (`planning_full_salary`, #515) plans Min = Max to the driver's full computed salary for the Uber business month. `DriverModal` now previews that figure next to the box label, so the operator sees the number the box will use.
+  - Same rule as `MonthlyPlanPage` and `SalariesManagement`: salary = (Umsatz + Aktionen) × salary_ratio + Trinkgeld (`utils/salaryDue.ts`), over the business month (Monday-owns-the-month, `utils/weekCalculations.ts`), the **current** business month like the Salaries page's default. Read-only; RLS scopes the income read to the active company; `fahrtenbuch_trips` is never touched.
+  - The preview follows the ratio field **live** (a `useMemo` over the fetched income), so editing the ratio updates the figure without re-querying; the month is shown in brackets (MM.YYYY) and the amount goes through `LtrFigure` so it stays a left-to-right island in Arabic.
+  - Also fixed the %-field float noise on load: a stored 0.29 displayed as 28.999999999999996; it is now cleanly rounded.
+  - New i18n key `fleet.planningFullSalaryComputed` in de/en/ar.
+  - **Gates:** typecheck 124 (baseline), styles 342 / 367 in 13 files (baseline), targeted tests green (DriverModal, DriversManagement ×3, salaryDue, ar). Full `npm run build` / CI runs the whole suite.
+
+- **14.12.2026 — the company sidebar is four collapsible groups, the standalone items unchanged** (branch `feat/sidebar-collapsible-groups`, PR #520 into `staging`; **no migration**, no edge function, no host step; navigation only).
   - Ubersicht, Fahrtenbuch and Monatsplanung stay standalone at the top. Below them four groups, each a heading with an icon and a disclosure chevron: **Buero** (Belege, Notes), **Finanzen & Buchhaltung** (Umsaetze, Fixkosten, Kassenbuch, Abrechnung, Gehaelter, Dokumente), **Fuhrparkmanagement** (Fahrer, Fahrzeuge, Werkstatt), **Verwaltung** (Benachrichtigungen, Benutzer, Rollen, Datenimport, Datensicherung, Abonnement, Einstellungen).
   - `NavItem` gains an optional `group?: NavGroup`; standalone items omit it. `NAV_GROUPS` holds the four headings in order. `ADMIN_ITEMS` is unchanged and folded into the `admin` group's render, so the admin items show only for a platform / support-as-company session, exactly as before.
   - The group holding the active route is forced open; the collapsed set is persisted in `localStorage['ya-sidebar-groups']` (separate from the rail key `ya-shell-collapsed`). In **rail** mode a group heading is the old flat hairline and items keep their aria-label and tooltip, so rail behaviour is byte-identical and every `sidebarRail.render.test.ts` test passes unchanged.

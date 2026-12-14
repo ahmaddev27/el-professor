@@ -164,6 +164,8 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   'src/components/AbrechnungScheduleCard.tsx':             'abrechnung',
   'src/components/CarModal.tsx':                           'cars',
   'src/components/CarsManagement.tsx':                     'cars',
+  // The driver profile editor, mounted by DriversManagement on the Fahrer page.
+  'src/components/DriverModal.tsx':                        'fahrer',
   'src/components/FixedCostsManagement.tsx':               'fixkosten',
   'src/components/IncomeManagement.tsx':                   'umsaetze',
   'src/components/UberEarningsImportModal.tsx':            'umsaetze',
@@ -336,6 +338,10 @@ describe('the cross-module read set', () => {
       'dokumente reads cars (owned by cars)',
       'dokumente reads drivers (owned by fahrer)',
       'dokumente reads income (owned by umsaetze)',
+      // The driver profile shows the full computed salary (the salary-page
+      // figure for the Uber month) beside the "full salary / all on the bank"
+      // box; the read is open like the salary page's own (owner, 14.12.2026).
+      'fahrer reads income (owned by umsaetze)',
       'fahrtenbuch reads cars (owned by cars)',
       'fahrtenbuch reads drivers (owned by fahrer)',
       'monatsplan reads driver_notes (owned by notes)',
@@ -604,8 +610,8 @@ describe('the Overview is no longer one of the blockers', () => {
     // Pinned as a pair so neither can move alone. If the crossing count changes
     // a read was added or removed; if only the blocking count changes, a reader
     // was taught or untaught.
-    expect(crossModuleReads()).toHaveLength(36);
-    expect(blockingCrossings()).toHaveLength(31);
+    expect(crossModuleReads()).toHaveLength(37);
+    expect(blockingCrossings()).toHaveLength(32);
   });
 
   it('`shared reads receipts` and `shared reads drivers` are NOT cleared', () => {

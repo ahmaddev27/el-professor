@@ -4,6 +4,9 @@ import { Driver, DriverContact } from '../types/receipt';
 import { useTranslation } from '../contexts/LanguageContext';
 import { supabase } from '../lib/supabase';
 import { formatPhone, normalizePhone } from '../utils/phoneNumber';
+import { getBusinessMonthRange } from '../utils/weekCalculations';
+import { calcSalaryFromIncome, sumIncomeAmount } from '../utils/salaryDue';
+import { formatCentsDe, toCents } from '../utils/money';
 import {
   DEFAULT_DRIVER_LANGUAGE,
   DRIVER_LANGUAGES,
@@ -17,6 +20,7 @@ import {
   cn,
   Field,
   Input,
+  LtrFigure,
   NativeSelect,
   Sheet,
   SheetBody,
@@ -118,6 +122,8 @@ const DriverModal: React.FC<DriverModalProps> = ({
   const [showPlanning, setShowPlanning] = useState(false);
   const [salaryRangeError, setSalaryRangeError] = useState('');
   const [contactError, setContactError] = useState('');
+  const [incomeBasis, setIncomeBasis] = useState<{ revenue: number; tips: number } | null>(null);
+  const [fullSalaryMonth, setFullSalaryMonth] = useState('');
 
   /**
    * What the two contact fields hold, read as the database will store them.
@@ -170,10 +176,63 @@ const DriverModal: React.FC<DriverModalProps> = ({
     return () => { current = false; };
   }, [driver, isOpen]);
 
+  // The driver's full computed salary for the current Uber business month, shown
+  // beside the "full salary (all on the bank)" box so the operator sees the
+  // figure that box plans Min = Max to. Same rule as MonthlyPlanPage and
+  // SalariesManagement: salary = (Umsatz + Aktionen) × salary_ratio + Trinkgeld
+  // (utils/salaryDue.ts), over the business month (Monday-owns-the-month,
+  // utils/weekCalculations.ts). Read-only; RLS scopes income to the active
+  // company; the Fahrtenbuch trip log is never read.
+  useEffect(() => {
+    if (!isOpen || !driver?.name) {
+      setIncomeBasis(null);
+      setFullSalaryMonth('');
+      return;
+    }
+    let current = true;
+    const now = new Date();
+    const { start, end } = getBusinessMonthRange(now.getMonth(), now.getFullYear());
+    const ymd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    setFullSalaryMonth(`${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`);
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('income')
+          .select('driver_name, type, amount')
+          .eq('driver_name', driver.name)
+          .gte('date', ymd(start))
+          .lte('date', ymd(end));
+        if (!current || error || !Array.isArray(data)) return;
+        const rows = data as { type: string; amount: number }[];
+        setIncomeBasis({
+          revenue: sumIncomeAmount(rows, ['umsatz', 'aktionen']),
+          tips: sumIncomeAmount(rows, ['trinkgeld']),
+        });
+      } catch {
+        // Display only: the box still works without the preview.
+        if (current) setIncomeBasis(null);
+      }
+    })();
+    return () => { current = false; };
+  }, [driver, isOpen]);
+
+  // The preview follows the ratio the operator is editing, so changing the
+  // ratio updates the figure without re-querying. An unparseable field falls
+  // back to the stored ratio.
+  const fullSalaryText = useMemo(() => {
+    if (!incomeBasis) return null;
+    const ratioPct = parseFloat(salaryRatio);
+    const ratio = Number.isFinite(ratioPct) ? ratioPct / 100 : (driver?.salary_ratio ?? null);
+    const { amountDue } = calcSalaryFromIncome({ revenue: incomeBasis.revenue, tips: incomeBasis.tips, salaryRatio: ratio });
+    return `${formatCentsDe(toCents(amountDue))} €`;
+  }, [incomeBasis, salaryRatio, driver]);
+
   useEffect(() => {
     if (driver) {
       setName(driver.name);
-      setSalaryRatio(((driver.salary_ratio ?? 0.5) * 100).toString());
+      // Clean round so a stored 0.29 does not display as 28.999999999999996.
+      setSalaryRatio((Math.round((driver.salary_ratio ?? 0.5) * 10000) / 100).toString());
       setPersonalnummer(driver.personalnummer || '');
       setEmail(driver.email || '');
       // Shown as the operator reads it; `normalizePhone` takes it back either way.
@@ -485,6 +544,18 @@ const DriverModal: React.FC<DriverModalProps> = ({
                     <span>
                       <span className="font-medium">{t('fleet.planningFullSalary')}</span>
                       <span className="block text-fg-muted">{t('fleet.planningFullSalaryHint')}</span>
+                      {fullSalaryText && (
+                        <span className="mt-1 block text-fg-muted">
+                          {t('fleet.planningFullSalaryComputed')}{' '}
+                          <LtrFigure className="font-medium tabular-nums text-fg">{fullSalaryText}</LtrFigure>
+                          {fullSalaryMonth && (
+                            <>
+                              {' '}
+                              <LtrFigure className="tabular-nums">({fullSalaryMonth})</LtrFigure>
+                            </>
+                          )}
+                        </span>
+                      )}
                     </span>
                   </label>
 

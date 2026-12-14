@@ -8126,4 +8126,7 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.autoInfo': 'The company share and the calibration of fares to the month\'s real Uber revenue now run automatically and can no longer be configured. The fares show the gross price before Uber\'s commission: the month\'s real Uber revenue divided by (1 − the company share\'s rate), reached with fewer, pricier rides.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.planningFullSalaryComputed': 'Computed salary:',
 };
