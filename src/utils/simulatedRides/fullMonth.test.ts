@@ -12,14 +12,11 @@ import {
 import { DEFAULT_OPTIONS } from './generator';
 import { DEFAULT_SIMULATION_TENANT_SETTINGS } from './tenantSettings';
 import type { GeoPoint, PoolAddress, SimRide } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 // Everything below is invented: public repository, no real person, plate or address.
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const VEHICLES = [
   { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TA1', type: 'Mietwagen' },
   { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TA2', type: 'Mietwagen' },
@@ -266,9 +263,10 @@ describe('the wait for the next order (owner, 27.11.2026)', () => {
     // 4.8.0 since 11.12.2026: a driver's daily shift durations vary across the month (seeded redistribution within a band of each day's share), conserving the driver's monthly total and the week caps; before it every worked day had an identical duration (every ride id and hash moves).
     // 4.10.0 since 12.12.2026: pickups spread over the least-used near address (every calendar ride moves).
     // 4.11.0 since 13.12.2026: the fares show the gross, Umsatz / (1 - r), with fewer rides (grossUpMonth.test.ts). A month without a share setting draws the same rides as 4.10.0.
-    // 4.13.0 since 14.12.2026: a timed breakdown, control or accident note blocks its driver in its window (simulator only).
+    // 4.13.0 (#524): a timed breakdown, control or accident note blocks its driver in its window (simulator only).
     // 4.12.0 since 13.12.2026: a grossed-up month reaches its count, and sheet 4 sets the fares against the gross. A month without the gross-up draws the same rides as 4.11.0.
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.13.0');
+    // 4.14.0 since 14.12.2026: no address is used twice in a calendar month (zero address repeat, route on demand).
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.14.0');
     expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1_800);
   });
 });
@@ -298,7 +296,7 @@ describe('provenance', () => {
     expect(p.settings).toEqual({ ...DEFAULT_SIMULATION_TENANT_SETTINGS, cancellationFeeCents: 700 });
     expect(p.options).toEqual({ ...DEFAULT_OPTIONS, tipShare: 0.3 });
     expect(p.inputs).toEqual({
-      drivers: 3, vehicles: 2, addressPool: 40, driversWithNotes: 1, structuredNotes: 1, werkstattChecks: 0,
+      drivers: 3, vehicles: 2, addressPool: POOL.length, driversWithNotes: 1, structuredNotes: 1, werkstattChecks: 0,
       vehicleUnavailability: 0, driversPlanned: 3, uberDays: 0, uberPeriods: 0,
     });
   });

@@ -133,6 +133,17 @@ export interface Context {
    */
   pickupUsage?: Map<string, number>;
   /**
+   * Without replacement (owner, 14.12.2026: "no address may repeat in the
+   * Fahrtenbuch"). When present, no address label is used twice in the month,
+   * whatever its role: Abholort, Zielort, the address of a cancelled order, or
+   * the stop a car waits at. Every draw takes an unused candidate and widens
+   * its search until it finds one; when none is left the month is refused
+   * (`exhausted`), never completed with a repeat. The calendar month sets it
+   * together with `pickupUsage`; the weeks generator never does, so its draws
+   * and every golden over it are untouched.
+   */
+  addressUse?: AddressUse;
+  /**
    * Stretches the median of the wait for the next order (owner, 13.12.2026:
    * the calendar month's fares are the gross the customer paid, reached with
    * fewer and dearer rides). The draw is the same `logNormal` call on the same
@@ -179,6 +190,25 @@ export function returnDrive(travel: TravelModel, base: GeoPoint, from: GeoPoint,
   return travel.drive(from, base, localHour(atMs));
 }
 
+/**
+ * The month's used labels. `pending` holds what the shift being run has taken
+ * and joins `labels` only when the shift is kept, so a shift that is thrown
+ * away and drawn again does not use up the pool.
+ */
+export interface AddressUse {
+  labels: Set<string>;
+  pending: Set<string>;
+  /** Set when a shift was cut short because every address it could still use was taken. */
+  exhausted: boolean;
+  /** Whether the draw just made found nothing for that reason; read by the shift loop, reset each try. */
+  tryExhausted: boolean;
+}
+
+export const newAddressUse = (): AddressUse => ({ labels: new Set(), pending: new Set(), exhausted: false, tryExhausted: false });
+
+const addressTaken = (use: AddressUse, label: string, avoid: readonly (string | undefined)[] = []): boolean =>
+  use.labels.has(label) || use.pending.has(label) || avoid.includes(label);
+
 /** True when a ride ending at `dropoff` after `rideSeconds` leaves the drive home and its margin room before `dueMs`. */
 function homeInTime(ctx: Context, startMs: number, dueMs: number): (dropoff: PoolAddress, leg: TravelLeg) => boolean {
   return (dropoff, leg) => {
@@ -194,6 +224,25 @@ function nearest(pool: readonly PoolAddress[], to: GeoPoint, count: number): Poo
     .sort((x, y) => x.d - y.d)
     .slice(0, count)
     .map(x => x.a);
+}
+
+function sortedByDistance(pool: readonly PoolAddress[], to: GeoPoint): PoolAddress[] {
+  return pool
+    .map(a => ({ a, d: roadKm(to, a) }))
+    .sort((x, y) => x.d - y.d)
+    .map(x => x.a);
+}
+
+/** The `count` nearest addresses nobody has used (the search widens as far as it must), with some further labels kept out. */
+function nearestFree(ctx: Context, to: GeoPoint, count: number, avoid: readonly (string | undefined)[] = []): PoolAddress[] {
+  const use = ctx.addressUse!;
+  const out: PoolAddress[] = [];
+  for (const a of sortedByDistance(ctx.pool, to)) {
+    if (addressTaken(use, a.label, avoid)) continue;
+    out.push(a);
+    if (out.length >= count) break;
+  }
+  return out;
 }
 
 /** How far afield a pickup is looked for: the nearest few, and a wider ring for the preferred window. */
@@ -262,12 +311,38 @@ function avoidCandidates(candidates: readonly PickupCandidate[], avoidLabel?: st
  * tie-break so nothing downstream shifts. Without it, the weeks generator's
  * behaviour is unchanged to the draw.
  */
-function choosePickup(ctx: Context, from: GeoPoint, hour: number, avoidLabel?: string): PickupCandidate | null {
+/**
+ * The unused near addresses with a route, nearest first, up to `SPREAD_SEARCH`.
+ * A used address is skipped however near it is, so the ring reaches as far as it
+ * must; it is empty, and the try flagged, only when a used address could have
+ * been driven to and no unused one can.
+ */
+function freePickupRing(ctx: Context, from: GeoPoint, hour: number, avoid: readonly (string | undefined)[]): PickupCandidate[] {
+  const use = ctx.addressUse!;
+  const travel = travelOf(ctx);
+  const ring: PickupCandidate[] = [];
+  let takenWithRoute = false;
+  for (const pickup of sortedByDistance(ctx.pool, from)) {
+    const taken = addressTaken(use, pickup.label, avoid);
+    if (taken && takenWithRoute) continue;
+    const leg = travel.drive(from, pickup, hour);
+    if (!leg) continue;
+    if (taken) { takenWithRoute = true; continue; }
+    ring.push({ pickup, leg });
+    if (ring.length >= SPREAD_SEARCH) break;
+  }
+  if (ring.length === 0 && takenWithRoute) use.tryExhausted = true;
+  return ring;
+}
+
+function choosePickup(ctx: Context, from: GeoPoint, hour: number, avoidLabel?: string, alsoAvoid?: string): PickupCandidate | null {
   const travel = travelOf(ctx);
   const search = ctx.pickupUsage ? SPREAD_SEARCH : PREFERRED_SEARCH;
-  const ring = nearest(ctx.pool, from, search)
-    .map(pickup => ({ pickup, leg: travel.drive(from, pickup, hour) }))
-    .filter((x): x is PickupCandidate => x.leg !== null);
+  const ring = ctx.addressUse
+    ? freePickupRing(ctx, from, hour, [avoidLabel, alsoAvoid])
+    : nearest(ctx.pool, from, search)
+      .map(pickup => ({ pickup, leg: travel.drive(from, pickup, hour) }))
+      .filter((x): x is PickupCandidate => x.leg !== null);
   const preferred = ring.filter(x => isPreferredLeg(x.leg.seconds));
   const candidates = preferred.length > 0 ? preferred : ring.slice(0, NEAR_PICKUPS);
   if (candidates.length === 0) return null;
@@ -277,7 +352,19 @@ function choosePickup(ctx: Context, from: GeoPoint, hour: number, avoidLabel?: s
 
 /** A label for a cancelled order, which keeps no clock time and so needs no route. */
 function nearbyAddress(ctx: Context, from: GeoPoint): PoolAddress {
-  return ctx.rng.pick(nearest(ctx.pool, from, 8));
+  if (!ctx.addressUse) return ctx.rng.pick(nearest(ctx.pool, from, 8));
+  const free = nearestFree(ctx, from, 8);
+  if (free.length === 0) ctx.addressUse.exhausted = true;
+  return ctx.rng.pick(free.length > 0 ? free : ctx.pool);
+}
+
+/** Any unused address but `except`, for the far end of a cancelled order. */
+function anyFreeAddress(ctx: Context, except: string): PoolAddress {
+  const use = ctx.addressUse;
+  if (!use) return ctx.rng.pick(ctx.pool);
+  const free = ctx.pool.filter(a => !addressTaken(use, a.label, [except]));
+  if (free.length === 0) use.exhausted = true;
+  return ctx.rng.pick(free.length > 0 ? free : ctx.pool);
 }
 
 function gaussian(rng: Rng): number {
@@ -314,16 +401,22 @@ function chooseDropoff(
   hour: number,
   /** A further condition on the drop-off: with return to base, that the drive home still fits. */
   fits?: (dropoff: PoolAddress, leg: TravelLeg) => boolean,
+  /** Labels this drop-off must not take besides the used ones: the step's own Abholort and stop. */
+  avoid: readonly (string | undefined)[] = [],
 ): { dropoff: PoolAddress; leg: TravelLeg } | null {
   const travel = travelOf(ctx);
+  const use = ctx.addressUse;
   const all: { a: PoolAddress; leg: TravelLeg; km: number }[] = [];
+  let takenFits = false;
   for (const a of ctx.pool) {
     if (a === from) continue;
     const leg = travel.ride(from, a, hour);
     if (!leg || leg.km < 0.6 || leg.km > MAX_RIDE_KM || leg.seconds > budgetSeconds) continue;
     if (fits && !fits(a, leg)) continue;
+    if (use && addressTaken(use, a.label, [from.label, ...avoid])) { takenFits = true; continue; }
     all.push({ a, leg, km: leg.km });
   }
+  if (use && all.length === 0 && takenFits) use.tryExhausted = true;
   const picked = (x: (typeof all)[number]) => ({ dropoff: x.a, leg: x.leg });
   for (let i = 0; i < TARGET_TRIES; i++) {
     const target = targetRideKm(ctx.rng);
@@ -384,7 +477,9 @@ export function orderTimes(ctx: Context, transmitMs: number, startMs: number): O
 
 function cancelledRide(ctx: Context, owner: ShiftOwner, at: number, position: GeoPoint): SimRide {
   const pickup = nearbyAddress(ctx, position);
-  const dropoff = ctx.rng.pick(ctx.pool);
+  ctx.addressUse?.pending.add(pickup.label);
+  const dropoff = anyFreeAddress(ctx, pickup.label);
+  ctx.addressUse?.pending.add(dropoff.label);
   const orderTransmittedMs = uniqueTransmit(ctx, at);
   return {
     ...owner,
@@ -446,7 +541,7 @@ const STOP_CHOICES = 6;
 const JITTER_MARGIN_MS = 41_000;
 
 /** Where the car stands, when the order arrives, and when the passenger gets in. */
-interface Approach { orderPos: GeoPoint; transmitMs: number; pickup: PoolAddress; startMs: number }
+interface Approach { orderPos: GeoPoint; transmitMs: number; pickup: PoolAddress; startMs: number; stop?: PoolAddress }
 
 const clampSeconds = (value: number, max: number): number => Math.min(max, Math.max(0, Math.round(value)));
 
@@ -503,12 +598,15 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
   const { rng } = ctx;
   const travel = travelOf(ctx);
   const hour = localHour(prev.endMs);
-  const stops = nearest(ctx.pool, prev.dropoff, STOP_CHOICES)
+  const stops = (ctx.addressUse ? nearestFree(ctx, prev.dropoff, STOP_CHOICES) : nearest(ctx.pool, prev.dropoff, STOP_CHOICES))
     .map(stop => ({ stop, leg: travel.drive(prev.dropoff, stop, hour) }))
     .filter((x): x is { stop: PoolAddress; leg: TravelLeg } => x.leg !== null);
-  if (stops.length === 0) return null;
+  if (stops.length === 0) {
+    if (ctx.addressUse && nearestFree(ctx, prev.dropoff, 1).length === 0) ctx.addressUse.tryExhausted = true;
+    return null;
+  }
   const { stop, leg: toStop } = rng.pick(stops);
-  const chosen = choosePickup(ctx, stop, hour, prev.dropoff.label);
+  const chosen = choosePickup(ctx, stop, hour, prev.dropoff.label, stop.label);
   if (!chosen) return null;
   const { pickup } = chosen;
   const direct = pickup === prev.dropoff ? { seconds: 0, km: 0 } : travel.drive(prev.dropoff, pickup, hour);
@@ -526,7 +624,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
   // start the sheet truncates would show a gap a second shorter than it was.
   const fromOrder = Math.ceil((transmitMs + legTwo * 1000) / 1000) * 1000;
   const startMs = Math.max(earliestStart + waitMs, fromOrder) + rng.int(0, 40) * 1000;
-  return { orderPos: stop, transmitMs, pickup, startMs };
+  return { orderPos: stop, transmitMs, pickup, startMs, ...(ctx.addressUse ? { stop } : {}) };
 }
 
 function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null): Approach | null {
@@ -549,6 +647,28 @@ function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null): 
  */
 export const STEP_TRIES = 6;
 
+/**
+ * A shift whose last step found only used addresses ends there, as it does for any
+ * step that finds nothing; that is the month's pool being exhausted only when the
+ * window it leaves unused is longer than this. A shorter tail is the ordinary end of
+ * a shift (with return to base, the few addresses that still fit the way home are
+ * the first ones a month uses up), never the reason to refuse the month.
+ */
+const EXHAUSTED_UNUSED_MS = 60 * 60_000;
+
+/** Share of the pool still unused below which a shift that cannot go on counts as the pool being used up. */
+const EXHAUSTED_FREE_SHARE = 0.1;
+
+/**
+ * Routes are sparse (each address is routed to its nearest neighbours and a
+ * spread of far ones), so a shift can find only used addresses within reach of
+ * where it stands while most of the pool is still free. That is a dead end of
+ * the shift, which then ends, and not the month's pool being too small.
+ */
+function poolNearlyUsed(ctx: Context, use: AddressUse): boolean {
+  return ctx.pool.length - use.labels.size <= ctx.pool.length * EXHAUSTED_FREE_SHARE;
+}
+
 /** What one try of a step found, when it found nothing. */
 type StepRefusal = ShiftEnd;
 
@@ -559,10 +679,13 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
   let prev: PrevRide | null = null;
   let endedBy: ShiftEnd = 'no_approach';
   const refusedSteps: Partial<Record<StepRefusal, number>> = {};
+  const use = ctx.addressUse;
+  use?.pending.clear();
 
   for (;;) {
     let step: { approach: Approach; chosen: { dropoff: PoolAddress; leg: TravelLeg } } | null = null;
     for (let attempt = 0; attempt < STEP_TRIES && step === null; attempt++) {
+      if (use) use.tryExhausted = false;
       const approach = nextApproach(ctx, plan, prev);
       let refusal: StepRefusal | null = null;
       if (!approach) refusal = 'no_approach';
@@ -571,7 +694,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
         if (budget < MIN_RIDE_BUDGET_SECONDS) refusal = 'no_budget';
         else {
           const fits = mustReturn(ctx, plan) ? homeInTime(ctx, approach.startMs, plan.plannedEndMs) : undefined;
-          const chosen = chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits);
+          const chosen = chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
           if (!chosen) refusal = 'no_dropoff';
           else step = { approach, chosen };
         }
@@ -581,9 +704,13 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
         refusedSteps[refusal] = (refusedSteps[refusal] ?? 0) + 1;
       }
     }
-    if (step === null) break;
+    if (step === null) {
+      if (use?.tryExhausted && plan.plannedEndMs - (prev?.endMs ?? plan.startMs) >= EXHAUSTED_UNUSED_MS && poolNearlyUsed(ctx, use)) use.exhausted = true;
+      break;
+    }
     const { pickup, startMs, orderPos, transmitMs } = step.approach;
     const { dropoff } = step.chosen;
+    if (use) for (const label of [pickup.label, dropoff.label, step.approach.stop?.label]) if (label !== undefined) use.pending.add(label);
     const km = step.chosen.leg.km;
     const endMs = startMs + step.chosen.leg.seconds * 1000;
 
@@ -608,7 +735,12 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
     }
     prev = ride;
   }
-  if (rides.length === 0 || !rides.every(stampsAreUnique)) return null;
+  const kept = rides.length > 0 && rides.every(stampsAreUnique);
+  if (use) {
+    if (kept) for (const label of use.pending) use.labels.add(label);
+    use.pending.clear();
+  }
+  if (!kept) return null;
   return { rides, endMs: shiftEnd(ctx, plan, prev), endedBy, refusedSteps };
 }
 

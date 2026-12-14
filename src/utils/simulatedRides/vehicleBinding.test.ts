@@ -5,6 +5,7 @@ import { noRealTrips } from './realTrips';
 import { resolveSettings } from './tenantSettings';
 import { sourceSheetRows, checksSheetRows } from './monthWorkbook';
 import type { GeoPoint, PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * 07.12.2026: a note's vehicle binds the driver's operating day. Invented data throughout.
@@ -13,9 +14,7 @@ import type { GeoPoint, PoolAddress } from './types';
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`, lat: 51.1 + Math.floor(i / 8) * 0.0055, lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { center: BASE });
 const CAR1 = '11111111-1111-4111-8111-111111111111';
 const CAR2 = '22222222-2222-4222-8222-222222222222';
 const VEHICLES = [
@@ -50,7 +49,7 @@ function run(notes: Map<string, BindingNote[]> = new Map(), over: Partial<FullMo
   return out.result;
 }
 const DAY = '2026-09-08'; // a Tuesday
-const SEED_DUTY_STAYS = 1;
+const SEED_DUTY_STAYS = 2;
 const platesOn = (r: FullMonthResult, driver: string, day: string) =>
   [...new Set(r.month.shifts.filter(s => s.driver.id === driver && s.operatingDay === day).map(s => s.vehicle.plate))];
 const rowsOf = (r: FullMonthResult, event: string) => r.constraints.filter(c => c.event === event);
@@ -123,7 +122,7 @@ describe('placing a binding', () => {
 
   it('a note time outside the duty is reported and the duty does not move', () => {
     // Own seed (08.12.2026, 4.7.0): the bound driver is placed first, so the duty he draws on DAY can differ from the free run's;
-    // under the file's seed (4242) it did, by the draw and not by the rule. Seeds 1, 2, 4, 6 and 7 keep it the same.
+    // under the file's seed (4242) it did, by the draw and not by the rule. Seed 2 keeps it the same since zero address repeat (14.12.2026) moved every draw.
     const seed = SEED_DUTY_STAYS;
     const f = run(new Map(), { seed });
     const fOther = platesOn(f, ID_A, DAY)[0] === 'XX-TB1' ? CAR2 : CAR1;
@@ -173,7 +172,7 @@ describe('a month with no binding is the month it was', () => {
   it('prints the binding line on sheet F only when there is one', () => {
     const bound = run(notesOf(note()));
     expect(JSON.stringify(checksSheetRows(bound))).toContain('Fahrzeugbindungen aus Notizen');
-    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.13.0');
+    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.14.0');
   });
 });
 

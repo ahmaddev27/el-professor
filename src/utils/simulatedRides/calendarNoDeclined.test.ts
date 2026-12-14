@@ -5,14 +5,11 @@ import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm } from './calendarForm';
 import { calendarMonthInput } from './calendarRun';
 import type { GeoPoint, PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 // Invented data only (public repository).
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const RANGE = { planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 } as const;
 const DRIVERS: FullMonthDriver[] = [
   { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...RANGE },
@@ -58,7 +55,13 @@ describe('a calendar month holds no declined order', () => {
   // repositioning preference still bounds every leg and the conservation tests (fares, legs,
   // plan, monthly minutes) still pass; this is the new actual, after that diff. The 4.8.0 value
   // was 4cdadb18979c600c2d8f5b5051faef36f8efbaa9614912cdb4ed5374822698e2.
-  const PINNED = '64afd1a144ac363588fbc3a23556419e4bd3304032109dbd6e58aa1cd55120b4';
+  // Moved again 14.12.2026 (full-month/4.14.0: zero address repeat - no address is used twice in the
+  // month, so the pickup and dropoff of every ride come from addresses no earlier ride used, and every
+  // ride draw, time and fare after the first moves with them). Read before re-pinning: the fingerprint
+  // hashes rides, shifts, days and revenue, so it must move; violations and refusals stay empty here and
+  // the conservation tests (plan == worked, fares, legs) still pass unedited. The 4.10.0 value was
+  // 64afd1a144ac363588fbc3a23556419e4bd3304032109dbd6e58aa1cd55120b4.
+  const PINNED = '66bcae718930e756efe89cc21463aabdb119825254510b063f84819be644756a';
 
   it('a default month is byte-identical to the one the code drew before the removal', () => {
     expect(fingerprint(run())).toBe(PINNED);
@@ -101,7 +104,9 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // Moved again 12.12.2026 (full-month/4.10.0: address spread, as PINNED above; this UI path
   // runs the same generator core). The 12.12.2026 simplification value was
   // 9a9b0599190c6aff0f70b53a51e8898eefdc3d9cc3f516f8b2c55f917852a40b.
-  const UI_PINNED = 'e6800f90c6b11658b4dfe9386f97f00d0569cb880df9b42cf97169cb03a80164';
+  // Moved again 14.12.2026 (full-month/4.14.0: zero address repeat, as PINNED above). The 4.10.0 value was
+  // e6800f90c6b11658b4dfe9386f97f00d0569cb880df9b42cf97169cb03a80164.
+  const UI_PINNED = 'd30d6553d496486d8090b6e682078192db1a11c67ba57811438c46164e0bca99';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const facts = (id: string): DriverPlanningFacts => ({ id,

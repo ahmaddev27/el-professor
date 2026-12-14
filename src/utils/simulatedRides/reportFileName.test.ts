@@ -120,5 +120,6 @@ describe('the ZIP carries exactly the direct download\'s name', () => {
     // The zip's own name is untouched.
     expect(built.fileName).toBe('SIMULIERT_Fahrtenbuch_und_Stundennachweise_2026-11_4711.zip');
     vi.doUnmock('./monthVerification');
-  });
+    // 60 s: it generates a whole month, and with zero address repeat (14.12.2026) the draw is dearer than the old 5 s allowed.
+  }, 60_000);
 });

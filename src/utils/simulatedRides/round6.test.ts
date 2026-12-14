@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GeocodeBatchAnswer, GeocodeResult } from '../../../supabase/functions/_shared/geocode-core';
 import type { RouteBatchAnswer } from '../../../supabase/functions/_shared/travel-route-core';
 import type { GeocodeClient } from '../../lib/geocodeClient';
-import { prepareRouting } from '../../lib/simulationRouting';
+import { completeRouteChecks, prepareRouting } from '../../lib/simulationRouting';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { TravelRouter } from '../travelRouting/prefetch';
 import { checkDriverShifts, generateFullMonth, validateFullMonth, type FullMonthInput, type FullMonthResult } from './fullMonth';
@@ -12,9 +12,10 @@ import { SHEET_RIDES, buildMonthReport } from './monthWorkbook';
 import { verifyMonth } from './monthVerification';
 import { SHEET_LEGS, buildOperationalReport } from './operationalReport';
 import { isPreferredLeg, pickupDriveSeconds, safetyMarginSeconds } from './repositioning';
-import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, pointKey, selectRoutingPoints, type TravelModel } from './travelModel';
+import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, pointKey, selectRoutingPairs, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
 import { noRealTrips } from './realTrips';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * The acceptance tests of external audit round 6, one block per item of the
@@ -24,11 +25,7 @@ import { noRealTrips } from './realTrips';
  */
 
 const BASE: GeoPoint = { lat: 51.12, lon: 7.05 };
-const POOL: PoolAddress[] = Array.from({ length: 64 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.006,
-  lon: 7.02 + (i % 8) * 0.009,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: BASE });
 const DRIVERS = [
   { id: '22222222-2222-4222-8222-222222222201', name: 'Fahrer 1', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
   { id: '22222222-2222-4222-8222-222222222202', name: 'Fahrer 2', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
@@ -63,8 +60,8 @@ const constantRouter = (seconds: number): TravelRouter => ({
 });
 
 async function modelOf(router: TravelRouter, pool = POOL): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-  const points = selectRoutingPoints(pool, 64);
-  const matrix = await buildRoutedMatrix([...points, BASE], router, noSleep);
+  const points = selectRoutingPoints(pool, pool.length);
+  const matrix = await buildRoutedMatrix([...points, BASE], router, { ...noSleep, pairs: selectRoutingPairs(points, BASE, { near: 48, spread: 24 }) });
   return { model: matrixTravelModel(matrix), pool: points };
 }
 
@@ -162,7 +159,7 @@ describe('addresses the geocoder cannot place at house level never reach a month
         }),
       }),
     };
-    const routing = await prepareRouting({ pool: POOL, base: BASE, deps: { geocoder, router: lineRouter(), storage: null, sleep: async () => {}, pauseMs: 0 } });
+    const routing = await prepareRouting({ pool: POOL, base: BASE, want: POOL.length, deps: { geocoder, router: lineRouter(), storage: null, sleep: async () => {}, pauseMs: 0 } });
     expect(routing.ok).toBe(true);
     if (!routing.ok) return;
     expect(routing.provenance.addressesDroppedByReason).toEqual({ not_found: 1, too_coarse: 1 });
@@ -301,16 +298,21 @@ describe('a rescheduled shift carries its final driver and vehicle onto every re
  * and never moves that end.
  */
 describe('every shift keeps its driver plan, enforced before it is accepted', () => {
-  const deadEnd: PoolAddress = { label: 'Sackgasse 1, 40210 Demostadt, Deutschland', lat: 51.17, lon: 7.14 };
+  // A cluster of dead ends inside the town. Each address is used once at most (14.12.2026: no address repeats),
+  // so one trap would be hit once, or never when no pickup is drawn near it; a street of them is hit surely.
+  const deadEnds: PoolAddress[] = Array.from({ length: 60 }, (_, i) => ({
+    label: `Sackgasse ${i + 1}, 40210 Demostadt, Deutschland`, lat: BASE.lat + 0.004 + i * 0.0001, lon: BASE.lon + 0.006,
+  }));
+  const deadKeys = new Set(deadEnds.map(pointKey));
   const trapped: TravelModel = {
     source: 'synthetic:dead-end',
     measured: false,
     drive: (from, to, hour) => ESTIMATE_TRAVEL_MODEL.drive(from, to, hour),
-    ride: (from, to, hour) => (pointKey(from) === pointKey(deadEnd) ? null : ESTIMATE_TRAVEL_MODEL.ride(from, to, hour)),
+    ride: (from, to, hour) => (deadKeys.has(pointKey(from)) ? null : ESTIMATE_TRAVEL_MODEL.ride(from, to, hour)),
   };
 
   it.each([1, 2, 3, 4, 5, 6])('seed %i: every shift is its planned length, at most 360 minutes, and the trap was hit', seed => {
-    const built = month({ pool: [...POOL, deadEnd], travel: trapped, seed: 9000 + seed, shiftsPerVehicleDay: 3 });
+    const built = month({ pool: [...POOL, ...deadEnds], travel: trapped, seed: 9000 + seed, shiftsPerVehicleDay: 3 });
     expect(built.violations).toEqual([]);
     const planned = new Map(built.driverPlans.flatMap(p => p.days.map(d => [`${p.driverId}|${d.date}`, d] as const)));
     expect(built.month.shifts.length).toBeGreaterThan(0);
@@ -397,7 +399,8 @@ describe('events are read before generation: confirmed blocks, reported reviews'
 describe('VALIDATED FOR EXPORT only when every mandatory check passed', () => {
   it('validates a routed month with no open review', async () => {
     const { model, pool } = await modelOf(lineRouter());
-    const built = month({ pool, travel: model });
+    // As the page does: the drives between two shifts are routed before the check is read.
+    const built = await completeRouteChecks(month({ pool, travel: model }), model, { router: lineRouter(), sleep: async () => {} });
     const v = verifyMonth(built);
     expect(v.generated).toBe(true);
     expect(v.checks.filter(c => c.outcome !== 'passed')).toEqual([]);

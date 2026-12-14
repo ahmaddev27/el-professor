@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.setConfig({ testTimeout: 60_000 });
 import type { RouteBatchAnswer } from '../../../supabase/functions/_shared/travel-route-core';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { TravelRouter } from '../travelRouting/prefetch';
@@ -10,6 +12,7 @@ import { CHECK_DRIVES_MAX, completeRouteChecks } from '../../lib/simulationRouti
 import { verifyMonth } from './monthVerification';
 import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, selectRoutingPairs, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * A month built against a routing service (external audit round 4).
@@ -22,11 +25,7 @@ import type { PoolAddress } from './types';
  * router, the month has warnings; built with the router, it has none.
  */
 const BASE = { lat: 51.12, lon: 7.05 };
-const POOL: PoolAddress[] = Array.from({ length: 64 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.006,
-  lon: 7.02 + (i % 8) * 0.009,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: BASE });
 
 const slowRouter: TravelRouter = {
   route: async (pairs): Promise<RouteBatchAnswer> => ({
@@ -42,8 +41,8 @@ const slowRouter: TravelRouter = {
 const noSleep = { sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z') };
 
 async function routed(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-  const pool = selectRoutingPoints(POOL, 64);
-  const matrix = await buildRoutedMatrix([...pool, BASE], slowRouter, noSleep);
+  const pool = selectRoutingPoints(POOL, POOL.length);
+  const matrix = await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs: selectRoutingPairs(pool, BASE, { near: 48, spread: 24 }) });
   return { model: matrixTravelModel(matrix), pool };
 }
 
@@ -80,8 +79,11 @@ describe('the route a gap must hold', () => {
 
   it('built with the router, every gap of every vehicle and every driver holds the routed drive', async () => {
     const { model, pool } = await routed();
-    const built = month({ pool, travel: model });
-    expect(built.violations).toEqual([]);
+    const raw = month({ pool, travel: model });
+    expect(raw.violations).toEqual([]);
+    // The matrix is sparse by design: only a pair across two shifts can be unrouted, and the page routes those before the check is read.
+    expect(raw.routeSummary.byStatus.UNVERIFIABLE === 0 || raw.routeChecks.filter(c => c.status === 'UNVERIFIABLE').every(c => !c.sameShift)).toBe(true);
+    const built = await completeRouteChecks(raw, model, { router: slowRouter, sleep: async () => {} });
     expect(built.routeSummary.byStatus.ROUTE_CONFLICT).toBe(0);
     expect(built.routeSummary.byStatus.UNVERIFIABLE).toBe(0);
     expect(built.routeSummary.byStatus.ESTIMATE_ONLY).toBe(0);
@@ -89,10 +91,10 @@ describe('the route a gap must hold', () => {
     expect(built.routeSummary.checks).toBeGreaterThan(200);
     expect(built.provenance.travel).toEqual({ source: 'osrm', measured: true });
     expect(built.provenance.generatorVersion).toBe(FULL_MONTH_GENERATOR_VERSION);
-  });
+  }, 30000);
 
   it('never uses a pair the router could not route', async () => {
-    const pool = selectRoutingPoints(POOL, 64);
+    const pool = selectRoutingPoints(POOL, POOL.length);
     const cut = pool[10];
     const router: TravelRouter = {
       route: async pairs => {
@@ -108,7 +110,7 @@ describe('the route a gap must hold', () => {
         };
       },
     };
-    const model = matrixTravelModel(await buildRoutedMatrix([...pool, BASE], router, noSleep));
+    const model = matrixTravelModel(await buildRoutedMatrix([...pool, BASE], router, { ...noSleep, pairs: selectRoutingPairs(pool, BASE, { near: 48, spread: 24 }) }));
     const built = month({ pool, travel: model });
     const used = built.month.rides.filter(r => r.status === 'completed').flatMap(r => [r.pickup.label, r.dropoff.label]);
     expect(used).not.toContain(cut.label);
@@ -125,8 +127,8 @@ describe('the route a gap must hold', () => {
 
 describe('a month over a sparse matrix (12.12.2026)', () => {
   async function sparse(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-    const pool = selectRoutingPoints(POOL, 64);
-    const pairs = selectRoutingPairs(pool, BASE, { near: 6, spread: 6 });
+    const pool = selectRoutingPoints(POOL, POOL.length);
+    const pairs = selectRoutingPairs(pool, BASE, { near: 48, spread: 24 });
     return { model: matrixTravelModel(await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs })), pool };
   }
   const counting = (inner: TravelRouter = slowRouter) => {
@@ -160,11 +162,17 @@ describe('a month over a sparse matrix (12.12.2026)', () => {
   });
 
   it('asks nothing when the matrix already holds every drive, or the month is an estimate', async () => {
+    // Zero address repeat (14.12.2026) draws a drive between two shifts that the sparse matrix never held, so the month is
+    // completed once, as the page does, and kept; the point is that the same month, asked again, asks nothing more.
     const { model, pool } = await routed();
-    const full = month({ pool, travel: model });
+    const kept = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); } };
+    const memory = new Map<string, string>();
+    const raw = month({ pool, travel: model });
+    const full = await completeRouteChecks(raw, model, { router: slowRouter, storage: kept, sleep: async () => {} });
+    expect(full.routeSummary.byStatus.UNVERIFIABLE).toBe(0);
     const estimate = month({ pool });
     const { router, asked } = counting();
-    expect(await completeRouteChecks(full, model, { router })).toBe(full);
+    expect(await completeRouteChecks(raw, model, { router, storage: kept })).toStrictEqual(full);
     expect(await completeRouteChecks(estimate, undefined, { router })).toBe(estimate);
     expect(await completeRouteChecks(estimate, ESTIMATE_TRAVEL_MODEL, { router })).toBe(estimate);
     expect(asked).toEqual([]);
@@ -249,9 +257,9 @@ describe('what a note and a vehicle fact do to a simulated shift', () => {
 
   it('lets a shift run past a note whose window is only the notice date, and says so on its decision', () => {
     const solo = [DRIVERS[0]];
-    // Seed 1, not the file's: whether the duty on the notice day overlaps the note's window is the draw of its start,
+    // Seed 2 since zero address repeat (14.12.2026; was 1), not the file's: whether the duty on the notice day overlaps the note's window is the draw of its start,
     // and since 4.7.0 (08.12.2026) the file's seed draws it late that day. Twelve other seeds all overlap.
-    const built = month({ seed: 1, drivers: solo, vehicles: [VEHICLES[0]], driverNotesMap: new Map([[DRIVERS[0].id, [assumedSick]]]) });
+    const built = month({ seed: 2, drivers: solo, vehicles: [VEHICLES[0]], driverNotesMap: new Map([[DRIVERS[0].id, [assumedSick]]]) });
     const onThatDay = built.month.shifts.filter(s => s.operatingDay === '2026-10-20');
     expect(onThatDay.length).toBeGreaterThan(0);
     const decision = built.decisions.find(d => d.day === '2026-10-20' && d.outcome !== 'excluded');

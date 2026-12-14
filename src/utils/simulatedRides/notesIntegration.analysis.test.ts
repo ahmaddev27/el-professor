@@ -8,6 +8,7 @@ import { MIN_DAY_MINUTES, planDriverMonth, type DriverMonthInputs, type DriverPl
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { checksSheetRows } from './monthWorkbook';
 import type { GeoPoint, PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * Task 01 (03.12.2026): how the simulator ("Fahrten simulieren", calendar month)
@@ -312,11 +313,7 @@ describe('the note window is built in the runtime zone, not the tenant zone', ()
 // ── the whole month, through generateFullMonth ──────────────────────────────
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const VEHICLES = [
   { id: CAR_1, plate: 'XX-TA1', type: 'Mietwagen' },
   { id: CAR_2, plate: 'XX-TA2', type: 'Mietwagen' },
@@ -335,8 +332,8 @@ function run(driverNotesMap: Map<string, StructuredNote[]>, extra: Partial<FullM
     // first on that day, so the "changes nothing" comparison holds only where the natural shuffle already put him first. Durations vary
     // across the month (4.8.0) and the calendar month now spreads pickups over the least-used addresses (4.10.0), both of which move the
     // reposition legs, so the bound day repacks unless the natural shuffle already put the driver first; the seed is the first for which it
-    // does and on which the notice-dated note (ID_B, 09-15) still lands exactly one reviewed shift. 4719 is the first such seed >= 4718.
-    driverNotesMap, seed: 4719, shiftsPerVehicleDay: 3, ...extra,
+    // does and on which the notice-dated note (ID_B, 09-15) still lands exactly one reviewed shift. 4719 was the first such seed >= 4718. Zero address repeat (14.12.2026) moved every draw again; 4726 is the first seed >= 4720 for which the whole file holds.
+    driverNotesMap, seed: 4726, shiftsPerVehicleDay: 3, ...extra,
   };
   const out = generateFullMonth(input);
   if (!out.ok) throw new Error(`generation refused: ${JSON.stringify(out.failure)}`);
