@@ -8200,4 +8200,7 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.autoInfo': 'Der Unternehmensanteil und die Kalibrierung der Fahrpreise auf den echten Uber-Umsatz des Monats laufen jetzt automatisch und sind nicht mehr einstellbar. Die Fahrpreise zeigen den Bruttopreis vor der Uber-Provision: den echten Uber-Umsatz des Monats geteilt durch (1 − Satz des Unternehmensanteils), erreicht mit weniger, teureren Fahrten.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.planningFullSalaryComputed': 'Berechnetes Gehalt:',
 } as const;
