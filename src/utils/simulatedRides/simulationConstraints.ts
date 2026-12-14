@@ -63,9 +63,27 @@ export function isRejectedNote(note: StructuredNote): boolean {
  * status), which is deliberate: that plan becomes a Stundennachweis.
  */
 export function blocksInSimulation(note: StructuredNote): boolean {
-  return note.note_planning_behavior === 'exclude_from_plan'
-    && !isRejectedNote(note)
-    && effectOfNote(note).certainty === 'confirmed';
+  if (isRejectedNote(note)) return false;
+  if (note.note_planning_behavior === 'exclude_from_plan') return effectOfNote(note).certainty === 'confirmed';
+  return isTimedStoppingEvent(note);
+}
+
+/** Past events that stop the car. A Blitzer or a wait does not, so they stay review only. */
+const STOPPING_EVENT_TYPES: ReadonlySet<string> = new Set(['breakdown', 'kontrolle', 'accident']);
+const CLOCK_TIME = /^\d{1,2}:\d{2}/;
+
+/**
+ * Owner decision 14.12.2026, simulator only: a breakdown, a control or an
+ * accident blocks its DRIVER in its own clock window, when the note has its own
+ * start date, is not a whole-day note and carries a readable start and end time.
+ * An untimed or notice-dated note stays review only. The real planner does not
+ * read this and keeps not blocking these types.
+ */
+function isTimedStoppingEvent(note: StructuredNote): boolean {
+  return STOPPING_EVENT_TYPES.has(note.note_type)
+    && !!note.start_date && ISO_DAY.test(note.start_date)
+    && note.is_full_day === false
+    && CLOCK_TIME.test(note.start_time ?? '') && CLOCK_TIME.test(note.end_time ?? '');
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
@@ -135,9 +153,10 @@ export function noteVerdict(
   const out: NoteVerdict = { blocking: null, review: [] };
   if (!driverId) return out;
   for (const note of notes.get(driverId) ?? []) {
-    if (note.note_planning_behavior !== 'exclude_from_plan') continue;
+    const blocks = blocksInSimulation(note);
+    if (!blocks && note.note_planning_behavior !== 'exclude_from_plan') continue;
     if (!overlaps(note, startMs, endMs)) continue;
-    if (blocksInSimulation(note)) {
+    if (blocks) {
       if (!out.blocking) out.blocking = note;
     } else {
       out.review.push(note);

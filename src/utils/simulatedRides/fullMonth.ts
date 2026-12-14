@@ -427,7 +427,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.10.0 (12.12.2026): each approach to the next order lands on the least-used near address of the pool, never the previous dropoff.
 // 4.11.0 (13.12.2026): the fares show the gross the customer paid, net / (1 - r) with r the month's share rate, reached with fewer rides inside the measured fare band. SIMULIERT and the import refusal are untouched.
 // 4.12.0 (13.12.2026): a grossed-up month reaches its count. The orders that reach a car during a ride are thinned with the same factor as the wait (the share 0.34 alone kept the count 28 % over target); without a measured band the mean fare is the month's own fares at the standard tariff; sheet 4's gap sets the fares against the gross of the Umsatz. A month without the gross-up draws the same rides as 4.11.0.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.12.0';
+// 4.13.0 (14.12.2026): a timed breakdown, control or accident note blocks its driver in its clock window (simulator only).
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.13.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -1302,6 +1303,9 @@ function simulatorView(
   for (const list of notes.values()) for (const n of list) if (n.id) byId.set(n.id, n);
   return log.map(row => {
     const note = row.source === 'driver_note' && row.noteId ? byId.get(row.noteId) : undefined;
+    if (note && row.effect === 'human_review' && note.note_planning_behavior !== 'exclude_from_plan' && blocksInSimulation(note)) {
+      return { ...row, effect: 'hard_block', needsHumanReview: false, reason: 'Zeitlich genaue Panne, Kontrolle oder Unfall - in der Simulation sperrend im Zeitfenster der Notiz' };
+    }
     if (!note || row.effect !== 'hard_block' || blocksInSimulation(note)) return row;
     const reason = isRejectedNote(note)
       ? 'Notiz als abgelehnt geprüft - in der Simulation nicht sperrend, bitte prüfen'
