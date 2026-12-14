@@ -1,19 +1,24 @@
-import type { PoolAddress } from '../utils/simulatedRides/types';
+import type { GeoPoint, PoolAddress } from '../utils/simulatedRides/types';
 
 /**
- * An invented grid of addresses for tests: `count` labels laid out in a square-ish block
- * (rows of `cols`), spacing about 0.6 km. The calendar month uses no address twice (14.12.2026),
- * so a month fixture needs a pool of the order of twice its rides, not forty.
+ * An invented block of addresses for tests, shaped like a town: `count` labels on a square-ish
+ * grid centred on `center`, about 0.2 km apart, so a base sits among as many addresses as a
+ * real one does. The calendar month uses no address twice (14.12.2026), so a month fixture
+ * needs a pool of the order of twice its rides, and the preferred 2 to 5 minute pickups must
+ * exist around the base for every shift of the month.
  */
 export function syntheticPool(
   count: number,
-  o: { zip?: string; city?: string; lat0?: number; lon0?: number; dLat?: number; dLon?: number } = {},
+  o: { zip?: string; city?: string; center?: GeoPoint } = {},
 ): PoolAddress[] {
-  const { zip = '42651', city = 'Solingen', lat0 = 51.1, lon0 = 7.0, dLat = 0.0055, dLon = 0.0085 } = o;
+  const { zip = '42651', city = 'Teststadt', center = { lat: 51.1657, lon: 7.0671 } } = o;
+  const dLat = 0.0016;
+  const dLon = 0.0024;
   const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+  const rows = Math.ceil(count / cols);
   return Array.from({ length: count }, (_, i) => ({
     label: `Teststraße ${i + 1}, ${zip} ${city}, Deutschland`,
-    lat: lat0 + Math.floor(i / cols) * dLat,
-    lon: lon0 + (i % cols) * dLon,
+    lat: center.lat + (Math.floor(i / cols) - (rows - 1) / 2) * dLat,
+    lon: center.lon + ((i % cols) - (cols - 1) / 2) * dLon,
   }));
 }

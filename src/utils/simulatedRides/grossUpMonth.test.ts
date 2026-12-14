@@ -44,7 +44,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
  */
 
 const BASE: GeoPoint = { lat: 51.172, lon: 7.085 };
-const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Teststadt', lat0: 51.12, lon0: 7.02, dLat: 0.009, dLon: 0.011 });
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Teststadt', center: BASE });
 const VEHICLES = [1, 2, 3, 4].map(i => ({
   id: `${String(i).repeat(8)}-${String(i).repeat(4)}-4${String(i).repeat(3)}-8${String(i).repeat(3)}-${String(i).repeat(12)}`,
   plate: `XX-TB${i}`,

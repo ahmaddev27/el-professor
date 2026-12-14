@@ -18,7 +18,7 @@ import { syntheticPool } from '../../src/test-utils/syntheticPool';
  */
 export const FIXTURE_BASE = { lat: 51.12, lon: 7.05 };
 
-export const FIXTURE_POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', lat0: 51.1, lon0: 7.02, dLat: 0.006, dLon: 0.009 });
+export const FIXTURE_POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: FIXTURE_BASE });
 
 export const FIXTURE_DRIVERS = [
   // Weekdays only for the first two, so every weekend is a day with no ride.

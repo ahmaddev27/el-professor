@@ -14,7 +14,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = syntheticPool(2500);
+const POOL: PoolAddress[] = syntheticPool(2500, { center: BASE });
 const CAR1 = '11111111-1111-4111-8111-111111111111';
 const CAR2 = '22222222-2222-4222-8222-222222222222';
 const VEHICLES = [

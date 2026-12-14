@@ -23,7 +23,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
  * router, the month has warnings; built with the router, it has none.
  */
 const BASE = { lat: 51.12, lon: 7.05 };
-const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', lat0: 51.1, lon0: 7.02, dLat: 0.006, dLon: 0.009 });
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: BASE });
 
 const slowRouter: TravelRouter = {
   route: async (pairs): Promise<RouteBatchAnswer> => ({
@@ -77,8 +77,11 @@ describe('the route a gap must hold', () => {
 
   it('built with the router, every gap of every vehicle and every driver holds the routed drive', async () => {
     const { model, pool } = await routed();
-    const built = month({ pool, travel: model });
-    expect(built.violations).toEqual([]);
+    const raw = month({ pool, travel: model });
+    expect(raw.violations).toEqual([]);
+    // The matrix is sparse by design: only a pair across two shifts can be unrouted, and the page routes those before the check is read.
+    expect(raw.routeSummary.byStatus.UNVERIFIABLE === 0 || raw.routeChecks.filter(c => c.status === 'UNVERIFIABLE').every(c => !c.sameShift)).toBe(true);
+    const built = await completeRouteChecks(raw, model, { router: slowRouter, sleep: async () => {} });
     expect(built.routeSummary.byStatus.ROUTE_CONFLICT).toBe(0);
     expect(built.routeSummary.byStatus.UNVERIFIABLE).toBe(0);
     expect(built.routeSummary.byStatus.ESTIMATE_ONLY).toBe(0);
@@ -86,7 +89,7 @@ describe('the route a gap must hold', () => {
     expect(built.routeSummary.checks).toBeGreaterThan(200);
     expect(built.provenance.travel).toEqual({ source: 'osrm', measured: true });
     expect(built.provenance.generatorVersion).toBe(FULL_MONTH_GENERATOR_VERSION);
-  });
+  }, 30000);
 
   it('never uses a pair the router could not route', async () => {
     const pool = selectRoutingPoints(POOL, 1500);

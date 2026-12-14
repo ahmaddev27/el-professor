@@ -107,7 +107,7 @@ const SERVICE = path.resolve(import.meta.dirname, '..', 'deploy', 'export-servic
 const HAS_OPENPYXL = spawnSync('python3', ['-I', '-c', 'import openpyxl'], { encoding: 'utf8' }).status === 0;
 
 const BASE = { lat: 51.1657, lon: 7.0671 };
-const POOL = syntheticPool(2500);
+const POOL = syntheticPool(2500, { center: BASE });
 const FULL_TIME = { planning_min_salary: 2000, planning_max_salary: 2300, planning_hourly_rate: 13, allowed_weekdays: [1, 2, 3, 4, 5] } as const;
 const TYPED: NoteRide[] = [
   { id: 'nr-1', noteId: 'note-1', driverId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', carId: '22222222-2222-4222-8222-222222222222', fromAddress: 'Hauptstraße 5, 42651 Solingen', toAddress: 'Bahnhofstraße 12, 42697 Solingen', km: 7.35, startMs: Date.parse('2026-09-08T08:00:00Z'), endMs: Date.parse('2026-09-08T08:40:00Z') },

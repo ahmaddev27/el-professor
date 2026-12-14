@@ -15,7 +15,7 @@ import { syntheticPool } from '../../src/test-utils/syntheticPool';
 
 const BASE = { lat: 51.12, lon: 7.05 };
 const FETCHED_AT = '2026-11-27T18:00:00.000Z';
-const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', lat0: 51.1, lon0: 7.02, dLat: 0.006, dLon: 0.007 });
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: BASE });
 
 /** The routing services, faked: every address is where the pool says, every route 1.4 × the straight line. */
 function liveDeps(): RunDeps & { calls: { geocode: number; route: number } } {

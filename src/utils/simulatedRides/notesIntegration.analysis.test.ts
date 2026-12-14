@@ -313,7 +313,7 @@ describe('the note window is built in the runtime zone, not the tenant zone', ()
 // ── the whole month, through generateFullMonth ──────────────────────────────
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', lat0: 51.1, lon0: 7.0, dLat: 0.0055, dLon: 0.0085 });
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const VEHICLES = [
   { id: CAR_1, plate: 'XX-TA1', type: 'Mietwagen' },
   { id: CAR_2, plate: 'XX-TA2', type: 'Mietwagen' },

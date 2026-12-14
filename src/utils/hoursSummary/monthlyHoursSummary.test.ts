@@ -21,7 +21,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
 /** Everything here is invented data; TZ is Europe/Berlin through vitest.config.ts. */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', lat0: 51.1, lon0: 7.0, dLat: 0.0055, dLon: 0.0085 });
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const VEHICLES = [
   { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' },
   { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' },

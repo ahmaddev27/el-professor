@@ -29,7 +29,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
 
 const ZONE = 'Europe/Berlin';
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', lat0: 51.1, lon0: 7.0, dLat: 0.0055, dLon: 0.0085 });
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const CAR_1 = '11111111-1111-4111-8111-111111111111';
 const CAR_2 = '22222222-2222-4222-8222-222222222222';
 const VEHICLES = [
