@@ -41,7 +41,7 @@ const slowRouter: TravelRouter = {
 const noSleep = { sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z') };
 
 async function routed(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-  const pool = selectRoutingPoints(POOL, 1500);
+  const pool = selectRoutingPoints(POOL, POOL.length);
   const matrix = await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs: selectRoutingPairs(pool, BASE, { near: 48, spread: 24 }) });
   return { model: matrixTravelModel(matrix), pool };
 }
@@ -94,7 +94,7 @@ describe('the route a gap must hold', () => {
   }, 30000);
 
   it('never uses a pair the router could not route', async () => {
-    const pool = selectRoutingPoints(POOL, 1500);
+    const pool = selectRoutingPoints(POOL, POOL.length);
     const cut = pool[10];
     const router: TravelRouter = {
       route: async pairs => {
@@ -127,7 +127,7 @@ describe('the route a gap must hold', () => {
 
 describe('a month over a sparse matrix (12.12.2026)', () => {
   async function sparse(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-    const pool = selectRoutingPoints(POOL, 1500);
+    const pool = selectRoutingPoints(POOL, POOL.length);
     const pairs = selectRoutingPairs(pool, BASE, { near: 48, spread: 24 });
     return { model: matrixTravelModel(await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs })), pool };
   }
@@ -162,8 +162,11 @@ describe('a month over a sparse matrix (12.12.2026)', () => {
   });
 
   it('asks nothing when the matrix already holds every drive, or the month is an estimate', async () => {
+    // Zero address repeat (14.12.2026) draws a drive between two shifts that the sparse matrix never held, so the month
+    // is first completed once, as the page does; the point is that a month with every drive held asks nothing more.
     const { model, pool } = await routed();
-    const full = month({ pool, travel: model });
+    const full = await completeRouteChecks(month({ pool, travel: model }), model, { router: slowRouter, sleep: async () => {} });
+    expect(full.routeSummary.byStatus.UNVERIFIABLE).toBe(0);
     const estimate = month({ pool });
     const { router, asked } = counting();
     expect(await completeRouteChecks(full, model, { router })).toBe(full);
@@ -251,9 +254,9 @@ describe('what a note and a vehicle fact do to a simulated shift', () => {
 
   it('lets a shift run past a note whose window is only the notice date, and says so on its decision', () => {
     const solo = [DRIVERS[0]];
-    // Seed 1, not the file's: whether the duty on the notice day overlaps the note's window is the draw of its start,
+    // Seed 2 since zero address repeat (14.12.2026; was 1), not the file's: whether the duty on the notice day overlaps the note's window is the draw of its start,
     // and since 4.7.0 (08.12.2026) the file's seed draws it late that day. Twelve other seeds all overlap.
-    const built = month({ seed: 1, drivers: solo, vehicles: [VEHICLES[0]], driverNotesMap: new Map([[DRIVERS[0].id, [assumedSick]]]) });
+    const built = month({ seed: 2, drivers: solo, vehicles: [VEHICLES[0]], driverNotesMap: new Map([[DRIVERS[0].id, [assumedSick]]]) });
     const onThatDay = built.month.shifts.filter(s => s.operatingDay === '2026-10-20');
     expect(onThatDay.length).toBeGreaterThan(0);
     const decision = built.decisions.find(d => d.day === '2026-10-20' && d.outcome !== 'excluded');

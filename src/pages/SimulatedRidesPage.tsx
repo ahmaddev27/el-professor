@@ -14,7 +14,7 @@ import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
 import { loadDriverNotes, loadDriverPlanningFacts, loadVehicleUnavailability, loadWerkstattChecks } from '../lib/simulationInputsClient';
 import { defaultMatrixStore } from '../lib/matrixStore';
-import { completeRouteChecks, prepareRouting, type RoutingFailureReason } from '../lib/simulationRouting';
+import { completeRouteChecks, nextRoutingPoints, prepareRouting, ROUTING_START_POINTS, type RoutingFailureReason } from '../lib/simulationRouting';
 import { supabase } from '../lib/supabase';
 import { loadSimulationSettings, saveSimulationSettings, type CompanySimulationSettings } from '../lib/simulationSettingsClient';
 import { createTravelRouteClient } from '../lib/travelRouteClient';
@@ -315,13 +315,13 @@ export default function SimulatedRidesPage() {
    * cannot answer AND the operator opted in. Returns null after reporting why a
    * run stopped: there is no third outcome.
    */
-  const sourcePoints = async (pool: AddressPool, origin: GeoPoint): Promise<Sourcing | null> => {
+  const sourcePoints = async (pool: AddressPool, origin: GeoPoint, want: number): Promise<Sourcing | null> => {
     const routing = await prepareRouting({
-      pool: pool.addresses, base: origin,
+      pool: pool.addresses, base: origin, want,
       deps: { geocoder: createGeocodeClient(), router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage, matrixStore: defaultMatrixStore() },
       onProgress: p => { setPhase(p.phase); setProgress({ done: p.done, total: p.total }); },
     });
-    if (routing.ok) return { points: routing.points, travel: routing.model, provenance: routing.provenance, estimate: false };
+    if (routing.ok) return { points: routing.points, travel: routing.model, provenance: routing.provenance, estimate: false, poolDrawnInFull: routing.poolDrawnInFull };
     setRoutingFailed(true);
     if (!allowEstimate) {
       setError(t(ROUTING_FAILURE_KEYS[routing.reason], { detail: routing.detail ?? '' }));
@@ -360,16 +360,31 @@ export default function SimulatedRidesPage() {
       setPhase('pool');
       const { pool } = await ensurePool();
       const origin = located.base;
-      const sourcing = await sourcePoints(pool, origin);
-      if (!sourcing) return;
-      setPhase('generating');
-      await nextTick();
-      const outcome = generateFullMonth(calendarMonthInput({
-        ...period, seed: drawRunSeed(), tenantId: companyId,
-        base: { point: origin, source: located.source, label: located.label },
-        cars, carIds, drivers, events, sourcing, form: parsed,
-      }));
-      if (!outcome.ok) throw new Error(t(FULL_MONTH_FAILURE_KEY(outcome.failure)));
+      // No fixed ceiling on the month (owner, 14.12.2026): route as many addresses as the month
+      // uses, and when it used them all up route more, until it fits or the city has no more.
+      let want = ROUTING_START_POINTS;
+      let sourcing: Sourcing | null;
+      let outcome: ReturnType<typeof generateFullMonth>;
+      for (;;) {
+        sourcing = await sourcePoints(pool, origin, want);
+        if (!sourcing) return;
+        setPhase('generating');
+        await nextTick();
+        outcome = generateFullMonth(calendarMonthInput({
+          ...period, seed: drawRunSeed(), tenantId: companyId,
+          base: { point: origin, source: located.source, label: located.label },
+          cars, carIds, drivers, events, sourcing, form: parsed,
+        }));
+        const poolTooSmall = !outcome.ok && outcome.failure.kind === 'address_pool_too_small';
+        if (!poolTooSmall || sourcing.estimate || sourcing.poolDrawnInFull) break;
+        want = nextRoutingPoints(want);
+      }
+      if (!outcome.ok) {
+        const cityHasNoMore = outcome.failure.kind === 'address_pool_too_small' && sourcing.poolDrawnInFull;
+        throw new Error(cityHasNoMore
+          ? t('simrides.cal.error.cityTooSmall', { count: String(sourcing.points.length) })
+          : t(FULL_MONTH_FAILURE_KEY(outcome.failure)));
+      }
       setCalendarResult(await completeRouteChecks(outcome.result, sourcing.travel, {
         router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage,
       }));

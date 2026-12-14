@@ -295,7 +295,7 @@ describe('provenance', () => {
     expect(p.settings).toEqual({ ...DEFAULT_SIMULATION_TENANT_SETTINGS, cancellationFeeCents: 700 });
     expect(p.options).toEqual({ ...DEFAULT_OPTIONS, tipShare: 0.3 });
     expect(p.inputs).toEqual({
-      drivers: 3, vehicles: 2, addressPool: 40, driversWithNotes: 1, structuredNotes: 1, werkstattChecks: 0,
+      drivers: 3, vehicles: 2, addressPool: POOL.length, driversWithNotes: 1, structuredNotes: 1, werkstattChecks: 0,
       vehicleUnavailability: 0, driversPlanned: 3, uberDays: 0, uberPeriods: 0,
     });
   });

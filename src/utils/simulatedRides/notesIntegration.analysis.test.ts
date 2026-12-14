@@ -332,8 +332,8 @@ function run(driverNotesMap: Map<string, StructuredNote[]>, extra: Partial<FullM
     // first on that day, so the "changes nothing" comparison holds only where the natural shuffle already put him first. Durations vary
     // across the month (4.8.0) and the calendar month now spreads pickups over the least-used addresses (4.10.0), both of which move the
     // reposition legs, so the bound day repacks unless the natural shuffle already put the driver first; the seed is the first for which it
-    // does and on which the notice-dated note (ID_B, 09-15) still lands exactly one reviewed shift. 4719 is the first such seed >= 4718.
-    driverNotesMap, seed: 4719, shiftsPerVehicleDay: 3, ...extra,
+    // does and on which the notice-dated note (ID_B, 09-15) still lands exactly one reviewed shift. 4719 was the first such seed >= 4718. Zero address repeat (14.12.2026) moved every draw again; 4726 is the first seed >= 4720 for which the whole file holds.
+    driverNotesMap, seed: 4726, shiftsPerVehicleDay: 3, ...extra,
   };
   const out = generateFullMonth(input);
   if (!out.ok) throw new Error(`generation refused: ${JSON.stringify(out.failure)}`);

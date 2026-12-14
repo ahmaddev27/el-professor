@@ -41,7 +41,8 @@ const atBase = (p: GeoPoint) => pointKey(p) === pointKey(BASE);
 const NO_WAY_HOME: TravelModel = {
   source: 'test-no-way-home',
   measured: true,
-  drive: (from, to, hour) => (atBase(to) && !atBase(from) ? null : ROUTED.drive(from, to, hour)),
+  // No drive ends at the base, not even from it: the labels at the base are not pickups either, only where a ride can end.
+      drive: (from, to, hour) => (atBase(to) ? null : ROUTED.drive(from, to, hour)),
   ride: (from, to, hour) => (atBase(to) ? null : ROUTED.ride(from, to, hour)),
 };
 const NO_ROUTES: TravelModel = { source: 'test-router-down', measured: true, drive: () => null, ride: () => null };
@@ -199,18 +200,20 @@ describe('return to the base at shift end (D8: a company setting, off by default
 
   it('a shift whose last ride already ends at the base still records its return, as a drive of nothing (S9)', () => {
     // The base is a pool address and no road leads home from anywhere else, so every ride must end there.
-    const homePool: PoolAddress[] = [...POOL, { label: 'Betriebssitz, 42651 Solingen, Deutschland', ...BASE }];
+    // No address repeats in the month (14.12.2026), so the Betriebssitz is many labels at the one point
+    // (units of one building), and the town around it is small enough that a ride ends there often.
+    const town = syntheticPool(300, { zip: '42651', city: 'Solingen', center: BASE });
+    const homePool: PoolAddress[] = [...town, ...Array.from({ length: 40 }, (_, i) => ({ label: `Betriebssitz ${i + 1}, 42651 Solingen, Deutschland`, ...BASE }))];
     const onlyFromBase: TravelModel = {
       source: 'test-only-from-base', measured: true,
-      drive: (from, to, hour) => (atBase(to) && !atBase(from) ? null : ROUTED.drive(from, to, hour)),
+      // No drive ends at the base, not even from it: the labels at the base are not pickups either, only where a ride can end.
+      drive: (from, to, hour) => (atBase(to) ? null : ROUTED.drive(from, to, hour)),
       ride: ROUTED.ride,
     };
     const r = run({ pool: homePool, travel: onlyFromBase, returnToBase: true, month: 2, drivers: [DRIVERS[0]] });
     expect(r.violations).toEqual([]);
     const byShift = completedByShift(r.month.rides);
-    // Under zero repeat the one base label is a drop-off exactly once, so a month in which every ride must end
-    // there holds a single such shift. Owner rule (14.12.2026) against a model with no road home: not a defect.
-    expect(byShift.size).toBeGreaterThanOrEqual(1);
+    expect(byShift.size).toBeGreaterThan(3);
     const legs = r.repositioning.filter(l => l.purpose === 'to_base');
     expect(legs.length).toBe(byShift.size);
     for (const leg of legs) {

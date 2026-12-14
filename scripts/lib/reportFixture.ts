@@ -74,7 +74,7 @@ export const FIXTURE_TENANT_ID = '00000000-0000-4000-8000-00000000f1b0';
 
 /** Builds the month with a routed model; throws when generation fails. */
 export async function buildFixtureMonth(o: FixtureOptions): Promise<FullMonthResult> {
-  const pool = selectRoutingPoints(FIXTURE_POOL, 1500);
+  const pool = selectRoutingPoints(FIXTURE_POOL, FIXTURE_POOL.length);
   const matrix = await buildRoutedMatrix([...pool, FIXTURE_BASE], SLOW_ROUTER, {
     pairs: selectRoutingPairs(pool, FIXTURE_BASE, { near: 48, spread: 24 }),
     sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z'),

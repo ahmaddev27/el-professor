@@ -8132,4 +8132,7 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'fleet.driverAssignmentFailed': 'The driver assignment could not be saved. The previous drivers are unchanged. Please reload the page and try again.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.cityTooSmall': 'The city has only {count} verified addresses, and a month with no repeated address needs more. Choose a larger city or fewer rides.',
 };

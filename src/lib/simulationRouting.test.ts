@@ -8,6 +8,9 @@ import type { GeocodeClient } from './geocodeClient';
 import {
   ROUTING_NEAR,
   ROUTING_SPREAD,
+  ROUTING_CHUNK,
+  ROUTING_START_POINTS,
+  nextRoutingPoints,
   matrixCacheKey,
   prepareRouting,
   verificationCacheKey,
@@ -233,6 +236,87 @@ describe('prepareRouting', () => {
     const s = setup({ routable: (a, b) => (keep.has(a) || a === baseKey) && (keep.has(b) || b === baseKey) });
     const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
     expect(out.ok).toBe(false);
+  });
+});
+
+describe('route on demand: no fixed ceiling (14.12.2026)', () => {
+  const grid = (n: number): PoolAddress[] => Array.from({ length: n }, (_, i) => ({
+    label: `Testallee ${i + 1}, 40210 Demostadt, Deutschland`,
+    lat: 51.0 + Math.floor(i / 40) * 0.0012,
+    lon: 7.0 + (i % 40) * 0.0016,
+  }));
+
+  it('draws only as many addresses as asked for, in whole chunks, and routes only those', async () => {
+    const pool = grid(600);
+    const s = setup({ pool });
+    const out = await prepareRouting({ pool, base: BASE, want: 150, deps: s.deps() });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.points).toHaveLength(2 * ROUTING_CHUNK);
+    expect(out.poolSize).toBe(600);
+    expect(out.poolDrawnInFull).toBe(false);
+    expect(out.provenance.routedPairs).toBe(200 * (ROUTING_NEAR + ROUTING_SPREAD) + 2 * 200);
+  });
+
+  it('a bigger month asks for more and verifies only the chunks it had not, the earlier ones read from the cache', async () => {
+    const pool = grid(600);
+    const s = setup({ pool });
+    const small = await prepareRouting({ pool, base: BASE, want: 200, deps: s.deps() });
+    const geocodedSmall = s.counts.geocode;
+    const big = await prepareRouting({ pool, base: BASE, want: nextRoutingPoints(200), deps: s.deps() });
+    expect(small.ok && big.ok).toBe(true);
+    if (!small.ok || !big.ok) return;
+    expect(big.points.length).toBeGreaterThan(small.points.length);
+    const smallLabels = new Set(small.points.map(a => a.label));
+    expect(small.points.every(a => big.points.some(b => b.label === a.label))).toBe(true);
+    expect(smallLabels.size).toBe(small.points.length);
+    // 2 batches a chunk of 100; only the new chunks were geocoded.
+    expect(s.counts.geocode - geocodedSmall).toBe(((big.points.length - small.points.length) / ROUTING_CHUNK) * 2);
+  });
+
+  it('is not capped at the size a month once needed: a pool beyond the starting size is routed in full on request', async () => {
+    const pool = grid(ROUTING_START_POINTS + 200);
+    const s = setup({ pool });
+    const out = await prepareRouting({ pool, base: BASE, want: pool.length, deps: s.deps() });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.points).toHaveLength(pool.length);
+    expect(out.poolDrawnInFull).toBe(true);
+  }, 60_000);
+
+  it('says the whole pool is drawn when the city has no more, so the caller can stop asking', async () => {
+    const s = setup();
+    const out = await prepareRouting({ pool: POOL, base: BASE, want: 5000, deps: s.deps() });
+    expect(out.ok && out.poolDrawnInFull).toBe(true);
+    expect(out.ok && out.points.length).toBe(80);
+  });
+
+  it('keeps the matrix in the given store, not in localStorage, and reads it back from there', async () => {
+    const entries = new Map<string, string>();
+    const matrixStore = {
+      get: async (k: string) => entries.get(k) ?? null,
+      set: async (k: string, v: string) => { entries.set(k, v); },
+      remove: async (k: string) => { entries.delete(k); },
+      keys: async () => [...entries.keys()],
+    };
+    const s = setup();
+    const deps = { ...s.deps(), matrixStore };
+    await prepareRouting({ pool: POOL, base: BASE, deps });
+    expect([...entries.keys()].filter(k => k.startsWith('simulatedRides.matrix.v2:'))).toHaveLength(1);
+    expect(s.storage.keys().filter(k => k.includes('matrix'))).toEqual([]);
+    const again = await prepareRouting({ pool: POOL, base: BASE, deps });
+    expect(again.ok && again.cached.matrix).toBe(true);
+  });
+
+  it('grows the ask geometrically, in whole chunks, never smaller', () => {
+    let want = ROUTING_START_POINTS;
+    for (let i = 0; i < 6; i++) {
+      const next = nextRoutingPoints(want);
+      expect(next).toBeGreaterThan(want);
+      expect(next % ROUTING_CHUNK).toBe(0);
+      want = next;
+    }
+    expect(want).toBeGreaterThan(10_000);
   });
 });
 

@@ -8206,4 +8206,7 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'fleet.driverAssignmentFailed': 'Die Fahrerzuweisung konnte nicht gespeichert werden. Die bisherigen Fahrer bleiben unverändert. Bitte die Seite neu laden und erneut versuchen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.cityTooSmall': 'Die Stadt hat nur {count} geprüfte Adressen, ein Monat ohne wiederholte Adresse braucht mehr. Bitte eine größere Stadt oder weniger Fahrten wählen.',
 } as const;

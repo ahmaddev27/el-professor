@@ -49,7 +49,7 @@ function run(notes: Map<string, BindingNote[]> = new Map(), over: Partial<FullMo
   return out.result;
 }
 const DAY = '2026-09-08'; // a Tuesday
-const SEED_DUTY_STAYS = 1;
+const SEED_DUTY_STAYS = 2;
 const platesOn = (r: FullMonthResult, driver: string, day: string) =>
   [...new Set(r.month.shifts.filter(s => s.driver.id === driver && s.operatingDay === day).map(s => s.vehicle.plate))];
 const rowsOf = (r: FullMonthResult, event: string) => r.constraints.filter(c => c.event === event);
@@ -122,7 +122,7 @@ describe('placing a binding', () => {
 
   it('a note time outside the duty is reported and the duty does not move', () => {
     // Own seed (08.12.2026, 4.7.0): the bound driver is placed first, so the duty he draws on DAY can differ from the free run's;
-    // under the file's seed (4242) it did, by the draw and not by the rule. Seeds 1, 2, 4, 6 and 7 keep it the same.
+    // under the file's seed (4242) it did, by the draw and not by the rule. Seed 2 keeps it the same since zero address repeat (14.12.2026) moved every draw.
     const seed = SEED_DUTY_STAYS;
     const f = run(new Map(), { seed });
     const fOther = platesOn(f, ID_A, DAY)[0] === 'XX-TB1' ? CAR2 : CAR1;

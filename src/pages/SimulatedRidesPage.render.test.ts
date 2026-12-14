@@ -1,3 +1,4 @@
+import { createMemoryMatrixStore } from '../lib/matrixStore';
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,6 +39,7 @@ const world = vi.hoisted(() => ({
   /** The tariff record each run handed the generator. */
   fareTariffs: [] as unknown[],
   routerDown: false,
+  matrixStore: null as unknown as import('../lib/matrixStore').MatrixStore,
   injectViolation: false,
   generateCalls: 0,
   /** What the screen handed the generator as its base. */
@@ -135,6 +137,11 @@ vi.mock('../utils/simulatedRides/addressPool', async importActual => ({
   ...(await importActual<typeof import('../utils/simulatedRides/addressPool')>()),
   buildAddressPool: async () => ({ city: 'Demostadt', center: CENTER, addresses: POOL, fetchedAt: '2026-10-29T08:00:00Z', requests: 3 }),
 }));
+// A matrix kept by an earlier test would answer the router-down test from memory: each test gets a fresh store.
+vi.mock('../lib/matrixStore', async importActual => {
+  const actual = await importActual<typeof import('../lib/matrixStore')>();
+  return { ...actual, defaultMatrixStore: () => world.matrixStore };
+});
 vi.mock('../lib/geocodeClient', () => ({
   createGeocodeClient: () => ({
     geocode: async (batch: { id: string; text: string }[]) => {
@@ -278,6 +285,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.tariffError = false;
     world.fareTariffs.length = 0;
     world.routerDown = false;
+    world.matrixStore = createMemoryMatrixStore();
     world.injectViolation = false;
     world.generateCalls = 0;
     world.bases.length = 0;
@@ -442,10 +450,15 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(world.addressQueries).toEqual(['Musterweg 7, 40210 Demostadt']);
-    expect(world.bases).toEqual([{
-      base: ADDRESS_POINT, source: 'company_address',
-      label: 'Musterweg 7, 40210 Demostadt (Betriebssitz aus der Firmenadresse abgeleitet)',
-    }]);
+    // The screen grows the routed set when the month used every address it had (14.12.2026), so it may call the
+    // generator more than once; every call carries this base.
+    expect(world.bases.length).toBeGreaterThan(0);
+    for (const used of world.bases) {
+      expect(used).toEqual({
+        base: ADDRESS_POINT, source: 'company_address',
+        label: 'Musterweg 7, 40210 Demostadt (Betriebssitz aus der Firmenadresse abgeleitet)',
+      });
+    }
   });
 
   it('negative: no saved point and an incomplete address generate nothing, and the pool centre is not used instead', async () => {

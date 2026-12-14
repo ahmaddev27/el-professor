@@ -60,7 +60,7 @@ const constantRouter = (seconds: number): TravelRouter => ({
 });
 
 async function modelOf(router: TravelRouter, pool = POOL): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-  const points = selectRoutingPoints(pool, 1500);
+  const points = selectRoutingPoints(pool, pool.length);
   const matrix = await buildRoutedMatrix([...points, BASE], router, { ...noSleep, pairs: selectRoutingPairs(points, BASE, { near: 48, spread: 24 }) });
   return { model: matrixTravelModel(matrix), pool: points };
 }
@@ -159,7 +159,7 @@ describe('addresses the geocoder cannot place at house level never reach a month
         }),
       }),
     };
-    const routing = await prepareRouting({ pool: POOL, base: BASE, deps: { geocoder, router: lineRouter(), storage: null, sleep: async () => {}, pauseMs: 0 } });
+    const routing = await prepareRouting({ pool: POOL, base: BASE, want: POOL.length, deps: { geocoder, router: lineRouter(), storage: null, sleep: async () => {}, pauseMs: 0 } });
     expect(routing.ok).toBe(true);
     if (!routing.ok) return;
     expect(routing.provenance.addressesDroppedByReason).toEqual({ not_found: 1, too_coarse: 1 });
