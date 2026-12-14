@@ -29,6 +29,7 @@ const world = vi.hoisted(() => ({
 vi.mock('../lib/supabase', async () => {
   const { createFakeSupabase } = await import('../test-utils/fakeSupabase');
   world.fake = createFakeSupabase((call: FakeCall) => {
+    if (call.table.startsWith('rpc:')) return { data: { success: true }, error: null };
     if (call.op === 'update') return { data: world.updateReaches ? [{ id: 'x1' }] : [], error: null };
     // Probe after a refused write, and the modals' own lookups.
     if (call.table === 'cars') return { data: [{ id: 'c1', kennzeichen: 'HH-AB-1234' }], error: null };
@@ -102,7 +103,7 @@ describe('CarModal: the UPDATE is checked', () => {
     await submit(CarModal as ComponentType<never>, { car: CAR });
     expect(toasts()).toEqual(['error:common.writeRefused']);
     expect(onSuccess).not.toHaveBeenCalled();
-    expect(world.fake!.calls.filter(c => c.table === 'car_driver_assignments' && c.op !== 'select')).toHaveLength(0);
+    expect(world.fake!.calls.filter(c => (c.table === 'car_driver_assignments' && c.op !== 'select') || c.table.startsWith('rpc:'))).toHaveLength(0);
   });
 });
 

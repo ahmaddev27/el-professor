@@ -7,6 +7,7 @@ import type { CarWithDrivers } from '../types/car';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { updateChecked } from '../lib/writeOutcome';
+import { setCarDriverAssignments, assignmentFailureKey } from '../lib/carDriverAssignmentsClient';
 import { ACTIVE_DRIVER_STATUS } from '../utils/driverStatus';
 import {
   Button,
@@ -99,6 +100,9 @@ export default function CarModal({ car, onClose, onSuccess }: CarModalProps) {
     if (!kennzeichen.trim()) { showToast('error', t('fleet.kennzeichenRequired')); return; }
     if (!user) { showToast('error', t('fleet.mustBeSignedIn')); return; }
 
+    // Which write is running, so a failure is named for what failed: only the
+    // `cars` write can collide with a plate.
+    let stage: 'car' | 'drivers' = 'car';
     try {
       setLoading(true);
       const carData = {
@@ -119,15 +123,10 @@ export default function CarModal({ car, onClose, onSuccess }: CarModalProps) {
           return;
         }
 
-        const { error: deleteError } = await supabase.from('car_driver_assignments').delete().eq('car_id', car.id);
-        if (deleteError) throw deleteError;
-
-        if (selectedDriverIds.length > 0) {
-          const { error: insertError } = await supabase.from('car_driver_assignments').insert(
-            selectedDriverIds.map(driverId => ({ car_id: car.id, driver_id: driverId, created_by: user.id, company_id: companyId }))
-          );
-          if (insertError) throw insertError;
-        }
+        // One atomic replace: a failure leaves the car's drivers as they were.
+        stage = 'drivers';
+        const assigned = await setCarDriverAssignments(car.id, selectedDriverIds);
+        if (!assigned.ok) { showToast('error', t(assignmentFailureKey(assigned.reason))); return; }
         showToast('success', t('fleet.carUpdated'));
       } else {
         const { data: newCar, error: carError } = await supabase
@@ -135,16 +134,21 @@ export default function CarModal({ car, onClose, onSuccess }: CarModalProps) {
         if (carError) throw carError;
 
         if (selectedDriverIds.length > 0 && newCar) {
-          const { error: assignmentError } = await supabase.from('car_driver_assignments').insert(
-            selectedDriverIds.map(driverId => ({ car_id: newCar.id, driver_id: driverId, created_by: user.id, company_id: companyId }))
-          );
-          if (assignmentError) throw assignmentError;
+          stage = 'drivers';
+          const assigned = await setCarDriverAssignments(newCar.id, selectedDriverIds);
+          if (!assigned.ok) {
+            // The car exists now: close and refresh, so a retry is an edit and
+            // not a second create that would collide with its own plate.
+            showToast('error', t(assignmentFailureKey(assigned.reason)));
+            onSuccess();
+            return;
+          }
         }
         showToast('success', t('fleet.carCreated'));
       }
       onSuccess();
     } catch (error: any) {
-      if (error.message.includes('duplicate key')) {
+      if (stage === 'car' && error.message.includes('duplicate key')) {
         showToast('error', t('fleet.kennzeichenExists'));
       } else if (error.message.includes('maximum 2 drivers')) {
         showToast('error', t('fleet.maxTwoDrivers'));
