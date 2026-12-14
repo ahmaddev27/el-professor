@@ -69,7 +69,7 @@ async function submit(
 ): Promise<ReactTestRenderer> {
   let tree!: ReactTestRenderer;
   await act(async () => {
-    tree = create(createElement(CarModal as ComponentType<Record<string, unknown>>, { onClose: vi.fn(), onSuccess, ...props }));
+    tree = create(createElement(CarModal as unknown as ComponentType<Record<string, unknown>>, { onClose: vi.fn(), onSuccess, ...props }));
   });
   await settle();
   if (before) await before(tree);

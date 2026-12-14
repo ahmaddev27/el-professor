@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import type { TranslationKey } from '../i18n';
 
 /**
  * A car's drivers are replaced by one RPC, never by a delete and an insert from
@@ -24,7 +25,7 @@ export async function setCarDriverAssignments(
 }
 
 /** The dictionary key that says why a driver assignment was refused. */
-export function assignmentFailureKey(reason: string): string {
+export function assignmentFailureKey(reason: string): TranslationKey {
   if (reason === 'too_many_drivers') return 'fleet.maxTwoDrivers';
   if (reason === 'not_authorized') return 'common.writeRefused';
   return 'fleet.driverAssignmentFailed';
