@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { blocksInSimulation, clipNotesToPeriod, collapseDecisions, noteTouchesPeriod, noteVerdict, vehicleVerdict, type ShiftDecision } from './simulationConstraints';
 import { effectOfNote } from '../constraintDecisionLog';
+import { findBlockingNote } from '../driverNoteValidation';
 
 const DRIVER = '22222222-2222-4222-8222-222222222201';
 const at = (iso: string) => new Date(iso).getTime();
@@ -121,5 +122,48 @@ describe('noteTouchesPeriod (03.12.2026, m3)', () => {
   it('reads a note with no end date as the one day it starts on', () => {
     expect(touches({ start_date: '2026-10-15', end_date: null })).toBe(true);
     expect(touches({ start_date: '2026-11-02', end_date: null })).toBe(false);
+  });
+});
+
+describe('a timed stopping event blocks its driver (owner, 14.12.2026, simulator only)', () => {
+  const timed = (over: Partial<StructuredNote> = {}) => note({
+    id: 't1', note_type: 'breakdown', note_planning_behavior: 'neutral', is_full_day: false,
+    start_date: '2026-10-05', end_date: '2026-10-05', start_time: '09:00', end_time: '11:00', ...over,
+  });
+  const verdict = (n: StructuredNote, from: string, to: string) =>
+    noteVerdict(DRIVER, at(`2026-10-05T${from}:00+02:00`), at(`2026-10-05T${to}:00+02:00`), notes(n));
+
+  it('blocks breakdown, kontrolle and accident inside the window only', () => {
+    for (const type of ['breakdown', 'kontrolle', 'accident']) {
+      const n = timed({ note_type: type });
+      expect(blocksInSimulation(n)).toBe(true);
+      expect(verdict(n, '10:00', '12:00').blocking?.id).toBe('t1');
+      expect(verdict(n, '11:00', '13:00').blocking).toBeNull();
+      expect(verdict(n, '06:00', '09:00').blocking).toBeNull();
+    }
+  });
+  it('does not block blitzer or wait', () => {
+    for (const type of ['blitzer', 'wait']) {
+      expect(blocksInSimulation(timed({ note_type: type }))).toBe(false);
+      expect(verdict(timed({ note_type: type }), '10:00', '12:00')).toEqual({ blocking: null, review: [] });
+    }
+  });
+  it('stays review only without a full set of conditions', () => {
+    const cases: Partial<StructuredNote>[] = [
+      { is_full_day: true }, { start_time: null }, { end_time: null }, { start_time: 'abc' },
+      { start_date: null, end_date: null, note_date: '2026-10-05T07:00:00.000Z' },
+    ];
+    for (const over of cases) {
+      expect(blocksInSimulation(timed(over))).toBe(false);
+      expect(verdict(timed(over), '10:00', '12:00').blocking).toBeNull();
+    }
+    expect(blocksInSimulation({ ...timed(), verification_status: 'rejected' } as StructuredNote)).toBe(false);
+  });
+  it('is the driver\'s: another driver is not blocked', () => {
+    expect(noteVerdict('other', at('2026-10-05T10:00:00+02:00'), at('2026-10-05T12:00:00+02:00'), notes(timed())).blocking).toBeNull();
+  });
+  it('leaves the real planner alone: findBlockingNote still ignores the type', () => {
+    const map = new Map([[DRIVER, [timed()]]]);
+    expect(findBlockingNote(DRIVER, at('2026-10-05T10:00:00+02:00'), at('2026-10-05T12:00:00+02:00'), map)).toBeNull();
   });
 });

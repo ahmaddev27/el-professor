@@ -270,12 +270,15 @@ describe('case 7: constraints that contradict each other', () => {
     expect(p.discrepancies.filter(d => d.kind === 'note_block_and_obligation')).toEqual([]);
   });
 
-  it('an obligatory note (blitzer, kontrolle, or a general note marked must_include) neither blocks nor flags a shift', () => {
-    const kontrolle = withExtra(note({ id: 'n-k', driver_id: ID_A, note_type: 'kontrolle', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '10:00', end_time: '10:30' }), { car_id: CAR_1 });
+  it('an obligatory note (blitzer, or a general note marked must_include) neither blocks nor flags a shift; a timed kontrolle now blocks (owner, 14.12.2026)', () => {
+    const kontrolle = withExtra(note({ id: 'n-k', driver_id: ID_A, note_type: 'blitzer', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '10:00', end_time: '10:30' }), { car_id: CAR_1 });
     const pin = note({ id: 'n-pin', driver_id: ID_A, note_type: 'general', note_planning_behavior: 'must_include_in_plan', start_date: '2026-09-22', end_date: '2026-09-22' });
     expect(noteVerdict(ID_A, at('2026-09-22', 9), at('2026-09-22', 12), notesOf(kontrolle, pin))).toEqual({ blocking: null, review: [] });
     expect(planDriverMonth(ANNA, planInputs({ notes: notesOf(kontrolle, pin) }))).toEqual(PLAN_WITHOUT_NOTES());
     expect(effectOfNote(kontrolle)).toMatchObject({ effect: 'human_review', certainty: 'reported' });
+    const control = { ...kontrolle, note_type: 'kontrolle' };
+    expect(noteVerdict(ID_A, at('2026-09-22', 9), at('2026-09-22', 12), notesOf(control)).blocking?.id).toBe('n-k');
+    expect(effectOfNote(control)).toMatchObject({ effect: 'human_review', certainty: 'reported' });
   });
 
   it('a note marked rejected (Prüfstatus) does not block: the day is planned and the note is review only', () => {
@@ -349,10 +352,10 @@ describe('the month: what reaches the generator and what it does with it', () =>
   let baseline: FullMonthResult;
   let inert: FullMonthResult;
   let active: FullMonthResult;
-  // The notes that must change nothing: an inspection event (a past event, with a car and a time),
+  // The notes that must change nothing: a Blitzer (a past event that does not stop the car, with a car and a time; a timed kontrolle blocks since 14.12.2026),
   // a neutral note, a note in October, one that ended in August, and another company's.
   const inertNotes = notesOf(
-    withExtra(note({ id: 'n-kontrolle', driver_id: ID_A, note_type: 'kontrolle', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '10:00', end_time: '10:30' }), { car_id: CAR_1 }),
+    withExtra(note({ id: 'n-kontrolle', driver_id: ID_A, note_type: 'blitzer', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '10:00', end_time: '10:30' }), { car_id: CAR_1 }),
     note({ id: 'n-neutral', driver_id: ID_B, note_type: 'general', note_planning_behavior: 'neutral', start_date: '2026-09-01', end_date: '2026-09-30' }),
     note({ id: 'n-oct', driver_id: ID_C, start_date: '2026-10-05', end_date: '2026-10-09' }),
     note({ id: 'n-aug', driver_id: ID_C, start_date: '2026-08-10', end_date: '2026-08-20' }),
@@ -378,9 +381,20 @@ describe('the month: what reaches the generator and what it does with it', () =>
   });
 
   it('the inspection event is a human-review row and moves no ride: no ride of that day sits on or near its time', () => {
-    const row = inert.constraints.find(c => c.event === 'kontrolle')!;
+    const row = inert.constraints.find(c => c.subjectId === ID_A && c.noteId === 'n-kontrolle')!;
     expect(row).toMatchObject({ effect: 'human_review', certainty: 'reported', needsHumanReview: true });
     expect(inert.constraints.find(c => c.subjectId === ID_FOREIGN)).toMatchObject({ identityMatch: 'unresolved_id', effect: 'none' });
+  });
+
+  it('a timed accident note keeps its driver off the road in its window (owner, 14.12.2026), and the read-back agrees', () => {
+    const accident = note({ id: 'n-acc', driver_id: ID_A, note_type: 'accident', note_planning_behavior: 'neutral', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '00:00', end_time: '23:59' });
+    const r = run(notesOf(accident));
+    const from = at('2026-09-22', 0);
+    const to = at('2026-09-22', 23) + 59 * 60_000;
+    expect(baseline.month.shifts.some(x => x.driver.id === ID_A && x.startMs < to && x.endMs > from)).toBe(true); // control: without the note he works then
+    expect(r.month.shifts.filter(x => x.driver.id === ID_A && x.startMs < to && x.endMs > from)).toEqual([]);
+    expect(r.violations.filter(v => v.includes('confirmed accident'))).toEqual([]);
+    expect(r.constraints.find(c => c.noteId === 'n-acc')).toMatchObject({ effect: 'hard_block', needsHumanReview: false });
   });
 
   it('provenance counts only the notes that matter to this month: a driver of the run, not neutral, dates touching it', () => {
