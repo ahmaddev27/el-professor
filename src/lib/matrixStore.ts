@@ -1,9 +1,10 @@
 /**
  * Where the routed matrix is kept between runs (14.12.2026).
  *
- * The matrix of a month that never repeats an address is about 1,500 points and
- * 110,000 legs, a few megabytes in the compact form, which does not fit the
- * 5 MB the browser gives `localStorage` for the whole origin. It lives in
+ * The matrix of a month that never repeats an address grows with the month (a ride
+ * uses two addresses, so a long month routes thousands of points), a few megabytes in
+ * the compact form, which does not fit the 5 MB the browser gives `localStorage` for
+ * the whole origin. It lives in
  * IndexedDB instead, one record per city pool, under the same key as before.
  *
  * Where IndexedDB is not available (a private window that refuses it, a test)

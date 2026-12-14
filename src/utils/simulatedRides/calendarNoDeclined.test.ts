@@ -55,7 +55,7 @@ describe('a calendar month holds no declined order', () => {
   // repositioning preference still bounds every leg and the conservation tests (fares, legs,
   // plan, monthly minutes) still pass; this is the new actual, after that diff. The 4.8.0 value
   // was 4cdadb18979c600c2d8f5b5051faef36f8efbaa9614912cdb4ed5374822698e2.
-  // Moved again 14.12.2026 (full-month/4.13.0: zero address repeat - no address is used twice in the
+  // Moved again 14.12.2026 (full-month/4.14.0: zero address repeat - no address is used twice in the
   // month, so the pickup and dropoff of every ride come from addresses no earlier ride used, and every
   // ride draw, time and fare after the first moves with them). Read before re-pinning: the fingerprint
   // hashes rides, shifts, days and revenue, so it must move; violations and refusals stay empty here and
@@ -104,7 +104,7 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // Moved again 12.12.2026 (full-month/4.10.0: address spread, as PINNED above; this UI path
   // runs the same generator core). The 12.12.2026 simplification value was
   // 9a9b0599190c6aff0f70b53a51e8898eefdc3d9cc3f516f8b2c55f917852a40b.
-  // Moved again 14.12.2026 (full-month/4.13.0: zero address repeat, as PINNED above). The 4.10.0 value was
+  // Moved again 14.12.2026 (full-month/4.14.0: zero address repeat, as PINNED above). The 4.10.0 value was
   // e6800f90c6b11658b4dfe9386f97f00d0569cb880df9b42cf97169cb03a80164.
   const UI_PINNED = 'd30d6553d496486d8090b6e682078192db1a11c67ba57811438c46164e0bca99';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

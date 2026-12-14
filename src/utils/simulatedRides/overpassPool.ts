@@ -14,12 +14,8 @@ import type { PoolAddress } from './types';
  */
 export const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 export const MIN_OVERPASS_POOL = 300;
-/**
- * More than the routed set needs (`ROUTING_POINTS`), because verification drops
- * some. Capped so the geocoding of the pool, which is paced, stays a one-off
- * of tens of minutes and not hours.
- */
-export const OVERPASS_POOL_CAP = 2200;
+// No cap on the pool (owner, 14.12.2026: no ceiling): every addressed place of the city is kept. Only the addresses the
+// month uses are verified and routed, a chunk at a time (`prepareRouting`), so the size of the list costs nothing.
 const OVERPASS_TIMEOUT_SECONDS = 120;
 
 interface OverpassElement {
@@ -61,23 +57,6 @@ export function parseOverpassElements(elements: readonly OverpassElement[], fall
   return [...seen.values()];
 }
 
-/** FNV-1a, so the cap keeps the same addresses on every run. */
-function labelHash(label: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < label.length; i++) h = Math.imul(h ^ label.charCodeAt(i), 0x01000193) >>> 0;
-  return h;
-}
-
-/** At most `cap` addresses chosen by a hash of their label: the city's own density, never one end of the list. */
-function capped(addresses: PoolAddress[], cap: number): PoolAddress[] {
-  if (addresses.length <= cap) return addresses;
-  return addresses
-    .map(a => ({ a, h: labelHash(a.label) }))
-    .sort((x, y) => x.h - y.h || (x.a.label < y.a.label ? -1 : 1))
-    .slice(0, cap)
-    .map(x => x.a);
-}
-
 export interface BuildOverpassOptions {
   fetchFn: FetchLike;
   now?: () => Date;
@@ -99,7 +78,7 @@ async function overpassElements(fetchFn: FetchLike, box: CityBox): Promise<Overp
 /** One request for the city's box, one for every addressed place inside it. */
 export async function buildOverpassPool(city: string, options: BuildOverpassOptions): Promise<AddressPool> {
   const box = await cityBoundingBox(city, options.fetchFn);
-  const addresses = capped(parseOverpassElements(await overpassElements(options.fetchFn, box), city), OVERPASS_POOL_CAP);
+  const addresses = parseOverpassElements(await overpassElements(options.fetchFn, box), city);
   if (addresses.length < MIN_OVERPASS_POOL) {
     throw new PoolError('too_few_addresses', `${addresses.length} addresses found for ${city}, ${MIN_OVERPASS_POOL} needed`);
   }

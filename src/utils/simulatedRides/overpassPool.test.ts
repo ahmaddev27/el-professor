@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PoolError, type FetchLike } from './addressPool';
 import {
-  MIN_OVERPASS_POOL, OVERPASS_POOL_CAP, OVERPASS_URL, buildOverpassPool, overpassCacheKey, overpassQuery,
+  MIN_OVERPASS_POOL, OVERPASS_URL, buildOverpassPool, overpassCacheKey, overpassQuery,
   parseOverpassElements, readCachedOverpassPool, writeCachedOverpassPool,
 } from './overpassPool';
 
@@ -89,12 +89,10 @@ describe('buildOverpassPool', () => {
     await expect(buildOverpassPool('Testburg', { fetchFn })).rejects.toMatchObject({ reason: 'request_failed' });
   });
 
-  it('keeps at most the cap, spread over the whole list rather than cut off', async () => {
-    const many = Array.from({ length: OVERPASS_POOL_CAP + 1000 }, (_, i) => node(i));
+  it('keeps every address of the city: there is no cap on the pool', async () => {
+    const many = Array.from({ length: 6000 }, (_, i) => node(i));
     const pool = await buildOverpassPool('Testburg', server(many));
-    expect(pool.addresses).toHaveLength(OVERPASS_POOL_CAP);
-    const lats = pool.addresses.map(a => a.lat);
-    expect(Math.max(...lats)).toBeGreaterThan(50 + (OVERPASS_POOL_CAP + 500) * 0.0001);
+    expect(pool.addresses).toHaveLength(6000);
   });
 });
 

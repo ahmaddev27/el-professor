@@ -184,7 +184,7 @@ const PIN: Record<string, [number, string]> = {
 };
 
 /**
- * 14.12.2026 (full-month/4.13.0): zero address repeat. No address is used twice in the month, so every
+ * 14.12.2026 (full-month/4.14.0): zero address repeat. No address is used twice in the month, so every
  * ride after the first duty draws its pickup and dropoff from addresses no earlier ride used; the legs
  * are longer than the nearest-address draw made them, fewer rides fit a duty: A 375 -> 330 rows, E 39 -> 26
  * and G 668 -> 604, and B, C, D, F, H2 and I changed hash at the same row counts. Only H (the notes' events,

@@ -162,14 +162,17 @@ describe('a month over a sparse matrix (12.12.2026)', () => {
   });
 
   it('asks nothing when the matrix already holds every drive, or the month is an estimate', async () => {
-    // Zero address repeat (14.12.2026) draws a drive between two shifts that the sparse matrix never held, so the month
-    // is first completed once, as the page does; the point is that a month with every drive held asks nothing more.
+    // Zero address repeat (14.12.2026) draws a drive between two shifts that the sparse matrix never held, so the month is
+    // completed once, as the page does, and kept; the point is that the same month, asked again, asks nothing more.
     const { model, pool } = await routed();
-    const full = await completeRouteChecks(month({ pool, travel: model }), model, { router: slowRouter, sleep: async () => {} });
+    const kept = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); } };
+    const memory = new Map<string, string>();
+    const raw = month({ pool, travel: model });
+    const full = await completeRouteChecks(raw, model, { router: slowRouter, storage: kept, sleep: async () => {} });
     expect(full.routeSummary.byStatus.UNVERIFIABLE).toBe(0);
     const estimate = month({ pool });
     const { router, asked } = counting();
-    expect(await completeRouteChecks(full, model, { router })).toBe(full);
+    expect(await completeRouteChecks(raw, model, { router, storage: kept })).toStrictEqual(full);
     expect(await completeRouteChecks(estimate, undefined, { router })).toBe(estimate);
     expect(await completeRouteChecks(estimate, ESTIMATE_TRAVEL_MODEL, { router })).toBe(estimate);
     expect(asked).toEqual([]);
