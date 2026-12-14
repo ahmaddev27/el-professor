@@ -3,11 +3,12 @@ import type { StructuredNote } from '../../src/utils/monatsplanungPhase3';
 import type { TravelRouter } from '../../src/utils/travelRouting/prefetch';
 import { generateFullMonth, type FullMonthInput, type FullMonthResult } from '../../src/utils/simulatedRides/fullMonth';
 import { haversineKm } from '../../src/utils/simulatedRides/geo';
-import { buildRoutedMatrix, matrixTravelModel, selectRoutingPoints } from '../../src/utils/simulatedRides/travelModel';
+import { buildRoutedMatrix, matrixTravelModel, selectRoutingPairs, selectRoutingPoints } from '../../src/utils/simulatedRides/travelModel';
 import type { PoolAddress } from '../../src/utils/simulatedRides/types';
 import { noRealTrips, readRealTrips, type RealTripsRead, type RealTripRow } from '../../src/utils/simulatedRides/realTrips';
 import type { ReconcileUber } from '../../src/utils/simulatedRides/reconciliation';
 import type { UberDriverDay, UberFigures, UberPeriodTotal } from '../../src/utils/simulatedRides/uberImport';
+import { syntheticPool } from '../../src/test-utils/syntheticPool';
 
 /**
  * An invented month for the report's tests and for the committed fixture of the
@@ -17,11 +18,7 @@ import type { UberDriverDay, UberFigures, UberPeriodTotal } from '../../src/util
  */
 export const FIXTURE_BASE = { lat: 51.12, lon: 7.05 };
 
-export const FIXTURE_POOL: PoolAddress[] = Array.from({ length: 64 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.006,
-  lon: 7.02 + (i % 8) * 0.009,
-}));
+export const FIXTURE_POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', lat0: 51.1, lon0: 7.02, dLat: 0.006, dLon: 0.009 });
 
 export const FIXTURE_DRIVERS = [
   // Weekdays only for the first two, so every weekend is a day with no ride.
@@ -77,8 +74,9 @@ export const FIXTURE_TENANT_ID = '00000000-0000-4000-8000-00000000f1b0';
 
 /** Builds the month with a routed model; throws when generation fails. */
 export async function buildFixtureMonth(o: FixtureOptions): Promise<FullMonthResult> {
-  const pool = selectRoutingPoints(FIXTURE_POOL, 64);
+  const pool = selectRoutingPoints(FIXTURE_POOL, 1500);
   const matrix = await buildRoutedMatrix([...pool, FIXTURE_BASE], SLOW_ROUTER, {
+    pairs: selectRoutingPairs(pool, FIXTURE_BASE, { near: 48, spread: 24 }),
     sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z'),
   });
   const plates = Array.from({ length: o.vehicles ?? 2 }, (_, i) => ({

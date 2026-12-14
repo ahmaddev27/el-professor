@@ -10,6 +10,7 @@ import { isoWeekStart, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
 import { buildRepositioningLegs } from './repositioningLegs';
 import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
 import type { NoteRide, NoteRideNotPlacedReason } from './noteRides';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * 09.12.2026: a ride the office typed on a driver note is in the simulator's
@@ -17,9 +18,7 @@ import type { NoteRide, NoteRideNotPlacedReason } from './noteRides';
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`, lat: 51.1 + Math.floor(i / 8) * 0.0055, lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500);
 const CAR1 = '11111111-1111-4111-8111-111111111111';
 const CAR2 = '22222222-2222-4222-8222-222222222222';
 const VEHICLES = [{ id: CAR1, plate: 'XX-TB1', type: 'Mietwagen' }, { id: CAR2, plate: 'XX-TB2', type: 'Mietwagen' }];

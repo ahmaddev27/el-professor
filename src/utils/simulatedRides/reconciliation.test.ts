@@ -12,6 +12,7 @@ import {
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
 import type { UberDriverDay, UberFigures, UberPeriodTotal } from './uberImport';
 import type { GeoPoint, PoolAddress, SimRide, SimShift } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * FleetBook round 8, section 5 and 6, test classes 13, 19 and 20: the tips are
@@ -384,11 +385,7 @@ describe('reconcileMonth: RECONCILED only when every row is (D1, owner 27.11.202
 // ── The month generator: tips from Uber, labelled, exact ────────────────────
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', lat0: 51.1, lon0: 7.0, dLat: 0.0055, dLon: 0.0085 });
 const VEHICLES = [
   { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' },
   { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' },

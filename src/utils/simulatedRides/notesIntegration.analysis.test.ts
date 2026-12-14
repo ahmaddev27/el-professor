@@ -8,6 +8,7 @@ import { MIN_DAY_MINUTES, planDriverMonth, type DriverMonthInputs, type DriverPl
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { checksSheetRows } from './monthWorkbook';
 import type { GeoPoint, PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * Task 01 (03.12.2026): how the simulator ("Fahrten simulieren", calendar month)
@@ -312,11 +313,7 @@ describe('the note window is built in the runtime zone, not the tenant zone', ()
 // ── the whole month, through generateFullMonth ──────────────────────────────
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', lat0: 51.1, lon0: 7.0, dLat: 0.0055, dLon: 0.0085 });
 const VEHICLES = [
   { id: CAR_1, plate: 'XX-TA1', type: 'Mietwagen' },
   { id: CAR_2, plate: 'XX-TA2', type: 'Mietwagen' },

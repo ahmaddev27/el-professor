@@ -12,9 +12,10 @@ import { SHEET_RIDES, buildMonthReport } from './monthWorkbook';
 import { verifyMonth } from './monthVerification';
 import { SHEET_LEGS, buildOperationalReport } from './operationalReport';
 import { isPreferredLeg, pickupDriveSeconds, safetyMarginSeconds } from './repositioning';
-import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, pointKey, selectRoutingPoints, type TravelModel } from './travelModel';
+import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, pointKey, selectRoutingPairs, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
 import { noRealTrips } from './realTrips';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * The acceptance tests of external audit round 6, one block per item of the
@@ -24,11 +25,7 @@ import { noRealTrips } from './realTrips';
  */
 
 const BASE: GeoPoint = { lat: 51.12, lon: 7.05 };
-const POOL: PoolAddress[] = Array.from({ length: 64 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.006,
-  lon: 7.02 + (i % 8) * 0.009,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', lat0: 51.1, lon0: 7.02, dLat: 0.006, dLon: 0.009 });
 const DRIVERS = [
   { id: '22222222-2222-4222-8222-222222222201', name: 'Fahrer 1', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
   { id: '22222222-2222-4222-8222-222222222202', name: 'Fahrer 2', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 },
@@ -63,8 +60,8 @@ const constantRouter = (seconds: number): TravelRouter => ({
 });
 
 async function modelOf(router: TravelRouter, pool = POOL): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-  const points = selectRoutingPoints(pool, 64);
-  const matrix = await buildRoutedMatrix([...points, BASE], router, noSleep);
+  const points = selectRoutingPoints(pool, 1500);
+  const matrix = await buildRoutedMatrix([...points, BASE], router, { ...noSleep, pairs: selectRoutingPairs(points, BASE, { near: 48, spread: 24 }) });
   return { model: matrixTravelModel(matrix), pool: points };
 }
 

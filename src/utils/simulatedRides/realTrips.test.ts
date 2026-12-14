@@ -5,6 +5,7 @@ import { verifyMonth } from './monthVerification';
 import { noRealTrips, readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress, SimShift } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * Round 8, slice S6 (§4, §12 classes 16 and 17).
@@ -157,11 +158,7 @@ describe('readRealTrips: a record is carried exactly as imported', () => {
 // ── The month around real trips ─────────────────────────────────────────────
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', lat0: 51.1, lon0: 7.0, dLat: 0.0055, dLon: 0.0085 });
 const VEHICLES = [
   { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' },
   { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' },

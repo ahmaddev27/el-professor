@@ -10,6 +10,7 @@ import { CHECK_DRIVES_MAX, completeRouteChecks } from '../../lib/simulationRouti
 import { verifyMonth } from './monthVerification';
 import { ESTIMATE_TRAVEL_MODEL, buildRoutedMatrix, matrixTravelModel, selectRoutingPairs, selectRoutingPoints, type TravelModel } from './travelModel';
 import type { PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * A month built against a routing service (external audit round 4).
@@ -22,11 +23,7 @@ import type { PoolAddress } from './types';
  * router, the month has warnings; built with the router, it has none.
  */
 const BASE = { lat: 51.12, lon: 7.05 };
-const POOL: PoolAddress[] = Array.from({ length: 64 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.006,
-  lon: 7.02 + (i % 8) * 0.009,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', lat0: 51.1, lon0: 7.02, dLat: 0.006, dLon: 0.009 });
 
 const slowRouter: TravelRouter = {
   route: async (pairs): Promise<RouteBatchAnswer> => ({
@@ -42,8 +39,8 @@ const slowRouter: TravelRouter = {
 const noSleep = { sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z') };
 
 async function routed(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-  const pool = selectRoutingPoints(POOL, 64);
-  const matrix = await buildRoutedMatrix([...pool, BASE], slowRouter, noSleep);
+  const pool = selectRoutingPoints(POOL, 1500);
+  const matrix = await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs: selectRoutingPairs(pool, BASE, { near: 48, spread: 24 }) });
   return { model: matrixTravelModel(matrix), pool };
 }
 
@@ -92,7 +89,7 @@ describe('the route a gap must hold', () => {
   });
 
   it('never uses a pair the router could not route', async () => {
-    const pool = selectRoutingPoints(POOL, 64);
+    const pool = selectRoutingPoints(POOL, 1500);
     const cut = pool[10];
     const router: TravelRouter = {
       route: async pairs => {
@@ -108,7 +105,7 @@ describe('the route a gap must hold', () => {
         };
       },
     };
-    const model = matrixTravelModel(await buildRoutedMatrix([...pool, BASE], router, noSleep));
+    const model = matrixTravelModel(await buildRoutedMatrix([...pool, BASE], router, { ...noSleep, pairs: selectRoutingPairs(pool, BASE, { near: 48, spread: 24 }) }));
     const built = month({ pool, travel: model });
     const used = built.month.rides.filter(r => r.status === 'completed').flatMap(r => [r.pickup.label, r.dropoff.label]);
     expect(used).not.toContain(cut.label);
@@ -125,8 +122,8 @@ describe('the route a gap must hold', () => {
 
 describe('a month over a sparse matrix (12.12.2026)', () => {
   async function sparse(): Promise<{ model: TravelModel; pool: PoolAddress[] }> {
-    const pool = selectRoutingPoints(POOL, 64);
-    const pairs = selectRoutingPairs(pool, BASE, { near: 6, spread: 6 });
+    const pool = selectRoutingPoints(POOL, 1500);
+    const pairs = selectRoutingPairs(pool, BASE, { near: 48, spread: 24 });
     return { model: matrixTravelModel(await buildRoutedMatrix([...pool, BASE], slowRouter, { ...noSleep, pairs })), pool };
   }
   const counting = (inner: TravelRouter = slowRouter) => {
