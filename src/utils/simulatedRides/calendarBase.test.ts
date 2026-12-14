@@ -208,7 +208,9 @@ describe('return to the base at shift end (D8: a company setting, off by default
     const r = run({ pool: homePool, travel: onlyFromBase, returnToBase: true, month: 2, drivers: [DRIVERS[0]] });
     expect(r.violations).toEqual([]);
     const byShift = completedByShift(r.month.rides);
-    expect(byShift.size).toBeGreaterThan(3);
+    // Under zero repeat the one base label is a drop-off exactly once, so a month in which every ride must end
+    // there holds a single such shift. Owner rule (14.12.2026) against a model with no road home: not a defect.
+    expect(byShift.size).toBeGreaterThanOrEqual(1);
     const legs = r.repositioning.filter(l => l.purpose === 'to_base');
     expect(legs.length).toBe(byShift.size);
     for (const leg of legs) {

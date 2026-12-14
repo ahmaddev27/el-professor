@@ -22,6 +22,7 @@ import {
 import { routeCheckDrives } from '../utils/simulatedRides/routeCheck';
 import type { GeoPoint, PoolAddress } from '../utils/simulatedRides/types';
 import type { GeocodeClient } from './geocodeClient';
+import type { MatrixStore } from './matrixStore';
 
 /**
  * Everything the simulator needs from the two services before it may claim a
@@ -57,8 +58,15 @@ import type { GeocodeClient } from './geocodeClient';
  *
  * 240 addresses that way are 12,000 pairs, against 4,160 for the 64 before:
  * about three times the calls, once per pool, kept for 90 days.
+ *
+ * 1,500 (14.12.2026, owner: no address repeats in a simulated Fahrtenbuch).
+ * Every completed ride uses two addresses that no other ride uses, so a month
+ * of about 700 rides needs about 1,400 routed addresses; 240 held a month of
+ * about 120. That is about 111,000 pairs, routed once per pool (about 1,100
+ * calls) and kept in IndexedDB (`MatrixStore`), because it does not fit the
+ * 5 MB of `localStorage`.
  */
-export const ROUTING_POINTS = 240;
+export const ROUTING_POINTS = 1500;
 export const ROUTING_NEAR = 24;
 export const ROUTING_SPREAD = 24;
 export const MIN_ROUTED_POINTS = 8;
@@ -94,6 +102,12 @@ export interface RoutingDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   pauseMs?: number;
+  /**
+   * Where the routed matrix is kept. Without it the matrix goes to `storage`,
+   * which is how the tests and the replay script keep it; the page passes
+   * IndexedDB, because the matrix does not fit `localStorage`.
+   */
+  matrixStore?: MatrixStore;
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────
@@ -241,6 +255,43 @@ function removeUnreadableMatrices(storage: RoutingDeps['storage'], keep: string,
   }
 }
 
+async function readMatrix(deps: RoutingDeps, key: string, now: Date): Promise<StoredMatrix | null> {
+  const store = deps.matrixStore;
+  if (!store) return readStamped(deps.storage, key, now, isStoredMatrix);
+  try {
+    const raw = await store.get(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw) as Partial<Stamped<unknown>>;
+    return fresh(entry?.storedAt, now) && isStoredMatrix(entry.value) ? entry.value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeMatrix(deps: RoutingDeps, key: string, value: StoredMatrix, now: Date): Promise<void> {
+  const store = deps.matrixStore;
+  if (!store) {
+    removeUnreadableMatrices(deps.storage, key, now);
+    writeStamped(deps.storage, key, value, now);
+    return;
+  }
+  try {
+    for (const other of await store.keys()) {
+      if (other === key || !other.startsWith(MATRIX_FAMILY)) continue;
+      const raw = await store.get(other);
+      let keepIt = false;
+      try {
+        const entry = raw ? JSON.parse(raw) as Partial<Stamped<unknown>> : null;
+        keepIt = other.startsWith(MATRIX_PREFIX) && !!entry && fresh(entry.storedAt, now) && isStoredMatrix(entry.value);
+      } catch { /* does not parse: removed */ }
+      if (!keepIt) await store.remove(other);
+    }
+    await store.set(key, JSON.stringify({ storedAt: now.toISOString(), value }));
+  } catch {
+    // Store full or refused: the answer is asked again next time.
+  }
+}
+
 // ── The pipeline ────────────────────────────────────────────────────────────
 
 const mostCommon = (counts: Record<string, number>): string | null =>
@@ -294,7 +345,7 @@ export async function prepareRouting(args: {
   // 2. The roads between them.
   const chosen = selectRoutingPoints(verification.kept, ROUTING_POINTS);
   const mKey = matrixCacheKey([...chosen, base], base);
-  const stored = readStamped(deps.storage, mKey, now(), isStoredMatrix);
+  const stored = await readMatrix(deps, mKey, now());
   let matrix = stored ? fromStored(stored) : null;
   const matrixCached = matrix !== null;
   if (!matrix) {
@@ -305,8 +356,7 @@ export async function prepareRouting(args: {
     // A matrix with no measured leg at all is the service being away, not a result worth keeping.
     const keep = matrixCoverage(matrix).routed > 0 ? toStored(matrix) : null;
     if (keep) {
-      removeUnreadableMatrices(deps.storage, mKey, now());
-      writeStamped(deps.storage, mKey, keep, now());
+      await writeMatrix(deps, mKey, keep, now());
     }
   }
 

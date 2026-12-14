@@ -19,7 +19,7 @@ export const MIN_OVERPASS_POOL = 300;
  * some. Capped so the geocoding of the pool, which is paced, stays a one-off
  * of tens of minutes and not hours.
  */
-export const OVERPASS_POOL_CAP = 5000;
+export const OVERPASS_POOL_CAP = 2200;
 const OVERPASS_TIMEOUT_SECONDS = 120;
 
 interface OverpassElement {

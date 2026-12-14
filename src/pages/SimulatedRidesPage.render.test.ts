@@ -4,6 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeSupabase } from '../test-utils/fakeSupabase';
 import { MemoryRouter } from 'react-router-dom';
 import { Card } from '../components/ui';
+import { syntheticPool } from '../test-utils/syntheticPool';
+
+// A month over a 1500-point routed matrix is real work; the default 5 s is for a unit.
+vi.setConfig({ testTimeout: 120_000 });
 
 /**
  * The calendar mode of "Fahrten simulieren", rendered (external audit round 4).
@@ -67,11 +71,7 @@ const world = vi.hoisted(() => ({
   imports: 0,
 }));
 
-const POOL = Array.from({ length: 70 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 10) * 0.006,
-  lon: 7.02 + (i % 10) * 0.007,
-}));
+const POOL = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: { lat: 51.12, lon: 7.05 } });
 const CENTER = { lat: 51.12, lon: 7.05 };
 // Deliberately not the pool's centre, so a fallback to it cannot pass for the base.
 const SAVED_BASE = { lat: 51.1036, lon: 7.0287 };

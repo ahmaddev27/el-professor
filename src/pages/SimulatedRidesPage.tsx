@@ -13,6 +13,7 @@ import { useTranslation } from '../contexts/LanguageContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
 import { loadDriverNotes, loadDriverPlanningFacts, loadVehicleUnavailability, loadWerkstattChecks } from '../lib/simulationInputsClient';
+import { defaultMatrixStore } from '../lib/matrixStore';
 import { completeRouteChecks, prepareRouting, type RoutingFailureReason } from '../lib/simulationRouting';
 import { supabase } from '../lib/supabase';
 import { loadSimulationSettings, saveSimulationSettings, type CompanySimulationSettings } from '../lib/simulationSettingsClient';
@@ -24,6 +25,7 @@ import { engineText } from '../i18n/engineMessage';
 import type { SimulationTenantSettings } from '../utils/simulatedRides/tenantSettings';
 import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
 import { selectableDrivers } from '../utils/driverStatus';
+import { buildOverpassPool, readCachedOverpassPool, writeCachedOverpassPool } from '../utils/simulatedRides/overpassPool';
 import { PoolError, buildAddressPool, readCachedPool, writeCachedPool, type AddressPool } from '../utils/simulatedRides/addressPool';
 import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
@@ -248,6 +250,17 @@ export default function SimulatedRidesPage() {
 
   const ensurePool = useCallback(async (): Promise<{ pool: AddressPool; cached: boolean }> => {
     const storage = typeof window === 'undefined' ? null : window.localStorage;
+    // Overpass first: thousands of real addresses, enough for a month that never repeats one.
+    // Nominatim's sixty or so are the fallback when Overpass is away or the city has too few.
+    const cachedOverpass = readCachedOverpassPool(city, storage);
+    if (cachedOverpass) return { pool: cachedOverpass, cached: true };
+    try {
+      const pool = await buildOverpassPool(city.trim(), { fetchFn: fetchJson });
+      writeCachedOverpassPool(pool, storage);
+      return { pool, cached: false };
+    } catch (err) {
+      if (!(err instanceof PoolError)) throw err;
+    }
     const cached = readCachedPool(city, storage);
     if (cached) return { pool: cached, cached: true };
     const pool = await buildAddressPool(city.trim(), { fetchFn: fetchJson, onProgress: (done, total) => setProgress({ done, total }) });
@@ -305,7 +318,7 @@ export default function SimulatedRidesPage() {
   const sourcePoints = async (pool: AddressPool, origin: GeoPoint): Promise<Sourcing | null> => {
     const routing = await prepareRouting({
       pool: pool.addresses, base: origin,
-      deps: { geocoder: createGeocodeClient(), router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage },
+      deps: { geocoder: createGeocodeClient(), router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage, matrixStore: defaultMatrixStore() },
       onProgress: p => { setPhase(p.phase); setProgress({ done: p.done, total: p.total }); },
     });
     if (routing.ok) return { points: routing.points, travel: routing.model, provenance: routing.provenance, estimate: false };

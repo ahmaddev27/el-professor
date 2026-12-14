@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.setConfig({ testTimeout: 60_000 });
 import type { RouteBatchAnswer } from '../../../supabase/functions/_shared/travel-route-core';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { TravelRouter } from '../travelRouting/prefetch';

@@ -11,7 +11,7 @@ export function syntheticPool(
   count: number,
   o: { zip?: string; city?: string; center?: GeoPoint } = {},
 ): PoolAddress[] {
-  const { zip = '42651', city = 'Teststadt', center = { lat: 51.1657, lon: 7.0671 } } = o;
+  const { zip = '42651', city = 'Teststadt', center = { lat: 51.0, lon: 10.0 } } = o;
   const dLat = 0.0016;
   const dLon = 0.0024;
   const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
