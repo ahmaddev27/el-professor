@@ -11,14 +11,11 @@ import {
   DEMO_COMPANY_NAME, OFFLINE_DEPS, SNAPSHOT_VERSION, decideSettings, defaultSeed, memoryStorage, parseArgs, runMonth,
   serializeEvents, type MonthSnapshot, type RunDeps,
 } from './round8Month.mts';
+import { syntheticPool } from '../../src/test-utils/syntheticPool';
 
 const BASE = { lat: 51.12, lon: 7.05 };
 const FETCHED_AT = '2026-11-27T18:00:00.000Z';
-const POOL: PoolAddress[] = Array.from({ length: 60 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`,
-  lat: 51.1 + Math.floor(i / 10) * 0.006,
-  lon: 7.02 + (i % 10) * 0.007,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '40210', city: 'Demostadt', center: BASE });
 
 /** The routing services, faked: every address is where the pool says, every route 1.4 × the straight line. */
 function liveDeps(): RunDeps & { calls: { geocode: number; route: number } } {

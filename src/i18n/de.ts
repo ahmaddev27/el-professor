@@ -29,7 +29,9 @@ export const de = {
   'nav.roles':              'Rollen',
   'nav.billing':            'Abonnement',
   'nav.settings':           'Einstellungen',
-  'nav.section.finance':    'Finanzen',
+  'nav.section.finance':    'Finanzen & Buchhaltung',
+  'nav.section.office':     'Büro',
+  'nav.section.fleet':      'Fuhrparkmanagement',
   'nav.section.general': 'Allgemein',
   'nav.section.management': 'Verwaltung',
   'nav.section.operations': 'Betrieb',
@@ -8198,4 +8200,13 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.autoInfo': 'Der Unternehmensanteil und die Kalibrierung der Fahrpreise auf den echten Uber-Umsatz des Monats laufen jetzt automatisch und sind nicht mehr einstellbar. Die Fahrpreise zeigen den Bruttopreis vor der Uber-Provision: den echten Uber-Umsatz des Monats geteilt durch (1 − Satz des Unternehmensanteils), erreicht mit weniger, teureren Fahrten.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.planningFullSalaryComputed': 'Berechnetes Gehalt:',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.driverAssignmentFailed': 'Die Fahrerzuweisung konnte nicht gespeichert werden. Die bisherigen Fahrer bleiben unverändert. Bitte die Seite neu laden und erneut versuchen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.cityTooSmall': 'Die Stadt hat nur {count} geprüfte Adressen, ein Monat ohne wiederholte Adresse braucht mehr. Bitte eine größere Stadt oder weniger Fahrten wählen.',
 } as const;

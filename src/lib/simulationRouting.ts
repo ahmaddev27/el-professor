@@ -22,6 +22,7 @@ import {
 import { routeCheckDrives } from '../utils/simulatedRides/routeCheck';
 import type { GeoPoint, PoolAddress } from '../utils/simulatedRides/types';
 import type { GeocodeClient } from './geocodeClient';
+import type { MatrixStore } from './matrixStore';
 
 /**
  * Everything the simulator needs from the two services before it may claim a
@@ -57,8 +58,27 @@ import type { GeocodeClient } from './geocodeClient';
  *
  * 240 addresses that way are 12,000 pairs, against 4,160 for the 64 before:
  * about three times the calls, once per pool, kept for 90 days.
+ *
+ * No ceiling (14.12.2026, owner: no address repeats in a simulated Fahrtenbuch,
+ * "no cap"). Every completed ride uses two addresses that no other ride uses,
+ * so the routed set is sized to the month and not to a constant: the page asks
+ * for `ROUTING_START_POINTS`, and when the generator reports that the month
+ * used them all up asks again for `nextRoutingPoints` more, until the month
+ * fits or the city has no more real addresses. The addresses are drawn from the
+ * whole pool in a fixed hash order (a bigger draw holds the smaller one), verified
+ * `ROUTING_CHUNK` at a time (each chunk kept on its own, so a bigger month reuses
+ * what a smaller one verified), and only the drawn points are routed, to their
+ * nearest and a spread of far ones. The matrix is kept in IndexedDB
+ * (`MatrixStore`), because it does not fit the 5 MB of `localStorage`.
  */
-export const ROUTING_POINTS = 240;
+export const ROUTING_START_POINTS = 1200;
+export const ROUTING_CHUNK = 100;
+const ROUTING_GROWTH = 1.6;
+
+/** The next size to ask for after a month used up `want` addresses, in whole chunks, never smaller than the last. */
+export function nextRoutingPoints(want: number): number {
+  return Math.ceil((want * ROUTING_GROWTH) / ROUTING_CHUNK) * ROUTING_CHUNK;
+}
 export const ROUTING_NEAR = 24;
 export const ROUTING_SPREAD = 24;
 export const MIN_ROUTED_POINTS = 8;
@@ -83,6 +103,10 @@ export type RoutingOutcome =
       model: TravelModel;
       provenance: RoutingProvenance;
       cached: { verification: boolean; matrix: boolean };
+      /** How many distinct addresses the whole pool holds. */
+      poolSize: number;
+      /** True when every address of the pool was drawn: asking for more would add none. */
+      poolDrawnInFull: boolean;
     }
   | { ok: false; reason: RoutingFailureReason; detail: string | null; dropped: DroppedAddress[] };
 
@@ -94,6 +118,12 @@ export interface RoutingDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   pauseMs?: number;
+  /**
+   * Where the routed matrix is kept. Without it the matrix goes to `storage`,
+   * which is how the tests and the replay script keep it; the page passes
+   * IndexedDB, because the matrix does not fit `localStorage`.
+   */
+  matrixStore?: MatrixStore;
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────
@@ -241,6 +271,43 @@ function removeUnreadableMatrices(storage: RoutingDeps['storage'], keep: string,
   }
 }
 
+async function readMatrix(deps: RoutingDeps, key: string, now: Date): Promise<StoredMatrix | null> {
+  const store = deps.matrixStore;
+  if (!store) return readStamped(deps.storage, key, now, isStoredMatrix);
+  try {
+    const raw = await store.get(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw) as Partial<Stamped<unknown>>;
+    return fresh(entry?.storedAt, now) && isStoredMatrix(entry.value) ? entry.value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeMatrix(deps: RoutingDeps, key: string, value: StoredMatrix, now: Date): Promise<void> {
+  const store = deps.matrixStore;
+  if (!store) {
+    removeUnreadableMatrices(deps.storage, key, now);
+    writeStamped(deps.storage, key, value, now);
+    return;
+  }
+  try {
+    for (const other of await store.keys()) {
+      if (other === key || !other.startsWith(MATRIX_FAMILY)) continue;
+      const raw = await store.get(other);
+      let keepIt = false;
+      try {
+        const entry = raw ? JSON.parse(raw) as Partial<Stamped<unknown>> : null;
+        keepIt = other.startsWith(MATRIX_PREFIX) && !!entry && fresh(entry.storedAt, now) && isStoredMatrix(entry.value);
+      } catch { /* does not parse: removed */ }
+      if (!keepIt) await store.remove(other);
+    }
+    await store.set(key, JSON.stringify({ storedAt: now.toISOString(), value }));
+  } catch {
+    // Store full or refused: the answer is asked again next time.
+  }
+}
+
 // ── The pipeline ────────────────────────────────────────────────────────────
 
 const mostCommon = (counts: Record<string, number>): string | null =>
@@ -264,10 +331,55 @@ function baseRouted(base: GeoPoint, matrix: RoutedMatrix): boolean {
   return keys.some(k => k.startsWith(`${key}>`)) && keys.some(k => k.endsWith(`>${key}`));
 }
 
+type DrawnVerification =
+  | { ok: true; kept: PoolAddress[]; dropped: DroppedAddress[]; checked: number; dataUpdated: string | null; cached: boolean; drawnInFull: boolean }
+  | { ok: false; detail: string };
+
+async function verifyDrawn(a: {
+  ordered: readonly PoolAddress[];
+  want: number;
+  deps: RoutingDeps;
+  now: () => Date;
+  pauseMs: number;
+  sleep: RoutingDeps['sleep'];
+  onProgress: ((p: RoutingProgress) => void) | undefined;
+}): Promise<DrawnVerification> {
+  const kept: PoolAddress[] = [];
+  const dropped: DroppedAddress[] = [];
+  let checked = 0;
+  let dataUpdated: string | null = null;
+  let cached = true;
+  let drawn = 0;
+  const total = Math.min(a.want, a.ordered.length);
+  while (kept.length < a.want && drawn < a.ordered.length) {
+    const chunk = a.ordered.slice(drawn, drawn + ROUTING_CHUNK);
+    const key = verificationCacheKey(chunk);
+    let v = readStamped(a.deps.storage, key, a.now(), isVerification);
+    if (!v) {
+      cached = false;
+      const base = kept.length + dropped.length;
+      const outcome = await verifyPool(chunk, a.deps.geocoder, {
+        pauseMs: a.pauseMs, sleep: a.sleep, onProgress: done => a.onProgress?.({ phase: 'verify', done: base + done, total: Math.max(total, base + chunk.length) }),
+      });
+      if (!outcome.ok) return { ok: false, detail: outcome.reason };
+      v = { kept: outcome.kept, dropped: outcome.dropped, checked: outcome.checked, dataUpdated: outcome.dataUpdated };
+      writeStamped(a.deps.storage, key, v, a.now());
+    }
+    kept.push(...v.kept);
+    dropped.push(...v.dropped);
+    checked += v.checked;
+    dataUpdated = dataUpdated ?? v.dataUpdated;
+    drawn += chunk.length;
+  }
+  return { ok: true, kept, dropped, checked, dataUpdated, cached, drawnInFull: drawn >= a.ordered.length };
+}
+
 export async function prepareRouting(args: {
   pool: readonly PoolAddress[];
   base: GeoPoint;
   deps: RoutingDeps;
+  /** How many verified addresses to route; `ROUTING_START_POINTS` when absent. Grown by `nextRoutingPoints`. */
+  want?: number;
   onProgress?: (progress: RoutingProgress) => void;
 }): Promise<RoutingOutcome> {
   const { pool, base, deps, onProgress } = args;
@@ -275,26 +387,20 @@ export async function prepareRouting(args: {
   const sleep = deps.sleep;
   const pauseMs = deps.pauseMs ?? SERVICE_PAUSE_MS;
 
-  // 1. Which addresses are real.
-  const vKey = verificationCacheKey(pool);
-  let verification = readStamped(deps.storage, vKey, now(), isVerification);
-  const verificationCached = verification !== null;
-  if (!verification) {
-    const outcome = await verifyPool(pool, deps.geocoder, {
-      pauseMs, sleep, onProgress: (done, total) => onProgress?.({ phase: 'verify', done, total }),
-    });
-    if (!outcome.ok) return { ok: false, reason: 'verification_failed', detail: outcome.reason, dropped: [] };
-    verification = outcome;
-    writeStamped(deps.storage, vKey, { kept: outcome.kept, dropped: outcome.dropped, checked: outcome.checked, dataUpdated: outcome.dataUpdated }, now());
-  }
+  // 1. Which addresses are real: drawn from the whole pool in a fixed order, a chunk at a time,
+  // until `want` of them are verified or the pool has no more.
+  const want = Math.max(MIN_ROUTED_POINTS, args.want ?? ROUTING_START_POINTS);
+  const ordered = selectRoutingPoints(pool, pool.length);
+  const verification = await verifyDrawn({ ordered, want, deps, now, pauseMs, sleep, onProgress });
+  if (!verification.ok) return { ok: false, reason: 'verification_failed', detail: verification.detail, dropped: [] };
   if (verification.kept.length < MIN_ROUTED_POINTS) {
     return { ok: false, reason: 'too_few_addresses', detail: String(verification.kept.length), dropped: verification.dropped };
   }
 
-  // 2. The roads between them.
-  const chosen = selectRoutingPoints(verification.kept, ROUTING_POINTS);
+  // 2. The roads between them: only the drawn points are routed.
+  const chosen = verification.kept;
   const mKey = matrixCacheKey([...chosen, base], base);
-  const stored = readStamped(deps.storage, mKey, now(), isStoredMatrix);
+  const stored = await readMatrix(deps, mKey, now());
   let matrix = stored ? fromStored(stored) : null;
   const matrixCached = matrix !== null;
   if (!matrix) {
@@ -305,8 +411,7 @@ export async function prepareRouting(args: {
     // A matrix with no measured leg at all is the service being away, not a result worth keeping.
     const keep = matrixCoverage(matrix).routed > 0 ? toStored(matrix) : null;
     if (keep) {
-      removeUnreadableMatrices(deps.storage, mKey, now());
-      writeStamped(deps.storage, mKey, keep, now());
+      await writeMatrix(deps, mKey, keep, now());
     }
   }
 
@@ -322,7 +427,9 @@ export async function prepareRouting(args: {
     ok: true,
     points,
     model: matrixTravelModel(matrix),
-    cached: { verification: verificationCached, matrix: matrixCached },
+    cached: { verification: verification.cached, matrix: matrixCached },
+    poolSize: ordered.length,
+    poolDrawnInFull: verification.drawnInFull,
     provenance: {
       points: matrix.points.length,
       routedPairs: cover.routed,

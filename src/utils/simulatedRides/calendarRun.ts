@@ -68,6 +68,8 @@ export interface CalendarSourcing {
   travel: TravelModel | undefined;
   provenance: RoutingProvenance | null;
   estimate: boolean;
+  /** True when every address of the city's pool was drawn: routing more would add none. */
+  poolDrawnInFull?: boolean;
 }
 
 export interface CalendarRunArgs {

@@ -6,6 +6,7 @@ import { emptyDriveSeconds, pickupDriveSeconds } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, pointKey, type TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress, SimRide, SimShift } from './types';
 import { noRealTrips } from './realTrips';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * Round 8, slice S5 (§3 and §12 classes 6, 7, 8 and 23).
@@ -22,11 +23,7 @@ import { noRealTrips } from './realTrips';
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const VEHICLES = [
   { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' },
   { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' },
@@ -44,7 +41,8 @@ const atBase = (p: GeoPoint) => pointKey(p) === pointKey(BASE);
 const NO_WAY_HOME: TravelModel = {
   source: 'test-no-way-home',
   measured: true,
-  drive: (from, to, hour) => (atBase(to) && !atBase(from) ? null : ROUTED.drive(from, to, hour)),
+  // No drive ends at the base, not even from it: the labels at the base are not pickups either, only where a ride can end.
+      drive: (from, to, hour) => (atBase(to) ? null : ROUTED.drive(from, to, hour)),
   ride: (from, to, hour) => (atBase(to) ? null : ROUTED.ride(from, to, hour)),
 };
 const NO_ROUTES: TravelModel = { source: 'test-router-down', measured: true, drive: () => null, ride: () => null };
@@ -202,10 +200,14 @@ describe('return to the base at shift end (D8: a company setting, off by default
 
   it('a shift whose last ride already ends at the base still records its return, as a drive of nothing (S9)', () => {
     // The base is a pool address and no road leads home from anywhere else, so every ride must end there.
-    const homePool: PoolAddress[] = [...POOL, { label: 'Betriebssitz, 42651 Solingen, Deutschland', ...BASE }];
+    // No address repeats in the month (14.12.2026), so the Betriebssitz is many labels at the one point
+    // (units of one building), and the town around it is small enough that a ride ends there often.
+    const town = syntheticPool(300, { zip: '42651', city: 'Solingen', center: BASE });
+    const homePool: PoolAddress[] = [...town, ...Array.from({ length: 40 }, (_, i) => ({ label: `Betriebssitz ${i + 1}, 42651 Solingen, Deutschland`, ...BASE }))];
     const onlyFromBase: TravelModel = {
       source: 'test-only-from-base', measured: true,
-      drive: (from, to, hour) => (atBase(to) && !atBase(from) ? null : ROUTED.drive(from, to, hour)),
+      // No drive ends at the base, not even from it: the labels at the base are not pickups either, only where a ride can end.
+      drive: (from, to, hour) => (atBase(to) ? null : ROUTED.drive(from, to, hour)),
       ride: ROUTED.ride,
     };
     const r = run({ pool: homePool, travel: onlyFromBase, returnToBase: true, month: 2, drivers: [DRIVERS[0]] });

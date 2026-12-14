@@ -31,7 +31,9 @@ export const en: PartialDictionary = {
   'nav.roles':              'Roles',
   'nav.billing':            'Subscription',
   'nav.settings':           'Settings',
-  'nav.section.finance':    'Finance',
+  'nav.section.finance':    'Finance & accounting',
+  'nav.section.office':     'Office',
+  'nav.section.fleet':      'Fleet management',
   'nav.section.general': 'General',
   'nav.section.management': 'Management',
   'nav.section.operations': 'Operations',
@@ -8124,4 +8126,13 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.settings.autoInfo': 'The company share and the calibration of fares to the month\'s real Uber revenue now run automatically and can no longer be configured. The fares show the gross price before Uber\'s commission: the month\'s real Uber revenue divided by (1 − the company share\'s rate), reached with fewer, pricier rides.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.planningFullSalaryComputed': 'Computed salary:',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.driverAssignmentFailed': 'The driver assignment could not be saved. The previous drivers are unchanged. Please reload the page and try again.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.cityTooSmall': 'The city has only {count} verified addresses, and a month with no repeated address needs more. Choose a larger city or fewer rides.',
 };

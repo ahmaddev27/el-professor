@@ -13,6 +13,7 @@ import { verifyMonth } from './monthVerification';
 import { readUnavailability, type VehicleUnavailabilityRow } from './vehicleAvailability';
 import type { GeoPoint, PoolAddress, SimRide, SimShift } from './types';
 import { noRealTrips } from './realTrips';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * Round 8, slice S4: the calendar month is led by the drivers. Each driver's
@@ -28,11 +29,7 @@ import { noRealTrips } from './realTrips';
 
 const ZONE = 'Europe/Berlin';
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const CAR_1 = '11111111-1111-4111-8111-111111111111';
 const CAR_2 = '22222222-2222-4222-8222-222222222222';
 const VEHICLES = [

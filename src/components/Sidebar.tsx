@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FileText, Users, DollarSign, Plus,
   Menu, X, UserCog, Receipt, Wallet, LogOut, Calculator,
   StickyNote, Car, Wrench, Shield, Settings, Bell, CalendarDays, CreditCard, ArrowLeft,
   Database, ListChecks, Download, BookOpen,
+  Briefcase, Banknote, Truck, SlidersHorizontal, ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCompanySettings } from '../contexts/CompanySettingsContext';
@@ -24,43 +25,58 @@ interface SidebarProps {
   isSupportAdmin: boolean;
 }
 
+type NavGroup = 'office' | 'finance' | 'fleet' | 'admin';
+
 interface NavItem {
   path: string;
   icon: React.ElementType;
   labelKey: TranslationKey;
   feature: FeatureKey;
-  // Set on the company list only; the admin list is one group of its own.
-  group?: 'general' | 'operations' | 'finance';
+  // The group the item sits under. An item with no `group` is a standalone row
+  // at the top of the sidebar (Übersicht, Fahrtenbuch, Monatsplanung). The
+  // admin-only items (ADMIN_ITEMS) carry no `group` and are folded into the
+  // `admin` heading at render time.
+  group?: NavGroup;
 }
 
-// Top-to-bottom order of the company sidebar's headings.
-const NAV_GROUPS: { group: NonNullable<NavItem['group']>; labelKey: TranslationKey }[] = [
-  { group: 'general', labelKey: 'nav.section.general' },
-  { group: 'operations', labelKey: 'nav.section.operations' },
-  { group: 'finance', labelKey: 'nav.section.finance' },
+// Top-to-bottom order of the company sidebar's collapsible headings (owner,
+// 14.12.2026). `admin` is the heading that Benachrichtigungen and the
+// administrator-only items (ADMIN_ITEMS) share; it renders only for an
+// administrator or a platform session viewing the company.
+const NAV_GROUPS: { group: NavGroup; labelKey: TranslationKey; icon: React.ElementType }[] = [
+  { group: 'office',  labelKey: 'nav.section.office',     icon: Briefcase },
+  { group: 'finance', labelKey: 'nav.section.finance',    icon: Banknote },
+  { group: 'fleet',   labelKey: 'nav.section.fleet',      icon: Truck },
+  { group: 'admin',   labelKey: 'nav.section.management', icon: SlidersHorizontal },
 ];
 
 export const NAV_ITEMS: NavItem[] = [
-  { path: '/overview',       icon: LayoutDashboard, labelKey: 'nav.overview',       feature: 'overview',       group: 'general' },
-  { path: '/belege',         icon: FileText,        labelKey: 'nav.belege',         feature: 'belege',         group: 'general' },
-  { path: '/fahrer',         icon: Users,           labelKey: 'nav.fahrer',         feature: 'fahrer',         group: 'operations' },
-  { path: '/cars',           icon: Car,             labelKey: 'nav.cars',           feature: 'fahrzeuge',      group: 'operations' },
-  { path: '/werkstatt',      icon: Wrench,          labelKey: 'nav.werkstatt',      feature: 'werkstatt',      group: 'operations' },
-  { path: '/abrechnung',     icon: Calculator,      labelKey: 'nav.abrechnung',     feature: 'abrechnung',     group: 'operations' },
-  { path: '/salaries',           icon: Wallet,      labelKey: 'nav.salaries',       feature: 'gehaelter',          group: 'operations' },
-  { path: '/notes',              icon: StickyNote,  labelKey: 'nav.notes',          feature: 'notizen',            group: 'operations' },
-  { path: '/benachrichtigungen', icon: Bell,        labelKey: 'nav.notifications',  feature: 'benachrichtigungen', group: 'operations' },
-  { path: '/dokumente',       icon: FileText,       labelKey: 'nav.documents',      feature: 'dokumente',      group: 'operations' },
-  { path: '/fahrtenbuch',     icon: BookOpen,       labelKey: 'doc.fahrtenbuch',    feature: 'dokumente',      group: 'operations' },
-  { path: '/company-planner', icon: CalendarDays,   labelKey: 'nav.planner',        feature: 'dokumente',      group: 'operations' },
+  // Standalone rows (no group), top of the sidebar.
+  { path: '/overview',        icon: LayoutDashboard, labelKey: 'nav.overview',    feature: 'overview'  },
+  { path: '/fahrtenbuch',     icon: BookOpen,        labelKey: 'doc.fahrtenbuch', feature: 'dokumente' },
+  { path: '/company-planner', icon: CalendarDays,    labelKey: 'nav.planner',     feature: 'dokumente' },
   // `/monatsplan` is listed only where it is meant to be seen — see
   // `monthlyPlanInNav`. The route is registered in every environment regardless.
   ...(monthlyPlanInNav(import.meta.env.VITE_DEPLOY_ENV, import.meta.env.DEV)
-    ? [{ path: '/monatsplan', icon: ListChecks, labelKey: 'nav.monthlyPlan' as const, feature: 'dokumente' as const, group: 'operations' as const }]
+    ? [{ path: '/monatsplan', icon: ListChecks, labelKey: 'nav.monthlyPlan' as const, feature: 'dokumente' as const }]
     : []),
+  // Büro
+  { path: '/belege',         icon: FileText,        labelKey: 'nav.belege',         feature: 'belege',         group: 'office' },
+  { path: '/notes',          icon: StickyNote,      labelKey: 'nav.notes',          feature: 'notizen',        group: 'office' },
+  // Finanzen & Buchhaltung
   { path: '/umsaetze',       icon: Plus,            labelKey: 'nav.umsaetze',       feature: 'umsaetze',       group: 'finance' },
   { path: '/fixkosten',      icon: Receipt,         labelKey: 'nav.fixkosten',      feature: 'fixkosten',      group: 'finance' },
   { path: '/bargeldbestand', icon: DollarSign,      labelKey: 'nav.bargeldbestand', feature: 'bargeldbestand', group: 'finance' },
+  { path: '/abrechnung',     icon: Calculator,      labelKey: 'nav.abrechnung',     feature: 'abrechnung',     group: 'finance' },
+  { path: '/salaries',       icon: Wallet,          labelKey: 'nav.salaries',       feature: 'gehaelter',      group: 'finance' },
+  { path: '/dokumente',      icon: FileText,        labelKey: 'nav.documents',      feature: 'dokumente',      group: 'finance' },
+  // Fuhrparkmanagement
+  { path: '/fahrer',         icon: Users,           labelKey: 'nav.fahrer',         feature: 'fahrer',         group: 'fleet' },
+  { path: '/cars',           icon: Car,             labelKey: 'nav.cars',           feature: 'fahrzeuge',      group: 'fleet' },
+  { path: '/werkstatt',      icon: Wrench,          labelKey: 'nav.werkstatt',      feature: 'werkstatt',      group: 'fleet' },
+  // Verwaltung — Benachrichtigungen is the one company item here; the rest come
+  // from ADMIN_ITEMS when the account is an administrator.
+  { path: '/benachrichtigungen', icon: Bell,        labelKey: 'nav.notifications',  feature: 'benachrichtigungen', group: 'admin' },
 ];
 
 // `feature: 'overview'` is this file's existing spelling for "on every plan":
@@ -77,6 +93,35 @@ export const ADMIN_ITEMS: NavItem[] = [
   { path: '/settings',       icon: Settings,   labelKey: 'nav.settings',      feature: 'overview' },
 ];
 
+// The expanded/collapsed state of the company sidebar's groups, remembered per
+// browser under its own key — separate from `ya-shell-collapsed`, which is the
+// rail's single shared choice (ui/sidebarRail.tsx). The value is the set of
+// collapsed group ids, so the default (no entry) is "all expanded".
+const SIDEBAR_GROUPS_STORAGE_KEY = 'ya-sidebar-groups';
+
+const readCollapsedGroups = (): Set<string> => {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY) : null;
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((value): value is string => typeof value === 'string'))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+const writeCollapsedGroups = (groups: Set<string>): void => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify([...groups]));
+    }
+  } catch {
+    /* a browser that refuses storage keeps the session's choice in memory only */
+  }
+};
+
 const Sidebar: React.FC<SidebarProps> = ({ isSupportAdmin }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { signOut, isSuperAdmin } = useAuth();
@@ -85,28 +130,49 @@ const Sidebar: React.FC<SidebarProps> = ({ isSupportAdmin }) => {
   const { can, companyModules } = usePlan();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   const handleLogout = async () => {
     await signOut();
     setIsMobileMenuOpen(false);
   };
 
-  // ── Presentation (phase 5) ────────────────────────────────────────────────
+  // ── Presentation ──────────────────────────────────────────────────────────
   //
   // `renderNavItem` keeps its permission gate — `can(item.feature)` and the
-  // early return — where it was; only the drawing below it moved. The hover and
-  // active colours were hand-painted through `style` and two imperative mouse
-  // handlers; they are token classes now, which is the whole of what changed.
+  // early return — where it was; only the drawing below it moved. The active
+  // row rides on the aria-current="page" NavLink sets.
   //
-  // The section rows are `text-fg-subtle`, the item rows `text-fg-muted`, and
-  // the active row is the design system's navigation fill (`bg-brand-soft`,
-  // `text-brand-text`) rather than the old filled accent pill.
+  // The groups are collapsible (owner, 14.12.2026): a group header is a button
+  // with the group icon, its name and a disclosure chevron; the group holding
+  // the active route is always open; the rest remember their last state per
+  // browser. The disclosure is only for the expanded pane and the drawer — in
+  // the rail a group stays a hairline with its items flat beneath it, exactly
+  // as before, so every rail behaviour is untouched.
 
   // The collapsible rail (owner, 27.11.2026): `rail` is true only on a wide
   // screen with the sidebar collapsed. Every item then hides its label and
   // keeps its name as an aria-label and a tooltip; see ui/sidebarRail.tsx.
   const { collapsed, rail, toggle: toggleCollapsed } = useSidebarRail();
   const railItemClass = rail ? 'justify-center px-0' : '';
+
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(readCollapsedGroups);
+  const toggleGroup = (group: string) => {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      writeCollapsedGroups(next);
+      return next;
+    });
+  };
+
+  const matchesPath = (routePath: string) => pathname === routePath || pathname.startsWith(`${routePath}/`);
+  const isGroupActive = (group: NavGroup) => {
+    const paths = NAV_ITEMS.filter(item => item.group === group).map(item => item.path);
+    if (group === 'admin') paths.push(...ADMIN_ITEMS.map(item => item.path));
+    return paths.some(matchesPath);
+  };
 
   const navItemClass = 'group flex h-9 w-full items-center gap-3 rounded-control border border-transparent px-2.5 text-[13.5px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus [@media(pointer:coarse)]:h-11';
 
@@ -170,6 +236,48 @@ const Sidebar: React.FC<SidebarProps> = ({ isSupportAdmin }) => {
     );
   };
 
+  const renderGroup = ({ group, labelKey, icon: GroupIcon }: typeof NAV_GROUPS[number]) => {
+    const rendered = NAV_ITEMS.filter(item => item.group === group).map(renderNavItem);
+    // The administrator-only items share the `admin` heading with Benachrichtigungen.
+    if (group === 'admin' && (isSupportAdmin || isViewingAsCompany)) {
+      rendered.push(...ADMIN_ITEMS.map(renderNavItem));
+    }
+    // A heading with every entry hidden is dropped, as the panel's sidebar does.
+    if (rendered.every(node => node === null)) return null;
+
+    // The rail keeps the old flat shape: a hairline, then the items.
+    if (rail) {
+      return (
+        <React.Fragment key={group}>
+          {sectionLabel(t(labelKey))}
+          {rendered}
+        </React.Fragment>
+      );
+    }
+
+    const regionId = `nav-group-${group}`;
+    // The group holding the active route is always open, whatever was stored.
+    const open = isGroupActive(group) || !collapsedGroups.has(group);
+    return (
+      <div key={group} className="pt-1">
+        <button
+          type="button"
+          onClick={() => toggleGroup(group)}
+          aria-expanded={open}
+          aria-controls={regionId}
+          className="group/section flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-xs font-medium text-fg-subtle transition-colors hover:text-fg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus [@media(pointer:coarse)]:py-2.5"
+        >
+          <GroupIcon size={15} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-start">{t(labelKey)}</span>
+          <ChevronDown size={15} className={cn('shrink-0 transition-transform duration-200', !open && '-rotate-90 rtl:rotate-90')} />
+        </button>
+        <div id={regionId} role="region" aria-label={t(labelKey)} hidden={!open} className="space-y-0.5 pt-0.5">
+          {rendered}
+        </div>
+      </div>
+    );
+  };
+
   const sidebarContent = (
     <div className={cn('flex h-full flex-col pb-[10px] pt-[14px] lg:motion-safe:transition-[padding] lg:motion-safe:duration-[280ms] lg:motion-safe:ease-glass', rail ? 'px-2' : 'px-[10px]')}>
       {/* Logo. Below `lg` the menu button is fixed over this row's left edge —
@@ -193,30 +301,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isSupportAdmin }) => {
 
       {/* Nav */}
       <nav className={cn('flex-1 space-y-0.5 overflow-y-auto py-2', rail && '[scrollbar-width:none]')}>
-        {NAV_GROUPS.map(({ group, labelKey }) => {
-          const rendered = NAV_ITEMS.filter(item => item.group === group).map(renderNavItem);
-          // A heading with every entry hidden is dropped, as the panel's sidebar does.
-          if (rendered.every(node => node === null)) return null;
-          return (
-            <React.Fragment key={group}>
-              {sectionLabel(t(labelKey))}
-              {rendered}
-            </React.Fragment>
-          );
-        })}
+        {/* Standalone rows (Übersicht, Fahrtenbuch, Monatsplanung), top of the sidebar. */}
+        {NAV_ITEMS.filter(item => !item.group).map(renderNavItem)}
 
-        {/* `isSupportAdmin` is the profile's `admin` role. A platform account
-            inside a company carries `viewer` on its profile and still belongs
-            here: these four screens are what a support session is opened for,
-            and `CompanyAdminRoute` decides the same question for the route
-            (3.4b). What may be *written* on them is the scope's business, and
-            the database's. */}
-        {(isSupportAdmin || isViewingAsCompany) && (
-          <>
-            {sectionLabel(t('nav.section.management'))}
-            {ADMIN_ITEMS.map(renderNavItem)}
-          </>
-        )}
+        {/* The collapsible groups, in order. */}
+        {NAV_GROUPS.map(renderGroup)}
 
         {/* Platform administration lives in its own shell at /admin and is
             deliberately absent from this sidebar. While a super admin is viewing a

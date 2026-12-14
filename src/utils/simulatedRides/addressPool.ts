@@ -97,16 +97,29 @@ export interface BuildPoolOptions {
 
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+export interface CityBox {
+  center: GeoPoint;
+  south: number;
+  north: number;
+  west: number;
+  east: number;
+}
+
+/** The city's centre and bounding box, from one Nominatim request. Shared with the Overpass pool. */
+export async function cityBoundingBox(city: string, fetchFn: FetchLike): Promise<CityBox> {
+  const found = await getJson(fetchFn, searchUrl({ q: city, limit: '1' }));
+  const home = found[0];
+  if (!home?.boundingbox) throw new PoolError('city_not_found', city);
+  const [south, north, west, east] = home.boundingbox.map(Number);
+  return { center: { lat: Number(home.lat), lon: Number(home.lon) }, south, north, west, east };
+}
+
 /** One request for the city, then one per query inside the city's box, a second apart. */
 export async function buildAddressPool(city: string, options: BuildPoolOptions): Promise<AddressPool> {
   const sleep = options.sleep ?? realSleep;
   const total = POOL_QUERIES.length + 1;
-  const found = await getJson(options.fetchFn, searchUrl({ q: city, limit: '1' }));
+  const { center, south, north, west, east } = await cityBoundingBox(city, options.fetchFn);
   options.onProgress?.(1, total);
-  const home = found[0];
-  if (!home?.boundingbox) throw new PoolError('city_not_found', city);
-  const [south, north, west, east] = home.boundingbox;
-  const center = { lat: Number(home.lat), lon: Number(home.lon) };
 
   const seen = new Map<string, PoolAddress>();
   for (const [i, word] of POOL_QUERIES.entries()) {

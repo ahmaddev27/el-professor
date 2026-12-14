@@ -17,6 +17,7 @@ import { buildFahrtenbuchZip, fahrtenbuchZipFileName } from './stundennachweisZi
 import { buildMonthReport } from './monthWorkbook';
 import { formatPlanHours } from '../monthlyPlanStundennachweis';
 import { getStundennachweisBlob } from '../stundennachweisPdfExport';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * One Stundennachweis per driver from the simulated month (brief 08.12.2026).
@@ -26,11 +27,7 @@ import { getStundennachweisBlob } from '../stundennachweisPdfExport';
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
-const POOL: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Solingen, Deutschland`,
-  lat: 51.1 + Math.floor(i / 8) * 0.0055,
-  lon: 7.0 + (i % 8) * 0.0085,
-}));
+const POOL: PoolAddress[] = syntheticPool(2500, { zip: '42651', city: 'Solingen', center: BASE });
 const VEHICLES = [
   { id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' },
   { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' },

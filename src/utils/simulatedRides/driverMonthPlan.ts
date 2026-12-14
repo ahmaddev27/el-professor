@@ -313,6 +313,7 @@ function noteConflicts(
   const out: DriverDiscrepancy[] = [];
   for (const b of blocking) {
     for (const o of obligations) {
+      if (b.id != null && b.id === o.id) continue;
       const dates = new Set<string>();
       for (const x of noteExclusionIntervals(b)) {
         for (const y of noteExclusionIntervals(o)) {

@@ -17,6 +17,7 @@ import {
 } from './monthClosing';
 import { verifyMonth } from './monthVerification';
 import type { GeoPoint, PoolAddress } from './types';
+import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * The calendar month's fares are the gross the customer paid (owner,
@@ -43,11 +44,7 @@ import type { GeoPoint, PoolAddress } from './types';
  */
 
 const BASE: GeoPoint = { lat: 51.172, lon: 7.085 };
-const POOL: PoolAddress[] = Array.from({ length: 120 }, (_, i) => ({
-  label: `Teststraße ${i + 1}, 42651 Teststadt, Deutschland`,
-  lat: 51.12 + Math.floor(i / 12) * 0.009,
-  lon: 7.02 + (i % 12) * 0.011,
-}));
+const POOL: PoolAddress[] = syntheticPool(4500, { zip: '42651', city: 'Teststadt', center: BASE, spread: 4 });
 const VEHICLES = [1, 2, 3, 4].map(i => ({
   id: `${String(i).repeat(8)}-${String(i).repeat(4)}-4${String(i).repeat(3)}-8${String(i).repeat(3)}-${String(i).repeat(12)}`,
   plate: `XX-TB${i}`,
@@ -95,7 +92,7 @@ const NET_UMSATZ_CENTS = 2_156_000;
  * next order is untouched when no gross-up applies, so a month without a share
  * setting still builds exactly this count.
  */
-const COMPLETED_4_10_0 = 1815;
+const COMPLETED_4_10_0 = 1400;
 
 const FIXED_30: ShareSetting = { mode: 'fixed', percent: 30 };
 
@@ -130,7 +127,7 @@ const band = (() => {
 
 describe('the calendar month shows the gross the customer paid (owner, 13.12.2026)', () => {
   it('is a new generator version', () => {
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.12.0');
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.14.0');
   });
 
   it('reaches umsatz / (1 - r) with fewer rides, each inside the measured band on average', () => {

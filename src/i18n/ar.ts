@@ -43,7 +43,9 @@ export const ar: PartialDictionary = {
   'nav.roles': 'الأدوار',
   'nav.billing': 'الاشتراك',
   'nav.settings': 'الإعدادات',
-  'nav.section.finance': 'المالية',
+  'nav.section.finance': 'المالية والمحاسبة',
+  'nav.section.office': 'المكتب',
+  'nav.section.fleet': 'إدارة الأسطول',
   'nav.section.general': 'عام',
   'nav.section.management': 'الإدارة',
   'nav.section.operations': 'التشغيل',
@@ -7727,4 +7729,7 @@ export const ar: PartialDictionary = {
   'rec2.breakdownNightLa1501Rate': 'علاوة الليل 0–4 عند بدء العمل قبل منتصف الليل (\u2066{percent}%\u2069)',
   'stn.step2.premiumHintAbs3': 'العلاوات (Zuschläge): العمل الليلي 23–6: \u2066+{night25}%\u2069، منها 0–4 عند بدء العمل قبل منتصف الليل: \u2066+{night40}%\u2069 | الأحد: \u2066+{sunday}%\u2069 | العطلة الرسمية بدلا من الأحد: \u2066+{holiday125}%\u2069 | 24 ديسمبر من الساعة 14 و25 و26 ديسمبر و1 مايو: \u2066+{holiday150}%\u2069 | علاوة الليل تضاف إلى الأحد والعطلة | السبت: بلا علاوة',
   'simrides.settings.autoInfo': 'يُحتسب حصة الشركة (Unternehmensanteil) ومعايرة الأجور على أرباح أوبر الحقيقية للشهر تلقائيًا الآن، ولم تعد قابلة للتعديل. تُظهر الأجور السعر الإجمالي قبل عمولة أوبر: أرباح أوبر الحقيقية للشهر مقسومة على (1 − نسبة حصة الشركة)، بعدد أقل من الرحلات وبسعر أعلى للرحلة.',
+  'fleet.planningFullSalaryComputed': 'الراتب المحسوب:',
+  'fleet.driverAssignmentFailed': 'تعذّر حفظ تعيين السائقين. يبقى السائقون السابقون كما هم. يُرجى إعادة تحميل الصفحة والمحاولة مرة أخرى.',
+  'simrides.cal.error.cityTooSmall': 'المدينة فيها {count} عنوانًا موثقًا فقط، وشهر بلا عنوان مكرر يحتاج إلى أكثر. اختر مدينة أكبر أو رحلات أقل.',
 };
