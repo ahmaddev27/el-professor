@@ -8203,4 +8203,7 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'fleet.planningFullSalaryComputed': 'Berechnetes Gehalt:',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.driverAssignmentFailed': 'Die Fahrerzuweisung konnte nicht gespeichert werden. Die bisherigen Fahrer bleiben unverändert. Bitte die Seite neu laden und erneut versuchen.',
 } as const;
