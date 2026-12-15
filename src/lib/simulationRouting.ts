@@ -85,6 +85,25 @@ export const MIN_ROUTED_POINTS = 8;
 /** Between two service calls, so the gateways' budgets (5 and 40 a second) are never at their ceiling. */
 export const SERVICE_PAUSE_MS = 300;
 
+/**
+ * Transient geocoder answers worth asking the same chunk again, mirroring the
+ * router's own retry (`RETRYABLE` in travelModel) plus the verify-only
+ * `not_answered`. A hard refusal — no session, no company, a bad request shape,
+ * a gateway our own config rejects — cannot heal by waiting, so it fails fast.
+ *
+ * 15.12.2026: a month verified for about an hour and a half, then one
+ * `function_unreachable` answer from the gateway ended the whole run with
+ * nothing kept. Routing already rode such a blip out; verification did not, and
+ * aborted on the first one. The geocoder's answers are deterministic for the
+ * same address, so re-asking a chunk keeps the pool byte-identical.
+ */
+const VERIFY_RETRYABLE: ReadonlySet<string> = new Set([
+  'function_unreachable', 'unreachable', 'timeout', 'rate_limited', 'service_error', 'server_error', 'bad_answer', 'not_answered',
+]);
+/** Extra attempts a transient chunk gets before the run gives up, and the pause between them. */
+export const VERIFY_RETRY_ATTEMPTS = 2;
+export const VERIFY_RETRY_DELAY_MS = 5_000;
+
 export type RoutingPhase = 'verify' | 'route';
 export interface RoutingProgress { phase: RoutingPhase; done: number; total: number }
 
@@ -358,9 +377,15 @@ async function verifyDrawn(a: {
     if (!v) {
       cached = false;
       const base = kept.length + dropped.length;
-      const outcome = await verifyPool(chunk, a.deps.geocoder, {
-        pauseMs: a.pauseMs, sleep: a.sleep, onProgress: done => a.onProgress?.({ phase: 'verify', done: base + done, total: Math.max(total, base + chunk.length) }),
-      });
+      const verifyOpts = {
+        pauseMs: a.pauseMs, sleep: a.sleep, onProgress: (done: number) => a.onProgress?.({ phase: 'verify', done: base + done, total: Math.max(total, base + chunk.length) }),
+      };
+      const pause = a.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+      let outcome = await verifyPool(chunk, a.deps.geocoder, verifyOpts);
+      for (let attempt = 0; !outcome.ok && VERIFY_RETRYABLE.has(outcome.reason) && attempt < VERIFY_RETRY_ATTEMPTS; attempt++) {
+        await pause(VERIFY_RETRY_DELAY_MS);
+        outcome = await verifyPool(chunk, a.deps.geocoder, verifyOpts);
+      }
       if (!outcome.ok) return { ok: false, detail: outcome.reason };
       v = { kept: outcome.kept, dropped: outcome.dropped, checked: outcome.checked, dataUpdated: outcome.dataUpdated };
       writeStamped(a.deps.storage, key, v, a.now());

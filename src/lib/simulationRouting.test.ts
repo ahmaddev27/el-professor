@@ -320,6 +320,72 @@ describe('route on demand: no fixed ceiling (14.12.2026)', () => {
   });
 });
 
+describe('a transient geocoder blip does not throw the whole run away (15.12.2026)', () => {
+  // The catastrophe of 15.12.2026: a month verified for about an hour and a half,
+  // then one `function_unreachable` answer from the gateway ended the whole run
+  // with nothing kept. Routing already retried such a blip; verification did not.
+  function flakyDeps(plan: { reason: 'function_unreachable' | 'rate_limited' | 'timeout' | 'not_authenticated'; failFirst: number }) {
+    const counts = { geocode: 0, route: 0 };
+    const byText = new Map(POOL.map(a => [a.label, a]));
+    const geocoder: GeocodeClient = {
+      geocode: async batch => {
+        counts.geocode += 1;
+        if (counts.geocode <= plan.failFirst) return { ok: false, reason: plan.reason };
+        return {
+          ok: true,
+          dataUpdated: '2026-10-01',
+          results: batch.map(q => {
+            const a = byText.get(q.text)!;
+            return { id: q.id, kind: 'located' as const, lat: a.lat, lon: a.lon, precision: 'exact' as const, osm: null };
+          }),
+        };
+      },
+    };
+    const router: TravelRouter = {
+      route: async (pairs): Promise<RouteBatchAnswer> => {
+        counts.route += 1;
+        return {
+          ok: true,
+          dataVersion: null,
+          results: pairs.map(p => {
+            const km = haversineKm(p.from, p.to) * 1.4;
+            const tenth = (x: number) => Math.round(x * 10) / 10;
+            return { id: p.id, kind: 'route' as const, durationSeconds: tenth((km / 30) * 3600 + 15), distanceMeters: tenth(km * 1000), snapMeters: [3, 3] as const };
+          }),
+        };
+      },
+    };
+    const storage = memoryStorage();
+    const deps = (): RoutingDeps => ({ geocoder, router, storage, sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z'), pauseMs: 0 });
+    return { counts, storage, deps };
+  }
+
+  it('retries a transient failure and finishes the run instead of aborting', async () => {
+    const s = flakyDeps({ reason: 'function_unreachable', failFirst: 1 });
+    const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.points).toHaveLength(80);
+    // The chunk that blipped was asked again (one extra geocode call), not abandoned.
+    expect(s.counts.geocode).toBeGreaterThan(1);
+  });
+
+  it('gives up when the geocoder stays away, and still reports the reason', async () => {
+    const s = flakyDeps({ reason: 'rate_limited', failFirst: 1000 });
+    const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
+    expect(out).toMatchObject({ ok: false, reason: 'verification_failed', detail: 'rate_limited' });
+    // It tried more than once before giving up.
+    expect(s.counts.geocode).toBeGreaterThan(1);
+  });
+
+  it('does not retry an authentication refusal: it cannot heal, so it fails on the first answer', async () => {
+    const s = flakyDeps({ reason: 'not_authenticated', failFirst: 1000 });
+    const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
+    expect(out).toMatchObject({ ok: false, reason: 'verification_failed', detail: 'not_authenticated' });
+    expect(s.counts.geocode).toBe(1);
+  });
+});
+
 describe('the cache keys', () => {
   it('the matrix key follows the routed points, not their order', () => {
     const points = POOL.slice(0, 5);
