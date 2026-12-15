@@ -163,6 +163,29 @@ describe('building the matrix', () => {
     const matrix = await buildRoutedMatrix(points, router, noSleep);
     expect(matrixCoverage(matrix).byReason).toEqual({ function_unreachable: 100 });
   });
+
+  it('reuses a leg given as known and does not route it again (15.12.2026)', async () => {
+    const full = await buildRoutedMatrix(points, slowRouter().router, noSleep);
+    const none = slowRouter();
+    const reused = await buildRoutedMatrix(points, none.router, { ...noSleep, known: { legs: full.legs, source: full.source } });
+    expect(none.calls).toHaveLength(0);
+    expect(reused.legs).toEqual(full.legs);
+    expect(reused.failures).toEqual(full.failures);
+    expect(reused.source).toBe(full.source);
+    expect(reused.points).toEqual(full.points);
+  });
+
+  it('routes only the pairs a partial known set is missing, and the union equals a full build (15.12.2026)', async () => {
+    const full = await buildRoutedMatrix(points, slowRouter().router, noSleep);
+    const allKeys = Object.keys(full.legs);
+    const half = Object.fromEntries(allKeys.slice(0, 60).map(k => [k, full.legs[k]]));
+    const partial = slowRouter();
+    const built = await buildRoutedMatrix(points, partial.router, { ...noSleep, known: { legs: half, source: full.source } });
+    expect(partial.calls.flat()).toHaveLength(allKeys.length - 60);
+    expect(built.legs).toEqual(full.legs);
+    expect(built.failures).toEqual(full.failures);
+    expect(built.source).toBe(full.source);
+  });
 });
 
 describe('choosing the routed points', () => {

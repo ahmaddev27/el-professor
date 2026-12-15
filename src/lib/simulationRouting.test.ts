@@ -52,7 +52,7 @@ const POOL_240: PoolAddress[] = Array.from({ length: 240 }, (_, i) => ({
 }));
 
 function setup(options: { locatable?: (a: PoolAddress) => boolean; routable?: (from: string, to: string) => boolean; geocodeDown?: boolean; pool?: PoolAddress[]; storage?: ReturnType<typeof memoryStorage> } = {}) {
-  const counts = { geocode: 0, route: 0 };
+  const counts = { geocode: 0, route: 0, routePairs: 0 };
   const byText = new Map((options.pool ?? POOL).map(a => [a.label, a]));
   const geocoder: GeocodeClient = {
     geocode: async batch => {
@@ -73,6 +73,7 @@ function setup(options: { locatable?: (a: PoolAddress) => boolean; routable?: (f
   const router: TravelRouter = {
     route: async (pairs): Promise<RouteBatchAnswer> => {
       counts.route += 1;
+      counts.routePairs += pairs.length;
       return {
         ok: true,
         dataVersion: null,
@@ -125,6 +126,36 @@ describe('prepareRouting', () => {
     for (const a of out.points.slice(0, 40)) {
       expect(out.model.drive(BASE, a, 8)).not.toBeNull();
       expect(out.model.drive(a, BASE, 8)).not.toBeNull();
+    }
+  });
+
+  it('a grown routed set reuses a cached smaller sibling instead of re-routing (15.12.2026)', async () => {
+    // The matrix key is the whole point-set, so growing `want` missed the cache
+    // and re-routed pairs a smaller run already held. A sibling's successful legs
+    // are reused, and the grown result is identical to a from-scratch build.
+    const storage = memoryStorage();
+    const small = setup({ pool: POOL_240, storage });
+    const first = await prepareRouting({ pool: POOL_240, base: BASE, deps: small.deps(), want: 120 });
+    expect(first.ok).toBe(true);
+    expect(small.counts.routePairs).toBeGreaterThan(0);
+
+    const alone = setup({ pool: POOL_240 });
+    const scratch = await prepareRouting({ pool: POOL_240, base: BASE, deps: alone.deps(), want: 240 });
+    expect(scratch.ok).toBe(true);
+    if (!scratch.ok) return;
+
+    const grown = setup({ pool: POOL_240, storage });
+    const reused = await prepareRouting({ pool: POOL_240, base: BASE, deps: grown.deps(), want: 240 });
+    expect(reused.ok).toBe(true);
+    if (!reused.ok) return;
+
+    expect(grown.counts.routePairs).toBeGreaterThan(0);
+    expect(grown.counts.routePairs).toBeLessThan(alone.counts.routePairs);
+    expect(reused.provenance.routedPairs).toBe(scratch.provenance.routedPairs);
+    expect(reused.provenance.points).toBe(scratch.provenance.points);
+    expect(reused.points.map(p => pointKey(p)).sort()).toEqual(scratch.points.map(p => pointKey(p)).sort());
+    for (const a of reused.points.slice(0, 20)) {
+      expect(reused.model.drive(BASE, a, 8)).toEqual(scratch.model.drive(BASE, a, 8));
     }
   });
 
@@ -324,7 +355,7 @@ describe('a transient geocoder blip does not throw the whole run away (15.12.202
   // The catastrophe of 15.12.2026: a month verified for about an hour and a half,
   // then one `function_unreachable` answer from the gateway ended the whole run
   // with nothing kept. Routing already retried such a blip; verification did not.
-  function flakyDeps(plan: { reason: 'function_unreachable' | 'rate_limited' | 'timeout' | 'not_authenticated'; failFirst: number }) {
+  function flakyDeps(plan: { reason: 'function_unreachable' | 'server_error' | 'not_authenticated'; failFirst: number }) {
     const counts = { geocode: 0, route: 0 };
     const byText = new Map(POOL.map(a => [a.label, a]));
     const geocoder: GeocodeClient = {
@@ -371,9 +402,9 @@ describe('a transient geocoder blip does not throw the whole run away (15.12.202
   });
 
   it('gives up when the geocoder stays away, and still reports the reason', async () => {
-    const s = flakyDeps({ reason: 'rate_limited', failFirst: 1000 });
+    const s = flakyDeps({ reason: 'server_error', failFirst: 1000 });
     const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
-    expect(out).toMatchObject({ ok: false, reason: 'verification_failed', detail: 'rate_limited' });
+    expect(out).toMatchObject({ ok: false, reason: 'verification_failed', detail: 'server_error' });
     // It tried more than once before giving up.
     expect(s.counts.geocode).toBeGreaterThan(1);
   });

@@ -327,6 +327,50 @@ async function writeMatrix(deps: RoutingDeps, key: string, value: StoredMatrix, 
   }
 }
 
+/** Every matrix key in the cache but `exclude`, from whichever backend holds them. */
+async function matrixKeys(deps: RoutingDeps, exclude: string): Promise<string[]> {
+  const store = deps.matrixStore;
+  if (store) return (await store.keys()).filter(k => k !== exclude && k.startsWith(MATRIX_PREFIX));
+  const storage = deps.storage;
+  if (!storage?.key || typeof storage.length !== 'number') return [];
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k && k !== exclude && k.startsWith(MATRIX_PREFIX)) keys.push(k);
+  }
+  return keys;
+}
+
+/**
+ * Every successful leg of every other fresh matrix in the cache, merged into one
+ * lookup by `legKey`. The matrix key is the whole point-set (`matrixCacheKey`),
+ * so a grown routed set never hit the cache and re-routed every pair a smaller
+ * sibling already held - the bulk of the hour-and-a-half run of 15.12.2026. A
+ * leg is the same two points either way and OSRM is deterministic within the
+ * cache's 90 days, so a reused leg equals a freshly routed one, as a full cache
+ * hit already assumes. Only successful legs are reused, never a stored failure
+ * (a sibling may hold a transient one, and re-routing a failed pair is both safe
+ * and still deterministic). The first sibling that holds a leg wins.
+ */
+async function knownLegsFromSiblings(deps: RoutingDeps, exclude: string, now: Date): Promise<{ legs: Record<string, RoutedMatrix['legs'][string]>; source?: string }> {
+  const legs: Record<string, RoutedMatrix['legs'][string]> = {};
+  let source: string | undefined;
+  try {
+    for (const key of await matrixKeys(deps, exclude)) {
+      const stored = await readMatrix(deps, key, now);
+      if (!stored) continue;
+      const matrix = fromStored(stored);
+      source = source ?? matrix.source;
+      for (const [leg, value] of Object.entries(matrix.legs)) {
+        if (!(leg in legs)) legs[leg] = value;
+      }
+    }
+  } catch {
+    // Any cache trouble: route from scratch, the answer is unchanged.
+  }
+  return { legs, source };
+}
+
 // ── The pipeline ────────────────────────────────────────────────────────────
 
 const mostCommon = (counts: Record<string, number>): string | null =>
@@ -429,9 +473,11 @@ export async function prepareRouting(args: {
   let matrix = stored ? fromStored(stored) : null;
   const matrixCached = matrix !== null;
   if (!matrix) {
+    const known = await knownLegsFromSiblings(deps, mKey, now());
     matrix = await buildRoutedMatrix([...chosen, base], deps.router, {
       pauseMs, sleep, now, onProgress: (done, total) => onProgress?.({ phase: 'route', done, total }),
       pairs: selectRoutingPairs(chosen, base, { near: ROUTING_NEAR, spread: ROUTING_SPREAD }),
+      known,
     });
     // A matrix with no measured leg at all is the service being away, not a result worth keeping.
     const keep = matrixCoverage(matrix).routed > 0 ? toStored(matrix) : null;
