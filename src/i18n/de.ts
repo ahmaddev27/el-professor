@@ -654,6 +654,8 @@ export const de = {
   'overview.drivers.rankingSub':    'Sortiert nach Nettoertrag',
   'overview.drivers.attention':     'Achtung',
   'overview.drivers.none':          'Keine Fahrerdaten',
+  'overview.showMore':              'Mehr anzeigen ({count})',
+  'overview.showLess':              'Weniger anzeigen',
   'overview.costs.title':           'Größte Ausgaben',
   'overview.costs.sub':             'Top Kostenpositionen im Monat',
   'overview.costs.total':           'Gesamt Kosten',
