@@ -52,7 +52,7 @@ const POOL_240: PoolAddress[] = Array.from({ length: 240 }, (_, i) => ({
 }));
 
 function setup(options: { locatable?: (a: PoolAddress) => boolean; routable?: (from: string, to: string) => boolean; geocodeDown?: boolean; pool?: PoolAddress[]; storage?: ReturnType<typeof memoryStorage> } = {}) {
-  const counts = { geocode: 0, route: 0 };
+  const counts = { geocode: 0, route: 0, routePairs: 0 };
   const byText = new Map((options.pool ?? POOL).map(a => [a.label, a]));
   const geocoder: GeocodeClient = {
     geocode: async batch => {
@@ -73,6 +73,7 @@ function setup(options: { locatable?: (a: PoolAddress) => boolean; routable?: (f
   const router: TravelRouter = {
     route: async (pairs): Promise<RouteBatchAnswer> => {
       counts.route += 1;
+      counts.routePairs += pairs.length;
       return {
         ok: true,
         dataVersion: null,
@@ -125,6 +126,36 @@ describe('prepareRouting', () => {
     for (const a of out.points.slice(0, 40)) {
       expect(out.model.drive(BASE, a, 8)).not.toBeNull();
       expect(out.model.drive(a, BASE, 8)).not.toBeNull();
+    }
+  });
+
+  it('a grown routed set reuses a cached smaller sibling instead of re-routing (15.12.2026)', async () => {
+    // The matrix key is the whole point-set, so growing `want` missed the cache
+    // and re-routed pairs a smaller run already held. A sibling's successful legs
+    // are reused, and the grown result is identical to a from-scratch build.
+    const storage = memoryStorage();
+    const small = setup({ pool: POOL_240, storage });
+    const first = await prepareRouting({ pool: POOL_240, base: BASE, deps: small.deps(), want: 120 });
+    expect(first.ok).toBe(true);
+    expect(small.counts.routePairs).toBeGreaterThan(0);
+
+    const alone = setup({ pool: POOL_240 });
+    const scratch = await prepareRouting({ pool: POOL_240, base: BASE, deps: alone.deps(), want: 240 });
+    expect(scratch.ok).toBe(true);
+    if (!scratch.ok) return;
+
+    const grown = setup({ pool: POOL_240, storage });
+    const reused = await prepareRouting({ pool: POOL_240, base: BASE, deps: grown.deps(), want: 240 });
+    expect(reused.ok).toBe(true);
+    if (!reused.ok) return;
+
+    expect(grown.counts.routePairs).toBeGreaterThan(0);
+    expect(grown.counts.routePairs).toBeLessThan(alone.counts.routePairs);
+    expect(reused.provenance.routedPairs).toBe(scratch.provenance.routedPairs);
+    expect(reused.provenance.points).toBe(scratch.provenance.points);
+    expect(reused.points.map(p => pointKey(p)).sort()).toEqual(scratch.points.map(p => pointKey(p)).sort());
+    for (const a of reused.points.slice(0, 20)) {
+      expect(reused.model.drive(BASE, a, 8)).toEqual(scratch.model.drive(BASE, a, 8));
     }
   });
 
@@ -317,6 +348,72 @@ describe('route on demand: no fixed ceiling (14.12.2026)', () => {
       want = next;
     }
     expect(want).toBeGreaterThan(10_000);
+  });
+});
+
+describe('a transient geocoder blip does not throw the whole run away (15.12.2026)', () => {
+  // The catastrophe of 15.12.2026: a month verified for about an hour and a half,
+  // then one `function_unreachable` answer from the gateway ended the whole run
+  // with nothing kept. Routing already retried such a blip; verification did not.
+  function flakyDeps(plan: { reason: 'function_unreachable' | 'server_error' | 'not_authenticated'; failFirst: number }) {
+    const counts = { geocode: 0, route: 0 };
+    const byText = new Map(POOL.map(a => [a.label, a]));
+    const geocoder: GeocodeClient = {
+      geocode: async batch => {
+        counts.geocode += 1;
+        if (counts.geocode <= plan.failFirst) return { ok: false, reason: plan.reason };
+        return {
+          ok: true,
+          dataUpdated: '2026-10-01',
+          results: batch.map(q => {
+            const a = byText.get(q.text)!;
+            return { id: q.id, kind: 'located' as const, lat: a.lat, lon: a.lon, precision: 'exact' as const, osm: null };
+          }),
+        };
+      },
+    };
+    const router: TravelRouter = {
+      route: async (pairs): Promise<RouteBatchAnswer> => {
+        counts.route += 1;
+        return {
+          ok: true,
+          dataVersion: null,
+          results: pairs.map(p => {
+            const km = haversineKm(p.from, p.to) * 1.4;
+            const tenth = (x: number) => Math.round(x * 10) / 10;
+            return { id: p.id, kind: 'route' as const, durationSeconds: tenth((km / 30) * 3600 + 15), distanceMeters: tenth(km * 1000), snapMeters: [3, 3] as const };
+          }),
+        };
+      },
+    };
+    const storage = memoryStorage();
+    const deps = (): RoutingDeps => ({ geocoder, router, storage, sleep: async () => {}, now: () => new Date('2026-10-29T10:00:00Z'), pauseMs: 0 });
+    return { counts, storage, deps };
+  }
+
+  it('retries a transient failure and finishes the run instead of aborting', async () => {
+    const s = flakyDeps({ reason: 'function_unreachable', failFirst: 1 });
+    const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.points).toHaveLength(80);
+    // The chunk that blipped was asked again (one extra geocode call), not abandoned.
+    expect(s.counts.geocode).toBeGreaterThan(1);
+  });
+
+  it('gives up when the geocoder stays away, and still reports the reason', async () => {
+    const s = flakyDeps({ reason: 'server_error', failFirst: 1000 });
+    const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
+    expect(out).toMatchObject({ ok: false, reason: 'verification_failed', detail: 'server_error' });
+    // It tried more than once before giving up.
+    expect(s.counts.geocode).toBeGreaterThan(1);
+  });
+
+  it('does not retry an authentication refusal: it cannot heal, so it fails on the first answer', async () => {
+    const s = flakyDeps({ reason: 'not_authenticated', failFirst: 1000 });
+    const out = await prepareRouting({ pool: POOL, base: BASE, deps: s.deps() });
+    expect(out).toMatchObject({ ok: false, reason: 'verification_failed', detail: 'not_authenticated' });
+    expect(s.counts.geocode).toBe(1);
   });
 });
 

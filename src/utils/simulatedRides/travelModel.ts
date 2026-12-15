@@ -248,6 +248,14 @@ export interface MatrixOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Route only these ordered pairs (see `selectRoutingPairs`); every ordered pair of `points` when absent. */
   pairs?: readonly RoutingPair[];
+  /**
+   * Legs already measured, keyed by `legKey`, reused instead of routing them
+   * again - the same two points are the same deterministic OSRM drive, so a
+   * requested pair found here is not asked of the router and everything else is
+   * routed as before. Pass only successful legs. `source` labels the matrix when
+   * every requested pair was reused and nothing was routed.
+   */
+  known?: { legs: Readonly<Record<string, TravelLeg>>; source?: string };
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -270,12 +278,20 @@ export async function buildRoutedMatrix(
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
   const pairs = options.pairs ? givenPairs(options.pairs) : everyPair(points);
+  const known = options.known?.legs ?? {};
 
   const legs: Record<string, TravelLeg> = {};
   const failures: Record<string, string> = {};
+  // A requested pair already measured is reused, not routed again; the rest is routed.
+  const toRoute = pairs.filter(p => {
+    const leg = known[p.id];
+    if (leg) { legs[p.id] = leg; return false; }
+    return true;
+  });
   let dataVersion: string | null = null;
-  let done = 0;
   const total = pairs.length;
+  let done = total - toRoute.length;
+  if (done > 0) options.onProgress?.(done, total);
 
   const ask = async (batch: typeof pairs): Promise<void> => {
     const routePairs: RoutePair[] = batch.map((p, n) => ({ id: String(n), from: asRoutePoint(p.from), to: asRoutePoint(p.to) }));
@@ -297,15 +313,15 @@ export async function buildRoutedMatrix(
     });
   };
 
-  for (let i = 0; i < pairs.length; i += MAX_PAIRS_PER_CALL) {
+  for (let i = 0; i < toRoute.length; i += MAX_PAIRS_PER_CALL) {
     if (i > 0 && options.pauseMs) await sleep(options.pauseMs);
-    const batch = pairs.slice(i, i + MAX_PAIRS_PER_CALL);
+    const batch = toRoute.slice(i, i + MAX_PAIRS_PER_CALL);
     await ask(batch);
     done += batch.length;
     options.onProgress?.(done, total);
   }
 
-  const retry = pairs.filter(p => RETRYABLE.has(failures[p.id] ?? ''));
+  const retry = toRoute.filter(p => RETRYABLE.has(failures[p.id] ?? ''));
   if (retry.length > 0) {
     await sleep(options.retryDelayMs ?? 5000);
     for (let i = 0; i < retry.length; i += MAX_PAIRS_PER_CALL) {
@@ -315,7 +331,7 @@ export async function buildRoutedMatrix(
   }
 
   return {
-    source: osrmSourceLabel(dataVersion),
+    source: dataVersion !== null ? osrmSourceLabel(dataVersion) : (options.known?.source ?? osrmSourceLabel(null)),
     computedAt: now().toISOString(),
     points: points.map(p => ({ lat: p.lat, lon: p.lon })),
     legs,

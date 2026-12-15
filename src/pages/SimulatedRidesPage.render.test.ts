@@ -1,7 +1,7 @@
 import { createMemoryMatrixStore } from '../lib/matrixStore';
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeSupabase } from '../test-utils/fakeSupabase';
 import { MemoryRouter } from 'react-router-dom';
 import { Card } from '../components/ui';
@@ -274,6 +274,15 @@ async function chooseFebruary(renderer: ReactTestRenderer) {
 }
 
 describe('SimulatedRidesPage, calendar mode', () => {
+  // Determinism (15.12.2026): the calendar-generate tests below run the REAL generator over the
+  // 2500-address pool with the real routing loop. Under the zero-address-repeat rule (14.12.2026) a
+  // February whose completed rides need more distinct addresses than the first routed set
+  // (ROUTING_START_POINTS) holds makes the page grow the routed set and regenerate with a fresh run
+  // seed - a second generateFullMonth. These tests assert a single generation, so the run seed is
+  // pinned (via crypto.getRandomValues, which drawRunSeed reads) to a value whose February fits one
+  // routing round. The seed-variation test overrides this with its own crypto spy.
+  const FIXED_RUN_BITS = 2; // drawRunSeed -> (bits >>> 1) = 1; a February that fits one routing round
+  let cryptoSpy: { mockRestore: () => void } | undefined;
   beforeEach(() => {
     world.noteError = false;
     world.realTrips = [];
@@ -308,6 +317,15 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.runSeeds.length = 0;
     world.language = 'de';
     world.imports = 0;
+    cryptoSpy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
+      array[0] = FIXED_RUN_BITS;
+      return array;
+    }) as typeof globalThis.crypto.getRandomValues);
+  });
+
+  afterEach(() => {
+    cryptoSpy?.mockRestore();
+    cryptoSpy = undefined;
   });
 
   it('offers no share of its own before generating, then 28 days for February 2026 and a downloadable report', async () => {
