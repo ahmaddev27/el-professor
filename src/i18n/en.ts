@@ -644,6 +644,8 @@ export const en: PartialDictionary = {
   'overview.drivers.rankingSub':    'Sorted by net yield',
   'overview.drivers.attention':     'Attention',
   'overview.drivers.none':          'No driver data',
+  'overview.showMore':              'Show more ({count})',
+  'overview.showLess':              'Show less',
   'overview.costs.title':           'Largest expenses',
   'overview.costs.sub':             'Top cost items for the month',
   'overview.costs.total':           'Total costs',

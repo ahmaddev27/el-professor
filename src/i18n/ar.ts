@@ -597,6 +597,8 @@ export const ar: PartialDictionary = {
   'overview.drivers.rankingSub': 'مرتب حسب الإيراد الصافي',
   'overview.drivers.attention': 'تنبيه',
   'overview.drivers.none': 'لا توجد بيانات سائقين',
+  'overview.showMore': 'عرض المزيد ({count})',
+  'overview.showLess': 'عرض أقل',
   'overview.costs.title': 'أكبر المصروفات',
   'overview.costs.sub': 'أعلى بنود التكاليف في الشهر',
   'overview.costs.total': 'إجمالي التكاليف',
