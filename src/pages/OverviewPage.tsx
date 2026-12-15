@@ -7,7 +7,7 @@ import { Receipt, Driver, Income } from '../types/receipt';
 import {
   TrendingUp, TrendingDown, DollarSign, Users, Calendar, BarChart3,
   ArrowUpRight, ArrowDownRight, Wallet, Receipt as ReceiptIcon, Target,
-  ChevronRight, AlertTriangle, CheckCircle, Wrench, FileText, Plus,
+  ChevronRight, ChevronDown, AlertTriangle, CheckCircle, Wrench, FileText, Plus,
   AlertCircle, Info, Zap, CreditCard, Building2 as Building2Icon,
   ShieldX, ShieldAlert,
 } from 'lucide-react';
@@ -90,6 +90,10 @@ const OverviewPage: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState<string>(format(new Date(), 'yyyy-MM'));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The ranking and the open-salaries table show a first slice and expand
+  // downward on demand, so a long fleet does not bury the rest of the page.
+  const [showAllDrivers, setShowAllDrivers] = useState(false);
+  const [showAllSalaries, setShowAllSalaries] = useState(false);
 
   /*
     `planLoading` is in the condition, not only in the dependency list, and
@@ -936,7 +940,7 @@ const OverviewPage: React.FC = () => {
             <ModuleOffNotice moduleKeys={panelOff('driverRanking')} />
           ) : driverPerformance.length > 0 ? (
             <div className="space-y-2.5">
-              {driverPerformance.map((driver, idx) => {
+              {(showAllDrivers ? driverPerformance : driverPerformance.slice(0, RANKING_COLLAPSED)).map((driver, idx) => {
                 const maxUmsatz = Math.max(...driverPerformance.map(d => d.umsatz), 1);
                 const barPct = Math.max((driver.umsatz / maxUmsatz) * 100, 0);
                 const isTop = idx === 0;
@@ -978,6 +982,18 @@ const OverviewPage: React.FC = () => {
                   </div>
                 );
               })}
+              {driverPerformance.length > RANKING_COLLAPSED && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllDrivers(v => !v)}
+                  className={`flex w-full items-center justify-center gap-1.5 rounded-tile border border-transparent py-2 text-xs font-semibold text-brand-text hover:bg-sunken motion-safe:transition-colors [@media(pointer:coarse)]:min-h-10 ${FOCUS_RING}`}
+                >
+                  {showAllDrivers
+                    ? t('overview.showLess')
+                    : t('overview.showMore', { count: driverPerformance.length - RANKING_COLLAPSED })}
+                  <ChevronDown size={14} aria-hidden className={`motion-safe:transition-transform ${showAllDrivers ? 'rotate-180' : ''}`} />
+                </button>
+              )}
             </div>
           ) : (
             <div className="flex h-32 items-center justify-center text-sm text-fg-subtle">{t('overview.drivers.none')}</div>
@@ -1117,7 +1133,7 @@ const OverviewPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {salaryAlerts.map(alert => (
+                {(showAllSalaries ? salaryAlerts : salaryAlerts.slice(0, SALARIES_COLLAPSED)).map(alert => (
                   <tr
                     key={alert.id}
                     className="border-b border-line motion-safe:transition-colors hover:bg-sunken"
@@ -1161,6 +1177,18 @@ const OverviewPage: React.FC = () => {
               </tfoot>
             </table>
           </div>
+          {salaryAlerts.length > SALARIES_COLLAPSED && (
+            <button
+              type="button"
+              onClick={() => setShowAllSalaries(v => !v)}
+              className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-tile border border-transparent py-2 text-xs font-semibold text-brand-text hover:bg-sunken motion-safe:transition-colors [@media(pointer:coarse)]:min-h-10 ${FOCUS_RING}`}
+            >
+              {showAllSalaries
+                ? t('overview.showLess')
+                : t('overview.showMore', { count: salaryAlerts.length - SALARIES_COLLAPSED })}
+              <ChevronDown size={14} aria-hidden className={`motion-safe:transition-transform ${showAllSalaries ? 'rotate-180' : ''}`} />
+            </button>
+          )}
         </Panel>
       )}
 
@@ -1244,6 +1272,11 @@ const OverviewPage: React.FC = () => {
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+
+// How many rows the ranking and the open-salaries table show before the
+// "show more" toggle; the rest expand downward in place.
+const RANKING_COLLAPSED = 5;
+const SALARIES_COLLAPSED = 10;
 
 // Series colours by token: a Recharts prop takes a string, and `rgb(var(--…))`
 // resolves in SVG attributes. The grid uses the line token with its own alpha.
