@@ -518,7 +518,16 @@ export type FullMonthFailure =
   | { kind: 'settings'; problem: SettingsProblem }
   | { kind: 'options'; problem: NonNullable<ReturnType<typeof marginProblem>> }
   | { kind: 'month_out_of_range' }
-  | { kind: 'address_pool_too_small' };
+  | {
+      kind: 'address_pool_too_small';
+      /**
+       * How far the month got before the pool ran out (16.12.2026): the addresses it had
+       * used and the share of the month's planned duty minutes it had reached. Absent when
+       * no shift was built. The page reads it to ask for a routed set the whole month can
+       * use, instead of growing the set a step at a time; the month itself never reads it.
+       */
+      reached?: { labels: number; plannedShare: number };
+    };
 
 interface Busy {
   start: number;
@@ -663,7 +672,9 @@ export function generateFullMonth(input: FullMonthInput): FullMonthOutcome {
   const basis = grossUpBasisOf(input);
   if (!basis) return runFullMonth(input, { grossUp: null });
   const before = countCompletedRides(input, 1);
-  if (before === null) return runFullMonth(input, { grossUp: null });
+  // Until the rides are numbered the count at the factor 1 draws exactly what the
+  // full pass would, so a month it refuses is answered as it stands, not built again.
+  if (!('completed' in before)) return before;
   // Fewer, dearer rides: as many as the gross target over a mean fare. The mean
   // is the company's own measured band; without one it is the month's own
   // fares at its tariff, before calibration (4.12.0), so neither a band nor a
@@ -710,7 +721,7 @@ export function generateFullMonth(input: FullMonthInput): FullMonthOutcome {
 function probeWaitScales(input: FullMonthInput, target: number, before: number): { scale: number; count: number }[] {
   const probes = [{ scale: 1, count: before }];
   const ladder = GROSS_UP_WAIT_SCALES;
-  const strongest = countCompletedRides(input, ladder[ladder.length - 1])?.completed ?? null;
+  const strongest = completedOf(countCompletedRides(input, ladder[ladder.length - 1]));
   if (strongest === null) return probes;
   probes.push({ scale: ladder[ladder.length - 1], count: strongest });
   if (strongest >= target) return probes;
@@ -719,7 +730,7 @@ function probeWaitScales(input: FullMonthInput, target: number, before: number):
   let below = ladder.length - 1;
   while (below - above > 1) {
     const mid = Math.floor((above + below) / 2);
-    const count = countCompletedRides(input, ladder[mid])?.completed ?? null;
+    const count = completedOf(countCompletedRides(input, ladder[mid]));
     if (count === null) break;
     probes.push({ scale: ladder[mid], count });
     if (count === target) break;
@@ -735,11 +746,12 @@ interface MonthCount {
   fareCents: number;
 }
 
-/** The completed rides a month would have with this wait factor, or null when it cannot be built. */
-function countCompletedRides(input: FullMonthInput, waitMedianScale: number): MonthCount | null {
-  const out = runFullMonth(input, { grossUp: null, waitMedianScale, countOnly: true });
-  return 'completed' in out ? out : null;
+/** The completed rides a month would have with this wait factor, or the month's refusal when it cannot be built. */
+function countCompletedRides(input: FullMonthInput, waitMedianScale: number): MonthCount | FullMonthOutcome {
+  return runFullMonth(input, { grossUp: null, waitMedianScale, countOnly: true });
 }
+
+const completedOf = (count: MonthCount | FullMonthOutcome): number | null => ('completed' in count ? count.completed : null);
 
 interface MonthPass {
   /** The gross-up to apply, without the count the pass itself produces. */
@@ -830,6 +842,15 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     realTripDays: input.realTrips?.days ?? input.realTripDays,
   }));
   const planByDriver = new Map(driverPlans.map(p => [p.driverId, p]));
+  // The month's planned duty minutes, and the minutes of the duties tried so far: what a
+  // refused month reports as the share it reached.
+  let plannedMinutesTotal = 0;
+  for (const d of pool) {
+    for (const day of planByDriver.get(d.id)?.days ?? []) {
+      if (day.status === 'planned' && day.plannedMinutes > 0) plannedMinutesTotal += day.plannedMinutes;
+    }
+  }
+  let plannedMinutesTried = 0;
   const dayPlanOf = new Map(driverPlans.flatMap(p => p.days.map(d => [`${p.driverId}|${d.date}`, d] as const)));
   const unavailability = input.vehicleUnavailability ?? [];
   const missed = new Map<string, { date: string; reason: CapacityReason }[]>();
@@ -887,6 +908,9 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   }
 
   for (const day of period) {
+    // The flag is never cleared and refuses the month below, so nothing after the
+    // shift that ran out can change the answer: it is not built (16.12.2026).
+    if (ctx.addressUse?.exhausted) break;
     for (const duty of noteDutiesOn.get(day.day) ?? []) {
       for (const shift of duty.shifts) {
         month.shifts.push(shift);
@@ -976,6 +1000,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     // The typed duties hold their vehicles' shifts for the day like any other duty (one per duty, a break between two parts included).
     for (const duty of noteDutiesOn.get(day.day) ?? []) shiftsOn.set(duty.vehicle.plate, (shiftsOn.get(duty.vehicle.plate) ?? 0) + 1);
     for (const { driver, plan: dayPlan } of planned) {
+      if (ctx.addressUse?.exhausted) break;
       const binding = boundOf(driver.id);
       // Simulated duties give way to typed ones in the week: what the week's 2880 minutes have left after the typed duties
       // and the simulated ones already placed (chronological, so the later days give way). Without typed rides the map is empty.
@@ -986,6 +1011,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
         refusals.push({ day: day.day, reason: 'driver_not_needed', driverId: driver.id });
         continue;
       }
+      plannedMinutesTried += plan.plannedMinutes;
       const placed = placeDriverShift({
         binding,
         ctx,
@@ -1075,7 +1101,12 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   }
   // No address repeats in a calendar month (owner, 14.12.2026): a shift cut short because
   // every address it could still use was taken refuses the month, it is never finished with a repeat.
-  if (ctx.addressUse?.exhausted) return { ok: false, failure: { kind: 'address_pool_too_small' } };
+  if (ctx.addressUse?.exhausted) {
+    const reached = plannedMinutesTried > 0 && plannedMinutesTotal > 0
+      ? { labels: ctx.addressUse.labels.size, plannedShare: Math.min(1, plannedMinutesTried / plannedMinutesTotal) }
+      : null;
+    return { ok: false, failure: { kind: 'address_pool_too_small', ...(reached ? { reached } : {}) } };
+  }
   const driverOutcomes = driverPlans.map(plan => outcomeOf(plan, month.shifts, missed.get(plan.driverId) ?? []));
 
   // A cancellation earns nothing unless the tenant says so (decision 3 of

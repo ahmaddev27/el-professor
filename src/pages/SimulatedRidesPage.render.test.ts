@@ -6,6 +6,7 @@ import { createFakeSupabase } from '../test-utils/fakeSupabase';
 import { MemoryRouter } from 'react-router-dom';
 import { Card } from '../components/ui';
 import { syntheticPool } from '../test-utils/syntheticPool';
+import { nextRoutingPoints, routingPointsAfterRefusal, ROUTING_START_POINTS } from '../lib/simulationRouting';
 
 // A month over a 1500-point routed matrix is real work; the default 5 s is for a unit.
 vi.setConfig({ testTimeout: 120_000 });
@@ -42,6 +43,9 @@ const world = vi.hoisted(() => ({
   matrixStore: null as unknown as import('../lib/matrixStore').MatrixStore,
   injectViolation: false,
   generateCalls: 0,
+  /** 16.12.2026: the routed set each round asked for, and a refusal to answer the first generation with. */
+  routingWants: [] as (number | undefined)[],
+  refuseFirstWith: null as { labels: number; plannedShare: number } | null,
   /** What the screen handed the generator as its base. */
   bases: [] as { base: { lat: number; lon: number }; source: unknown; label: unknown }[],
   savedBase: true,
@@ -182,7 +186,13 @@ vi.mock('../lib/travelRouteClient', async () => {
 // The real pipeline, minus the 300 ms the gateways need between calls.
 vi.mock('../lib/simulationRouting', async importActual => {
   const actual = await importActual<typeof import('../lib/simulationRouting')>();
-  return { ...actual, prepareRouting: (a: Parameters<typeof actual.prepareRouting>[0]) => actual.prepareRouting({ ...a, deps: { ...a.deps, pauseMs: 0 } }) };
+  return {
+    ...actual,
+    prepareRouting: (a: Parameters<typeof actual.prepareRouting>[0]) => {
+      world.routingWants.push(a.want);
+      return actual.prepareRouting({ ...a, deps: { ...a.deps, pauseMs: 0 } });
+    },
+  };
 });
 vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
   const actual = await importActual<typeof import('../utils/simulatedRides/fullMonth')>();
@@ -190,6 +200,9 @@ vi.mock('../utils/simulatedRides/fullMonth', async importActual => {
     ...actual,
     generateFullMonth: (input: Parameters<typeof actual.generateFullMonth>[0]) => {
       world.generateCalls += 1;
+      if (world.refuseFirstWith && world.generateCalls === 1) {
+        return { ok: false, failure: { kind: 'address_pool_too_small', reached: world.refuseFirstWith } } as ReturnType<typeof actual.generateFullMonth>;
+      }
       world.bases.push({ base: input.base, source: input.baseSource, label: input.baseLabel });
       world.generatorSettings.push({ shareSetting: input.shareSetting, returnToBase: input.returnToBase });
       world.runSeeds.push(input.seed);
@@ -297,6 +310,8 @@ describe('SimulatedRidesPage, calendar mode', () => {
     world.matrixStore = createMemoryMatrixStore();
     world.injectViolation = false;
     world.generateCalls = 0;
+    world.routingWants = [];
+    world.refuseFirstWith = null;
     world.bases.length = 0;
     world.savedBase = true;
     world.address = { city: 'Demostadt' };
@@ -617,6 +632,19 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(trips.map(c => c.op)).toEqual(['select']);
     expect(trips[0].filters).toEqual(expect.arrayContaining(['eq:is_simulated', 'gte:trip_date', 'lte:trip_date']));
     expect(world.generateCalls).toBe(1);
+  });
+
+  it('after a month refused on the first routed set, asks once for what the month said it will use (16.12.2026)', async () => {
+    // The refusal says it used 1080 addresses by a quarter of the planned duty: the page asks
+    // for that month in one step, not for the next step of the 1.6 climb.
+    world.refuseFirstWith = { labels: 1080, plannedShare: 0.25 };
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
+    expect(world.generateCalls).toBe(2);
+    expect(world.routingWants).toEqual([ROUTING_START_POINTS, routingPointsAfterRefusal(ROUTING_START_POINTS, world.refuseFirstWith)]);
+    expect(world.routingWants[1]).toBeGreaterThan(nextRoutingPoints(ROUTING_START_POINTS));
   });
 
   const typedRow = (over: Record<string, unknown> = {}) => ({
