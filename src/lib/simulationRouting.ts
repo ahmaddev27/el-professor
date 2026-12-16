@@ -79,6 +79,39 @@ const ROUTING_GROWTH = 1.6;
 export function nextRoutingPoints(want: number): number {
   return Math.ceil((want * ROUTING_GROWTH) / ROUTING_CHUNK) * ROUTING_CHUNK;
 }
+
+/**
+ * The margin on a refused month's estimate (16.12.2026). The month is refused once no
+ * more than a tenth of the routed set is free (`EXHAUSTED_FREE_SHARE`), so it needs
+ * 1/0.9 of what it uses; the estimate measured 0.88 to 1.14 of what the month used on
+ * even draws of one town (`zeroRepeat.test.ts`). 1.3 covers both.
+ */
+const REFUSAL_MARGIN = 1.3;
+
+/**
+ * The size to ask for after a month was refused on `want` routed addresses (16.12.2026).
+ * A refusal that says how far it got (`reached`: the addresses it used and the share of
+ * the month's planned duty minutes it had reached) jumps at once to the first size of
+ * the old climb that holds its estimate with a margin: routing grows by the set's size,
+ * so asking for each step of the climb routed every step from the start. It lands on a
+ * size of the climb and never between two, because the routed matrix is cached by its
+ * whole point set and the page draws a fresh seed on every click: a size between the
+ * steps is a set no earlier run routed, measured as 112,079 pairs routed again on a
+ * second run of one town. The old step when the refusal says nothing usable; the climb
+ * stays the safety net when the estimate falls short.
+ */
+export function routingPointsAfterRefusal(
+  want: number,
+  reached: { labels: number; plannedShare: number } | undefined,
+): number {
+  const step = nextRoutingPoints(want);
+  if (!reached || !(reached.labels > 0) || !(reached.plannedShare > 0) || !Number.isFinite(reached.plannedShare)) return step;
+  const target = (reached.labels / Math.min(1, reached.plannedShare)) * REFUSAL_MARGIN;
+  if (!Number.isFinite(target)) return step;
+  let next = step;
+  while (next < target) next = nextRoutingPoints(next);
+  return next;
+}
 export const ROUTING_NEAR = 24;
 export const ROUTING_SPREAD = 24;
 export const MIN_ROUTED_POINTS = 8;

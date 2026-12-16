@@ -14,7 +14,7 @@ import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
 import { loadDriverNotes, loadDriverPlanningFacts, loadVehicleUnavailability, loadWerkstattChecks } from '../lib/simulationInputsClient';
 import { defaultMatrixStore } from '../lib/matrixStore';
-import { completeRouteChecks, nextRoutingPoints, prepareRouting, ROUTING_START_POINTS, type RoutingFailureReason } from '../lib/simulationRouting';
+import { completeRouteChecks, prepareRouting, routingPointsAfterRefusal, ROUTING_START_POINTS, type RoutingFailureReason } from '../lib/simulationRouting';
 import { supabase } from '../lib/supabase';
 import { loadSimulationSettings, saveSimulationSettings, type CompanySimulationSettings } from '../lib/simulationSettingsClient';
 import { createTravelRouteClient } from '../lib/travelRouteClient';
@@ -380,9 +380,9 @@ export default function SimulatedRidesPage() {
           base: { point: origin, source: located.source, label: located.label },
           cars, carIds, drivers, events, sourcing, form: parsed,
         }));
-        const poolTooSmall = !outcome.ok && outcome.failure.kind === 'address_pool_too_small';
-        if (!poolTooSmall || sourcing.estimate || sourcing.poolDrawnInFull) break;
-        want = nextRoutingPoints(want);
+        if (outcome.ok || outcome.failure.kind !== 'address_pool_too_small' || sourcing.estimate || sourcing.poolDrawnInFull) break;
+        // Ask at once for what the refused month says it will use (16.12.2026), not the next step.
+        want = routingPointsAfterRefusal(want, outcome.failure.reached);
       }
       if (!outcome.ok) {
         const cityHasNoMore = outcome.failure.kind === 'address_pool_too_small' && sourcing.poolDrawnInFull;
