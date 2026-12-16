@@ -25,6 +25,7 @@ A React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Edge Fun
 
 ## Status
 
+**The simulator's routing can run on a local NRW OSRM — built but OFF (16.12.2026, owner lever #1; branch `fix/sim-local-osrm-table`, PR into `staging`, no migration, generator unchanged).** A calendar month routes tens of thousands of road-time pairs through the shared ridy gateway, which is why it took 25–50 minutes — the "ran all night, no result". The `travel-route` edge function now takes a lane: the simulator asks a local NRW OSRM engine (`osrm-sim`, built but off), falling back per pair to the ridy gateway for anything it cannot answer; Fahrtenanalyse is unchanged. It is dormant until the owner turns the profile on and sets the origin, and `deploy.sh` refuses a half-configured release. The goldens use a mock router, so the engine swap is infrastructure and the generator version is unchanged.
 **A simulated month no longer climbs four routing rungs, and no longer builds a refused month twice (16.12.2026, owner; branch `fix/sim-month-speed`, PR into `staging`, no migration, generator version unchanged, goldens byte-identical).**
 
 - **The cause:** the owner reported that the Fahrtenbuch took over two hours. On a synthetic four-vehicle month, the page routed 1200 → 2000 → 3200 → 5200 addresses, one ×1.6 step after each refusal: 469,600 pairs and 1,424 s of pauses. It also built every refused month to its end, twice.

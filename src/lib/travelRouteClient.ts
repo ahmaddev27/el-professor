@@ -18,6 +18,7 @@
 import {
   parseRouteResponse,
   type RouteBatchAnswer,
+  type RouteLane,
   type RoutePair,
 } from '../../supabase/functions/_shared/travel-route-core';
 import type { TravelRouter } from '../utils/travelRouting/prefetch';
@@ -29,18 +30,19 @@ export const TRAVEL_ROUTE_TIMEOUT_MS = 45_000;
 export type TravelRouteDeps = EdgeCallDeps;
 
 /** Only what the function reads: whatever else a caller's objects carry never leaves the browser. */
-function requestBody(pairs: readonly RoutePair[]): string {
+function requestBody(pairs: readonly RoutePair[], lane: RouteLane): string {
   const point = (p: { lat: number; lon: number }) => ({ lat: p.lat, lon: p.lon });
-  return JSON.stringify({ pairs: pairs.map((pair) => ({ id: pair.id, from: point(pair.from), to: point(pair.to) })) });
+  const pairsOut = pairs.map((pair) => ({ id: pair.id, from: point(pair.from), to: point(pair.to) }));
+  return JSON.stringify(lane === 'sim' ? { pairs: pairsOut, lane } : { pairs: pairsOut });
 }
 
-async function callFunction(pairs: readonly RoutePair[], deps: TravelRouteDeps): Promise<RouteBatchAnswer> {
-  const out = await postToEdgeFunction('travel-route', requestBody(pairs), deps, TRAVEL_ROUTE_TIMEOUT_MS);
+async function callFunction(pairs: readonly RoutePair[], deps: TravelRouteDeps, lane: RouteLane): Promise<RouteBatchAnswer> {
+  const out = await postToEdgeFunction('travel-route', requestBody(pairs, lane), deps, TRAVEL_ROUTE_TIMEOUT_MS);
   if (out.kind === 'no_session') return { ok: false, reason: 'not_authenticated' };
   if (out.kind === 'unreachable') return { ok: false, reason: 'function_unreachable' };
   return parseRouteResponse(out.status, out.body);
 }
 
-export function createTravelRouteClient(deps: TravelRouteDeps = {}): TravelRouter {
-  return { route: (pairs) => callFunction(pairs, deps) };
+export function createTravelRouteClient(deps: TravelRouteDeps = {}, lane: RouteLane = 'default'): TravelRouter {
+  return { route: (pairs) => callFunction(pairs, deps, lane) };
 }
