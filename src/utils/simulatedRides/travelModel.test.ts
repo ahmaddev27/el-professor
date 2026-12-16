@@ -88,6 +88,31 @@ describe('a measured matrix', () => {
     expect(model.drive(A, { lat: 51.1, lon: 7.0 }, 8)).toEqual({ seconds: 0, km: 0 });
     expect(model.ride(A, A, 8)).toBeNull();
   });
+
+  /**
+   * The model keeps each point's key and indexes the legs once (16.12.2026, the
+   * month's lookups were two thirds of its time). A point object whose
+   * coordinates change between two questions is still answered for where it is
+   * now. Mutation control: return the remembered key without comparing the
+   * coordinates in `pointKey` and this fails.
+   */
+  it('answers a point object for its coordinates at the time of the question', () => {
+    const moving = { ...A };
+    expect(pointKey(moving)).toBe(pointKey(A));
+    expect(model.drive(moving, B, 8)).toEqual({ seconds: 413, km: 3.1 });
+    moving.lat = B.lat;
+    moving.lon = B.lon;
+    expect(pointKey(moving)).toBe(pointKey(B));
+    expect(model.drive(moving, B, 8)).toEqual({ seconds: 0, km: 0 });
+    expect(model.drive(moving, A, 8)).toBeNull();
+  });
+
+  it('answers exactly as a lookup by the joined key, for every leg it holds and none it does not', () => {
+    const other = matrixTravelModel({ ...matrix, legs: { ...matrix.legs, 'not-a-leg': { seconds: 5, km: 1 }, [`${pointKey(A)}>`]: { seconds: 5, km: 1 } } });
+    expect(other.drive(A, B, 8)).toEqual({ seconds: 413, km: 3.1 });
+    expect(other.drive(B, A, 8)).toBeNull();
+    expect(other.drive(A, C, 8)).toBeNull();
+  });
 });
 
 describe('two measured models read as one', () => {

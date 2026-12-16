@@ -83,9 +83,22 @@ export const ESTIMATE_TRAVEL_MODEL: TravelModel = {
 /** Boarding and alighting on top of the routed drive, the 120 s `rideSeconds` has always carried. */
 export const RIDE_HANDLING_SECONDS = 120;
 
+/**
+ * A point object's key as it was last computed, with the coordinates it was
+ * computed from. A calendar month asks for the keys of the same few thousand
+ * point objects millions of times, and `toFixed` was a third of its time
+ * (16.12.2026). The remembered key is used only while the object still holds
+ * those coordinates, so a point that moves is keyed where it is now.
+ */
+const KEYS = new WeakMap<GeoPoint, { lat: number; lon: number; key: string }>();
+
 /** Six decimals: about 11 cm, finer than any address point, coarse enough to survive a JSON round trip. */
 export function pointKey(p: GeoPoint): string {
-  return `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+  const known = KEYS.get(p);
+  if (known && known.lat === p.lat && known.lon === p.lon) return known.key;
+  const key = `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+  KEYS.set(p, { lat: p.lat, lon: p.lon, key });
+  return key;
 }
 
 export const legKey = (from: GeoPoint, to: GeoPoint): string => `${pointKey(from)}>${pointKey(to)}`;
@@ -109,9 +122,22 @@ export interface RoutedMatrix {
  * measured.
  */
 export function matrixTravelModel(matrix: RoutedMatrix): TravelModel {
-  const look = (from: GeoPoint, to: GeoPoint): TravelLeg | null => {
-    if (pointKey(from) === pointKey(to)) return { seconds: 0, km: 0 };
-    const leg = matrix.legs[legKey(from, to)];
+  // The legs by their two point keys, read once: the joined key was built and
+  // hashed again on every question. A key's first '>' splits it, because a
+  // point key holds none, so a pair is found here exactly when its joined key is
+  // in `legs`. The model reads the matrix as it is when the model is made.
+  const index = new Map<string, Map<string, TravelLeg>>();
+  for (const [key, leg] of Object.entries(matrix.legs)) {
+    const cut = key.indexOf('>');
+    if (cut < 0) continue;
+    const from = key.slice(0, cut);
+    let row = index.get(from);
+    if (!row) index.set(from, (row = new Map()));
+    row.set(key.slice(cut + 1), leg);
+  }
+  const look = (fromKey: string, toKey: string): TravelLeg | null => {
+    if (fromKey === toKey) return { seconds: 0, km: 0 };
+    const leg = index.get(fromKey)?.get(toKey);
     if (!leg || !Number.isFinite(leg.seconds) || !Number.isFinite(leg.km) || leg.seconds < 0 || leg.km < 0) return null;
     // A measured route between two distinct points that takes no time is not
     // a route; it is the zero this module exists to keep out.
@@ -121,10 +147,12 @@ export function matrixTravelModel(matrix: RoutedMatrix): TravelModel {
   return {
     source: matrix.source,
     measured: true,
-    drive: (from, to) => look(from, to),
+    drive: (from, to) => look(pointKey(from), pointKey(to)),
     ride: (from, to) => {
-      if (pointKey(from) === pointKey(to)) return null;
-      const leg = look(from, to);
+      const fromKey = pointKey(from);
+      const toKey = pointKey(to);
+      if (fromKey === toKey) return null;
+      const leg = look(fromKey, toKey);
       return leg ? { seconds: leg.seconds + RIDE_HANDLING_SECONDS, km: leg.km } : null;
     },
   };

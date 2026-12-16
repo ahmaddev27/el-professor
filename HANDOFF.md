@@ -1,8 +1,37 @@
 # Handoff
 
-Last updated: **15.12.2026**
+Last updated: **16.12.2026**
 
-- **15.12.2026 (latest) — the simulator reuses matrix legs across routed-set sizes, and retries a transient verification blip instead of throwing the whole run away** (branch `fix/sim-routing-resilience`, PR into `staging`; **no migration**, no edge function, no host step; `src/lib/simulationRouting.ts`, `src/utils/simulatedRides/travelModel.ts` and their two test files).
+- **16.12.2026 (latest) — the simulated month no longer climbs four routing rungs and no longer builds a refused month twice** (branch `fix/sim-month-speed`, PR into `staging`; **no migration**, no edge function, no host step; generator version unchanged, goldens byte-identical).
+  - **Cause (owner: "the Fahrtenbuch still takes more than two hours"):** measured on a synthetic four-vehicle month of about 1,150 rides (the gross-up fixture's figures, synthetic coordinates, fake router counting calls and pauses):
+    - **The page climbed four rungs:** it routed 1200 → 2000 → 3200 → 5200 addresses, because each refusal only grew the ask ×1.6. That came to 4,698 route calls, 469,600 pairs and 1,424 s of the 300 ms pauses.
+    - **Every refused month was built to its end twice,** 107–146 s of CPU each: the count pass and then the plain pass, both carrying on after the pool was already exhausted, because `addressUse.exhausted` is sticky.
+    - **The generator's leg lookup** (`pointKey` plus a string map) was most of the remaining CPU, 443 s at 5200.
+  - **Fix, three parts, each byte-identical for a month that fits:**
+    - **Early abort.** `generateFullMonth` returns the refusal at the first exhausted pool: the day and driver loops break, and a refused count pass is not rebuilt.
+    - **One ask from the refusal's own estimate.** `address_pool_too_small` now carries `reached {labels, plannedShare}`, the addresses used and the share of the month's planned duty minutes tried. The page asks once for `routingPointsAfterRefusal(want, reached)`: the first size of the old ×1.6 climb (1200, 2000, 3200, 5200, 8400 …) that holds `labels / plannedShare × 1.3`, never a size between two, and the old step when `reached` is absent. **Between two sizes was the first version, and measurement caught it:** the routed matrix is cached by its whole point set and every click draws a fresh seed, so a second run on the same town asked for 4700 where the first had asked for 5000, and routed 112,647 pairs again.
+    - **Faster matrix lookup.** A nested `Map` index, with `pointKey` cached in a `WeakMap` and re-checked against the coordinates.
+  - **After (same measurement):**
+
+    | | Before | After |
+    |---|---|---|
+    | Rungs | 1200 → 2000 → 3200 → 5200 | 1200 → 5200 |
+    | Route calls | 4,698 | 3,114 |
+    | Pairs | 469,600 | 311,342 |
+    | Pauses | 1,424 s | 949 s |
+    | Generator CPU | about 840 s | about 128 s |
+    | Second run, same city, another seed | not measured | 6 calls, 573 pairs, 2 s of pauses, about 136 s of CPU |
+
+    The first refusal now takes 1.1 s instead of 107 s.
+  - **What is left, and it is the owner's.** A first run on a city is bound by the gateway's 40 requests a second, one per pair. That is about 2 h 10 min of requests for this month plus 949 s of pauses, against about 3 h 15 min plus 1,424 s before: an estimate at that rate, not measured on the gateway. His three levers, all asked 16.12 with the default "no change":
+    - raise the rate (it loads ridy's OSRM);
+    - admit `/table` in `deploy/osrm-gateway.conf`, which refuses it on purpose as OSRM's dearest request, and which changes the routing source and needs a version bump;
+    - route fewer pairs per point (`ROUTING_NEAR`/`ROUTING_SPREAD`, which changes the rides and needs a version bump).
+  - **Gates (on the server):**
+    - targeted vitest: 10 files, 208 tests (the goldens, `zeroRepeat`, `simulationRouting`, `SimulatedRidesPage.render`, `travelModel` and `routedMonth`), each new test with a mutation control that fails;
+    - typecheck 124 (baseline);
+    - styles 342/367 in 13 files (baseline).
+- **15.12.2026 — the simulator reuses matrix legs across routed-set sizes, and retries a transient verification blip instead of throwing the whole run away** (branch `fix/sim-routing-resilience`, PR into `staging`; **no migration**, no edge function, no host step; `src/lib/simulationRouting.ts`, `src/utils/simulatedRides/travelModel.ts` and their two test files).
   - **Cause (owner's screenshot):** a Solingen month (4 vehicles) routed for about an hour and a half, then one `function_unreachable` at pool verification ended the whole run with nothing kept. Two independent causes: (1) the matrix cache key is the whole point-set (`matrixCacheKey`), so every time the routed set grows (`nextRoutingPoints`, a higher `want`) the lookup misses the cache and re-routes every pair a smaller sibling already held — the bulk of the 90-minute run; (2) routing already retried a transient blip, but verification did not and aborted.
   - **Fix 1 (reuse legs):** on a cache miss, `knownLegsFromSiblings` merges the **successful** legs of every other fresh matrix in the cache and hands them to `buildRoutedMatrix` via its new `known` option, so a grown set routes only the pairs no sibling held. A reused leg is the same two points' deterministic OSRM drive inside the 90-day cache window, so it equals a freshly routed one — as a full cache hit already assumes. Only successful legs are reused (a stored failure is re-routed, which is safe and still deterministic). **Ride output is byte-identical** (goldens pass with no re-pin), so **`FULL_MONTH_GENERATOR_VERSION` is not bumped**.
   - **Fix 2 (retry verification):** a transient geocoder answer (`VERIFY_RETRYABLE` in `simulationRouting.ts`) is retried twice, 5 s apart, before giving up with `verification_failed` and the reason, instead of aborting. (Shipped in 280725c0; this commit also corrects that commit's test fixture, which typed `rate_limited`/`timeout` as `flakyDeps` reasons — neither is a `GeocodeFailure` — to `server_error`, a real refusal reason that is in `VERIFY_RETRYABLE`, which took the branch from 125 to 124 TS errors, back at baseline.)
