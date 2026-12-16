@@ -319,7 +319,7 @@ export default function SimulatedRidesPage() {
   const sourcePoints = async (pool: AddressPool, origin: GeoPoint, want: number): Promise<Sourcing | null> => {
     const routing = await prepareRouting({
       pool: pool.addresses, base: origin, want,
-      deps: { geocoder: createGeocodeClient(), router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage, matrixStore: defaultMatrixStore() },
+      deps: { geocoder: createGeocodeClient(), router: createTravelRouteClient({}, 'sim'), storage: typeof window === 'undefined' ? null : window.localStorage, matrixStore: defaultMatrixStore() },
       onProgress: p => { setPhase(p.phase); setProgress({ done: p.done, total: p.total }); },
     });
     if (routing.ok) return { points: routing.points, travel: routing.model, provenance: routing.provenance, estimate: false, poolDrawnInFull: routing.poolDrawnInFull };
@@ -391,7 +391,7 @@ export default function SimulatedRidesPage() {
           : t(FULL_MONTH_FAILURE_KEY(outcome.failure)));
       }
       setCalendarResult(await completeRouteChecks(outcome.result, sourcing.travel, {
-        router: createTravelRouteClient(), storage: typeof window === 'undefined' ? null : window.localStorage,
+        router: createTravelRouteClient({}, 'sim'), storage: typeof window === 'undefined' ? null : window.localStorage,
       }));
       setPhase('ready');
     } catch (err) {

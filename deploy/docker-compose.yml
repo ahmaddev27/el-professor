@@ -605,6 +605,7 @@ services:
       SMTP_PASS: ${SMTP_PASS}
       SMTP_SENDER: ${SMTP_SENDER:?set SMTP_SENDER}
       SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-El-Professor}
+      OSRM_SIM_ORIGIN: ${OSRM_SIM_ORIGIN:-}
     volumes:
       - ../supabase/functions:/home/deno/functions:ro
     command: ['start', '--main-service', '/home/deno/functions/main']
@@ -758,6 +759,60 @@ services:
     deploy:
       resources:
         limits: { memory: '${OSRM_MEM_LIMIT:-12G}', pids: 64 }
+
+  # --- Routing, sim: a local engine for the ride simulator ------------------
+  # The simulator routes tens of thousands of pairs for one month; against the
+  # shared gateway (osrm-shared) that is 25-50 min of round-trips at ridy's
+  # rate. This is a second, LOCAL osrm off the same NRW map, reached only by the
+  # travel-route function on its `sim` lane, with a per-cell fall back to
+  # OSRM_ORIGIN for a pair this engine cannot route. It is OFF unless the
+  # osrm-sim profile is named AND OSRM_SIM_ORIGIN points at it (deploy.sh refuses
+  # one without the other, both ways). Its table limit is generous so a later
+  # /table matrix path can use it; today it answers /route like osrm. Same
+  # hardening, same pinned image, same read-only map. No host port, no secret.
+  osrm-sim:
+    image: ghcr.io/project-osrm/osrm-backend:v26.9.0-debian@sha256:8a1b1bc938412f15f9b5b32d794c4ec6bf4a85dfbbabfa0a014b70b187edb53b
+    profiles: [osrm-sim]
+    restart: unless-stopped
+    cpu_shares: ${CPU_SHARES:-1024}
+    user: '10001:10001'
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - osrm-routed
+      - --algorithm=MLD
+      - --mmap
+      - --ip=0.0.0.0
+      - --port=5000
+      - --threads=2
+      - --verbosity=WARNING
+      - --max-viaroute-size=100
+      - --max-table-size=10000
+      - --max-trip-size=3
+      - --max-matching-size=3
+      - --max-nearest-size=1
+      - /data/current/map.osrm
+    volumes:
+      - osrm-data:/data:ro
+    expose:
+      - '5000'
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/5000 && printf "GET /nearest/v1/driving/10.0,51.0 HTTP/1.0\r\n\r\n" >&3 && grep -q "\"code\"" <&3'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    deploy:
+      resources:
+        limits: { memory: '${OSRM_SIM_MEM_LIMIT:-4G}', pids: 64 }
 
   # ── Routing, shared: the gateway to ridy's OSRM ───────────────────────────
   # The owner decided on 25.10.2026 not to build a routing dataset of our own:
