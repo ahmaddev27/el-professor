@@ -586,7 +586,7 @@ sb_forwarded_for_guard() {
 # $1 = production|staging, $2 = the list as .env writes it. Prints nothing when
 # it is acceptable, otherwise one sentence.
 compose_profiles_problem() {
-  local environment="$1" list="$2" name has_staging=no has_own_osrm=no has_shared_osrm=no
+  local environment="$1" list="$2" name has_staging=no has_own_osrm=no has_shared_osrm=no has_sim_osrm=no
   local -a names=()
   case "$list" in ,*|*,|*,,*) echo "COMPOSE_PROFILES '$list' has an empty name in it"; return ;; esac
   IFS=, read -ra names <<<"$list"
@@ -595,8 +595,9 @@ compose_profiles_problem() {
       staging) has_staging=yes ;;
       osrm) has_own_osrm=yes ;;
       osrm-shared) has_shared_osrm=yes ;;
+      osrm-sim) has_sim_osrm=yes ;;
       geocoder) ;;
-      *) echo "COMPOSE_PROFILES names '$name', which this release does not know (it knows staging, osrm, osrm-shared and geocoder)"; return ;;
+      *) echo "COMPOSE_PROFILES names '$name', which this release does not know (it knows staging, osrm, osrm-shared, osrm-sim and geocoder)"; return ;;
     esac
   done
   if [ "$has_own_osrm" = yes ] && [ "$has_shared_osrm" = yes ]; then
@@ -607,6 +608,27 @@ compose_profiles_problem() {
     echo "production must not enable the staging profile (found COMPOSE_PROFILES=$list)"
   fi
 }
+
+# OSRM_SIM_ORIGIN and the osrm-sim profile must travel together, both ways. If
+# the origin names an engine the profile does not start, every sim-lane pair
+# dials a dead name, waits the request timeout and then falls back to the
+# gateway - slower than naming no origin at all. If the profile starts the
+# engine but no origin points at it, the container runs for nothing.
+# $1 = the COMPOSE_PROFILES list, $2 = OSRM_SIM_ORIGIN as .env writes it.
+osrm_sim_env_problem() {
+  local list="$1" origin="$2" name has_sim=no
+  local -a names=()
+  IFS=, read -ra names <<<"$list"
+  for name in ${names[@]+"${names[@]}"}; do
+    case "$name" in osrm-sim) has_sim=yes ;; esac
+  done
+  if [ -n "$origin" ] && [ "$has_sim" != yes ]; then
+    echo "OSRM_SIM_ORIGIN is set ('$origin') but COMPOSE_PROFILES does not name osrm-sim, so the sim engine never starts and every simulator route would wait the timeout and fall back to the gateway. Name the profile or clear the origin."
+  elif [ -z "$origin" ] && [ "$has_sim" = yes ]; then
+    echo "COMPOSE_PROFILES names osrm-sim but OSRM_SIM_ORIGIN is empty, so the engine would start and nothing would use it. Set OSRM_SIM_ORIGIN=http://osrm-sim:5000 or drop the profile."
+  fi
+}
+
 
 # The profile check above refuses a release that NAMES both osrm profiles, but
 # it cannot see a container that is already running. Dropping `osrm` from
@@ -685,6 +707,7 @@ fi
 # never send to the catcher.
 SMTP_HOST="$(grep -E '^SMTP_HOST=' .env | cut -d= -f2- | tr -d '\r')" || true
 PROFILES="$(grep -E '^COMPOSE_PROFILES=' .env | cut -d= -f2- | tr -d '\r')" || true
+SIM_ORIGIN="$(grep -E '^OSRM_SIM_ORIGIN=' .env | cut -d= -f2- | tr -d '\r')" || true
 if [ "$ENVIRONMENT" = staging ]; then
   [ "$SMTP_HOST" = mailpit ] || fail "staging SMTP_HOST is '$SMTP_HOST'; it must be mailpit, which keeps a copy of every message and blocks the test addresses"
   # Mailpit reads its relay settings at start. A missing file turns into an empty
@@ -712,6 +735,8 @@ profiles_problem="$(compose_profiles_problem "$ENVIRONMENT" "$PROFILES")"
 [ -z "$profiles_problem" ] || fail "$profiles_problem"
 osrm_conflict="$(osrm_shared_conflict "$PROFILES" "$PROJECT_NAME")"
 [ -z "$osrm_conflict" ] || fail "$osrm_conflict. Nothing has been changed."
+osrm_sim_problem="$(osrm_sim_env_problem "$PROFILES" "$SIM_ORIGIN")"
+[ -z "$osrm_sim_problem" ] || fail "$osrm_sim_problem"
 
 # One-time codes are stored as HMAC-SHA256(OTP_PEPPER, "<challenge>:<code>").
 # Without the pepper the functions cannot issue a code, and nobody could sign

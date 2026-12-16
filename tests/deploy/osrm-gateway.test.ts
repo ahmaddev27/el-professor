@@ -206,7 +206,11 @@ describe('the volume guard belongs to the old mode only', () => {
 describe('nothing else in the stack learned about it', () => {
   it('functions is NOT on ridy\'s network, so the other Kongs and ridy\'s own services stay out of its sight', () => {
     expect(functionsBlock).not.toMatch(/^\s+networks:/m);
-    expect(functionsBlock).not.toMatch(/ridy|nominatim|osrm|geocoder/i);
+    // OSRM_SIM_ORIGIN is a value env the travel-route worker reads (empty until the
+    // osrm-sim profile is on); it is not a network or a service reference. Drop that
+    // one line before asserting functions names none of ridy's networks or services.
+    const functionsSansSimOrigin = functionsBlock.replace(/^\s*OSRM_SIM_ORIGIN:.*$/m, '');
+    expect(functionsSansSimOrigin).not.toMatch(/ridy|nominatim|osrm|geocoder/i);
   });
 
   it('Kong has no route to it: the browser reaches it only through the function, which authenticates', () => {
@@ -214,8 +218,8 @@ describe('nothing else in the stack learned about it', () => {
     expect(compose).toContain('KONG_PLUGINS: request-transformer,cors,key-auth,acl,request-termination');
   });
 
-  it('the function is still not public and still carries only the base variables', () => {
-    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV\]\],/);
+  it('the function is still not public and carries the base variables plus OSRM_SIM_ORIGIN', () => {
+    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, 'OSRM_SIM_ORIGIN'\]\],/);
     const publicList = /PUBLIC_FUNCTIONS = new Set<string>\(\[([^\]]*)\]\)/.exec(router);
     expect(publicList?.[1]).toBeTruthy();
     expect(publicList?.[1]).not.toContain('travel-route');
@@ -450,7 +454,7 @@ describe.skipIf(!hasBash)('compose_profiles_problem (deploy.sh) and the osrm-sha
     expect(problem('staging', 'staging,osrm')).toBe('');
     expect(problem('staging', 'osrm')).toMatch(/staging needs COMPOSE_PROFILES to name staging/);
     expect(problem('production', 'staging,osrm-shared')).toMatch(/production must not enable the staging profile/);
-    expect(problem('staging', 'staging,osrm_shared')).toMatch(/does not know \(it knows staging, osrm, osrm-shared and geocoder\)/);
+    expect(problem('staging', 'staging,osrm_shared')).toMatch(/does not know \(it knows staging, osrm, osrm-shared, osrm-sim and geocoder\)/);
     expect(problem('staging', 'staging,OSRM-SHARED')).toMatch(/does not know/);
     expect(problem('staging', 'staging,osrm-shared,')).toMatch(/has an empty name/);
   });

@@ -271,7 +271,7 @@ describe.skipIf(!hasBash)('compose_profiles_problem (deploy.sh) and the geocoder
   });
 
   it('still refuses a name it does not know, and says which names it does', () => {
-    expect(problem('staging', 'staging,geocode')).toMatch(/does not know \(it knows staging, osrm, osrm-shared and geocoder\)/);
+    expect(problem('staging', 'staging,geocode')).toMatch(/does not know \(it knows staging, osrm, osrm-shared, osrm-sim and geocoder\)/);
     expect(problem('production', 'Geocoder')).toMatch(/does not know/);
     expect(problem('production', 'nominatim')).toMatch(/does not know/);
   });

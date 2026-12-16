@@ -78,6 +78,9 @@ export const MAX_BODY_CHARS = 64 * 1024;
  */
 export const OSRM_ORIGIN = 'http://osrm:5000';
 
+export const ROUTE_LANES = ['default', 'sim'] as const;
+export type RouteLane = (typeof ROUTE_LANES)[number];
+
 export const ROUTE_FAILURE_REASONS = [
   'no_route', // the two points are not connected for a car
   'not_on_road', // a point could not be put onto a road at all
@@ -127,7 +130,7 @@ export type RequestProblem = Extract<
 >;
 
 export type ParsedRouteRequest =
-  | { readonly ok: true; readonly pairs: readonly RoutePair[] }
+  | { readonly ok: true; readonly pairs: readonly RoutePair[]; readonly lane: RouteLane }
   | { readonly ok: false; readonly problem: RequestProblem };
 
 function readPoint(value: unknown): GeoPoint | RequestProblem {
@@ -164,7 +167,8 @@ export function parseRouteRequest(body: unknown): ParsedRouteRequest {
     seen.add(read.id);
     pairs.push(read);
   }
-  return { ok: true, pairs };
+  const lane: RouteLane = body.lane === 'sim' ? 'sim' : 'default';
+  return { ok: true, pairs, lane };
 }
 
 /** The same, from the text of the request: the size is judged before anything is parsed. */
@@ -336,6 +340,61 @@ export async function routePairs(pairs: readonly RoutePair[], options: RoutePair
   const dataVersion = answers.find((answer) => answer.dataVersion !== null)?.dataVersion ?? null;
   return { results: answers.map((answer) => answer.result), dataVersion };
 }
+
+/** The ids of pairs the engine could not route - the set a fallback engine is asked for. */
+export function unroutedIds(outcome: RoutePairsOutcome): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const result of outcome.results) {
+    if (result.kind === 'unavailable') ids.add(result.id);
+  }
+  return ids;
+}
+
+/**
+ * Overlays a fallback outcome onto a primary one: a pair the primary routed keeps
+ * the primary's answer, a pair it could not route takes the fallback's (routed or
+ * not). The order follows the primary.
+ */
+export function mergeRouteResults(primary: RoutePairsOutcome, fallback: RoutePairsOutcome): readonly RouteResult[] {
+  const replacement = new Map<string, RouteResult>();
+  for (const result of fallback.results) replacement.set(result.id, result);
+  return primary.results.map((result) =>
+    result.kind === 'unavailable' ? replacement.get(result.id) ?? result : result,
+  );
+}
+
+export interface RoutePairsWithFallbackOptions extends RoutePairsOptions {
+  /** A second engine for the pairs the first could not route. Undefined, or equal to baseUrl, means no fallback. */
+  readonly fallbackBaseUrl?: string;
+}
+
+/**
+ * Routes against the primary engine, then asks a fallback engine only for the
+ * pairs the primary left unavailable (for any reason), inside whatever remains of
+ * the deadline. The fallback's data_version is used only when the primary had
+ * none. With no fallback, or nothing unrouted, this is routePairs.
+ */
+export async function routePairsWithFallback(
+  pairs: readonly RoutePair[],
+  options: RoutePairsWithFallbackOptions,
+): Promise<RoutePairsOutcome> {
+  const startedAt = options.now();
+  const primary = await routePairs(pairs, options);
+  const { fallbackBaseUrl } = options;
+  if (fallbackBaseUrl === undefined || fallbackBaseUrl === options.baseUrl) return primary;
+  const need = unroutedIds(primary);
+  if (need.size === 0) return primary;
+  const remaining = Math.max(1_000, options.deadlineMs - (options.now() - startedAt));
+  const fallback = await routePairs(
+    pairs.filter((pair) => need.has(pair.id)),
+    { ...options, baseUrl: fallbackBaseUrl, deadlineMs: remaining },
+  );
+  return {
+    results: mergeRouteResults(primary, fallback),
+    dataVersion: primary.dataVersion ?? fallback.dataVersion,
+  };
+}
+
 
 // -- The answer, as the browser reads it --------------------------------------
 

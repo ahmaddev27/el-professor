@@ -151,7 +151,7 @@ const FUNCTION_ENV: ReadonlyMap<string, readonly string[]> = new Map<string, rea
   // person and the database for an active company itself. It reads and writes
   // nothing, so it holds neither the service key nor SMTP, and the container it
   // calls is a constant in _shared/travel-route-core.ts, not a variable.
-  ['travel-route', [...BASE_ENV]],
+  ['travel-route', [...BASE_ENV, 'OSRM_SIM_ORIGIN']],
   // Puts the addresses of the Fahrtenbuch on the map, through the geocoder gateway
   // of this stack (deploy/geocoder-gateway.conf) to the Nominatim ridy runs. Needs a
   // session and is not in PUBLIC_FUNCTIONS, for the reason travel-route is not. It

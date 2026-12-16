@@ -11,6 +11,7 @@ import {
   ROUTING_CHUNK,
   ROUTING_START_POINTS,
   nextRoutingPoints,
+  routingPointsAfterRefusal,
   matrixCacheKey,
   prepareRouting,
   verificationCacheKey,
@@ -348,6 +349,52 @@ describe('route on demand: no fixed ceiling (14.12.2026)', () => {
       want = next;
     }
     expect(want).toBeGreaterThan(10_000);
+  });
+});
+
+/**
+ * Asking once for a routed set the month can use (16.12.2026). A refused month says how
+ * many addresses it used and what share of its planned duty it had reached; the page asks
+ * for that estimate with a margin in one step instead of climbing by 1.6 and routing every
+ * step from the start. Mutation control: drop the margin and the first case fails.
+ */
+describe('the ask after a refused month', () => {
+  // The sizes the old climb asked for, one step after another from the start.
+  const ladder = (top: number) => {
+    const rungs = [ROUTING_START_POINTS];
+    while (rungs[rungs.length - 1] < top) rungs.push(nextRoutingPoints(rungs[rungs.length - 1]));
+    return rungs;
+  };
+
+  it('asks at once for the first size of the old climb that holds what the month will use, with a margin', () => {
+    const reached = { labels: 1080, plannedShare: 0.23 };
+    const estimate = reached.labels / reached.plannedShare;
+    const next = routingPointsAfterRefusal(ROUTING_START_POINTS, reached);
+    const rungs = ladder(next);
+    expect(rungs).toContain(next);
+    expect(next).toBeGreaterThanOrEqual(estimate * 1.25);
+    expect(rungs[rungs.indexOf(next) - 1]).toBeLessThan(estimate * 1.3);
+    expect(next).toBeGreaterThan(nextRoutingPoints(ROUTING_START_POINTS));
+  });
+
+  it('asks two runs on one city for the same size, so the second finds the routed set of the first', () => {
+    // Measured 16.12.2026 on one synthetic town: two run seeds refused the first set
+    // with these figures. A size between the rungs is a point set nothing has routed,
+    // and the page draws a fresh seed on every click.
+    const first = routingPointsAfterRefusal(ROUTING_START_POINTS, { labels: 1113, plannedShare: 0.2946 });
+    const second = routingPointsAfterRefusal(ROUTING_START_POINTS, { labels: 1165, plannedShare: 0.3251 });
+    expect(second).toBe(first);
+    expect(ladder(first)).toContain(first);
+  });
+
+  it('never asks for less than the old step', () => {
+    expect(routingPointsAfterRefusal(2000, { labels: 1800, plannedShare: 0.95 })).toBe(nextRoutingPoints(2000));
+  });
+
+  it('takes the old step when the refusal says nothing it can use', () => {
+    for (const reached of [undefined, { labels: 900, plannedShare: 0 }, { labels: 0, plannedShare: 0.5 }, { labels: 900, plannedShare: Number.NaN }]) {
+      expect(routingPointsAfterRefusal(1200, reached)).toBe(nextRoutingPoints(1200));
+    }
   });
 });
 

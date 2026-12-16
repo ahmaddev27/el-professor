@@ -10,9 +10,12 @@ import {
   parseRouteBody,
   parseRouteRequest,
   parseRouteResponse,
+  mergeRouteResults,
   refusalStatus,
   routePairs,
+  routePairsWithFallback,
   routeUrl,
+  unroutedIds,
   type RoutePair,
 } from './travel-route-core';
 
@@ -53,7 +56,7 @@ const options = (fetchFn: FetchFn, over: Record<string, unknown> = {}) => ({
 describe('parseRouteRequest', () => {
   it('accepts well-formed pairs and returns exactly the fields it reads', () => {
     const parsed = parseRouteRequest({ pairs: [{ id: 'a>b', from: FROM, to: TO, extra: 'ignored' }], unknown: 1 });
-    expect(parsed).toEqual({ ok: true, pairs: [{ id: 'a>b', from: FROM, to: TO }] });
+    expect(parsed).toEqual({ ok: true, pairs: [{ id: 'a>b', from: FROM, to: TO }], lane: 'default' });
   });
 
   it.each([
@@ -108,7 +111,7 @@ describe('parseRouteRequest', () => {
 describe('parseRouteBody', () => {
   it('reads the text of a request the way parseRouteRequest reads its object', () => {
     const text = JSON.stringify({ pairs: [{ id: 'a', from: FROM, to: TO }] });
-    expect(parseRouteBody(text)).toEqual({ ok: true, pairs: [{ id: 'a', from: FROM, to: TO }] });
+    expect(parseRouteBody(text)).toEqual({ ok: true, pairs: [{ id: 'a', from: FROM, to: TO }], lane: 'default' });
   });
 
   it('refuses text that is not JSON, and a body too long to be read at all, without parsing it', () => {
@@ -396,5 +399,96 @@ describe('parseRouteResponse (the browser reads what the function wrote)', () =>
     expect(parseRouteResponse(502, undefined)).toEqual({ ok: false, reason: 'server_error' });
     expect(parseRouteResponse(200, undefined)).toEqual({ ok: false, reason: 'bad_answer' });
     expect(parseRouteResponse(200, [])).toEqual({ ok: false, reason: 'bad_answer' });
+  });
+});
+
+describe('lane parsing', () => {
+  it('reads lane "sim" and defaults everything else to "default"', () => {
+    expect(parseRouteRequest({ pairs: [pair('a')], lane: 'sim' })).toMatchObject({ ok: true, lane: 'sim' });
+    expect(parseRouteRequest({ pairs: [pair('a')] })).toMatchObject({ ok: true, lane: 'default' });
+    expect(parseRouteRequest({ pairs: [pair('a')], lane: 'nonsense' })).toMatchObject({ ok: true, lane: 'default' });
+    expect(parseRouteBody(JSON.stringify({ pairs: [pair('a')], lane: 'sim' }))).toMatchObject({ ok: true, lane: 'sim' });
+  });
+});
+
+describe('unroutedIds', () => {
+  it('is the set of ids the engine could not route', () => {
+    const outcome = {
+      dataVersion: null,
+      results: [
+        { id: 'a', kind: 'route', durationSeconds: 1, distanceMeters: 2, snapMeters: [0, 0] },
+        { id: 'b', kind: 'unavailable', reason: 'timeout' },
+        { id: 'c', kind: 'unavailable', reason: 'unreachable' },
+      ],
+    } as const;
+    expect([...unroutedIds(outcome)].sort()).toEqual(['b', 'c']);
+  });
+});
+
+describe('mergeRouteResults', () => {
+  it('keeps the primary where it routed and takes the fallback where it did not', () => {
+    const primary = {
+      dataVersion: 'v1',
+      results: [
+        { id: 'a', kind: 'route', durationSeconds: 1, distanceMeters: 2, snapMeters: [0, 0] },
+        { id: 'b', kind: 'unavailable', reason: 'timeout' },
+      ],
+    } as const;
+    const fallback = {
+      dataVersion: 'v2',
+      results: [{ id: 'b', kind: 'route', durationSeconds: 9, distanceMeters: 8, snapMeters: [1, 1] }],
+    } as const;
+    const merged = mergeRouteResults(primary, fallback);
+    expect(merged.map((r) => r.id)).toEqual(['a', 'b']);
+    expect(merged[0]).toMatchObject({ id: 'a', kind: 'route', durationSeconds: 1 });
+    expect(merged[1]).toMatchObject({ id: 'b', kind: 'route', durationSeconds: 9 });
+  });
+
+  it('leaves a pair unavailable when the fallback could not route it either', () => {
+    const primary = { dataVersion: null, results: [{ id: 'b', kind: 'unavailable', reason: 'timeout' }] } as const;
+    const fallback = { dataVersion: null, results: [{ id: 'b', kind: 'unavailable', reason: 'unreachable' }] } as const;
+    expect(mergeRouteResults(primary, fallback)).toEqual([{ id: 'b', kind: 'unavailable', reason: 'unreachable' }]);
+  });
+});
+
+describe('routePairsWithFallback', () => {
+  it('does not call the fallback when the primary routed every pair', async () => {
+    let fallbackCalls = 0;
+    const fetchFn = stub((url) => {
+      if (url.startsWith('http://fallback')) fallbackCalls += 1;
+      return json(200, okBody());
+    });
+    const out = await routePairsWithFallback(
+      [pair('a'), pair('b')],
+      options(fetchFn, { baseUrl: 'http://primary:5000', fallbackBaseUrl: 'http://fallback:5000' }),
+    );
+    expect(fallbackCalls).toBe(0);
+    expect(out.results.every((r) => r.kind === 'route')).toBe(true);
+  });
+
+  it('asks the fallback only for the pairs the primary left unavailable', async () => {
+    let fallbackCalls = 0;
+    const fetchFn = stub((url) => {
+      if (url.startsWith('http://fallback')) {
+        fallbackCalls += 1;
+        return json(200, okBody());
+      }
+      return url.includes('9.000000,48.000000') ? json(200, { code: 'NoRoute' }) : json(200, okBody());
+    });
+    const pairs = [pair('a'), pair('b', { to: { lat: 48, lon: 9 } })];
+    const out = await routePairsWithFallback(
+      pairs,
+      options(fetchFn, { baseUrl: 'http://primary:5000', fallbackBaseUrl: 'http://fallback:5000' }),
+    );
+    expect(fallbackCalls).toBe(1);
+    const byId = Object.fromEntries(out.results.map((r) => [r.id, r.kind]));
+    expect(byId.a).toBe('route');
+    expect(byId.b).toBe('route');
+  });
+
+  it('returns the primary unchanged when there is no fallback base url', async () => {
+    const fetchFn = stub(() => json(200, { code: 'NoRoute' }));
+    const out = await routePairsWithFallback([pair('a')], options(fetchFn, { baseUrl: 'http://primary:5000' }));
+    expect(out.results[0].kind).toBe('unavailable');
   });
 });

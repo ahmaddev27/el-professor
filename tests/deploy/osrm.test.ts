@@ -146,8 +146,12 @@ describe('nothing else in the stack learned about it', () => {
     expect(serviceBlock('kong')).toMatch(/depends_on: \[rest, auth, storage, realtime, functions\]/);
   });
 
-  it('the functions container does not wait for it, name it or carry a variable for it', () => {
-    expect(functionsBlock).not.toMatch(/osrm/i);
+  it('names only its sim-lane origin and never waits for or joins an osrm service', () => {
+    // The sim lane legitimately carries OSRM_SIM_ORIGIN (a URL). Strip that one line;
+    // nothing else in the functions container may name osrm - no OSRM_ORIGIN var, no
+    // depends_on, no shared network.
+    const withoutSimVar = functionsBlock.replace(/^\s+OSRM_SIM_ORIGIN: \$\{OSRM_SIM_ORIGIN:-\}$/m, '');
+    expect(withoutSimVar).not.toMatch(/osrm/i);
   });
 
   it('the function calls the host and the port the compose service has', () => {
@@ -160,7 +164,7 @@ describe('nothing else in the stack learned about it', () => {
 
 describe('the travel-route function holds only what it needs', () => {
   it('has a FUNCTION_ENV entry of the base variables and nothing more, and is not public', () => {
-    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV\]\],/);
+    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, 'OSRM_SIM_ORIGIN'\]\],/);
     const publicList = /PUBLIC_FUNCTIONS = new Set<string>\(\[([^\]]*)\]\)/.exec(router);
     expect(publicList?.[1]).not.toContain('travel-route');
   });
@@ -174,7 +178,7 @@ describe('the travel-route function holds only what it needs', () => {
     const body = code(fn);
     const person = body.indexOf('auth.getUser()');
     const company = body.indexOf("rpc('get_active_company_id')");
-    const routing = body.indexOf('routePairs(');
+    const routing = body.indexOf('routePairsWithFallback(');
     expect(person).toBeGreaterThan(0);
     expect(company).toBeGreaterThan(person);
     expect(routing).toBeGreaterThan(company);
