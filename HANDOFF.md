@@ -2,6 +2,8 @@
 
 Last updated: **18.12.2026**
 
+- **18.12.2026 (latest) - README cut from 445 lines to 60** (branch `docs/readme-slim`, PR into `staging`; docs only, no code). The Status section was a dated per-change log, a third copy of what this file and `PROGRESS.md` already carry; it is gone (git history keeps it) and replaced by a short snapshot. Four live badges kept, the static ones and the wrong "Deutsch | English" one dropped, the Google sign-in row corrected (on for both stacks), answered or live "waiting" items removed (the notification cron, D14). **Rule change:** the README status is rewritten, never appended to; the per-change detail goes here and to `PROGRESS.md`. Edited the matching lines in `CLAUDE.md`, `CONTRIBUTING.md` and the list near the end of this file. No test or script reads `README.md`'s content.
+
 - **18.12.2026 (latest) — the simulator's zero-repeat address book now covers the month, no wall** (branch `fix/sim-address-pool-reach`, PR into `staging`; **no migration**, no generator change, no golden move; `addressNeighbours.ts`, `poolVerification.ts`, `types.ts`, `simulationRouting.ts` cache prefix, + their unit tests).
   - **Problem (owner, verbatim: "do the right thing, make the address book with no repeats, without a long wait, and without telling me there aren't enough addresses"):** a city like Solingen arrives as ~249 real OSM addresses, and the zero-repeat rule (14.12.2026) needs several times that, so a month was refused `cityTooSmall`.
   - **Root cause (measured, read-only on staging DEMO, exit 0):** #526's neighbour expansion offered house-number neighbours (same street + postcode) to the same geocoder check, but a neighbour's seed point is the *source* address's point (an inherited guess), and the check dropped any neighbour more than `SAME_PLACE_METERS` (100 m) from it as `moved` — so a real same-street house 16+ numbers along was wrongly dropped. On 249 reals -> 9476 candidates: kept at 100 m = 1796 (19 %); `too_coarse` (the number does not exist, irreducible) = 4840 (51 %); `moved` = 2802; the recovery curve plateaus by ~350 m.
@@ -4108,6 +4110,6 @@ Every fix or feature updates, in the same PR:
 
 - this file
 - `PROGRESS.md`
-- the "Project status" section of `README.md`
+- the "Status" snapshot of `README.md`, only when what is open or waiting changes (never a per-change paragraph)
 - the progress table in `el-professor-plan.html`
 - `CLAUDE.md`, when a rule or mechanism changed

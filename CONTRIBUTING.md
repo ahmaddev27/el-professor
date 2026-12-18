@@ -156,5 +156,5 @@ the body. A correction nobody can find is a correction that gets re-made.
 - [ ] The change touches only what its branch name claims
 - [ ] If it touches money or documents: the preserved rule is stated in the commit body
 - [ ] If it changes the schema: there is a migration, and the code matches it
-- [ ] The status documents travel with it — `PROGRESS.md`, `HANDOFF.md`, the README status, and
-      the relevant plan file. A change whose state is only in someone's head is not finished.
+- [ ] The status documents travel with it — `PROGRESS.md`, `HANDOFF.md` and the relevant plan file
+      (the README status is a snapshot, changed only when what is open or waiting changes). A change whose state is only in someone's head is not finished.
