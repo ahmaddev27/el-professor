@@ -180,7 +180,7 @@ const PIN: Record<string, [number, string]> = {
   'G Routenpruefung': [604, '619d46deca6c71335eab6d5df3787920fc25215b9c6a6c0a5743303f8c60027c'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
   'H2 Schichtentscheidungen': [105, '54a6a998db2d87e7445087bc939ef86ec4b4d5bdb527b57342b960d0e6e8e1a9'],
-  'I Quelle und Einstellungen': [83, 'bda5691da19e7f0af8534644489bd8b031bc17ff1fbe62e9d259757656de25c6'],
+  'I Quelle und Einstellungen': [84, '9e7919318c3d8f9debd10cca9489484c50abc934f06128c9406187d6bd912130'],
 };
 
 /**
@@ -189,6 +189,9 @@ const PIN: Record<string, [number, string]> = {
  * the rides now carry whole euros and the cents are a remainder. That is row 17 of F, read in a
  * dump of the sheet on f9ac1503 and on this branch; the fixture reads no Uber figures, so no
  * ride's tip and no other row moved. The hash is the new actual value, taken after that diff.
+ * Sheet I gained one row, 83 -> 84: "Trinkgeld-Rest (EUR, angezeigt, nicht auf Fahrten)", the
+ * cents the rides do not carry, beside the three tip lines it already had (0,00 here). Taken out
+ * again, the 83 rows hash to bda5691d..., the pin they had before, so no other row of I moved.
  */
 /**
  * 14.12.2026 (full-month/4.14.0): zero address repeat. No address is used twice in the month, so every

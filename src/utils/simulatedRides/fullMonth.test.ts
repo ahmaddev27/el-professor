@@ -265,8 +265,8 @@ describe('the wait for the next order (owner, 27.11.2026)', () => {
     // 4.11.0 since 13.12.2026: the fares show the gross, Umsatz / (1 - r), with fewer rides (grossUpMonth.test.ts). A month without a share setting draws the same rides as 4.10.0.
     // 4.13.0 (#524): a timed breakdown, control or accident note blocks its driver in its window (simulator only).
     // 4.12.0 since 13.12.2026: a grossed-up month reaches its count, and sheet 4 sets the fares against the gross. A month without the gross-up draws the same rides as 4.11.0.
-    // 4.14.0 since 14.12.2026: no address is used twice in a calendar month (zero address repeat, route on demand).
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.14.0');
+    // 4.15.0 since 18.12.2026: a note's time places a ride at its minute; tips are whole euros (4.14.0: zero address repeat).
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.15.0');
     expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1_800);
   });
 });
