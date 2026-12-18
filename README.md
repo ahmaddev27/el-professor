@@ -14,12 +14,12 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 ## Status
 
 - Staging deploys on every push to `staging`. Production is `main`, deployed by the owner's button in Actions.
-- Open pull requests into `staging`: none at the time of writing; see the [open list](https://github.com/ahmaddev27/el-professor/pulls?q=is%3Apr+is%3Aopen+base%3Astaging).
+- Open pull requests into `staging`: the [open list](https://github.com/ahmaddev27/el-professor/pulls?q=is%3Apr+is%3Aopen+base%3Astaging) on GitHub, which is always current.
 - What changed and why: [HANDOFF.md](HANDOFF.md) (English, where things stand) and [PROGRESS.md](PROGRESS.md) (Arabic, the log for the owner). This section is a snapshot, not a log.
 
 ## Waiting on the owner
 
-- The Impressum and the privacy text, filled in `/admin` → settings. They are still empty on production.
+- The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).
 - Rotating the secrets that were exposed in chat (listed in [HANDOFF.md](HANDOFF.md)).
 - Whether a view-only support context may keep editing a subscription row.
 - The other open decisions and questions in [HANDOFF.md](HANDOFF.md), including how overlapping salary rows are merged.
