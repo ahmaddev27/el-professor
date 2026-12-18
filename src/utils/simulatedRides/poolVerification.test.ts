@@ -93,6 +93,26 @@ describe('verifyPool', () => {
     expect(out.ok && out.kept).toEqual([{ label: addresses[0].label, lat: addresses[0].lat + 0.00054, lon: addresses[0].lon - 0.0003 }]);
   });
 
+  it('keeps a neighbour candidate moved past 100 m but within its own wider bound', async () => {
+    const base = pool(1)[0];
+    const candidate: PoolAddress = { ...base, maxMoveMeters: 300 };
+    // 0.0015 deg latitude ~ 167 m: past SAME_PLACE_METERS, under the 300 m bound.
+    const { client } = fakeClient([candidate], a => ({ id: '', kind: 'located', lat: a.lat + 0.0015, lon: a.lon, precision: 'exact', osm: null }));
+    const out = await verifyPool([candidate], client, { sleep: noSleep });
+    expect(out.ok && out.kept).toEqual([{ label: candidate.label, lat: candidate.lat + 0.0015, lon: candidate.lon }]);
+    expect(out.ok && out.dropped).toEqual([]);
+  });
+
+  it('drops a neighbour candidate moved past its own bound', async () => {
+    const base = pool(1)[0];
+    const candidate: PoolAddress = { ...base, maxMoveMeters: 120 };
+    // ~167 m is past both 100 m and this candidate's own 120 m bound.
+    const { client } = fakeClient([candidate], a => ({ id: '', kind: 'located', lat: a.lat + 0.0015, lon: a.lon, precision: 'exact', osm: null }));
+    const out = await verifyPool([candidate], client, { sleep: noSleep });
+    expect(out.ok && out.kept).toEqual([]);
+    expect(out.ok && out.dropped[0]).toMatchObject({ label: candidate.label, reason: MOVED_REASON });
+  });
+
   it('asks at most 50 addresses per call, one call at a time, pausing between calls', async () => {
     const addresses = pool(120);
     const fake = fakeClient(addresses);

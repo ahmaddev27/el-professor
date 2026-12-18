@@ -182,7 +182,11 @@ export interface RoutingDeps {
 
 // v2 (29.10.2026): a kept address carries the geocoder's point, not the pool's;
 // a v1 entry holds the old points and must not be read.
-const VERIFIED_PREFIX = 'simulatedRides.verified.v2:';
+// v3 (18.12.2026): a neighbour candidate now carries a street-scale maxMoveMeters,
+// which widens the moved-check but changes neither its label nor its point, so the
+// cache key cannot see it; a stale v2 chunk would replay the old `moved` verdict and
+// hide the wider radius, so the pool is re-verified under a new prefix.
+const VERIFIED_PREFIX = 'simulatedRides.verified.v3:';
 // v2 (12.12.2026): the chosen pairs of up to 240 points, kept by index; a v1
 // entry is every pair of 64 points and is removed when a v2 one is kept.
 const MATRIX_FAMILY = 'simulatedRides.matrix.';
