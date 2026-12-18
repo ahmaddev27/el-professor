@@ -9,6 +9,7 @@ import {
   reconcileMonth,
   type ReconcileUber,
 } from './reconciliation';
+import { tipRuleProblems, wholeEuroTipPlan } from './tipRule';
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
 import type { UberDriverDay, UberFigures, UberPeriodTotal } from './uberImport';
 import type { GeoPoint, PoolAddress, SimRide, SimShift } from './types';
@@ -16,9 +17,11 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
 
 /**
  * FleetBook round 8, section 5 and 6, test classes 13, 19 and 20: the tips are
- * Uber's, spread to the cent and labelled simulated; the share is computed on
- * the imported `umsatz` and never booked; the financial status is separate
- * from the export verdict and says FAILED or INCOMPLETE where it must.
+ * Uber's, spread in whole euros from 0 to 10 with no value twice on a day (the
+ * owner's rule of 18.12.2026, `tipRule.ts`), the cents left over shown and never
+ * put on a ride, and labelled simulated; the share is computed on the imported
+ * `umsatz` and never booked; the financial status is separate from the export
+ * verdict and says FAILED or INCOMPLETE where it must.
  */
 
 const ALPHA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -75,8 +78,10 @@ function smallMonth() {
 
 const tipCentsOf = (rides: readonly SimRide[], pred: (r: SimRide) => boolean) =>
   rides.filter(pred).reduce((n, r) => n + toCents(r.tip), 0);
+const isWholeEuroTip = (r: SimRide) => Number.isInteger(r.tip) && r.tip >= 0 && r.tip <= 10;
+const nonZeroTips = (rides: readonly SimRide[]) => rides.map(r => r.tip).filter(t => t !== 0);
 
-describe('allocateImportedTips: Uber tips, to the cent, on the driver\'s own rides of the day', () => {
+describe('allocateImportedTips: Uber tips, in whole euros, on the driver\'s own rides of the day', () => {
   it('discards every drawn tip, so without Uber figures no ride carries a tip', () => {
     const { shifts, rides } = smallMonth();
     expect(rides.some(r => r.tip > 0)).toBe(true);
@@ -85,29 +90,50 @@ describe('allocateImportedTips: Uber tips, to the cent, on the driver\'s own rid
     expect(rides.every(r => r.tip === 0)).toBe(true);
   });
 
-  it('spreads an indivisible amount exactly over completed rides only (class 13)', () => {
+  it('spreads the whole euros over completed rides only, and shows the cent left over (class 13)', () => {
     const { shifts, rides } = smallMonth();
     const uber: ReconcileUber = { days: [uberDay(ALPHA, '2026-09-08', { trinkgeldCents: 1001 })], periods: [] };
     const [alloc] = allocateImportedTips({ uber, rides, shifts, seed: 7 });
-    expect(alloc).toMatchObject({ outcome: 'allocated', importedCents: 1001, allocatedCents: 1001, completedRides: 2 });
-    expect(tipCentsOf(rides, r => r.shiftId === 's1')).toBe(1001);
+    expect(alloc).toMatchObject({ outcome: 'allocated', importedCents: 1001, allocatedCents: 1000, remainderCents: 1, completedRides: 2 });
+    expect(tipCentsOf(rides, r => r.shiftId === 's1')).toBe(1000);
     // Never on a cancelled ride.
     expect(rides.filter(r => r.status !== 'completed').every(r => r.tip === 0)).toBe(true);
     // Never moved to another day of the same driver, or to another driver.
     expect(tipCentsOf(rides, r => r.shiftId !== 's1')).toBe(0);
-    // Whole cents on every ride.
-    for (const r of rides) expect(Number.isInteger(Math.round(r.tip * 100)) && Math.abs(r.tip * 100 - Math.round(r.tip * 100)) < 1e-9).toBe(true);
+    // A whole euro from 0 to 10 on every ride, and no value twice on the day.
+    expect(rides.every(isWholeEuroTip)).toBe(true);
+    const tips = nonZeroTips(rides.filter(r => r.shiftId === 's1'));
+    expect(new Set(tips).size).toBe(tips.length);
     expect(checkTips(rides, shifts, [alloc])).toEqual([]);
+    // The cent is the day's difference, shown on its row and expected there.
+    const fin = reconcileMonth({ uber, rides, shifts, allocations: [alloc], shareSetting: { mode: 'fixed', percent: 31 } });
+    expect(fin.days.find(d => d.driverId === ALPHA && d.day === '2026-09-08')).toMatchObject({
+      tipsImportedCents: 1001, tipsAllocatedCents: 1000, tipDifferenceCents: 1, tipRemainderCents: 1,
+    });
+    expect(fin.totals).toMatchObject({ tipsImportedCents: 1001, tipsAllocatedCents: 1000, tipsUnallocatedCents: 0, tipsRemainderCents: 1 });
+    // Not a mismatch: the only reason left is the two other simulated driver-days Uber has no row for.
+    expect(fin.violations).toEqual([]);
+    expect(fin.reasons).toEqual(['simulated_without_uber']);
   });
 
-  it('spreads one cent, and many cents, without losing or inventing any', () => {
-    for (const cents of [1, 2, 49, 50, 51, 299, 12_345]) {
+  it('spreads only whole euros, from one cent to more than two rides can carry, and loses none', () => {
+    for (const cents of [1, 2, 49, 99, 100, 101, 299, 1_900, 2_000, 12_345]) {
       const { shifts, rides } = smallMonth();
       const uber: ReconcileUber = { days: [uberDay(BETA, '2026-09-08', { trinkgeldCents: cents })], periods: [] };
-      allocateImportedTips({ uber, rides, shifts, seed: 3 });
-      expect(tipCentsOf(rides, r => r.driver.id === BETA)).toBe(cents);
+      const [alloc] = allocateImportedTips({ uber, rides, shifts, seed: 3 });
+      const plan = wholeEuroTipPlan(cents, 2);
+      expect(tipCentsOf(rides, r => r.driver.id === BETA)).toBe(plan.euros * 100);
+      expect(alloc).toMatchObject({ allocatedCents: plan.euros * 100, remainderCents: plan.remainderCents });
+      expect(alloc.allocatedCents + alloc.remainderCents).toBe(cents);
       expect(tipCentsOf(rides, r => r.driver.id === ALPHA)).toBe(0);
+      expect(rides.every(isWholeEuroTip)).toBe(true);
+      expect(checkTips(rides, shifts, [alloc])).toEqual([]);
     }
+    // Two rides carry at most 10 + 9 without a repeat: 20,00 EUR leaves 1,00 EUR shown.
+    const { shifts, rides } = smallMonth();
+    const [alloc] = allocateImportedTips({ uber: { days: [uberDay(BETA, '2026-09-08', { trinkgeldCents: 2_000 })], periods: [] }, rides, shifts, seed: 3 });
+    expect(alloc).toMatchObject({ allocatedCents: 1_900, remainderCents: 100 });
+    expect(nonZeroTips(rides.filter(r => r.driver.id === BETA)).sort((a, b) => a - b)).toEqual([9, 10]);
   });
 
   it('is deterministic for one seed, and one driver-day does not move another', () => {
@@ -125,7 +151,7 @@ describe('allocateImportedTips: Uber tips, to the cent, on the driver\'s own rid
     const { shifts, rides } = smallMonth();
     const uber: ReconcileUber = { days: [uberDay(BETA, '2026-09-09', { trinkgeldCents: 450, umsatzCents: 9000 })], periods: [] };
     const allocations = allocateImportedTips({ uber, rides, shifts, seed: 1 });
-    expect(allocations[0]).toMatchObject({ outcome: 'no_simulated_ride', allocatedCents: 0 });
+    expect(allocations[0]).toMatchObject({ outcome: 'no_simulated_ride', allocatedCents: 0, remainderCents: 0 });
     expect(rides.every(r => r.tip === 0)).toBe(true);
     const fin = reconcileMonth({ uber, rides, shifts, allocations, shareSetting: { mode: 'fixed', percent: 31 } });
     expect(fin.status).toBe('INCOMPLETE');
@@ -147,10 +173,11 @@ describe('allocateImportedTips: Uber tips, to the cent, on the driver\'s own rid
     const { shifts, rides } = smallMonth();
     const uber: ReconcileUber = { days: [], periods: [uberPeriod(ALPHA, '2026-09-07', '2026-09-13', { trinkgeldCents: 901, umsatzCents: 40_000 })] };
     const allocations = allocateImportedTips({ uber, rides, shifts, seed: 5 });
-    expect(allocations[0]).toMatchObject({ scope: 'period', outcome: 'allocated', allocatedCents: 901, completedRides: 3 });
-    expect(tipCentsOf(rides, r => r.driver.id === ALPHA)).toBe(901);
+    expect(allocations[0]).toMatchObject({ scope: 'period', outcome: 'allocated', allocatedCents: 900, remainderCents: 1, completedRides: 3 });
+    expect(tipCentsOf(rides, r => r.driver.id === ALPHA)).toBe(900);
+    expect(rides.every(isWholeEuroTip)).toBe(true);
     const fin = reconcileMonth({ uber, rides, shifts, allocations, shareSetting: { mode: 'fixed', percent: 30 } });
-    expect(fin.periods[0]).toMatchObject({ tipsImportedCents: 901, tipsAllocatedCents: 901, rateBasisPoints: 3000, shareCents: 12_000 });
+    expect(fin.periods[0]).toMatchObject({ tipsImportedCents: 901, tipsAllocatedCents: 900, tipRemainderCents: 1, rateBasisPoints: 3000, shareCents: 12_000 });
     // No per-day row is invented for it.
     expect(fin.days.filter(d => d.driverId === ALPHA).every(d => d.umsatzCents === 0 && d.notes.includes('no_uber_row'))).toBe(true);
   });
@@ -183,7 +210,7 @@ describe('allocateImportedTips: Uber tips, to the cent, on the driver\'s own rid
   });
 });
 
-describe('checkTips: a cent nobody can account for is FAILED', () => {
+describe('checkTips: a tip the rule does not explain is FAILED', () => {
   function allocated() {
     const { shifts, rides } = smallMonth();
     const uber: ReconcileUber = {
@@ -217,6 +244,14 @@ describe('checkTips: a cent nobody can account for is FAILED', () => {
       to.tip = Math.round((to.tip + from.tip) * 100) / 100;
       from.tip = 0;
     }],
+    ['the same value twice on one day', rides => {
+      // Beta's 6,40 EUR: 6 euros over two rides, written as 3 + 3.
+      for (const r of rides.filter(x => x.driver.id === BETA)) r.tip = 3;
+    }],
+    ['the cents left over put onto a ride', rides => {
+      const r = rides.find(x => x.driver.id === BETA && x.tip > 0)!;
+      r.tip = Math.round(r.tip * 100 + 40) / 100;
+    }],
   ];
   for (const [name, forge] of forgeries) {
     it(`catches ${name}`, () => {
@@ -228,6 +263,13 @@ describe('checkTips: a cent nobody can account for is FAILED', () => {
       expect(fin.reasons[0]).toBe('tip_mismatch');
     });
   }
+
+  it('catches an allocation whose own record does not add up to the imported total', () => {
+    const { shifts, rides, uber, allocations } = allocated();
+    const forged = allocations.map(a => (a.driverId === BETA ? { ...a, remainderCents: 0 } : a));
+    expect(checkTips(rides, shifts, forged).length).toBeGreaterThan(0);
+    expect(reconcileMonth({ uber, rides, shifts, allocations: forged, shareSetting: { mode: 'fixed', percent: 33 } }).status).toBe('FAILED');
+  });
 
   it('catches a tip on a driver-day Uber has no row for', () => {
     const { shifts, rides } = smallMonth();
@@ -433,18 +475,27 @@ describe('generateFullMonth: the tips are Uber\'s, never drawn', () => {
     expect(tipsCheck(withoutUber).outcome).toBe('passed');
   });
 
-  it('meets every daily tip total to the cent, on that driver\'s completed rides of that day (class 13)', () => {
+  it('spreads every daily tip total in whole euros from 0 to 10, no value twice, on that driver\'s completed rides of that day (class 13)', () => {
     const dayOf = new Map(withUber.month.shifts.map(s => [s.id, s.operatingDay]));
     const allocated = withUber.financial.tips.filter(a => a.outcome === 'allocated');
     expect(allocated.length).toBeGreaterThan(20);
+    let daysWithZeroRides = 0;
     for (const a of allocated) {
-      const sum = withUber.month.rides
+      const tips = withUber.month.rides
         .filter(r => r.status === 'completed' && r.driver.id === a.driverId && dayOf.get(r.shiftId) === a.from)
-        .reduce((n, r) => n + toCents(r.tip), 0);
-      expect(sum).toBe(a.importedCents);
+        .map(r => r.tip);
+      expect(tipRuleProblems(tips, a.importedCents)).toEqual([]);
+      expect(tips.reduce((n, t) => n + t, 0) * 100).toBe(a.allocatedCents);
+      expect(a.allocatedCents + a.remainderCents).toBe(a.importedCents);
+      if (tips.some(t => t === 0)) daysWithZeroRides += 1;
     }
+    // Random, not equal shares: most days leave some rides without a tip.
+    expect(daysWithZeroRides).toBeGreaterThan(allocated.length / 2);
+    // Uber's figures here carry cents, so cents are left over and shown.
+    expect(withUber.financial.totals.tipsRemainderCents).toBeGreaterThan(0);
     // Every tip in the report is one of those, so the month's total is the allocated total.
-    expect(withUber.revenue.tipCents).toBe(allocated.reduce((n, a) => n + a.importedCents, 0));
+    expect(withUber.revenue.tipCents).toBe(allocated.reduce((n, a) => n + a.allocatedCents, 0));
+    expect(withUber.month.rides.every(isWholeEuroTip)).toBe(true);
     expect(withUber.month.rides.filter(r => r.status !== 'completed').every(r => r.tip === 0)).toBe(true);
     expect(withUber.violations).toEqual([]);
     expect(tipsCheck(withUber).outcome).toBe('passed');
@@ -453,8 +504,8 @@ describe('generateFullMonth: the tips are Uber\'s, never drawn', () => {
   it('names each imported tip it could not place, instead of moving it', () => {
     const unplaced = withUber.financial.tips.filter(a => a.outcome !== 'allocated');
     for (const a of unplaced) expect(a.outcome).toBe('no_simulated_ride');
-    expect(withUber.financial.totals.tipsImportedCents)
-      .toBe(withUber.financial.totals.tipsAllocatedCents + withUber.financial.totals.tipsUnallocatedCents);
+    const t = withUber.financial.totals;
+    expect(t.tipsImportedCents).toBe(t.tipsAllocatedCents + t.tipsUnallocatedCents + t.tipsRemainderCents);
     expect(withUber.financial.status).toBe(unplaced.length > 0 ? 'INCOMPLETE' : 'RECONCILED');
   });
 
