@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseAddressLabel, expandWithNeighbours, NEIGHBOUR_REACH } from './addressNeighbours';
+import { parseAddressLabel, expandWithNeighbours, NEIGHBOUR_REACH, NEIGHBOUR_BASE_METERS, NEIGHBOUR_PER_NUMBER_METERS, NEIGHBOUR_MAX_METERS } from './addressNeighbours';
 import type { PoolAddress } from './types';
 
 const addr = (label: string, lat = 51.17, lon = 7.08): PoolAddress => ({ label, lat, lon });
@@ -46,7 +46,27 @@ describe('expandWithNeighbours', () => {
 
   it('gives a neighbour its source point as a seed', () => {
     const out = expandWithNeighbours([addr('Hauptstraße 25, 42651 Solingen, Deutschland', 51.2, 7.1)], 1);
-    expect(out[1]).toEqual({ label: 'Hauptstraße 24, 42651 Solingen, Deutschland', lat: 51.2, lon: 7.1 });
+    expect(out[1]).toMatchObject({ label: 'Hauptstraße 24, 42651 Solingen, Deutschland', lat: 51.2, lon: 7.1 });
+  });
+
+  it('scales a neighbour acceptance radius with its distance in house numbers, capped', () => {
+    const out = expandWithNeighbours([addr('Teststraße 100, 42651 Solingen, Deutschland')], NEIGHBOUR_REACH);
+    const limitOf = (n: number) =>
+      out.find(a => a.label === `Teststraße ${n}, 42651 Solingen, Deutschland`)?.maxMoveMeters;
+    expect(limitOf(101)).toBe(NEIGHBOUR_BASE_METERS + 1 * NEIGHBOUR_PER_NUMBER_METERS);
+    expect(limitOf(90)).toBe(NEIGHBOUR_BASE_METERS + 10 * NEIGHBOUR_PER_NUMBER_METERS);
+    expect(limitOf(100 - NEIGHBOUR_REACH)).toBe(NEIGHBOUR_MAX_METERS);
+    for (const a of out) {
+      if (a.maxMoveMeters != null) expect(a.maxMoveMeters).toBeLessThanOrEqual(NEIGHBOUR_MAX_METERS);
+    }
+  });
+
+  it('never marks a real pool address with a move limit', () => {
+    const real = [addr('Hauptstraße 25, 42651 Solingen, Deutschland'), addr('Marktplatz, 42651 Solingen, Deutschland')];
+    const out = expandWithNeighbours(real, 3);
+    for (const r of real) {
+      expect(out.find(a => a.label === r.label)?.maxMoveMeters).toBeUndefined();
+    }
   });
 
   it('never goes below house number 1', () => {
@@ -77,9 +97,9 @@ describe('expandWithNeighbours', () => {
   });
 
   it('multiplies a small pool well past its own size', () => {
-    const real = Array.from({ length: 5 }, (_, i) => addr(`Teststraße ${100 + i * 50}, 42651 Solingen, Deutschland`));
+    const real = Array.from({ length: 5 }, (_, i) => addr(`Teststraße ${100 + i * 100}, 42651 Solingen, Deutschland`));
     const out = expandWithNeighbours(real, NEIGHBOUR_REACH);
-    // 5 sources, each contributing 2*REACH neighbours with no overlap (50 apart > 2*REACH).
+    // 5 sources, each contributing 2*REACH neighbours with no overlap (100 apart > 2*REACH).
     expect(out.length).toBe(5 + 5 * 2 * NEIGHBOUR_REACH);
   });
 
