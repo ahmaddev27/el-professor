@@ -10,15 +10,14 @@
  * ## One source
  *
  * Every figure printed is `formatPlanHours(sheet.totals.<x>)` of a sheet
- * `buildMonthlyPlanStundennachweise` made, and Arbeitstage is that sheet's count
- * of days with worked minutes. Nothing is recomputed from blocks or rides, and
+ * `buildMonthlyPlanStundennachweise` made. Nothing is recomputed from blocks or rides, and
  * `computePlanDriverHours` (the removed payroll summary's fallback, which cut
  * Grundlohn at 06:00–20:00) is called nowhere. A zero prints `0,00`: a blank cell
  * on a summary reads as "not computed".
  *
  * ## What the columns are
  *
- * Std. Gesamt is the sheet's Grundlohn total, the driver's whole worked time. The
+ * Grundlohn is the sheet's Grundlohn total, the driver's whole worked time. The
  * five "davon" columns are subsets of it and are never added to each other: a
  * Sunday hour at 23:00 is in Nacht 23–06 and in Sonntag. On a holiday the sheet's
  * Sonntag is 0 (Feiertag wins), and the minutes on 25.12., 26.12. and 01.05. and
@@ -49,12 +48,12 @@ import { SIMULATED_SHEET_NOTICE } from '../simulatedRides/stundennachweisFromSim
 export const HOURS_SUMMARY_TITLE = 'Monatsübersicht Arbeitsstunden';
 export const HOURS_SUMMARY_SUBTITLE = 'Zusammenfassung der Stundennachweise aller Fahrer – eine Seite für die Lohnabrechnung';
 /** The label over the five subset columns. */
-export const HOURS_SUMMARY_GROUP_LABEL = 'davon (Zuschlagsstunden – Teilmengen der Gesamtstunden, nicht addieren)';
+export const HOURS_SUMMARY_GROUP_LABEL = 'davon (Zuschlagsstunden – Teilmengen des Grundlohns, nicht addieren)';
 /** First word of the group label: the bold part. */
 export const HOURS_SUMMARY_GROUP_KEY = 'davon';
 
 export type HoursSummaryColumnKey =
-  | 'nr' | 'personalnummer' | 'driverName' | 'workingDays' | 'total'
+  | 'nr' | 'personalnummer' | 'driverName' | 'total'
   | 'night' | 'night04' | 'sunday' | 'holiday' | 'christmas';
 
 export interface HoursSummaryColumn {
@@ -66,13 +65,12 @@ export interface HoursSummaryColumn {
   numeric: boolean;
 }
 
-/** The ten columns, in order. No Samstag, no Grundlohn, no money, no manual column. */
+/** The nine columns, in order. No Samstag, no day count, no money, no manual column. */
 export const HOURS_SUMMARY_COLUMNS: readonly HoursSummaryColumn[] = [
   { key: 'nr', header: 'Nr.', subset: false, numeric: false },
   { key: 'personalnummer', header: 'Personalnr.', subset: false, numeric: false },
   { key: 'driverName', header: 'Fahrername', subset: false, numeric: false },
-  { key: 'workingDays', header: 'Arbeitstage', subset: false, numeric: true },
-  { key: 'total', header: 'Std. Gesamt', subset: false, numeric: true },
+  { key: 'total', header: 'Grundlohn', subset: false, numeric: true },
   { key: 'night', header: 'Nacht 23–06 Uhr (ohne LA 1501 · LA 1500)', subset: true, numeric: true },
   { key: 'night04', header: 'Nacht 00–04 Uhr (LA 1501)', subset: true, numeric: true },
   { key: 'sunday', header: 'Sonntag (LA 1510)', subset: true, numeric: true },
@@ -91,8 +89,8 @@ export const STATUTE_BOX = {
 
 export const READING_NOTES_TITLE = 'Lesehinweise';
 export const READING_NOTES: readonly string[] = [
-  'Std. Gesamt ist die Arbeitszeit des Fahrers im Monat – dieselbe Zahl wie die Summenzeile seines Stundennachweises.',
-  'Die davon-Spalten sind Teilmengen der Gesamtstunden und werden nicht addiert: eine Stunde am Sonntag um 23 Uhr zählt in Nacht 23–06 und in Sonntag.',
+  'Grundlohn ist die Arbeitszeit des Fahrers im Monat – dieselbe Zahl wie die Summenzeile seines Stundennachweises.',
+  'Die davon-Spalten sind Teilmengen des Grundlohns und werden nicht addiert: eine Stunde am Sonntag um 23 Uhr zählt in Nacht 23–06 und in Sonntag.',
   'Fällt ein Feiertag auf einen Sonntag, steht die Zeit nur unter Feiertag. Die Stunden am 25.12., 26.12., 01.05. und am 24.12. ab 14:00 Uhr stehen unter Feiertag und zusätzlich unter Weihn. / 1. Mai (dieselben Stunden, höherer Satz); der 31.12. ab 14:00 Uhr steht nur unter Feiertag.',
   'Jede Zeile ist mit dem Stundennachweis des Fahrers (eine Seite je Fahrer, Tag für Tag) abgestimmt – eine Quelle, gleiche Zahlen.',
   'Nacht 00–04 zählt nur Arbeit, die vor 0 Uhr begann; begann sie ab 0 Uhr, stehen diese Stunden unter Nacht 23–06. Begann die Arbeit an einem Sonntag oder Feiertag vor 0 Uhr, stehen ihre Stunden bis 04:00 Uhr des Folgetags unter Sonntag bzw. Feiertag (§ 3b Abs. 3 EStG).',
@@ -158,11 +156,6 @@ export function summaryHours(minutes: number): string {
   return formatPlanHours(minutes) || '0,00';
 }
 
-/** The days the driver worked, by the sheet's own day rows. */
-export function workedDayCount(sheet: MonthlyPlanStundennachweis): number {
-  return sheet.days.filter(day => day.workedMinutes > 0).length;
-}
-
 function berlinParts(at: Date): Record<string, string> {
   const parts = new Intl.DateTimeFormat('de-DE', {
     timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric',
@@ -215,7 +208,7 @@ function rowFor(input: BuildMonthlyHoursSummaryInput, sheet: MonthlyPlanStundenn
   const [total, ...rest] = hourCells(sheet.totals);
   return {
     driverId: sheet.driverId,
-    cells: [String(index + 1), numberFor(input, sheet.driverId), sheet.driverName, String(workedDayCount(sheet)), total, ...rest],
+    cells: [String(index + 1), numberFor(input, sheet.driverId), sheet.driverName, total, ...rest],
   };
 }
 
@@ -229,8 +222,7 @@ function summeFor(sheets: readonly MonthlyPlanStundennachweis[]): string[] {
     feiertag: sum(s => s.totals.feiertag),
     weihnachten: sum(s => s.totals.weihnachten),
   });
-  const days = sheets.reduce((acc, s) => acc + workedDayCount(s), 0);
-  return ['', '', `Summe (${sheets.length} Fahrer)`, String(days), total, ...rest];
+  return ['', '', `Summe (${sheets.length} Fahrer)`, total, ...rest];
 }
 
 function notIncludedLine(w: HoursSummaryWithheld): string {

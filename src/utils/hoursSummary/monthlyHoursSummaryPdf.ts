@@ -1,7 +1,7 @@
 /**
  * Draws the one-page "Monatsübersicht Arbeitsstunden" (jsPDF, A4 portrait).
  *
- * The proportions are the sample's: a ruled header, the ten-column table with the
+ * The proportions are the sample's: a ruled header, the nine-column table with the
  * "davon" group, the Summe row, the § 3b box beside the Lesehinweise, a footer
  * with `Seite n / m`. It draws what `buildMonthlyHoursSummary` made and computes no
  * figure.
@@ -51,7 +51,7 @@ const CELL_FONT_MIN = 6.5;
 
 /** Column widths in mm, in `HOURS_SUMMARY_COLUMNS` order; they add up to `CONTENT_W`. */
 const SUBSET_W = 17.8;
-const COLUMN_W: readonly number[] = [8, 19, 32, 21, 15, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W];
+const COLUMN_W: readonly number[] = [8, 19, 46, 22, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W];
 
 const GROUP_ROW_H = 6.5;
 const HEAD_FONT = 7.5;

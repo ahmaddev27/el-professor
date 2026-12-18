@@ -12,7 +12,6 @@ import {
   buildMonthlyHoursSummary,
   createdLabel,
   summaryHours,
-  workedDayCount,
   type BuildMonthlyHoursSummaryInput,
 } from './monthlyHoursSummary';
 import { buildMonthlyHoursSummaryDoc, renderMonthlyHoursSummaryPdf } from './monthlyHoursSummaryPdf';
@@ -68,24 +67,31 @@ function input(over: Partial<BuildMonthlyHoursSummaryInput> = {}): BuildMonthlyH
 const pdfText = async (blob: Blob): Promise<string> => Buffer.from(await blob.arrayBuffer()).toString('latin1');
 const pagesOf = (text: string): number => (text.match(/\/Type \/Page\n/g) ?? []).length;
 
-describe('1. the ten columns', () => {
+describe('1. the nine columns', () => {
   it('are exactly these headers, in this order', () => {
     expect(HOURS_SUMMARY_COLUMNS.map(c => c.header)).toEqual([
-      'Nr.', 'Personalnr.', 'Fahrername', 'Arbeitstage', 'Std. Gesamt',
+      'Nr.', 'Personalnr.', 'Fahrername', 'Grundlohn',
       'Nacht 23–06 Uhr (ohne LA 1501 · LA 1500)', 'Nacht 00–04 Uhr (LA 1501)', 'Sonntag (LA 1510)',
       'Feiertag (gesetzlich; 31.12. ab 14 Uhr)', 'Weihn. / 1. Mai (24.12. ab 14 Uhr)',
     ]);
   });
 
-  it('name no Samstag and no Grundlohn column, anywhere in the printed text', async () => {
+  it('carry no Arbeitstage and no Std. Gesamt header', () => {
+    const headers = HOURS_SUMMARY_COLUMNS.map(c => c.header);
+    expect(headers).toHaveLength(9);
+    expect(headers).not.toContain('Arbeitstage');
+    expect(headers).not.toContain('Std. Gesamt');
+  });
+
+  it('name no Samstag, anywhere in the printed text', async () => {
     const summary = buildMonthlyHoursSummary(input());
     const everything = [
       ...summary.columns.map(c => c.header), ...summary.noticeLines, summary.title, summary.periodLine,
       summary.subtitle, summary.footerLine, ...READING_NOTES,
       ...STATUTE_BOX.rows.flat(), STATUTE_BOX.closing, ...summary.rows.flatMap(r => r.cells), ...summary.summe,
     ].join('\n');
-    expect(everything).not.toMatch(/Samstag|Grundlohn/);
-    expect(await pdfText(renderMonthlyHoursSummaryPdf(summary))).not.toMatch(/Samstag|Grundlohn/);
+    expect(everything).not.toMatch(/Samstag/);
+    expect(await pdfText(renderMonthlyHoursSummaryPdf(summary))).not.toMatch(/Samstag/);
   });
 });
 
@@ -115,7 +121,7 @@ describe('1b. the statute box reads the rate table of the product', () => {
 describe('2. one source: every figure is the sheet’s own', () => {
   const summary = summaryOfSet(result, set, GENERATED_AT, { companyName: 'DEMO Monatsplanung GmbH', personalnummerByDriverId: NUMBERS });
 
-  it('simulator: each row equals formatPlanHours of the sheet the ZIP renders, and the days its worked days', () => {
+  it('simulator: each row equals formatPlanHours of the sheet the ZIP renders', () => {
     expect(summary.rows).toHaveLength(set.sheets.length);
     set.sheets.forEach((s, i) => {
       const t = s.sheet.totals;
@@ -123,7 +129,6 @@ describe('2. one source: every figure is the sheet’s own', () => {
       expect(summary.rows[i].cells.slice(idx('total'))).toEqual([
         h(t.grundlohn), h(t.nachtarbeit), h(t.nacht04), h(t.sonntag), h(t.feiertag), h(t.weihnachten),
       ]);
-      expect(summary.rows[i].cells[idx('workingDays')]).toBe(String(s.sheet.days.filter(d => d.workedMinutes > 0).length));
       expect(summary.rows[i].cells[idx('driverName')]).toBe(s.driverName);
     });
   });
@@ -136,7 +141,6 @@ describe('2. one source: every figure is the sheet’s own', () => {
     const sum = (pick: (m: MonthlyPlanStundennachweis) => number) => set.sheets.reduce((a, s) => a + pick(s.sheet), 0);
     expect(summary.summe[idx('total')]).toBe(summaryHours(sum(m => m.totals.grundlohn)));
     expect(summary.summe[idx('night04')]).toBe(summaryHours(sum(m => m.totals.nacht04)));
-    expect(summary.summe[idx('workingDays')]).toBe(String(set.sheets.reduce((a, s) => a + workedDayCount(s.sheet), 0)));
     expect(summary.summe[idx('driverName')]).toBe(`Summe (${set.sheets.length} Fahrer)`);
   });
 
