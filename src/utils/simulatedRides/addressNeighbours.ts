@@ -36,7 +36,23 @@ import type { PoolAddress } from './types';
  * run covers both sides of the street (odd and even), and the ones past
  * `SAME_PLACE_METERS` are dropped by the check rather than kept, so this bounds
  * the candidates offered, not the houses accepted. */
-export const NEIGHBOUR_REACH = 16;
+export const NEIGHBOUR_REACH = 32;
+
+/**
+ * A neighbour candidate's acceptance radius scales with how far its house number
+ * sits from the source's: `NEIGHBOUR_BASE_METERS + |offset| * NEIGHBOUR_PER_NUMBER_METERS`,
+ * capped at `NEIGHBOUR_MAX_METERS`. The seed point is the source address's point
+ * (an inherited guess), so a real house N numbers down the street is legitimately
+ * about N house-widths away; the uniform `SAME_PLACE_METERS` wrongly dropped those
+ * as `moved`. The cap is a gross backstop only: the geocoder query carries the
+ * source's postal code, so a `located` answer is a real house of that number in
+ * that postcode (one contiguous street stretch), not a same-named street elsewhere.
+ * Measured on Solingen (18.12.2026): legitimate same-street houses fall mostly in
+ * 100-300 m and the recovery curve plateaus by ~350 m; these constants come from it.
+ */
+export const NEIGHBOUR_BASE_METERS = 100;
+export const NEIGHBOUR_PER_NUMBER_METERS = 18;
+export const NEIGHBOUR_MAX_METERS = 400;
 
 interface ParsedLabel {
   /** Everything before the house number, e.g. "Hauptstraße". */
@@ -90,7 +106,11 @@ export function expandWithNeighbours(real: readonly PoolAddress[], reach: number
       const label = neighbourLabel(parsed.street, n, parsed.rest);
       if (seen.has(label)) continue;
       seen.add(label);
-      out.push({ label, lat: source.lat, lon: source.lon });
+      const maxMoveMeters = Math.min(
+        NEIGHBOUR_MAX_METERS,
+        NEIGHBOUR_BASE_METERS + Math.abs(n - parsed.number) * NEIGHBOUR_PER_NUMBER_METERS,
+      );
+      out.push({ label, lat: source.lat, lon: source.lon, maxMoveMeters });
     }
   }
   return out;

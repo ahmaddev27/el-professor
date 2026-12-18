@@ -99,7 +99,12 @@ function judge(address: PoolAddress, result: GeocodeResult | undefined): { kept:
     return { kept: false, drop: { label: address.label, reason: result.reason as DropReason } };
   }
   const away = distanceMeters(address, result);
-  if (away > SAME_PLACE_METERS) {
+  // A neighbour candidate carries its own street-scale limit; a real pool
+  // address has none and holds to SAME_PLACE_METERS. The geocoder has already
+  // proved this house real at the exact number and postal code (geocode-core),
+  // so a wider limit only forgives the inherited seed point, never fabricates.
+  const limit = address.maxMoveMeters ?? SAME_PLACE_METERS;
+  if (away > limit) {
     return { kept: false, drop: { label: address.label, reason: MOVED_REASON, distanceMeters: Math.round(away) } };
   }
   return { kept: true, at: { label: address.label, lat: result.lat, lon: result.lon } };

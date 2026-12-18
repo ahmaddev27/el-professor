@@ -6,6 +6,18 @@ export interface GeoPoint {
 /** A real address from the pool, formatted the way the Uber export writes it. */
 export interface PoolAddress extends GeoPoint {
   label: string;
+  /**
+   * The largest distance, in metres, the geocoder's house-level point may sit
+   * from this address's seed point before the pool verification drops it as
+   * `moved`. Only a neighbour candidate carries it (`expandWithNeighbours`),
+   * where the seed is an inherited guess (the source address's point) and a
+   * real house farther along the same street is legitimately beyond
+   * `SAME_PLACE_METERS`. The geocoder has already proved the house real at the
+   * exact number and postal code, so this widens the seed-anchor sanity bound
+   * only, never the house-level check. A real pool address leaves it undefined
+   * and holds to `SAME_PLACE_METERS`; it is never propagated to a kept address.
+   */
+  maxMoveMeters?: number;
 }
 
 export interface SimVehicle {
