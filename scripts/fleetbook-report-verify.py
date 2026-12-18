@@ -218,6 +218,79 @@ def settings_of(book):
     return {r["Angabe"]: r["Wert"] for r in rows}
 
 
+MAX_TIP_EUROS = 10  # tipRule.ts: a ride carries a whole euro from 0 to 10 (owner, 18.12.2026)
+DISTINCT_TIP_CEILING_EUROS = MAX_TIP_EUROS * (MAX_TIP_EUROS + 1) // 2  # 1 + 2 + ... + 10: no value twice up to here
+
+
+def max_carried(rides, repeat):
+    """The most `rides` rides carry with each value 10, 9, ..., 1 at most `repeat` times (tipRule.ts maxCarried)."""
+    left, total = rides, 0
+    for value in range(MAX_TIP_EUROS, 0, -1):
+        if left == 0:
+            break
+        take = min(repeat, left)
+        total += value * take
+        left -= take
+    return total
+
+
+def whole_euro_plan(imported_cents, rides):
+    """(euros spread, cents shown as the remainder, how often one value may appear): tipRule.ts wholeEuroTipPlan."""
+    c = max(0, int(imported_cents))
+    whole = c // 100
+    if rides <= 0:
+        return 0, c, 1
+    if whole <= DISTINCT_TIP_CEILING_EUROS:
+        euros = min(whole, max_carried(rides, 1))
+        return euros, c - euros * 100, 1
+    euros = min(whole, MAX_TIP_EUROS * rides)
+    repeat = 1
+    while max_carried(rides, repeat) < euros:
+        repeat += 1
+    return euros, c - euros * 100, repeat
+
+
+def check_whole_euro_tips(check, done):
+    # The owner's tip rule of 18.12.2026: every completed simulated ride carries a whole euro from 0 to 10. Sheet A
+    # cannot say which rides one Uber figure was spread over (a week Uber reported as one row is spread over the
+    # week), so the sum and the repeat rule are read in the Monatsabschluss, which prints every Uber row.
+    off = [r["Fahrt-ID"] for r in done if cents(r["Trinkgeld (EUR)"]) % 100 or not 0 <= cents(r["Trinkgeld (EUR)"]) <= MAX_TIP_EUROS * 100]
+    check(not off, "A: every completed ride's tip is a whole euro from 0 to 10", f"{len(off)} of {len(done)} are not{': ' + ', '.join(map(str, off[:4])) if off else ''}")
+
+
+TIP_SCOPES = ("Tag", "Woche im Monat")
+
+
+def check_closing_tips(check, book, rides, uber):
+    # The owner's tip rule of 18.12.2026, read per Uber row of sheet 4 against the simulated rides of the Fahrtenbuch:
+    # the rides of that driver whose shift's operating day lies in the row's Datum..Bis carry exactly the whole euros the
+    # rule spreads, each a whole euro from 0 to 10, no value more often than the euros need; what is left is the remainder.
+    _, shifts = table(book, "Fahrerschichten")
+    shift_day = {r["Schicht-ID"]: str(r["Betriebstag"]) for r in shifts}
+    done = [r for r in rides if r["Kennzeichnung"] == "SIMULIERT" and r["Status"] == "abgeschlossen"]
+    off = [r["Fahrt-ID"] for r in done if cents(r["Trinkgeld (EUR)"]) % 100 or not 0 <= cents(r["Trinkgeld (EUR)"]) <= MAX_TIP_EUROS * 100]
+    check(not off, "1: every simulated ride's tip is a whole euro from 0 to 10", f"{len(off)} of {len(done)} are not")
+    by_driver = defaultdict(list)
+    for r in done:
+        by_driver[r["Fahrer-ID"]].append((shift_day.get(r["Schicht"], str(r["Betriebstag"])), r))
+    allocated = [u for u in uber if u["Zeilenart"] in TIP_SCOPES and "Trinkgeld:" not in str(u["Hinweise"] or "")
+                 and isinstance(u["Trinkgeld importiert (EUR)"], (int, float))]
+    backed, wrong = set(), []
+    for u in allocated:
+        scope = [r for day, r in by_driver[u["Fahrer-ID"]] if str(u["Datum"]) <= day <= str(u["Bis"])]
+        backed.update(r["Fahrt-ID"] for r in scope)
+        tips = [cents(r["Trinkgeld (EUR)"]) for r in scope]
+        euros, remainder, repeat = whole_euro_plan(cents(u["Trinkgeld importiert (EUR)"]), len(scope))
+        most = max(Counter(t for t in tips if t).values(), default=0)
+        if (sum(tips) != euros * 100 or cents(u["Trinkgeld verteilt (EUR, simuliert)"]) != euros * 100
+                or cents(u["Trinkgeld-Rest (EUR, angezeigt, nicht auf Fahrten)"]) != remainder or most > repeat):
+            wrong.append(f"{u['Fahrer-ID']} {u['Datum']}")
+    check(not wrong, "4 = 1: each Uber tip is spread in whole euros, no value more often than the euros need, the rest shown",
+          f"{len(allocated)} rows, {len(wrong)} wrong{': ' + ', '.join(wrong[:4]) if wrong else ''}")
+    stray = [r["Fahrt-ID"] for r in done if cents(r["Trinkgeld (EUR)"]) and r["Fahrt-ID"] not in backed]
+    check(not stray, "4 = 1: no tip on a ride outside every Uber row that was spread", f"{len(stray)} rides")
+
+
 def verify(report_path, ops_path):
     check = Checks()
     report = load_workbook(report_path, read_only=False)
@@ -260,6 +333,7 @@ def verify(report_path, ops_path):
           "A: every cancellation carries the company fee and no fare", f"{len(cancelled)} x {expected_fee} cents")
     check(all(r["Finanzstatus"] for r in rides), "A: every ride states its financial status")
     check(all(cents(r["Stornogebuehr (EUR)"]) == 0 for r in done), "A: no completed ride carries a cancellation fee")
+    check_whole_euro_tips(check, done)
 
     for name, key in (("B Monatsuebersicht", "Datum"), ("C Summe je Fahrer", "Fahrer"), ("D Summe je Fahrzeug", "Fahrzeug")):
         _, rows = table(book, name)
@@ -668,6 +742,7 @@ def verify_closing(path):
     check(gap_header is not None and gross_ok and not wrong_gap,
           "4: the gap is Umsatz (gross in a grossed-up month) minus simulated and real fares",
           f"{'gross' if bp is not None else 'net'}, {len(gap_rows)} days, {len(wrong_gap)} wrong")
+    check_closing_tips(check, book, rides, uber)
     across = [r for r in uber if str(r["Zeilenart"]).startswith("Woche ueber die Monatsgrenze")]
     check(all(r["Status"] == "INCOMPLETE" for r in across), "4: a week across the month boundary stays INCOMPLETE", f"{len(across)} weeks")
     failed = [r for r in uber if r["Status"] == "FAILED"]

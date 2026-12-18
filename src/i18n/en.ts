@@ -7332,7 +7332,7 @@ export const en: PartialDictionary = {
   'simrides.cal.check.code.realTripsKept': 'Real trips unchanged, their driver-days not simulated',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.check.code.tipsBacked':    'Tips only from Uber figures, to the cent',
+  'simrides.cal.check.code.tipsBacked':    'Tips only from Uber figures, in whole euros',
   'simrides.cal.fin.reason.hand_rows':     'Uber rows entered by hand are not reconciled',
   'simrides.cal.fin.reason.no_uber_figures': 'Uber reports no figures for the month',
   'simrides.cal.fin.reason.share_not_computable': 'Share not computable for a period',
@@ -7396,7 +7396,7 @@ export const en: PartialDictionary = {
   'simrides.cal.fin.reason.uber_day_in_period': 'A day was imported both as a daily figure and inside a weekly total',
   'simrides.cal.fin.reason.uber_negative_figure': 'Negative Uber figure: the row is not reconciled',
   'simrides.cal.fin.reason.week_across_boundary': 'Weekly total across the month boundary: not counted in the month',
-  'simrides.cal.fin.status.RECONCILED':    'Tips reconciled to the cent, company share computed for every day',
+  'simrides.cal.fin.status.RECONCILED':    'Tips reconciled (whole euros on the rides, remainder shown), company share computed for every day',
   'drivers.col.reidey':                  'Reidey',
   'drivers.pending.body':                'The name does not match exactly one driver with certainty. As long as that stays so, the system does not link them on its own.',
   'drivers.pending.dialogBody':          'For each proposal, choose the driver it refers to, or reject it.',
@@ -8137,4 +8137,8 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.cityTooSmall': 'The city has only {count} verified addresses, and a month with no repeated address needs more. Choose a larger city or fewer rides.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.fin.tipsRemainder':        'Tip remainder (not on any ride)',
+  'simrides.cal.fin.tipsRemainderCaption': 'Cents, and whole euros the rides cannot carry under the rule; shown, not booked',
 };

@@ -176,13 +176,20 @@ const PIN: Record<string, [number, string]> = {
   'C Summe je Fahrer': [5, '2169535f98313ada8ceec6be7cd847bd43495bac579a69988f505c0010ed73c3'],
   'D Summe je Fahrzeug': [4, 'c134b78c3ec2232fff116022c11cf1dbb49bf36d9559bf7f1056c028e5d9db65'],
   'E Stornierungen': [26, '7cd2debd91a22c75f8b267b22d29e3f15c1f5706ae0361ec86b611f41acadb8d'],
-  'F Pruefung und Grenzen': [53, '0db519a061d48518e10311f7255368d8887e1d6555d940f397d25abcd56397c4'],
+  'F Pruefung und Grenzen': [53, '82b6ae379c77013f146909c18099399ef9045b47618ba53d2a82fc6962dd30f4'],
   'G Routenpruefung': [604, '619d46deca6c71335eab6d5df3787920fc25215b9c6a6c0a5743303f8c60027c'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
   'H2 Schichtentscheidungen': [105, '54a6a998db2d87e7445087bc939ef86ec4b4d5bdb527b57342b960d0e6e8e1a9'],
   'I Quelle und Einstellungen': [83, 'bda5691da19e7f0af8534644489bd8b031bc17ff1fbe62e9d259757656de25c6'],
 };
 
+/**
+ * 18.12.2026 (the tip rule): one cell of sheet F moved and nothing else. The export check's
+ * label reads "Trinkgeld nur aus Uber-Zahlen, in ganzen Euro" (was "..., centgenau"), because
+ * the rides now carry whole euros and the cents are a remainder. That is row 17 of F, read in a
+ * dump of the sheet on f9ac1503 and on this branch; the fixture reads no Uber figures, so no
+ * ride's tip and no other row moved. The hash is the new actual value, taken after that diff.
+ */
 /**
  * 14.12.2026 (full-month/4.14.0): zero address repeat. No address is used twice in the month, so every
  * ride after the first duty draws its pickup and dropoff from addresses no earlier ride used; the legs

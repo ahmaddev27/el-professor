@@ -596,6 +596,7 @@ export function financialLines(result: FullMonthResult): Row[] {
     ['Trinkgeld laut Uber (EUR)', euro(f.totals.tipsImportedCents)],
     ['Trinkgeld auf simulierte Fahrten verteilt (EUR, SIMULIERT)', euro(f.totals.tipsAllocatedCents)],
     ['Trinkgeld nicht verteilt (EUR)', euro(f.totals.tipsUnallocatedCents)],
+    ['Trinkgeld-Rest (EUR, angezeigt, nicht auf Fahrten)', euro(f.totals.tipsRemainderCents)],
     ['Anteil: Grundlage', 'Uber-Umsatz je Fahrer und Betriebstag (importiert); Aktionen und Trinkgeld daneben, nicht darin'],
     ['Anteil: Bedeutung', `${SHARE_MEANING_TEXT[f.share.meaning]} (D1) - berechnet und angezeigt, nicht gebucht, nicht in den Fahrpreisen`],
     ['Unternehmensanteil berechnet (EUR, Summe der Tage)', euro(f.totals.shareCents)],
