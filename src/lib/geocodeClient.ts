@@ -33,17 +33,21 @@ export interface GeocodeClient {
 }
 
 /** Only what the function reads: whatever else a caller's objects carry never leaves the browser. */
-function requestBody(batch: readonly GeocodeQuery[]): string {
-  return JSON.stringify({ addresses: batch.map(({ id, text }) => ({ id, text })) });
+function requestBody(batch: readonly GeocodeQuery[], lane: GeocodeLane): string {
+  const addresses = batch.map(({ id, text }) => ({ id, text }));
+  return JSON.stringify(lane === 'sim' ? { addresses, lane } : { addresses });
 }
 
-async function callFunction(batch: readonly GeocodeQuery[], deps: GeocodeDeps): Promise<GeocodeBatchAnswer> {
-  const out = await postToEdgeFunction('geocode-address', requestBody(batch), deps, GEOCODE_TIMEOUT_MS);
+async function callFunction(batch: readonly GeocodeQuery[], deps: GeocodeDeps, lane: GeocodeLane): Promise<GeocodeBatchAnswer> {
+  const out = await postToEdgeFunction('geocode-address', requestBody(batch, lane), deps, GEOCODE_TIMEOUT_MS);
   if (out.kind === 'no_session') return { ok: false, reason: 'not_authenticated' };
   if (out.kind === 'unreachable') return { ok: false, reason: 'function_unreachable' };
   return parseGeocodeResponse(out.status, out.body);
 }
 
-export function createGeocodeClient(deps: GeocodeDeps = {}): GeocodeClient {
-  return { geocode: (batch) => callFunction(batch, deps) };
+/** `sim` is the simulator's pool verification, the only caller the server's shared cache serves. */
+export type GeocodeLane = 'default' | 'sim';
+
+export function createGeocodeClient(deps: GeocodeDeps = {}, lane: GeocodeLane = 'default'): GeocodeClient {
+  return { geocode: (batch) => callFunction(batch, deps, lane) };
 }

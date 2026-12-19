@@ -346,9 +346,13 @@ export async function buildRoutedMatrix(
   let callSize = MAX_PAIRS_PER_CALL;
   // Once a function has refused a call as too big, the rest of the run stays at 100.
   let capped = false;
+  // A call the server answered wholly from its shared cache cost the routing engine and the
+  // gateway nothing, so the pause that protects them is not owed before the next call.
+  let lastWhollyCached = false;
   const askOnce = async (batch: typeof pairs): Promise<RouteBatchAnswer> => {
     const routePairs: RoutePair[] = batch.map((p, n) => ({ id: String(n), from: asRoutePoint(p.from), to: asRoutePoint(p.to) }));
     const answer = await router.route(routePairs);
+    lastWhollyCached = answer.ok && answer.cached === answer.results.length && answer.results.length > 0;
     callSize = capped ? MAX_PAIRS_PER_CALL : nextCallSize(answer);
     if (!answer.ok) {
       for (const p of batch) failures[p.id] = answer.reason;
@@ -372,7 +376,7 @@ export async function buildRoutedMatrix(
   const askAll = async (list: typeof pairs, onBatch?: (count: number) => void): Promise<void> => {
     let i = 0;
     while (i < list.length) {
-      if (i > 0 && options.pauseMs) await sleep(options.pauseMs);
+      if (i > 0 && options.pauseMs && !lastWhollyCached) await sleep(options.pauseMs);
       const batch = list.slice(i, i + callSize);
       const answer = await askOnce(batch);
       // A call the function would not take whole is asked again in calls of 100,
@@ -381,7 +385,7 @@ export async function buildRoutedMatrix(
         capped = true;
         callSize = MAX_PAIRS_PER_CALL;
         for (let j = 0; j < batch.length; j += MAX_PAIRS_PER_CALL) {
-          if (options.pauseMs) await sleep(options.pauseMs);
+          if (options.pauseMs && !lastWhollyCached) await sleep(options.pauseMs);
           await askOnce(batch.slice(j, j + MAX_PAIRS_PER_CALL));
         }
       }

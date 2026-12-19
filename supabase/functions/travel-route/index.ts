@@ -38,10 +38,19 @@
  *
  * ## What it reads and writes
  *
- * Nothing and nothing: no table, no storage, no service-role key (it is not in
- * this function's FUNCTION_ENV), no mail. It receives coordinates and ids, calls
- * one fixed address, and logs counts. A coordinate is never logged: the pairs
- * are the places a passenger was picked up and dropped off.
+ * No table, no storage, no mail. The default lane (the Fahrtenanalyse) holds no
+ * database connection of its own: it receives coordinates and ids, calls one
+ * fixed address, and logs counts. A coordinate is never logged: the pairs are the
+ * places a passenger was picked up and dropped off.
+ *
+ * The one exception, since 19.12.2026, is the SIM LANE's shared route cache: with
+ * the service-role key (in FUNCTION_ENV for this reason alone) the function asks
+ * and fills two service_role-only RPCs, sim_route_legs_lookup and
+ * sim_route_legs_store, through _shared/sim-cache-rpc.ts. It keeps only legs
+ * osrm-sim itself measured, as microdegree keys with four numbers; never an
+ * unavailable, never a ridy-gateway answer, never an address. Every failure of
+ * the cache is today's path (_shared/sim-route-cache-flow.ts); the default lane
+ * never touches it.
  *
  * ## It does not decide
  *
@@ -54,6 +63,9 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsFor } from '../_shared/http.ts'
+import { runAfterResponse } from '../_shared/run-after-response.ts'
+import { simCacheRpc } from '../_shared/sim-cache-rpc.ts'
+import { routeSimWithCache } from '../_shared/sim-route-cache-flow.ts'
 import {
   maxPairsAfter,
   OSRM_ORIGIN,
@@ -152,7 +164,7 @@ Deno.serve(async (req: Request) => {
     if (!parsed.ok) return refuse(parsed.problem)
 
     const useSim = parsed.lane === 'sim' && SIM_ENABLED
-    const outcome = await routePairsWithFallback(parsed.pairs, {
+    const route = (pairs: Parameters<typeof routePairsWithFallback>[0]) => routePairsWithFallback(pairs, {
       fetchFn: fetch,
       baseUrl: useSim ? OSRM_SIM_ORIGIN : OSRM_ORIGIN,
       fallbackBaseUrl: useSim ? OSRM_ORIGIN : undefined,
@@ -162,11 +174,20 @@ Deno.serve(async (req: Request) => {
       deadlineMs: DEADLINE_MS,
       now: () => Date.now(),
     })
-    console.log(JSON.stringify({ level: 'info', fn: 'travel-route', pairs: parsed.pairs.length, lane: parsed.lane, fallback: outcome.fallbackAsked, outcome: tally(outcome.results) }))
+    // Sim lane only: the shared cache decides which pairs are routed. The default lane is exactly as before.
+    const outcome = useSim
+      ? await routeSimWithCache(parsed.pairs, route, { fetchFn: fetch, simOrigin: OSRM_SIM_ORIGIN, rpc: simCacheRpc(), log: (entry) => console.log(JSON.stringify(entry)) })
+      : { ...(await route(parsed.pairs)), cached: 0, afterResponse: null }
+    console.log(JSON.stringify({ level: 'info', fn: 'travel-route', pairs: parsed.pairs.length, lane: parsed.lane, fallback: outcome.fallbackAsked, cached: outcome.cached, outcome: tally(outcome.results) }))
+    if (outcome.afterResponse) {
+      const store = outcome.afterResponse()
+      if (!runAfterResponse(store)) await store
+    }
     return respond({
       ok: true,
       data_version: outcome.dataVersion,
       max_pairs: maxPairsAfter(parsed.lane, SIM_ENABLED, outcome.fallbackAsked),
+      ...(useSim ? { cached: outcome.cached } : {}),
       results: outcome.results,
     })
   } catch (err) {

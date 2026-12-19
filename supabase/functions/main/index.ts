@@ -149,16 +149,18 @@ const FUNCTION_ENV: ReadonlyMap<string, readonly string[]> = new Map<string, rea
   // Fahrtenanalyse. Needs a session, so it is deliberately not in PUBLIC_FUNCTIONS:
   // the router's check admits the anon key too, and the function asks GoTrue for a
   // person and the database for an active company itself. It reads and writes
-  // nothing, so it holds neither the service key nor SMTP, and the container it
-  // calls is a constant in _shared/travel-route-core.ts, not a variable.
-  ['travel-route', [...BASE_ENV, 'OSRM_SIM_ORIGIN']],
+  // nothing for a caller, holds no SMTP, and the container it calls is a constant
+  // in _shared/travel-route-core.ts, not a variable. Since 19.12.2026 it holds the service key, for the simulator's shared cache
+  // RPCs on the sim lane only (_shared/sim-cache-rpc.ts); the default lane reads nothing.
+  ['travel-route', [...BASE_ENV, ...SERVICE_ENV, 'OSRM_SIM_ORIGIN']],
   // Puts the addresses of the Fahrtenbuch on the map, through the geocoder gateway
   // of this stack (deploy/geocoder-gateway.conf) to the Nominatim ridy runs. Needs a
   // session and is not in PUBLIC_FUNCTIONS, for the reason travel-route is not. It
   // receives passengers' addresses and writes none down; it reads and writes no
-  // table, so it holds neither the service key nor SMTP, and the gateway it calls is
-  // a constant in _shared/geocode-core.ts.
-  ['geocode-address', [...BASE_ENV]],
+  // company table and holds no SMTP, and the gateway it calls is a constant in
+  // _shared/geocode-core.ts. Since 19.12.2026 it holds the service key for the
+  // simulator's geocode cache RPCs on the sim lane only (_shared/sim-cache-rpc.ts).
+  ['geocode-address', [...BASE_ENV, ...SERVICE_ENV]],
   ['validate-discount-code', [...BASE_ENV, ...SERVICE_ENV]],
   ['update-income-weeks', [...BASE_ENV]],
   ['extract-receipt', [...BASE_ENV, 'ANTHROPIC_API_KEY']],

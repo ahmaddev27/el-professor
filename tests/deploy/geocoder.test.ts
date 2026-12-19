@@ -141,7 +141,7 @@ describe('nothing else in the stack learned about it', () => {
 
 describe('the function holds only what it needs', () => {
   it('has a FUNCTION_ENV entry of the base variables and nothing more, and is not public', () => {
-    expect(router).toMatch(/\['geocode-address', \[\.\.\.BASE_ENV\]\],/);
+    expect(router).toMatch(/\['geocode-address', \[\.\.\.BASE_ENV, \.\.\.SERVICE_ENV\]\],/);
     const publicList = /PUBLIC_FUNCTIONS = new Set<string>\(\[([^\]]*)\]\)/.exec(router);
     expect(publicList?.[1]).toBeTruthy();
     expect(publicList?.[1]).not.toContain('geocode-address');

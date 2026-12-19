@@ -25,8 +25,17 @@
  * 22.10.2026, with its cost: that container logs requests, so an address asked of
  * it is in its log). They are never logged here: this function logs how many
  * addresses it was given and how many ended each way, and nothing from any text.
- * It reads and writes no table; the answers are kept by the browser in the
- * company's own geocode_cache, under the company's own policies.
+ * It reads and writes no table of a company; the answers are kept by the browser
+ * in the company's own geocode_cache, under the company's own policies.
+ *
+ * The one exception, since 19.12.2026, is the SIM LANE (the simulator's pool
+ * verification): with the service-role key (in FUNCTION_ENV for this reason
+ * alone) it asks and fills two service_role-only RPCs, sim_geocode_lookup and
+ * sim_geocode_store, through _shared/sim-cache-rpc.ts. The cache holds a hash of
+ * three facts of the address and the geocoder's own answer (a point or a
+ * definitive no), never the address text, and never an infrastructure failure.
+ * Every failure of it is today's path; the default lane (the company's own
+ * address, the Fahrtenanalyse) never touches it.
  *
  * ## It does not decide what a point is worth
  *
@@ -37,6 +46,9 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsFor } from '../_shared/http.ts'
+import { runAfterResponse } from '../_shared/run-after-response.ts'
+import { simCacheRpc } from '../_shared/sim-cache-rpc.ts'
+import { createSimGeocodeCache } from '../_shared/sim-geocode-cache.ts'
 import {
   GEOCODER_ORIGIN,
   geocodeAddresses,
@@ -103,6 +115,8 @@ Deno.serve(async (req: Request) => {
     const parsed = parseGeocodeBody(await req.text())
     if (!parsed.ok) return refuse(parsed.problem)
 
+    const rpc = parsed.lane === 'sim' ? simCacheRpc() : null
+    const cache = rpc ? createSimGeocodeCache(rpc, (entry) => console.log(JSON.stringify(entry)), runAfterResponse) : undefined
     const outcome = await geocodeAddresses(parsed.queries, {
       fetchFn: fetch,
       baseUrl: GEOCODER_ORIGIN,
@@ -111,6 +125,7 @@ Deno.serve(async (req: Request) => {
       deadlineMs: DEADLINE_MS,
       now: () => Date.now(),
       maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
+      cache,
     })
     console.log(JSON.stringify({
       level: 'info',
@@ -118,8 +133,9 @@ Deno.serve(async (req: Request) => {
       addresses: parsed.queries.length,
       outcome: tally(outcome.results),
       data_updated: outcome.dataUpdated,
+      cached: outcome.cached ?? 0,
     }))
-    return respond({ ok: true, data_updated: outcome.dataUpdated, results: outcome.results })
+    return respond({ ok: true, data_updated: outcome.dataUpdated, results: outcome.results, ...(outcome.cached === undefined ? {} : { cached: outcome.cached }) })
   } catch (err) {
     // The detail names modules and hosts, which is our business and not the
     // caller's: it goes to the log, and the id ties the two together.

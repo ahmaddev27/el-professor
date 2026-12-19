@@ -164,7 +164,7 @@ describe('nothing else in the stack learned about it', () => {
 
 describe('the travel-route function holds only what it needs', () => {
   it('has a FUNCTION_ENV entry of the base variables and nothing more, and is not public', () => {
-    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, 'OSRM_SIM_ORIGIN'\]\],/);
+    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, \.\.\.SERVICE_ENV, 'OSRM_SIM_ORIGIN'\]\],/);
     const publicList = /PUBLIC_FUNCTIONS = new Set<string>\(\[([^\]]*)\]\)/.exec(router);
     expect(publicList?.[1]).not.toContain('travel-route');
   });

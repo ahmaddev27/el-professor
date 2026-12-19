@@ -248,8 +248,19 @@ export const refusalStatus = (reason: RouteRefusalReason): number => REFUSAL_STA
 // -- OSRM ---------------------------------------------------------------------
 
 // Six decimals are about 10 cm. toFixed never writes an exponent, which a URL path could not carry.
-const coordinate = (value: number): string => value.toFixed(6);
+export const coordinate = (value: number): string => value.toFixed(6);
 const lonLat = (point: GeoPoint): string => `${coordinate(point.lon)},${coordinate(point.lat)}`;
+
+/**
+ * A coordinate as the whole microdegrees of the exact text the URLs carry, so two
+ * points that write the same URL share one key (the sim cache's key half).
+ */
+export const microdegrees = (value: number): number => Math.round(Number(coordinate(value)) * 1e6);
+
+/** A one-cell /table around one point: the cheapest question that makes osrm-sim state its data_version. */
+export function probeUrl(baseUrl: string, point: GeoPoint): string {
+  return `${baseUrl}/table/v1/driving/${lonLat(point)};${lonLat(point)}?sources=0&destinations=1`;
+}
 
 /** OSRM reads longitude first. The route only: no geometry, no steps, no alternatives. */
 export function routeUrl(baseUrl: string, pair: RoutePair): string {
@@ -581,6 +592,10 @@ export interface RoutePairsWithFallbackOptions extends RoutePairsTableOptions {
 export interface FallbackOutcome extends RoutePairsOutcome {
   /** How many pairs the fallback engine was asked for. */
   readonly fallbackAsked: number;
+  /** The primary engine's own data_version, before the fallback's can stand in for a missing one. */
+  readonly primaryDataVersion: string | null;
+  /** The ids whose answer (route or not) came from the fallback engine. */
+  readonly fallbackAnsweredIds: ReadonlySet<string>;
 }
 
 /**
@@ -596,9 +611,9 @@ export async function routePairsWithFallback(
   const startedAt = options.now();
   const primary = options.primary === 'table' ? await routePairsTable(pairs, options) : await routePairs(pairs, options);
   const { fallbackBaseUrl } = options;
-  if (fallbackBaseUrl === undefined || fallbackBaseUrl === options.baseUrl) return { ...primary, fallbackAsked: 0 };
+  if (fallbackBaseUrl === undefined || fallbackBaseUrl === options.baseUrl) return { ...primary, fallbackAsked: 0, primaryDataVersion: primary.dataVersion, fallbackAnsweredIds: new Set() };
   const need = unroutedIds(primary);
-  if (need.size === 0) return { ...primary, fallbackAsked: 0 };
+  if (need.size === 0) return { ...primary, fallbackAsked: 0, primaryDataVersion: primary.dataVersion, fallbackAnsweredIds: new Set() };
   const remaining = Math.max(1_000, options.deadlineMs - (options.now() - startedAt));
   const fallback = await routePairs(
     pairs.filter((pair) => need.has(pair.id)),
@@ -608,6 +623,8 @@ export async function routePairsWithFallback(
     results: mergeRouteResults(primary, fallback),
     dataVersion: primary.dataVersion ?? fallback.dataVersion,
     fallbackAsked: need.size,
+    primaryDataVersion: primary.dataVersion,
+    fallbackAnsweredIds: need,
   };
 }
 
@@ -623,6 +640,8 @@ export type RouteBatchAnswer =
     readonly results: readonly RouteResult[];
     /** How many pairs the function takes in the next call (max_pairs); absent from a function that does not say. */
     readonly maxPairs?: number;
+    /** How many results came from the server's shared cache (sim lane); absent from a function that does not say. */
+    readonly cached?: number;
   }
   | { readonly ok: false; readonly reason: RouterFailure };
 
@@ -654,7 +673,11 @@ function readSuccess(body: Record<string, unknown>): RouteBatchAnswer {
   // A max_pairs the browser cannot use is ignored, never a reason to throw the routes away.
   const maxPairs = body.max_pairs;
   const usable = typeof maxPairs === 'number' && Number.isInteger(maxPairs) && maxPairs >= 1 && maxPairs <= MAX_SIM_PAIRS_PER_CALL;
-  return usable ? { ...answer, maxPairs } : answer;
+  const withMax = usable ? { ...answer, maxPairs } : answer;
+  // Same rule for `cached`: an impossible count reads as absent, never as a reason to drop the routes.
+  const cached = body.cached;
+  const cachedOk = typeof cached === 'number' && Number.isInteger(cached) && cached >= 0 && cached <= results.length;
+  return cachedOk ? { ...withMax, cached } : withMax;
 }
 
 function reasonForStatus(status: number): RouterFailure {
