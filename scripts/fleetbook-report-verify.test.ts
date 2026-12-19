@@ -237,3 +237,144 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a grossed-up month', () => {
     expect(run.out).toMatch(/FAIL 4: the gap is Umsatz \(gross in a grossed-up month\)[^\n]*1 wrong/);
   }, 300_000);
 });
+
+/**
+ * 18.12.2026: the owner's tip rule. Each driver's Uber tip of a day is spread over that driver's rides of the day in whole
+ * euros from 0 to 10, no value twice unless the day holds more than 55 euros, and the cents stay off the rides as a
+ * remainder. The verifier reads it twice: sheet A of the Betriebsbericht (every tip a whole euro) and sheet 4 of the
+ * Monatsabschluss (each Uber row against its rides). Two invented drivers with Uber tips on every weekday, some with cents
+ * and some above 55 euros. Mutation controls: a half euro moved between two rides of one shift (sum kept, a fraction on
+ * the ride), and two tips of one shift made equal (sum kept, a value twice on a day of 55 euros or less).
+ */
+type TipTamper = 'none' | 'fraction' | 'repeat';
+let tipMonth: ReturnType<typeof generateFullMonth> | undefined;
+
+function generateTipMonth() {
+  if (tipMonth) return tipMonth;
+  const drivers = [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...FULL_TIME }, { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Fahrer Beta', ...FULL_TIME }];
+  const days: UberDriverDay[] = [];
+  for (let d = 1; d <= 30; d++) {
+    const date = `2026-09-${String(d).padStart(2, '0')}`;
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    drivers.forEach((driver, i) => {
+      // Mostly 6 to 35 euros with cents; every seventh day above 55 euros, so a value may repeat as often as needed.
+      const tip = (d + i) % 7 === 0 ? 6_450 + d * 3 : 600 + ((d * 731 + i * 389) % 2_900);
+      days.push({
+        driverId: driver.id, driverName: driver.name, date,
+        figures: { umsatzCents: 9_000 + d * 17, aktionenCents: 0, trinkgeldCents: tip, bargeldCents: 0, tripCount: null },
+        identity: 'partner_link', rowIds: [`${driver.id}-${date}`], negativeTypes: [], overlapsPeriod: false,
+      });
+    });
+  }
+  tipMonth = generateFullMonth({
+    year: 2026, month: 9, base: BASE, pool: POOL, drivers,
+    vehicles: [{ id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' }, { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' }],
+    driverNotesMap: new Map(), seed: 4244, shiftsPerVehicleDay: 3, realTrips: noRealTrips(), uber: { days, periods: [] },
+  });
+  return tipMonth;
+}
+
+/**
+ * The two rides each mutation control changes: two non-zero tips of one driver-day whose Uber tip is 55 euros or less
+ * (so no value may repeat), different, and with an even sum (so the repeat control can make both the mean).
+ */
+function tamperPair(result: Extract<ReturnType<typeof generateFullMonth>, { ok: true }>['result']): [string, string] {
+  const dayOf = new Map(result.month.shifts.map(s => [s.id, s.operatingDay]));
+  for (const a of result.financial.tips) {
+    if (a.outcome !== 'allocated' || a.scope !== 'day' || a.importedCents > 5_500) continue;
+    const tipped = result.month.rides.filter(r => r.status === 'completed' && r.tip > 0 && r.driver.id === a.driverId && dayOf.get(r.shiftId) === a.from);
+    for (const x of tipped) {
+      const y = tipped.find(o => o !== x && o.tip !== x.tip && (o.tip + x.tip) % 2 === 0);
+      if (y && x.tripId && y.tripId) return [x.tripId, y.tripId];
+    }
+  }
+  throw new Error('no pair of rides to tamper with');
+}
+
+/** Python that changes the tips of two rides in `sheet` with their sum kept: the tamper of each mutation control. */
+function tipTamperScript(file: string, sheet: string, tamper: TipTamper, pair: [string, string]): string {
+  if (tamper === 'none') return '';
+  const change = tamper === 'fraction'
+    ? 'ws.cell(a, tc).value = ws.cell(a, tc).value + 0.5; ws.cell(b, tc).value = ws.cell(b, tc).value - 0.5'
+    : 'm = (ws.cell(a, tc).value + ws.cell(b, tc).value) / 2; ws.cell(a, tc).value = m; ws.cell(b, tc).value = m';
+  return [
+    `wb = openpyxl.load_workbook(${JSON.stringify(file)}); ws = wb[${JSON.stringify(sheet)}]`,
+    'h = [c.value for c in ws[1]]; tc = h.index("Trinkgeld (EUR)") + 1; ic = h.index("Fahrt-ID") + 1',
+    `a, b = (next(r for r in range(2, ws.max_row + 1) if ws.cell(r, ic).value == t) for t in ${JSON.stringify(pair)})`,
+    change, `wb.save(${JSON.stringify(file)})`,
+  ].join('\n');
+}
+
+function verifyTipMonth(tamper: TipTamper): { ops: { status: number | null; out: string }; closing: { status: number | null; out: string } } {
+  const out = generateTipMonth();
+  if (!out.ok) throw new Error('generation refused');
+  const verification = verifyMonth(out.result);
+  const closing = buildMonthClosing(out.result, verification);
+  const pair = tamperPair(out.result);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'verify-tips-'));
+  try {
+    const report = path.join(dir, `Monatsbericht-${verification.verdict}.xlsx`);
+    const ops = path.join(dir, `Betriebsbericht-${verification.verdict}.xlsx`);
+    const closingFile = path.join(dir, closing.fileName);
+    writeFileSync(path.join(dir, 'report.json'), JSON.stringify(buildMonthReport(out.result, verification).payload));
+    writeFileSync(path.join(dir, 'ops.json'), JSON.stringify(buildOperationalReport(out.result, verification).payload));
+    writeFileSync(path.join(dir, 'closing.json'), JSON.stringify(closing.payload));
+    const script = [
+      'import sys', `sys.path.insert(0, ${JSON.stringify(SERVICE)})`, 'import openpyxl',
+      'from export_service.contract import parse_payload', 'from export_service.writer import build_xlsx',
+      `d = ${JSON.stringify(dir)}`,
+      `for n, f in (("report", ${JSON.stringify(report)}), ("ops", ${JSON.stringify(ops)}), ("closing", ${JSON.stringify(closingFile)})):`,
+      '    open(f, "wb").write(build_xlsx(parse_payload(open(f"{d}/{n}.json", "rb").read())))',
+      tipTamperScript(ops, 'A Fahrten', tamper, pair),
+      tipTamperScript(closingFile, 'Fahrtenbuch', tamper, pair),
+    ].join('\n');
+    const made = spawnSync('python3', ['-I', '-c', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    expect(made.status, made.stderr).toBe(0);
+    const run = (...files: string[]) => {
+      const r = spawnSync('python3', ['-I', VERIFIER, ...files], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      return { status: r.status, out: r.stdout };
+    };
+    return { ops: run(report, ops), closing: run(closingFile) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const fails = (out: string) => out.split('\n').filter(l => l.startsWith('FAIL'));
+
+describe.skipIf(!HAS_OPENPYXL)('the verifier reads the owner\'s tip rule', () => {
+  it('passes a month whose Uber tips are spread in whole euros, with the cents shown as a remainder', () => {
+    const out = generateTipMonth();
+    if (!out.ok) throw new Error('generation refused');
+    // The month carries tips, cents left over, and at least one day above 55 euros with a value twice.
+    const done = out.result.month.rides.filter(r => r.status === 'completed');
+    expect(done.some(r => r.tip > 0)).toBe(true);
+    expect(out.result.financial.totals.tipsRemainderCents).toBeGreaterThan(0);
+    const dayOf = new Map(out.result.month.shifts.map(s => [s.id, s.operatingDay]));
+    const repeatedAbove55 = out.result.financial.tips.some(a => {
+      if (a.outcome !== 'allocated' || a.scope !== 'day' || a.importedCents <= 5_500) return false;
+      const tips = done.filter(r => r.driver.id === a.driverId && dayOf.get(r.shiftId) === a.from && r.tip > 0).map(r => r.tip);
+      return new Set(tips).size < tips.length;
+    });
+    expect(repeatedAbove55).toBe(true);
+    const run = verifyTipMonth('none');
+    expect(run.ops.out).toContain("A: every completed ride's tip is a whole euro from 0 to 10");
+    expect(fails(run.ops.out)).toEqual([]);
+    expect(run.closing.out).toMatch(/4 = 1: each Uber tip is spread in whole euros[^\n]* 0 wrong/);
+    // The one recorded exemption the gross-up test explains: a month generated without a routing record.
+    expect(fails(run.closing.out)).toEqual(['FAIL 7 = file name: an estimate says so in the name']);
+  }, 300_000);
+
+  it('fails a half euro on a ride, with the day\'s sum kept (mutation control)', () => {
+    const run = verifyTipMonth('fraction');
+    expect(fails(run.ops.out)).toContainEqual(expect.stringMatching(/^FAIL A: every completed ride's tip is a whole euro from 0 to 10/));
+    expect(fails(run.closing.out)).toContainEqual(expect.stringMatching(/^FAIL 1: every simulated ride's tip is a whole euro from 0 to 10/));
+  }, 300_000);
+
+  it('fails the same value twice on a day of 55 euros or less, with the day\'s sum kept (mutation control)', () => {
+    const run = verifyTipMonth('repeat');
+    expect(fails(run.ops.out)).toEqual([]);
+    expect(fails(run.closing.out)).toContainEqual(expect.stringMatching(/^FAIL 4 = 1: each Uber tip is spread in whole euros[^\n]* 1 wrong/));
+  }, 300_000);
+});

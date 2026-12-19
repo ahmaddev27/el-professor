@@ -74,6 +74,14 @@ export interface PlannedShift {
    * statutory break is taken at the Betriebssitz). Absent: today's behaviour.
    */
   endAtBase?: boolean;
+  /**
+   * Instants a driver's note names inside this shift, ascending (owner,
+   * 18.12.2026). The shift is steered so a completed ride runs at each: the
+   * wait before the next order is shortened, never lengthened, so the ride
+   * starts a little before the instant, and a ride that would end just short
+   * of it is not chosen. Absent or empty: the shift is drawn exactly as before.
+   */
+  rideAtMs?: readonly number[];
 }
 
 /** The shift ends with the car at the base: the company's rule, or the part's own. */
@@ -551,27 +559,29 @@ const clampSeconds = (value: number, max: number): number => Math.min(max, Math.
  * the inter-ride wait's shape and cap, and is further capped so the duty keeps
  * room for the drive and one ride. Worked time still counts the planned duty.
  */
-function firstApproach(ctx: Context, plan: PlannedShift): Approach | null {
+function firstApproach(ctx: Context, plan: PlannedShift, targetMs?: number): Approach | null {
   const chosen = choosePickup(ctx, ctx.base, localHour(plan.startMs));
   if (!chosen) return null;
   const drive = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
   const room = Math.max(0, Math.floor((plan.plannedEndMs - plan.startMs - JITTER_MARGIN_MS) / 1000 - drive - MIN_RIDE_BUDGET_SECONDS));
   const wait = clampSeconds(logNormal(ctx.rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
-  const transmitMs = plan.startMs + Math.min(wait, room) * 1000 + ctx.rng.int(0, 999);
+  const leadIn = targetMs === undefined ? Math.min(wait, room) : Math.min(wait, room, untilTarget(targetMs, plan.startMs, drive));
+  const transmitMs = plan.startMs + leadIn * 1000 + ctx.rng.int(0, 999);
   // Measured from the order, rounded up to the second, like approachAfterRide.
   const fromOrder = Math.ceil((transmitMs + drive * 1000) / 1000) * 1000;
   return { orderPos: ctx.base, transmitMs, pickup: chosen.pickup, startMs: fromOrder + ctx.rng.int(0, 40) * 1000 };
 }
 
 /** The order arrives on the previous ride's route; what is left is the drive from its Zielort to the Abholort. */
-function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number): Approach | null {
+function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number, targetMs?: number): Approach | null {
   const { rng } = ctx;
   const chosen = choosePickup(ctx, prev.dropoff, localHour(prev.endMs));
   if (!chosen) return null;
   const { pickup } = chosen;
   const drive = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
   const room = Math.max(0, (latestStartMs - JITTER_MARGIN_MS - prev.endMs) / 1000 - drive);
-  const slack = Math.min(clampSeconds(logNormal(rng, SLACK_MEDIAN_SECONDS, SLACK_SIGMA), SLACK_MAX_SECONDS), Math.floor(room)) + rng.int(0, 40);
+  const drawn = Math.min(clampSeconds(logNormal(rng, SLACK_MEDIAN_SECONDS, SLACK_SIGMA), SLACK_MAX_SECONDS), Math.floor(room));
+  const slack = (targetMs === undefined ? drawn : Math.min(drawn, untilTarget(targetMs, prev.endMs, drive))) + rng.int(0, 40);
   // Whole milliseconds. This is the one place a ride instant was ever drawn
   // from a continuous distribution, and it was the whole of FB-HIGH-001: a
   // fractional `early` left `orderTransmittedMs` fractional, and the export
@@ -594,7 +604,7 @@ function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number)
  * route for would be unverifiable afterwards, so such a candidate is refused
  * here rather than reported there.
  */
-function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number): Approach | null {
+function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, targetMs?: number): Approach | null {
   const { rng } = ctx;
   const travel = travelOf(ctx);
   const hour = localHour(prev.endMs);
@@ -616,7 +626,8 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
   const earliestStart = prev.endMs + Math.max(legOne + legTwo, pickupDriveSeconds(direct.seconds, ctx.opts)) * 1000;
   if (earliestStart + JITTER_MARGIN_MS > latestStartMs) return null;
   const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
-  const waitMs = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
+  const fitted = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
+  const waitMs = targetMs === undefined ? fitted : Math.min(fitted, untilTarget(targetMs, earliestStart, 0) * 1000);
   const transmitMs = prev.endMs + legOne * 1000 + waitMs + rng.int(0, 999);
   // The drive to the Abholort starts when the order comes, so it is measured
   // from the transmission, whose sub-second jitter would otherwise eat into it.
@@ -627,12 +638,32 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number):
   return { orderPos: stop, transmitMs, pickup, startMs, ...(ctx.addressUse ? { stop } : {}) };
 }
 
-function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null): Approach | null {
-  if (prev === null) return firstApproach(ctx, plan);
-  const latestStartMs = plan.plannedEndMs - MIN_RIDE_BUDGET_SECONDS * 1000;
-  if (ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs);
-  return approachAfterRide(ctx, prev, latestStartMs);
+/**
+ * The whole seconds of wait that still leave the ride starting by `targetMs`:
+ * from `fromMs`, after a drive of `driveSeconds`, with room for the second of
+ * order jitter and the 0 to 40 s of hand-over jitter. Zero when even no wait
+ * is too late; the wait is then as short as it can be and the ride may miss.
+ */
+function untilTarget(targetMs: number, fromMs: number, driveSeconds: number): number {
+  return Math.max(0, Math.floor((targetMs - fromMs) / 1000 - driveSeconds) - 42);
 }
+
+/**
+ * The next order. With `targetMs` (a note's instant less a lead, 18.12.2026)
+ * every wait drawn is capped so the ride starts by it; the same random values
+ * are drawn in the same order, only clamped.
+ */
+function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null, targetMs?: number): Approach | null {
+  if (prev === null) return firstApproach(ctx, plan, targetMs);
+  const latestStartMs = plan.plannedEndMs - MIN_RIDE_BUDGET_SECONDS * 1000;
+  if (ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs, targetMs);
+  return approachAfterRide(ctx, prev, latestStartMs, targetMs);
+}
+
+/** A ride ending this close before a note's instant leaves too little time for the next one to start before it. */
+const NOTE_TIME_GAP_MS = 20 * 60_000;
+/** How long before a note's instant the steered ride starts: 1 to 5 minutes, drawn per instant. */
+const NOTE_TIME_LEAD_SECONDS = [60, 300] as const;
 
 /**
  * How often one step of a shift is drawn again before the shift ends.
@@ -681,19 +712,27 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
   const refusedSteps: Partial<Record<StepRefusal, number>> = {};
   const use = ctx.addressUse;
   use?.pending.clear();
+  // A note's instants (18.12.2026): drawn only when there are any, so a shift without one consumes what it always did.
+  const anchors = plan.rideAtMs ?? [];
+  const leads = anchors.map(() => rng.int(NOTE_TIME_LEAD_SECONDS[0], NOTE_TIME_LEAD_SECONDS[1]) * 1000);
+  let nextAnchor = 0;
 
   for (;;) {
     let step: { approach: Approach; chosen: { dropoff: PoolAddress; leg: TravelLeg } } | null = null;
     for (let attempt = 0; attempt < STEP_TRIES && step === null; attempt++) {
       if (use) use.tryExhausted = false;
-      const approach = nextApproach(ctx, plan, prev);
+      // The last two tries of a step are drawn free, so a note's instant never ends a shift that could go on.
+      const at = nextAnchor < anchors.length && attempt < STEP_TRIES - 2 && (prev?.endMs ?? plan.startMs) < anchors[nextAnchor]
+        ? anchors[nextAnchor] : undefined;
+      const approach = nextApproach(ctx, plan, prev, at === undefined ? undefined : at - leads[nextAnchor]);
       let refusal: StepRefusal | null = null;
       if (!approach) refusal = 'no_approach';
       else {
         const budget = (plan.plannedEndMs - approach.startMs) / 1000;
         if (budget < MIN_RIDE_BUDGET_SECONDS) refusal = 'no_budget';
         else {
-          const fits = mustReturn(ctx, plan) ? homeInTime(ctx, approach.startMs, plan.plannedEndMs) : undefined;
+          const home = mustReturn(ctx, plan) ? homeInTime(ctx, approach.startMs, plan.plannedEndMs) : undefined;
+          const fits = at === undefined ? home : keepsNoteTime(approach.startMs, at, home);
           const chosen = chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
           if (!chosen) refusal = 'no_dropoff';
           else step = { approach, chosen };
@@ -729,6 +768,8 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
       payment: rng.chance(opts.appPaymentShare) ? 'App' : 'Bar',
     });
     const ride: PrevRide = { pickup, dropoff, startMs, endMs };
+    // An instant this ride runs over is met; one it started after is missed. Either way the next instant is steered for.
+    while (nextAnchor < anchors.length && anchors[nextAnchor] <= endMs) nextAnchor += 1;
     if (rng.chance(opts.cancellationShare)) {
       const at = startMs + Math.floor(rng.next() * (endMs - startMs));
       rides.push(cancelledRide(ctx, owner, at, positionDuring(ride, at)));
@@ -742,6 +783,24 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
   }
   if (!kept) return null;
   return { rides, endMs: shiftEnd(ctx, plan, prev), endedBy, refusedSteps };
+}
+
+/**
+ * A drop-off for a ride that starts by a note's instant: it runs over the
+ * instant, or ends at least `NOTE_TIME_GAP_MS` before it so the next ride can
+ * still start in time. A ride that already starts after the instant is not
+ * held back. The way home, when the shift must return, is asked as well.
+ */
+function keepsNoteTime(
+  startMs: number,
+  atMs: number,
+  home: ((dropoff: PoolAddress, leg: TravelLeg) => boolean) | undefined,
+): (dropoff: PoolAddress, leg: TravelLeg) => boolean {
+  return (dropoff, leg) => {
+    if (home && !home(dropoff, leg)) return false;
+    const endMs = startMs + leg.seconds * 1000;
+    return startMs > atMs || endMs >= atMs || endMs <= atMs - NOTE_TIME_GAP_MS;
+  };
 }
 
 /** The last ride's end, or with return to base the car's arrival there (the drop-off was chosen so it has a route). */

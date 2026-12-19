@@ -1,5 +1,4 @@
 import { toCents } from '../money';
-import { spreadTips } from './figures';
 import { fnv1a32 } from './hash';
 import {
   applyMonthlyShare,
@@ -9,6 +8,7 @@ import {
   type ShareSettingProblem,
 } from './monthlyRate';
 import { createRng } from './rng';
+import { drawWholeEuroTips, tipRuleProblems, wholeEuroTipPlan } from './tipRule';
 import type { SimRide, SimShift } from './types';
 import type { UberMonthImport } from './uberImport';
 
@@ -17,8 +17,12 @@ import type { UberMonthImport } from './uberImport';
  * reported (FleetBook round 8, §5 and §6, test classes 13, 19 and 20).
  *
  * **Tips.** No tip is invented. Every tip the generator drew is discarded, and
- * each imported `trinkgeld` total is spread exactly, to the cent, over that
- * driver's simulated completed rides:
+ * each imported `trinkgeld` total is spread over that driver's simulated
+ * completed rides by the owner's rule of 18.12.2026 (`tipRule.ts`): whole euros
+ * from 0 to 10 per ride, at random, no non-zero value twice in one scope unless
+ * the scope holds more than 55 euros, and only the whole euros, rounded down.
+ * The cents, and euros the rides cannot carry, are the scope's remainder: shown
+ * beside it, never put on a ride. The scopes are:
  * - a daily row over the rides of its operating day;
  * - a weekly row wholly inside the month over the rides of its week, and
  *   reconciled per week, because Uber did not say how it fell across the days.
@@ -43,10 +47,10 @@ import type { UberMonthImport } from './uberImport';
  *
  * **The financial status** is separate from the Fahrtenbuch's export verdict
  * (D10), so a money problem does not block a valid Fahrtenbuch:
- * - `FAILED`: a cent the allocation cannot account for;
+ * - `FAILED`: a tip the rule does not explain, or a cent the allocation cannot account for;
  * - `INCOMPLETE`: a figure the month could not read or place;
  * - `CONFIGURATION_REQUIRED`: no share rate set, or a setting that is invalid;
- * - `RECONCILED`: every tip allocated to the cent and every share computed.
+ * - `RECONCILED`: every tip allocated by the rule, its remainder shown, and every share computed.
  */
 
 /** The imported figures the reconciliation reads. Hand rows and reader issues are optional for old callers. */
@@ -71,8 +75,14 @@ export interface TipAllocation {
   to: string;
   /** The imported total, in cents, with its sign. Authoritative. */
   importedCents: number;
-  /** The sum of the simulated rides' tips it was spread over. 0 when not allocated. */
+  /** The sum of the simulated rides' tips it was spread over, whole euros. 0 when not allocated. */
   allocatedCents: number;
+  /**
+   * What the rule left off the rides: the cents, and euros the rides cannot
+   * carry. Shown, never booked. `importedCents = allocatedCents + remainderCents`
+   * when allocated; 0 when not allocated (the whole total is then unallocated).
+   */
+  remainderCents: number;
   /** The simulated completed rides in its scope. */
   completedRides: number;
   outcome: TipOutcome;
@@ -105,6 +115,8 @@ export interface DriverDayReconciliation {
   tipsAllocatedCents: number;
   /** Imported minus allocated, where the day's tip was allocated; 0 otherwise. */
   tipDifferenceCents: number;
+  /** The remainder the rule left off the day's rides, where allocated; 0 otherwise. The difference must equal it. */
+  tipRemainderCents: number;
   /** Simulated completed rides and their fares (SIMULIERT, not actual fares). */
   simulatedCompleted: number;
   simulatedFareCents: number;
@@ -126,6 +138,8 @@ export interface PeriodReconciliation {
   aktionenCents: number;
   tipsImportedCents: number;
   tipsAllocatedCents: number;
+  /** The remainder the rule left off the week's rides, where allocated; 0 otherwise. */
+  tipRemainderCents: number;
   rateBasisPoints: number | null;
   shareCents: number | null;
 }
@@ -178,6 +192,8 @@ export interface FinancialReconciliation {
     tipsImportedCents: number;
     tipsAllocatedCents: number;
     tipsUnallocatedCents: number;
+    /** Left off the rides by the rule (cents, and euros the rides cannot carry): shown, never booked. */
+    tipsRemainderCents: number;
     shareCents: number;
   };
 }
@@ -196,9 +212,9 @@ export function tipStreamSeed(seed: number, driverId: string, from: string, to: 
 }
 
 /**
- * Discards every drawn tip, then spreads each imported total over its scope.
- * Writes the rides' `tip` (euro, from whole cents) and returns what happened
- * to every imported total that is not zero.
+ * Discards every drawn tip, then spreads each imported total over its scope by
+ * the whole-euro rule. Writes the rides' `tip` (whole euros) and returns what
+ * happened to every imported total that is not zero.
  */
 export function allocateImportedTips(args: {
   uber: ReconcileUber | null;
@@ -218,14 +234,18 @@ export function allocateImportedTips(args: {
   const place = (scope: TipScope, driverId: string, driverName: string, from: string, to: string, cents: number, blocked: TipOutcome | null) => {
     if (cents === 0) return;
     const rides = ridesOf(driverId, from, to);
-    const row: TipAllocation = { scope, driverId, driverName, from, to, importedCents: cents, allocatedCents: 0, completedRides: rides.length, outcome: 'allocated' };
+    const row: TipAllocation = {
+      scope, driverId, driverName, from, to, importedCents: cents, allocatedCents: 0, remainderCents: 0, completedRides: rides.length, outcome: 'allocated',
+    };
     if (blocked) row.outcome = blocked;
     else if (cents < 0) row.outcome = 'negative';
     else if (rides.length === 0) row.outcome = 'no_simulated_ride';
     else {
-      // spreadTips cannot refuse here: it takes at most one ride per cent.
-      spreadTips(createRng(tipStreamSeed(args.seed, driverId, from, to)), rides, cents);
-      row.allocatedCents = rides.reduce((n, r) => n + tipCents(r), 0);
+      const plan = wholeEuroTipPlan(cents, rides.length);
+      const tips = drawWholeEuroTips(createRng(tipStreamSeed(args.seed, driverId, from, to)), rides.length, plan);
+      rides.forEach((ride, i) => { ride.tip = tips[i]; });
+      row.allocatedCents = plan.euros * 100;
+      row.remainderCents = plan.remainderCents;
     }
     out.push(row);
   };
@@ -243,9 +263,12 @@ export function allocateImportedTips(args: {
 }
 
 /**
- * The read-back: every tip on a ride is backed by an imported total, and every
- * allocated total is met to the cent. A finding here is a cent nobody can
- * account for, and the month's financial status is FAILED.
+ * The read-back: every tip on a ride is backed by an imported total, every
+ * allocated scope's tips keep the whole-euro rule for its imported total, and
+ * each allocation's own record adds up (tips on the rides plus the remainder
+ * shown equal the imported total). A finding here is a tip the rule does not
+ * explain or a cent nobody can account for, and the month's financial status is
+ * FAILED.
  */
 export function checkTips(rides: readonly SimRide[], shifts: readonly SimShift[], allocations: readonly TipAllocation[]): string[] {
   const out: string[] = [];
@@ -262,10 +285,14 @@ export function checkTips(rides: readonly SimRide[], shifts: readonly SimShift[]
     if (!backed) out.push(`${ride.tripId ?? ride.shiftId}: a tip no imported total backs`);
   }
   for (const a of allocated) {
-    const sum = rides.filter(r => completed(r) && r.driver.id === a.driverId)
-      .filter(r => { const day = dayOf.get(r.shiftId); return day !== undefined && day >= a.from && day <= a.to; })
-      .reduce((n, r) => n + tipCents(r), 0);
-    if (sum !== a.importedCents) out.push(`tips of ${a.driverId} ${a.from}..${a.to}: ${sum} cents on the rides, ${a.importedCents} imported`);
+    const scope = rides.filter(r => completed(r) && r.driver.id === a.driverId)
+      .filter(r => { const day = dayOf.get(r.shiftId); return day !== undefined && day >= a.from && day <= a.to; });
+    const label = `tips of ${a.driverId} ${a.from}..${a.to}`;
+    for (const problem of tipRuleProblems(scope.map(r => r.tip), a.importedCents)) out.push(`${label}: ${problem}`);
+    const sum = scope.reduce((n, r) => n + tipCents(r), 0);
+    if (sum !== a.allocatedCents || a.allocatedCents + a.remainderCents !== a.importedCents) {
+      out.push(`${label}: ${sum} cents on the rides, ${a.allocatedCents} allocated + ${a.remainderCents} remainder, ${a.importedCents} imported`);
+    }
   }
   return out;
 }
@@ -356,6 +383,7 @@ export function reconcileMonth(args: {
       tipsImportedCents: d.figures.trinkgeldCents,
       tipsAllocatedCents: sim?.tipCents ?? 0,
       tipDifferenceCents: tip?.outcome === 'allocated' ? d.figures.trinkgeldCents - (sim?.tipCents ?? 0) : 0,
+      tipRemainderCents: tip?.outcome === 'allocated' ? tip.remainderCents : 0,
       simulatedCompleted: sim?.completed ?? 0, simulatedFareCents: sim?.fareCents ?? 0,
       formulaTotalCents: shareCents, notes,
     });
@@ -366,7 +394,7 @@ export function reconcileMonth(args: {
     days.push({
       day: sim.day, driverId: sim.driverId, driverName: sim.driverName,
       umsatzCents: 0, aktionenCents: 0, bargeldCents: 0, basisCents: 0, rateBasisPoints: null, shareCents: null,
-      tipsImportedCents: 0, tipsAllocatedCents: sim.tipCents, tipDifferenceCents: 0,
+      tipsImportedCents: 0, tipsAllocatedCents: sim.tipCents, tipDifferenceCents: 0, tipRemainderCents: 0,
       simulatedCompleted: sim.completed, simulatedFareCents: sim.fareCents, formulaTotalCents: null, notes: ['no_uber_row'],
     });
   }
@@ -389,6 +417,7 @@ export function reconcileMonth(args: {
       driverId: p.driverId, driverName: p.driverName, periodStart: p.periodStart, periodEnd: p.periodEnd, placement: p.placement,
       notes, umsatzCents: p.figures.umsatzCents, aktionenCents: p.figures.aktionenCents,
       tipsImportedCents: p.figures.trinkgeldCents, tipsAllocatedCents: tip?.allocatedCents ?? 0,
+      tipRemainderCents: tip?.outcome === 'allocated' ? tip.remainderCents : 0,
       rateBasisPoints: rateBp, shareCents: shareOf(p.figures.umsatzCents, rateBp),
     };
   });
@@ -431,6 +460,7 @@ export function reconcileMonth(args: {
       tipsImportedCents,
       tipsAllocatedCents,
       tipsUnallocatedCents: allocations.filter(a => a.outcome !== 'allocated').reduce((n, a) => n + a.importedCents, 0),
+      tipsRemainderCents: allocations.filter(a => a.outcome === 'allocated').reduce((n, a) => n + a.remainderCents, 0),
       shareCents: [...days.map(d => d.shareCents), ...periods.map(p => p.shareCents)].reduce<number>((n, c) => n + (c ?? 0), 0),
     },
   };

@@ -127,7 +127,7 @@ const band = (() => {
 
 describe('the calendar month shows the gross the customer paid (owner, 13.12.2026)', () => {
   it('is a new generator version', () => {
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.14.0');
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.15.0');
   });
 
   it('reaches umsatz / (1 - r) with fewer rides, each inside the measured band on average', () => {

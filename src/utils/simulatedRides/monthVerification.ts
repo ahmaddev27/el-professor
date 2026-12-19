@@ -200,21 +200,30 @@ function noteRidesPlaced(result: FullMonthResult): VerificationCheck {
   return check('note_rides_placed', label, 'not_verified', `${notPlaced} von ${seen} Fahrten laut Notiz nicht platziert - ${names}${rows.length > 3 ? '; ...' : ''}`);
 }
 
+/** Cents as the sheets write euros (`12,37`), for a check's detail line. */
+function centsText(cents: number): string {
+  const sign = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents);
+  return `${sign}${Math.floor(abs / 100)},${String(abs % 100).padStart(2, '0')}`;
+}
+
 /**
  * Every tip in the Fahrtenbuch is backed by an imported Trinkgeld total, on the
- * same driver and day (or week), and each allocated total is met to the cent.
+ * same driver and day (or week), and keeps the owner's rule of 18.12.2026: a
+ * whole euro from 0 to 10 per ride, no value twice unless the day holds more
+ * than 55 euros, the allocated whole euros met exactly and the rest shown.
  * Recomputed from the rides, so a tip written after generation is caught. What
  * stayed unallocated is the financial status's matter (D10), not the export's:
  * an imported tip the month could not carry invents nothing on a ride.
  */
 function tipsBacked(result: FullMonthResult): VerificationCheck {
-  const label = 'Trinkgeld nur aus Uber-Zahlen, centgenau';
+  const label = 'Trinkgeld nur aus Uber-Zahlen, in ganzen Euro';
   const broken = checkTips(result.month.rides, result.month.shifts, result.financial.tips);
   if (broken.length > 0) return check('tips_backed', label, 'failed', `${broken.length} Verstoesse: ${broken.slice(0, 3).join('; ')}`);
   const allocated = result.financial.tips.filter(a => a.outcome === 'allocated');
   if (!result.financial.uberRead) return check('tips_backed', label, 'passed', 'keine Uber-Zahlen gelesen - kein Trinkgeld eingetragen, nichts erfunden');
   return check('tips_backed', label, 'passed',
-    `${allocated.length} Uber-Trinkgeldsummen centgenau verteilt (SIMULIERT); ${result.financial.tips.length - allocated.length} nicht verteilt, im Finanzabgleich ausgewiesen`);
+    `${allocated.length} Uber-Trinkgeldsummen in ganzen Euro verteilt (SIMULIERT), Rest ${centsText(result.financial.totals.tipsRemainderCents)} EUR angezeigt; ${result.financial.tips.length - allocated.length} nicht verteilt, im Finanzabgleich ausgewiesen`);
 }
 
 export function verifyMonth(result: FullMonthResult): MonthVerification {

@@ -24,12 +24,14 @@ import {
   FARE_UNREADABLE,
   NO_UBER_ROW,
   SHARE_HEADER,
+  TIP_REMAINDER_HEADER,
   UBER_NOT_READ,
   PURPOSE_WORD,
   WEEKS_ROW_LABEL,
   buildMonthClosing,
   commissionCents,
   shiftsSheetRows,
+  uberSheetRows,
 } from './monthClosing';
 import { STATUS_WORD, TOTAL_LABEL, reportRides } from './monthWorkbook';
 import { verifyMonth } from './monthVerification';
@@ -284,6 +286,25 @@ describe('the sheets reconcile with each other (sheets 1, 4 and 6)', () => {
     expect(cents(totalRow[at(SHARE_HEADER)])).toBe(month.financial.totals.shareCents);
     expect(month.financial.totals.shareCents).toBeGreaterThan(0);
   });
+
+  it('shows each Uber row\'s tip remainder beside its difference, and the two are the same cents (owner 18.12.2026)', () => {
+    const uber = sheetOf(month, CLOSING_SHEET_UBER);
+    const kind = column(uber, 'Zeilenart');
+    const rest = column(uber, TIP_REMAINDER_HEADER);
+    const diff = column(uber, 'Differenz Trinkgeld (EUR, Verteilung)');
+    for (const r of uber) expect(r).toHaveLength(uber[0].length);
+    const rows = uber.slice(1).filter(r => r[kind] === 'Tag' || r[kind] === 'Woche im Monat');
+    let shown = 0;
+    for (const r of rows) {
+      if (typeof r[rest] !== 'number') continue;
+      expect(cents(r[rest])).toBe(cents(r[diff]));
+      shown += cents(r[rest]);
+    }
+    expect(shown).toBe(month.financial.totals.tipsRemainderCents);
+    expect(month.financial.totals.tipsRemainderCents).toBeGreaterThan(0);
+    expect(checkValue(sheetOf(month, CLOSING_SHEET_CHECKS), 'Trinkgeld-Rest (nicht auf Fahrten)'))
+      .toBe(`${month.financial.totals.tipsRemainderCents / 100} EUR`);
+  });
 });
 
 describe('sheets 2 and 5: shifts and empty drives', () => {
@@ -461,6 +482,31 @@ describe('sheet 4: the month never reads better than its own rows (D1, owner 27.
     expect(reconciled.financial.status).toBe('RECONCILED');
     expect(new Set(rowStatuses(reconciled))).toEqual(new Set(['RECONCILED']));
     expect(checkValue(sheetOf(reconciled, CLOSING_SHEET_CHECKS), 'Finanzabgleich mit Uber (getrennt vom Exportstatus)')).toBe('RECONCILED');
+  });
+
+  it('reads a day RECONCILED when its only difference is the tip remainder the rule kept off the rides', () => {
+    const uber = sheetOf(reconciled, CLOSING_SHEET_UBER);
+    const kind = column(uber, 'Zeilenart');
+    const rest = column(uber, TIP_REMAINDER_HEADER);
+    const withRest = uber.slice(1).filter(r => r[kind] === 'Tag' && typeof r[rest] === 'number' && cents(r[rest]) > 0);
+    expect(withRest.length).toBeGreaterThan(40);
+    for (const r of withRest) expect(r[column(uber, 'Status')]).toBe('RECONCILED');
+  });
+
+  it('reads FAILED on a day whose difference is not exactly its remainder', () => {
+    const target = reconciled.financial.days.find(d => d.tipRemainderCents > 0)!;
+    const off: FullMonthResult = {
+      ...reconciled,
+      financial: {
+        ...reconciled.financial,
+        days: reconciled.financial.days.map(d => (d === target ? { ...d, tipRemainderCents: d.tipRemainderCents - 1 } : d)),
+      },
+    };
+    const rows = uberSheetRows(off);
+    const header = rows[0] as string[];
+    const row = rows.find(r => r[header.indexOf('Zeilenart')] === 'Tag' && r[header.indexOf('Datum')] === target.day
+      && r[header.indexOf('Fahrer-ID')] === target.driverId)!;
+    expect(row[header.indexOf('Status')]).toBe('FAILED');
   });
 
   it('reads INCOMPLETE on a week across the month boundary, which is not in the month at all, even with no tip', () => {
