@@ -8,7 +8,7 @@ const GOOD = { ok: true, data_updated: '2026-08-21T17:21:05+00:00', results: [LO
 
 interface Call { url: string; init: RequestInit }
 
-function harness(answers: Array<() => Response | Promise<Response>>, over: Record<string, unknown> = {}) {
+function harness(answers: Array<() => Response | Promise<Response>>, over: Record<string, unknown> = {}, lane?: 'sim') {
   const calls: Call[] = [];
   let next = 0;
   const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -24,11 +24,22 @@ function harness(answers: Array<() => Response | Promise<Response>>, over: Recor
     refreshSession: async () => false,
     timeoutMs: 100,
     ...over,
-  });
+  }, lane);
   return { client, calls };
 }
 
 const reply = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
+
+describe('createGeocodeClient lane', () => {
+  it('sends lane sim only on the sim lane', async () => {
+    const sim = harness([reply(200, GOOD)], {}, 'sim');
+    await sim.client.geocode(BATCH);
+    expect(JSON.parse(String(sim.calls[0].init.body))).toEqual({ addresses: [{ id: 'a0', text: BATCH[0].text }], lane: 'sim' });
+    const plain = harness([reply(200, GOOD)]);
+    await plain.client.geocode(BATCH);
+    expect(Object.keys(JSON.parse(String(plain.calls[0].init.body)))).toEqual(['addresses']);
+  });
+});
 
 describe('createGeocodeClient', () => {
   it('posts the addresses to the geocode-address function with the signed-in user\'s token', async () => {

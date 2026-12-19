@@ -10,8 +10,9 @@
  * addressKey). The wire contract is written down once, here.
  *
  *   POST /functions/v1/geocode-address
- *   {"addresses":[{"id":"...","text":"Hauptstraße 12, 42651 Solingen, Deutschland"}, ...]}   1 to 50
- *     200 {ok:true, data_updated: string | null, results: GeocodeResult[]}
+ *   {"addresses":[{"id":"...","text":"Hauptstraße 12, 42651 Solingen, Deutschland"}, ...], "lane"?: "sim"}   1 to 50
+ *     200 {ok:true, data_updated: string | null, results: GeocodeResult[], cached?: number}
+ *         `cached` (sim lane only) is how many results came from the server's shared cache.
  *         one result per address, in request order, matched by id:
  *         {id, kind:"located", lat, lon, precision:"exact", osm: "node/123" | null}
  *         {id, kind:"unlocated", reason: one of UNLOCATED_REASONS}
@@ -131,7 +132,7 @@ export type GeocodeRequestProblem = Extract<
 >;
 
 export type ParsedGeocodeRequest =
-  | { readonly ok: true; readonly queries: readonly GeocodeQuery[] }
+  | { readonly ok: true; readonly queries: readonly GeocodeQuery[]; readonly lane?: 'sim' }
   | { readonly ok: false; readonly problem: GeocodeRequestProblem };
 
 function readQuery(entry: unknown): GeocodeQuery | null {
@@ -157,7 +158,8 @@ export function parseGeocodeRequest(body: unknown): ParsedGeocodeRequest {
     seen.add(query.id);
     queries.push(query);
   }
-  return { ok: true, queries };
+  // Only the sim lane is written down: a request without a lane keeps the shape it always had.
+  return body.lane === 'sim' ? { ok: true, queries, lane: 'sim' } : { ok: true, queries };
 }
 
 /** The same, from the text of the request: the size is judged before anything is parsed. */
@@ -438,6 +440,66 @@ export function geocoderVersionLabel(dataUpdated: string | null | undefined): st
   return match ? `nominatim@${match[1]}` : 'nominatim';
 }
 
+// -- The simulator's shared cache (sim lane only) -----------------------------
+
+/**
+ * Names the code that turns a search answer into an Interpretation. Bump it when
+ * the pinned declarations change (geocode-core.test.ts says which): a cached
+ * answer is only as right as the reading that produced it.
+ */
+export const GEOCODE_CACHE_RULE = 'geocode-rule-1';
+
+/**
+ * The cache's version half, or null (cache off) when their service did not say how
+ * old its data is: an answer is never kept under a version nobody can name.
+ */
+export function simGeocodeCacheLabel(dataUpdated: string | null | undefined): string | null {
+  const version = geocoderVersionLabel(dataUpdated);
+  return version === 'nominatim' ? null : `${GEOCODE_CACHE_RULE}|${version}`;
+}
+
+/** Lower-case hex sha256 of the five facts the answer depends on; the table holds no address text. */
+export async function addressQueryHash(address: ParsedAddress): Promise<string> {
+  const text = JSON.stringify([address.street, address.houseNumber, address.houseNumbers, address.postcode, address.city]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** The reasons that are the geocoder's own answer about the address: kept. Infrastructure and text-decided reasons never are. */
+export const CACHEABLE_UNLOCATED_REASONS: ReadonlySet<UnlocatedReason> = new Set<UnlocatedReason>([
+  'not_found', 'too_coarse', 'postcode_mismatch', 'ambiguous',
+]);
+const OSM_REFERENCE = /^[a-z]+\/[0-9]{1,20}$/u;
+
+/** Whether an answer may be written to, or read from, the shared cache. */
+export function isCacheableAnswer(found: Interpretation): boolean {
+  if (found.kind === 'unlocated') return CACHEABLE_UNLOCATED_REASONS.has(found.reason);
+  const point = Number.isFinite(found.lat) && Number.isFinite(found.lon) && within(found.lat, LAT_RANGE) && within(found.lon, LON_RANGE);
+  return point && (found.osm === null || OSM_REFERENCE.test(found.osm));
+}
+
+/**
+ * A stored answer, rebuilt as interpretNominatimAnswer builds it (same keys, same
+ * order), or null for anything the cache should not have held.
+ */
+export function interpretationFromCache(value: unknown): Interpretation | null {
+  if (!isRecord(value)) return null;
+  const found: Interpretation | null = value.kind === 'located' && typeof value.lat === 'number' && typeof value.lon === 'number'
+    && (value.osm === null || typeof value.osm === 'string')
+    ? { kind: 'located', lat: value.lat, lon: value.lon, osm: value.osm }
+    : value.kind === 'unlocated' && typeof value.reason === 'string' && (UNLOCATED_REASONS as readonly string[]).includes(value.reason)
+      ? unlocated(value.reason as UnlocatedReason)
+      : null;
+  return found !== null && isCacheableAnswer(found) ? found : null;
+}
+
+export interface GeocodeCache {
+  /** Answers the cache holds for these hashes. Must not throw; a failure is an empty map. */
+  lookup(label: string, hashes: readonly string[]): Promise<ReadonlyMap<string, Interpretation>>;
+  /** Fire and forget: the caller decides when it runs. Must not throw. */
+  store(label: string, answers: readonly { readonly hash: string; readonly answer: Interpretation }[]): void;
+}
+
 // -- Asking -------------------------------------------------------------------
 
 export interface GeocodeOptions {
@@ -452,12 +514,16 @@ export interface GeocodeOptions {
   readonly now: () => number;
   /** This many failures of the service itself in a row end the asking. */
   readonly maxConsecutiveFailures: number;
+  /** Sim lane only. Absent, the call is exactly what it always was. */
+  readonly cache?: GeocodeCache;
 }
 
 export interface GeocodeOutcome {
   readonly results: readonly GeocodeResult[];
   /** Their service's own stamp of the data, from /status; null when it did not say or did not answer. */
   readonly dataUpdated: string | null;
+  /** How many results came from the shared cache; absent when no cache was given. */
+  readonly cached?: number;
 }
 
 type Asked =
@@ -532,27 +598,68 @@ export async function geocodeAddresses(queries: readonly GeocodeQuery[], options
     if (service.up) dataUpdated = service.dataUpdated;
     else stoppedBy = service.reason;
   }
+  const label = stoppedBy === null ? simGeocodeCacheLabel(dataUpdated) : null;
+  const cache = options.cache !== undefined && label !== null ? options.cache : undefined;
+  const hashes = cache ? await hashPlans(plans) : [];
+  const hits = cache && label !== null ? await readHits(cache, label, hashes) : new Map<string, Interpretation>();
+  const fresh = new Map<string, Interpretation>();
   let failuresInARow = 0;
-  const results = await mapWithConcurrency(plans, options.concurrency, async (plan): Promise<GeocodeResult> => {
+  const results = await mapWithConcurrency(plans, options.concurrency, async (plan, index): Promise<GeocodeResult> => {
     const { id } = plan.query;
     if (plan.address === null) return toResult(id, unlocated(plan.problem ?? 'unparseable'));
+    const cachedAnswer = hits.get(hashes[index] ?? '');
+    if (cachedAnswer !== undefined) return toResult(id, cachedAnswer);
     if (stoppedBy !== null) return toResult(id, unlocated(stoppedBy));
     if (options.now() - startedAt > options.deadlineMs) return toResult(id, unlocated('timeout'));
     const found = interpretAsked(await ask(searchPath(plan.address), options), plan.address);
     const failed = found.kind === 'unlocated' && INFRASTRUCTURE_REASONS.has(found.reason);
     failuresInARow = failed ? failuresInARow + 1 : 0;
     if (found.kind === 'unlocated' && failuresInARow >= options.maxConsecutiveFailures) stoppedBy = found.reason;
+    if (cache && isCacheableAnswer(found)) fresh.set(hashes[index], found);
     return toResult(id, found);
   });
-  return { results, dataUpdated };
+  if (cache && label !== null && fresh.size > 0) {
+    cache.store(label, Array.from(fresh, ([hash, answer]) => ({ hash, answer })));
+  }
+  return cache ? { results, dataUpdated, cached: countCached(plans, hashes, hits) } : { results, dataUpdated };
 }
+
+async function hashPlans(plans: readonly Plan[]): Promise<string[]> {
+  return Promise.all(plans.map((plan) => (plan.address === null ? Promise.resolve('') : addressQueryHash(plan.address))));
+}
+
+/** A lookup that fails or answers something unusable is no hits: the cache never fails a call. */
+async function readHits(cache: GeocodeCache, label: string, hashes: readonly string[]): Promise<ReadonlyMap<string, Interpretation>> {
+  const wanted = Array.from(new Set(hashes.filter((hash) => hash !== '')));
+  if (wanted.length === 0) return new Map();
+  try {
+    const found = await cache.lookup(label, wanted);
+    const usable = new Map<string, Interpretation>();
+    for (const [hash, answer] of found) {
+      const checked = interpretationFromCache(answer);
+      if (checked !== null && wanted.includes(hash)) usable.set(hash, checked);
+    }
+    return usable;
+  } catch {
+    return new Map();
+  }
+}
+
+const countCached = (plans: readonly Plan[], hashes: readonly string[], hits: ReadonlyMap<string, Interpretation>): number =>
+  plans.filter((plan, index) => plan.address !== null && hits.has(hashes[index])).length;
 
 // -- The answer, as the browser reads it --------------------------------------
 
 export type GeocodeFailure = GeocodeRefusalReason | 'function_unreachable' | 'bad_answer';
 
 export type GeocodeBatchAnswer =
-  | { readonly ok: true; readonly dataUpdated: string | null; readonly results: readonly GeocodeResult[] }
+  | {
+    readonly ok: true;
+    readonly dataUpdated: string | null;
+    readonly results: readonly GeocodeResult[];
+    /** How many results came from the server's shared cache (sim lane); absent from a function that does not say. */
+    readonly cached?: number;
+  }
   | { readonly ok: false; readonly reason: GeocodeFailure };
 
 function readResult(value: unknown): GeocodeResult | null {
@@ -575,7 +682,11 @@ function readSuccess(body: Record<string, unknown>): GeocodeBatchAnswer {
   if (!updatedOk || !Array.isArray(body.results)) return { ok: false, reason: 'bad_answer' };
   const results = body.results.map(readResult);
   if (results.some((result) => result === null)) return { ok: false, reason: 'bad_answer' };
-  return { ok: true, dataUpdated: typeof updated === 'string' ? updated : null, results: results as GeocodeResult[] };
+  const answer = { ok: true as const, dataUpdated: typeof updated === 'string' ? updated : null, results: results as GeocodeResult[] };
+  // An impossible `cached` reads as absent, never as a reason to drop the results.
+  const cached = body.cached;
+  const cachedOk = typeof cached === 'number' && Number.isInteger(cached) && cached >= 0 && cached <= results.length;
+  return cachedOk ? { ...answer, cached } : answer;
 }
 
 function failureForStatus(status: number): GeocodeFailure {

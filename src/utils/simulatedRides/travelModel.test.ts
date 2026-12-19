@@ -33,6 +33,8 @@ function slowRouter(options: {
   maxPairs?: (call: number) => number | undefined;
   /** Refuses a call carrying more than this many pairs, as a function that does not run osrm-sim would. */
   refuseAbove?: number;
+  /** The `cached` each answer carries, by call number and result count; absent means the answer says nothing. */
+  cached?: (call: number, count: number) => number | undefined;
 } = {}) {
   const calls: RoutePair[][] = [];
   const router: TravelRouter = {
@@ -45,6 +47,7 @@ function slowRouter(options: {
         ok: true,
         dataVersion: '2026-10-02T00:00:00Z',
         ...(maxPairs === undefined ? {} : { maxPairs }),
+        ...(options.cached?.(calls.length, pairs.length) === undefined ? {} : { cached: options.cached?.(calls.length, pairs.length) }),
         results: pairs.map(p => {
           const refused = options.refuse?.(p) ?? null;
           if (refused) return { id: p.id, kind: 'unavailable' as const, reason: refused as 'no_route' };
@@ -330,5 +333,30 @@ describe('choosing the routed pairs', () => {
     expect(pairs.every(p => pointKey(p.from) !== pointKey(p.to))).toBe(true);
     expect(new Set(keysOf(pairs)).size).toBe(pairs.length);
     expect(pairs).toHaveLength(60 * 16 + 2 * 60);
+  });
+});
+
+describe('the pause between calls', () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ lat: 51.1 + i * 0.01, lon: 7.0 + i * 0.01 }));
+  const slept = async (cached?: (call: number, count: number) => number | undefined) => {
+    const waits: number[] = [];
+    const { router, calls } = slowRouter({ maxPairs: () => 10, cached });
+    await buildRoutedMatrix(many, router, { pauseMs: 300, sleep: async ms => { waits.push(ms); } });
+    return { waits, calls: calls.length };
+  };
+
+  it('is kept when the server says nothing (a server without the cache, or the default)', async () => {
+    const { waits, calls } = await slept();
+    expect(calls).toBeGreaterThan(2);
+    expect(waits.filter(ms => ms === 300).length).toBe(calls - 1);
+  });
+
+  it('is skipped after a call the server answered wholly from its cache, and only then', async () => {
+    const whole = await slept((_c, count) => count);
+    expect(whole.waits.filter(ms => ms === 300)).toHaveLength(0);
+    const partial = await slept((_c, count) => count - 1);
+    expect(partial.waits.filter(ms => ms === 300).length).toBe(partial.calls - 1);
+    const zero = await slept(() => 0);
+    expect(zero.waits.filter(ms => ms === 300).length).toBe(zero.calls - 1);
   });
 });

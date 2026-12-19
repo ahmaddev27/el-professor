@@ -11,6 +11,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { SIM_ROUTE_ENGINE_ID } from '../../supabase/functions/_shared/sim-route-cache-core';
 import {
   MAX_SIM_PAIRS_PER_CALL,
   ROUTE_LANES,
@@ -102,7 +103,7 @@ describe('the sim lane is wired end to end', () => {
   });
 
   it('the router lets the travel-route worker see OSRM_SIM_ORIGIN', () => {
-    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, 'OSRM_SIM_ORIGIN'\]\]/);
+    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, \.\.\.SERVICE_ENV, 'OSRM_SIM_ORIGIN'\]\]/);
   });
 
   it('the function reads OSRM_SIM_ORIGIN and falls back per cell', () => {
@@ -145,5 +146,30 @@ describe('deploy.sh guards the origin and the profile together', () => {
   it('refuses an origin without the profile and a profile without the origin', () => {
     expect(deployCode).toMatch(/osrm_sim_env_problem\(\)/);
     expect(deployCode).toMatch(/osrm_sim_problem=/);
+  });
+});
+
+describe('the shared route cache is tied to the engine it measures (19.12.2026)', () => {
+  it('SIM_ROUTE_ENGINE_ID is the osrm-sim image and the map path of the compose service', () => {
+    const image = /^\s+image:\s*(\S+)/m.exec(simOsrm)?.[1];
+    const map = /(\/data\/current\/map\.osrm)/.exec(simOsrm)?.[1];
+    expect(image).toBeTruthy();
+    expect(map).toBeTruthy();
+    expect(SIM_ROUTE_ENGINE_ID).toBe(`${image}|${map}`);
+  });
+
+  it('the function reaches the database only through the sim cache helper, on the sim lane', () => {
+    expect(fn).not.toMatch(/Deno\.env\.get\('SUPABASE_SERVICE/);
+    expect(fn).toMatch(/useSim\s*\?\s*await routeSimWithCache/);
+    expect(fn).toMatch(/: \{ \.\.\.\(await route\(parsed\.pairs\)\), cached: 0, afterResponse: null \}/);
+  });
+
+  it('the cache helper names only the four cache RPCs', () => {
+    const helper = repoFile('supabase/functions/_shared/sim-cache-rpc.ts');
+    const flows = repoFile('supabase/functions/_shared/sim-route-cache-flow.ts') + repoFile('supabase/functions/_shared/sim-geocode-cache.ts');
+    expect(helper).not.toMatch(/\.from\(/);
+    expect([...flows.matchAll(/'(sim_[a-z_]+)'/g)].map((m) => m[1]).sort()).toEqual(
+      ['sim_geocode_lookup', 'sim_geocode_store', 'sim_route_legs_lookup', 'sim_route_legs_store'],
+    );
   });
 });

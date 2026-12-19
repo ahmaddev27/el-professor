@@ -219,7 +219,7 @@ describe('nothing else in the stack learned about it', () => {
   });
 
   it('the function is still not public and carries the base variables plus OSRM_SIM_ORIGIN', () => {
-    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, 'OSRM_SIM_ORIGIN'\]\],/);
+    expect(router).toMatch(/\['travel-route', \[\.\.\.BASE_ENV, \.\.\.SERVICE_ENV, 'OSRM_SIM_ORIGIN'\]\],/);
     const publicList = /PUBLIC_FUNCTIONS = new Set<string>\(\[([^\]]*)\]\)/.exec(router);
     expect(publicList?.[1]).toBeTruthy();
     expect(publicList?.[1]).not.toContain('travel-route');
