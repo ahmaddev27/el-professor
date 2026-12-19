@@ -103,3 +103,12 @@ export function parsePrewarmStep(body: unknown): PrewarmStep | null {
       return null;
   }
 }
+
+/**
+ * The steps that write the shared cache. The job's default mode is a dry run, as for
+ * every job on that door, so a call that does not say "send" may read the plan and a
+ * pool and is refused these two.
+ */
+export function prewarmStepWrites(step: PrewarmStep): boolean {
+  return step.step === 'geocode' || step.step === 'route';
+}
