@@ -16,8 +16,14 @@ import { parseRouteBody, routePairsWithFallback, type FallbackOutcome, type Rout
 import {
   chosenForRung,
   judge,
+  nominatimSearchUrl,
+  orderCandidates,
+  overpassUrl,
+  parseCityBox,
+  parseOverpassElements,
   poolPairs,
   PREWARM_MAX_ROUTE_SOURCES,
+  PREWARM_MIN_POOL,
   routeRequestBody,
   type PrewarmAddress,
   type PrewarmPoint,
@@ -188,4 +194,64 @@ export async function geocodeBatch(addresses: readonly PrewarmAddress[], deps: P
   }
   if (storeFailed) return { ok: false, reason: 'store_failed' };
   return { ok: true, kept, dropped };
+}
+
+// -- The city's pool -----------------------------------------------------------
+
+/**
+ * How the pre-warmer names itself to the two public services it asks (Nominatim's usage
+ * policy wants a name). Generic on purpose: no address, no company, no person.
+ */
+export const PREWARM_USER_AGENT = 'el-professor-simulator-prewarm';
+const NOMINATIM_TIMEOUT_MS = 15_000;
+/**
+ * The query keeps the browser's own `[timeout:120]`, so it is byte for byte the browser's;
+ * the step gives up sooner, inside the worker's 60 s, and the city waits for the next run.
+ */
+const OVERPASS_TIMEOUT_MS = 40_000;
+
+export type PoolStepAnswer =
+  | { readonly ok: true; readonly pool: PrewarmAddress[]; readonly found: number }
+  | { readonly ok: false; readonly reason: 'city_not_found' | 'pool_unavailable' }
+  | { readonly ok: false; readonly reason: 'too_few_addresses'; readonly found: number };
+
+/** The JSON a public service answered, or undefined when it did not answer usably. */
+async function publicJson(fetchFn: typeof fetch, url: string, timeoutMs: number): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchFn(url, {
+      headers: { 'User-Agent': PREWARM_USER_AGENT, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) return undefined;
+    return await response.json();
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * One city's address pool, as the browser builds it (one Nominatim search for the box, one
+ * Overpass query for every addressed place in it) and in the order the browser verifies it,
+ * so every label the pre-warmer hashes is one a simulator run hashes. Never throws: a
+ * service that does not answer defers the city to the next run.
+ */
+export async function poolStep(city: string, deps: Pick<PrewarmStepDeps, 'fetchFn'>): Promise<PoolStepAnswer> {
+  const found = await publicJson(deps.fetchFn, nominatimSearchUrl(city), NOMINATIM_TIMEOUT_MS);
+  if (found === undefined) return { ok: false, reason: 'pool_unavailable' };
+  const box = parseCityBox(found);
+  if (box === null || ![box.south, box.north, box.west, box.east].every(Number.isFinite)) {
+    return { ok: false, reason: 'city_not_found' };
+  }
+
+  const answer = await publicJson(deps.fetchFn, overpassUrl(box), OVERPASS_TIMEOUT_MS);
+  if (typeof answer !== 'object' || answer === null) return { ok: false, reason: 'pool_unavailable' };
+  const body = answer as { elements?: unknown; remark?: unknown };
+  if (typeof body.remark === 'string') return { ok: false, reason: 'pool_unavailable' };
+  const addresses = parseOverpassElements(Array.isArray(body.elements) ? body.elements : [], city);
+  if (addresses.length < PREWARM_MIN_POOL) return { ok: false, reason: 'too_few_addresses', found: addresses.length };
+  return { ok: true, pool: orderCandidates(addresses), found: addresses.length };
 }
