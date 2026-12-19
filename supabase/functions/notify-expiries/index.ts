@@ -20,6 +20,15 @@
  * `{"job":"uber_trips"}` pulls the seven completed days of trips through Reidey
  * (`_shared/uber-trips-delivery.ts`), on its own cron line.
  *
+ * `{"job":"sim_cache_prewarm","step":…}` is one step of the simulator cache
+ * pre-warmer (`_shared/sim-prewarm-delivery.ts`): `plan`, `pool`, `geocode` or
+ * `route`, asked one at a time by the host wrapper `deploy/sim-cache-prewarm.py`,
+ * which keeps the state and paces the steps against the box's load. The two
+ * writing steps (`geocode`, `route`) fill only the shared simulator cache, through
+ * the same service-role RPCs geocode-address and travel-route use, on our geocoder
+ * and osrm-sim; outside `send` they answer `dry_run` and write nothing. That is why
+ * this function's environment names OSRM_SIM_ORIGIN in `main/index.ts`.
+ *
  * ─── Three jobs, one door ────────────────────────────────────────────────────
  *
  * `{"job":"uber_pull"}` is the morning Uber earnings pull: every connected,
@@ -66,6 +75,7 @@ import { runAbrechnungJob } from '../_shared/abrechnung-delivery.ts';
 import { runUberPullJob } from '../_shared/uber-pull-delivery.ts';
 import { runUberTripsJob } from '../_shared/uber-trips-delivery.ts';
 import { runUberHistory, type UberHistoryReport } from '../_shared/uber-history-delivery.ts';
+import { runSimPrewarmStep } from '../_shared/sim-prewarm-delivery.ts';
 
 const FN = 'notify-expiries';
 /** The tick's worker is stopped at 60 s; a Reidey call may run 15 s past this. */
@@ -98,17 +108,19 @@ function bearer(req: Request): string | null {
  * notifications keeps working unchanged. `mode` is `dry_run` for anything that
  * is not exactly `send`, and an unreadable body is a dry run of the default job.
  */
-type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'uber_trips';
-async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode: NotificationRunMode }> {
+type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'uber_trips' | 'sim_cache_prewarm';
+const JOB_NAMES: readonly JobName[] = ['expiries', 'abrechnung', 'uber_pull', 'uber_history', 'uber_trips', 'sim_cache_prewarm'];
+/** The body is returned too, because the pre-warmer reads its step from it. */
+async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode: NotificationRunMode; body: unknown }> {
   try {
     const body = await req.json();
     const fields = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const mode = fields.mode === 'send' ? 'send' : 'dry_run';
-    if (fields.job === undefined) return { job: 'expiries', mode };
-    if (fields.job === 'expiries' || fields.job === 'abrechnung' || fields.job === 'uber_pull' || fields.job === 'uber_history' || fields.job === 'uber_trips') return { job: fields.job, mode };
-    return { job: 'unknown', mode: 'dry_run' };
+    if (fields.job === undefined) return { job: 'expiries', mode, body };
+    if ((JOB_NAMES as readonly unknown[]).includes(fields.job)) return { job: fields.job as JobName, mode, body };
+    return { job: 'unknown', mode: 'dry_run', body: null };
   } catch {
-    return { job: 'expiries', mode: 'dry_run' };
+    return { job: 'expiries', mode: 'dry_run', body: null };
   }
 }
 
@@ -155,7 +167,7 @@ Deno.serve(async (req: Request) => {
     return respond({ ok: false, reason: 'not_authorized' }, 403);
   }
 
-  const { job, mode } = await requestOf(req);
+  const { job, mode, body } = await requestOf(req);
   // A job this build does not know sends nothing and says so.
   if (job === 'unknown') return respond({ ok: false, reason: 'unknown_job' }, 400);
 
@@ -191,6 +203,13 @@ Deno.serve(async (req: Request) => {
         failed: report.failed, deferred: report.deferred, outcomes: report.outcomes,
       }));
       return respond({ ok: true, job, ...report });
+    }
+
+    if (job === 'sim_cache_prewarm') {
+      const reply = await runSimPrewarmStep(admin, mode, body);
+      // Counts and codes only: never a city, a label or a point.
+      if (reply.counts) console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job, mode, ...reply.counts }));
+      return respond({ job, ...reply.answer }, reply.status);
     }
 
     if (job === 'uber_history') {
