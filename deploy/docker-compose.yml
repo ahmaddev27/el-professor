@@ -767,9 +767,12 @@ services:
   # travel-route function on its `sim` lane, with a per-cell fall back to
   # OSRM_ORIGIN for a pair this engine cannot route. It is OFF unless the
   # osrm-sim profile is named AND OSRM_SIM_ORIGIN points at it (deploy.sh refuses
-  # one without the other, both ways). Its table limit is generous so a later
-  # /table matrix path can use it; today it answers /route like osrm. Same
-  # hardening, same pinned image, same read-only map. No host port, no secret.
+  # one without the other, both ways). Since 19.12.2026 the sim lane asks it
+  # with /table, one request per source and at most 100 destinations
+  # (TABLE_DESTINATIONS_PER_CALL in travel-route-core.ts), so --max-table-size
+  # must stay at least 101; a cell it cannot answer is asked again with /route.
+  # The gateway is still asked with /route only. Same hardening, same pinned
+  # image, same read-only map. No host port, no secret.
   osrm-sim:
     image: ghcr.io/project-osrm/osrm-backend:v26.9.0-debian@sha256:8a1b1bc938412f15f9b5b32d794c4ec6bf4a85dfbbabfa0a014b70b187edb53b
     profiles: [osrm-sim]

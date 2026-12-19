@@ -74,6 +74,8 @@ async function whole() {
   check('the near pair is a route with a plausible drive', near1?.kind === 'route' && near1.durationSeconds > 0 && near1.distanceMeters > 500 && near1.snapMeters?.every((m) => m < 250));
   check('the pair far outside the map is reported with its large snap distance, not as a failure', far?.kind === 'route' && far.snapMeters[1] > 250);
   check('results come back in request order, by id', near1?.id === 'near' && far?.id === 'far');
+  // No OSRM_SIM_ORIGIN in this job, so the next call may carry 100 pairs and no more (maxPairsAfter).
+  check('without the sim engine the answer says the next call takes 100 pairs', good.json?.max_pairs === 100);
 
   const preflight = await fetch(`${BASE}/travel-route`, { method: 'OPTIONS', headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'POST' } });
   check('the preflight from the app origin is allowed', preflight.status === 200 && preflight.headers.get('access-control-allow-origin') === ORIGIN);
@@ -82,6 +84,7 @@ async function whole() {
 
   const many = Array.from({ length: 101 }, (_, i) => pair(`p${i}`));
   check('101 pairs are refused too_many_pairs (413)', (await call('101 pairs', { bearer: person, body: { pairs: many } })).status === 413);
+  check('101 pairs on the sim lane are refused too while no sim engine is configured (413)', (await call('101 pairs, sim lane, no osrm-sim', { bearer: person, body: { pairs: many, lane: 'sim' } })).status === 413);
   check('a latitude of 91 is refused bad_coordinate (400)', (await call('bad coordinate', { bearer: person, body: { pairs: [pair('a', { lat: 91, lon: 7 })] } })).json?.reason === 'bad_coordinate');
   check('a repeated id is refused duplicate_id (400)', (await call('duplicate id', { bearer: person, body: { pairs: [pair('a'), pair('a')] } })).json?.reason === 'duplicate_id');
   check('text that is not JSON is refused invalid_request (400)', (await call('not JSON', { bearer: person, body: '{"pairs":' })).json?.reason === 'invalid_request');

@@ -25,15 +25,26 @@ const C: GeoPoint = { lat: 51.14, lon: 7.01 };
 const key = (a: GeoPoint, b: GeoPoint) => `${pointKey(a)}>${pointKey(b)}`;
 
 /** A router that answers every pair from the straight line at 15 km/h, and records what it was asked. */
-function slowRouter(options: { refuse?: (p: RoutePair) => string | null; snap?: (p: RoutePair) => number; batchFailure?: number[] } = {}) {
+function slowRouter(options: {
+  refuse?: (p: RoutePair) => string | null;
+  snap?: (p: RoutePair) => number;
+  batchFailure?: number[];
+  /** The max_pairs each answer carries, by call number (1-based); absent means the answer says nothing. */
+  maxPairs?: (call: number) => number | undefined;
+  /** Refuses a call carrying more than this many pairs, as a function that does not run osrm-sim would. */
+  refuseAbove?: number;
+} = {}) {
   const calls: RoutePair[][] = [];
   const router: TravelRouter = {
     route: async (pairs): Promise<RouteBatchAnswer> => {
       calls.push([...pairs]);
       if (options.batchFailure?.includes(calls.length)) return { ok: false, reason: 'function_unreachable' };
+      if (options.refuseAbove !== undefined && pairs.length > options.refuseAbove) return { ok: false, reason: 'too_many_pairs' };
+      const maxPairs = options.maxPairs?.(calls.length);
       return {
         ok: true,
         dataVersion: '2026-10-02T00:00:00Z',
+        ...(maxPairs === undefined ? {} : { maxPairs }),
         results: pairs.map(p => {
           const refused = options.refuse?.(p) ?? null;
           if (refused) return { id: p.id, kind: 'unavailable' as const, reason: refused as 'no_route' };
@@ -187,6 +198,48 @@ describe('building the matrix', () => {
     const { router } = slowRouter({ batchFailure: [1, 3] });
     const matrix = await buildRoutedMatrix(points, router, noSleep);
     expect(matrixCoverage(matrix).byReason).toEqual({ function_unreachable: 100 });
+  });
+
+  describe('the size of a call follows what the function says it takes (19.12.2026)', () => {
+    // 60 points, 3540 ordered pairs: enough for the size to matter.
+    const many: GeoPoint[] = Array.from({ length: 60 }, (_, i) => ({ lat: 51.1 + (i % 10) * 0.004, lon: 7.0 + Math.floor(i / 10) * 0.01 }));
+    const withoutDate = (m: RoutedMatrix) => ({ ...m, computedAt: '' });
+
+    it('starts at 100, then sends as many as max_pairs allows, and builds the very same matrix', async () => {
+      const plain = slowRouter();
+      const wide = slowRouter({ maxPairs: () => 2000 });
+      const before = await buildRoutedMatrix(many, plain.router, noSleep);
+      const after = await buildRoutedMatrix(many, wide.router, noSleep);
+      expect(plain.calls.map(c => c.length).every(n => n <= 100)).toBe(true);
+      expect(wide.calls.map(c => c.length)).toEqual([100, 2000, 1440]);
+      expect(withoutDate(after)).toEqual(withoutDate(before));
+      expect(JSON.stringify(Object.keys(after.legs))).toBe(JSON.stringify(Object.keys(before.legs)));
+    });
+
+    it('never sends more than the simulator lane can take, whatever an answer claims', async () => {
+      const { router, calls } = slowRouter({ maxPairs: () => 1_000_000 });
+      await buildRoutedMatrix(many, router, noSleep);
+      expect(Math.max(...calls.map(c => c.length))).toBeLessThanOrEqual(2000);
+    });
+
+    it('goes back to 100 after an answer that says nothing, and after a failed call', async () => {
+      const silent = slowRouter({ maxPairs: call => (call === 1 ? 2000 : undefined) });
+      await buildRoutedMatrix(many, silent.router, noSleep);
+      expect(silent.calls.map(c => c.length).slice(0, 3)).toEqual([100, 2000, 100]);
+      const failing = slowRouter({ maxPairs: () => 2000, batchFailure: [2] });
+      await buildRoutedMatrix(many, failing.router, noSleep);
+      expect(failing.calls.map(c => c.length).slice(0, 3)).toEqual([100, 2000, 100]);
+    });
+
+    it('asks a call the function refused as too big again in calls of 100, so no pair is lost', async () => {
+      const plain = await buildRoutedMatrix(many, slowRouter().router, noSleep);
+      const { router, calls } = slowRouter({ maxPairs: () => 2000, refuseAbove: 100 });
+      const matrix = await buildRoutedMatrix(many, router, noSleep);
+      expect(calls[1]).toHaveLength(2000);
+      expect(calls.slice(2).every(c => c.length <= 100)).toBe(true);
+      expect(matrixCoverage(matrix).failed).toBe(0);
+      expect(withoutDate(matrix)).toEqual(withoutDate(plain));
+    });
   });
 
   it('reuses a leg given as known and does not route it again (15.12.2026)', async () => {

@@ -11,7 +11,12 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ROUTE_LANES, routePairsWithFallback } from '../../supabase/functions/_shared/travel-route-core';
+import {
+  MAX_SIM_PAIRS_PER_CALL,
+  ROUTE_LANES,
+  TABLE_DESTINATIONS_PER_CALL,
+  routePairsWithFallback,
+} from '../../supabase/functions/_shared/travel-route-core';
 
 const repoFile = (path: string) =>
   readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -103,6 +108,27 @@ describe('the sim lane is wired end to end', () => {
   it('the function reads OSRM_SIM_ORIGIN and falls back per cell', () => {
     expect(fn).toMatch(/OSRM_SIM_ORIGIN/);
     expect(fn).toMatch(/routePairsWithFallback/);
+  });
+
+  it('asks osrm-sim with /table on the sim lane, and the gateway only ever with /route (19.12.2026)', () => {
+    // The table path is chosen only for the sim engine; the fallback base is the gateway, asked per pair.
+    expect(fn).toMatch(/primary: useSim \? 'table' : 'route'/);
+    expect(fn).toMatch(/baseUrl: useSim \? OSRM_SIM_ORIGIN : OSRM_ORIGIN/);
+    expect(fn).toMatch(/fallbackBaseUrl: useSim \? OSRM_ORIGIN : undefined/);
+    expect(fn).toMatch(/max_pairs: maxPairsAfter\(parsed\.lane, SIM_ENABLED, outcome\.fallbackAsked\)/);
+  });
+
+  it('osrm-sim takes a table as wide as one request asks for: one source and TABLE_DESTINATIONS_PER_CALL destinations', () => {
+    const flag = /^\s+- --max-table-size=(\d+)$/m.exec(simOsrm);
+    expect(flag).not.toBeNull();
+    const size = Number(flag?.[1]);
+    // osrm-routed refuses a table whose sources x destinations exceed the flag squared (TooBig).
+    expect(size * size).toBeGreaterThanOrEqual(1 * TABLE_DESTINATIONS_PER_CALL);
+    // A request asks 1 + TABLE_DESTINATIONS_PER_CALL coordinates; keep it within the flag too, so a
+    // later engine that counts coordinates rather than cells still answers.
+    expect(size).toBeGreaterThanOrEqual(1 + TABLE_DESTINATIONS_PER_CALL);
+    // And a call may carry no more pairs than the core lets the sim lane take.
+    expect(MAX_SIM_PAIRS_PER_CALL).toBe(2000);
   });
 
   it('the lane vocabulary and the fallback router come from the core', () => {

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_PAIRS_PER_CALL,
   MAX_BODY_CHARS,
+  MAX_SIM_BODY_CHARS,
+  MAX_SIM_PAIRS_PER_CALL,
+  TABLE_DESTINATIONS_PER_CALL,
   OSRM_ORIGIN,
   ROUTE_FAILURE_REASONS,
   ROUTE_REFUSAL_REASONS,
@@ -10,11 +13,15 @@ import {
   parseRouteBody,
   parseRouteRequest,
   parseRouteResponse,
+  maxPairsAfter,
   mergeRouteResults,
+  pairLimitFor,
   refusalStatus,
   routePairs,
+  routePairsTable,
   routePairsWithFallback,
   routeUrl,
+  tableUrl,
   unroutedIds,
   type RoutePair,
 } from './travel-route-core';
@@ -490,5 +497,327 @@ describe('routePairsWithFallback', () => {
     const fetchFn = stub(() => json(200, { code: 'NoRoute' }));
     const out = await routePairsWithFallback([pair('a')], options(fetchFn, { baseUrl: 'http://primary:5000' }));
     expect(out.results[0].kind).toBe('unavailable');
+  });
+});
+
+// -- The sim lane's /table ----------------------------------------------------
+// Invented points and street names only: nothing here is a real operating area.
+
+const S1 = { lat: 51.16, lon: 7.05 };
+const S2 = { lat: 51.165, lon: 7.06 };
+const D1 = { lat: 51.17, lon: 7.07 };
+const D2 = { lat: 51.175, lon: 7.08 };
+const D3 = { lat: 51.18, lon: 7.09 };
+type Pt = { lat: number; lon: number };
+const VERSION = '2026-12-01T00:00:00Z';
+
+/** A made-up road network: the same two points get the same unrounded numbers from /route and from /table. */
+const drive = (from: Pt, to: Pt) => {
+  const span = Math.abs(from.lat - to.lat) + Math.abs(from.lon - to.lon);
+  return { duration: Math.round(span * 7_654_321) / 100, distance: Math.round(span * 98_765_432) / 1000 };
+};
+const snap = (p: Pt) => Math.round(((p.lat * 1000 + p.lon * 100) % 37) * 10) / 10;
+const same = (a: Pt, b: Pt) => a.lat === b.lat && a.lon === b.lon;
+const coordsOf = (url: string): Pt[] =>
+  url.split('/driving/')[1].split('?')[0].split(';').map((text) => {
+    const [lon, lat] = text.split(',').map(Number);
+    return { lat, lon };
+  });
+
+const tableBody = (src: Pt, dests: readonly Pt[]) => ({
+  code: 'Ok',
+  durations: [dests.map((d) => drive(src, d).duration)] as (number | null | string)[][],
+  distances: [dests.map((d) => drive(src, d).distance)] as (number | null | string)[][],
+  sources: [{ distance: snap(src), name: 'Teststrasse', location: [src.lon, src.lat] }],
+  destinations: dests.map((d) => ({ distance: snap(d), name: 'Testweg', location: [d.lon, d.lat] })),
+  data_version: VERSION,
+});
+const routeBody = (from: Pt, to: Pt) => ({
+  code: 'Ok',
+  routes: [{ duration: drive(from, to).duration, distance: drive(from, to).distance, weight: 1, weight_name: 'routability', legs: [] }],
+  waypoints: [
+    { distance: snap(from), name: 'Teststrasse', location: [from.lon, from.lat] },
+    { distance: snap(to), name: 'Testweg', location: [to.lon, to.lat] },
+  ],
+  data_version: VERSION,
+});
+
+/** An OSRM that answers both services from `drive`, unless a test overrides one answer. */
+function osrmWorld(over: {
+  table?: (url: string, src: Pt, dests: Pt[]) => Response | null;
+  route?: (url: string, from: Pt, to: Pt) => Response | null;
+  onTable?: () => void;
+} = {}) {
+  const calls = { table: [] as string[], route: [] as string[] };
+  const fetchFn = stub((url) => {
+    const [first, ...rest] = coordsOf(url);
+    if (url.includes('/table/v1/')) {
+      calls.table.push(url);
+      over.onTable?.();
+      return over.table?.(url, first, rest) ?? json(200, tableBody(first, rest));
+    }
+    calls.route.push(url);
+    return over.route?.(url, first, rest[0]) ?? json(200, routeBody(first, rest[0]));
+  });
+  return { fetchFn, calls };
+}
+
+describe('tableUrl', () => {
+  it('asks one source against its destinations for duration and distance, longitude first', () => {
+    expect(tableUrl('http://osrm-sim:5000', S1, [D1, D2])).toBe(
+      'http://osrm-sim:5000/table/v1/driving/7.050000,51.160000;7.070000,51.170000;7.080000,51.175000'
+        + '?sources=0&destinations=1;2&annotations=duration,distance',
+    );
+  });
+});
+
+describe('routePairsTable', () => {
+  it('answers every pair exactly as /route does, from one /table call per source', async () => {
+    const pairs = [
+      pair('a', { from: S1, to: D1 }),
+      pair('b', { from: S2, to: D1 }),
+      pair('c', { from: S1, to: D2 }),
+      pair('d', { from: S2, to: D3 }),
+    ];
+    const byTable = osrmWorld();
+    const byRoute = osrmWorld();
+    const table = await routePairsTable(pairs, options(byTable.fetchFn));
+    const route = await routePairs(pairs, options(byRoute.fetchFn));
+    expect(table).toEqual(route);
+    expect(table.results.map((r) => r.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(byTable.calls.table).toHaveLength(2);
+    expect(byTable.calls.route).toHaveLength(0);
+    expect(table.dataVersion).toBe(VERSION);
+  });
+
+  it('takes the snaps from the source and from that destination', async () => {
+    const out = await routePairsTable([pair('a', { from: S1, to: D2 })], options(osrmWorld().fetchFn));
+    expect(out.results[0]).toEqual({
+      id: 'a', kind: 'route', durationSeconds: drive(S1, D2).duration, distanceMeters: drive(S1, D2).distance, snapMeters: [snap(S1), snap(D2)],
+    });
+  });
+
+  it('cuts a source with many destinations into calls of at most tableDestinations', async () => {
+    const world = osrmWorld();
+    const pairs = [D1, D2, D3, S2].map((to, n) => pair(`p${n}`, { from: S1, to }));
+    const out = await routePairsTable(pairs, { ...options(world.fetchFn), tableDestinations: 3 });
+    expect(world.calls.table.map((url) => coordsOf(url).length - 1)).toEqual([3, 1]);
+    expect(out.results.every((r) => r.kind === 'route')).toBe(true);
+  });
+
+  it('never asks for more destinations in one call than TABLE_DESTINATIONS_PER_CALL', async () => {
+    const world = osrmWorld();
+    const pairs = Array.from({ length: TABLE_DESTINATIONS_PER_CALL + 5 }, (_, n) =>
+      pair(`p${n}`, { from: S1, to: { lat: 51.2 + n / 10_000, lon: 7.1 } }));
+    await routePairsTable(pairs, { ...options(world.fetchFn), tableDestinations: 10_000 });
+    expect(world.calls.table.map((url) => coordsOf(url).length - 1)).toEqual([TABLE_DESTINATIONS_PER_CALL, 5]);
+  });
+
+  it('asks a repeated destination of one source once and answers both pairs from it', async () => {
+    const world = osrmWorld();
+    const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D1 })], options(world.fetchFn));
+    expect(coordsOf(world.calls.table[0])).toHaveLength(2);
+    expect(out.results[0]).toEqual({ ...out.results[1], id: 'a' });
+  });
+
+  it('reads a null cell as no_route, which is what /route says for the same pair', async () => {
+    const world = osrmWorld({
+      table: (_url, src, dests) => {
+        const body = tableBody(src, dests);
+        body.durations[0][1] = null;
+        body.distances[0][1] = null;
+        return json(200, body);
+      },
+    });
+    const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })], options(world.fetchFn));
+    expect(out.results.map((r) => r.kind)).toEqual(['route', 'unavailable']);
+    expect(out.results[1]).toEqual({ id: 'b', kind: 'unavailable', reason: 'no_route' });
+    expect(world.calls.route).toHaveLength(0);
+  });
+
+  it.each(['NoSegment', 'TooBig', 'NoTable', 'InvalidQuery'])(
+    'asks every pair of a block OSRM refused with %s again by /route on the same origin, keeping its reasons',
+    async (code) => {
+      const world = osrmWorld({
+        table: () => json(400, { code, message: 'refused' }),
+        route: (_url, _from, to) => (same(to, D2) ? json(400, { code: 'NoSegment' }) : null),
+      });
+      const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })], options(world.fetchFn));
+      expect(out.results[0]).toEqual({
+        id: 'a', kind: 'route', durationSeconds: drive(S1, D1).duration, distanceMeters: drive(S1, D1).distance, snapMeters: [snap(S1), snap(D1)],
+      });
+      expect(out.results[1]).toEqual({ id: 'b', kind: 'unavailable', reason: 'not_on_road' });
+      expect(world.calls.route).toHaveLength(2);
+      expect(world.calls.route.every((url) => url.startsWith('http://osrm:5000/route/v1/driving/'))).toBe(true);
+    },
+  );
+
+  it('asks only an unreadable cell again by /route and keeps the rest of its block', async () => {
+    const world = osrmWorld({
+      table: (_url, src, dests) => {
+        const body = tableBody(src, dests);
+        body.durations[0][1] = 'x';
+        return json(200, body);
+      },
+    });
+    const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })], options(world.fetchFn));
+    expect(world.calls.route).toHaveLength(1);
+    expect(coordsOf(world.calls.route[0])).toEqual([S1, D2]);
+    expect(out.results.every((r) => r.kind === 'route')).toBe(true);
+  });
+
+  it('asks a block again by /route when the Ok table does not have one cell per destination', async () => {
+    const world = osrmWorld({
+      table: (_url, src, dests) => {
+        const body = tableBody(src, dests);
+        body.durations[0].pop();
+        return json(200, body);
+      },
+    });
+    const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })], options(world.fetchFn));
+    expect(world.calls.route).toHaveLength(2);
+    expect(out.results.every((r) => r.kind === 'route')).toBe(true);
+  });
+
+  it.each([
+    ['unreachable', () => { throw new TypeError('fetch failed'); }],
+    ['timeout', () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); }],
+    ['service_error', () => new Response('busy', { status: 503 })],
+  ] as const)('leaves a block %s, unasked by /route, when no OSRM answer came back', async (reason, answer) => {
+    const world = osrmWorld({ table: answer as () => Response });
+    const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })], options(world.fetchFn));
+    expect(out.results).toEqual([
+      { id: 'a', kind: 'unavailable', reason },
+      { id: 'b', kind: 'unavailable', reason },
+    ]);
+    expect(world.calls.route).toHaveLength(0);
+  });
+
+  it('answers a block whose turn comes after the deadline as timeout, without calling OSRM', async () => {
+    let clock = 0;
+    const world = osrmWorld({ onTable: () => { clock += 10; } });
+    const out = await routePairsTable(
+      [pair('a', { from: S1, to: D1 }), pair('b', { from: S2, to: D1 })],
+      options(world.fetchFn, { concurrency: 1, deadlineMs: 5, now: () => clock }),
+    );
+    expect(world.calls.table).toHaveLength(1);
+    expect(out.results[0].kind).toBe('route');
+    expect(out.results[1]).toEqual({ id: 'b', kind: 'unavailable', reason: 'timeout' });
+  });
+
+  it('takes the data version of the first block that carries one', async () => {
+    const world = osrmWorld({
+      table: (_url, src, dests) => json(200, same(src, S1) ? { ...tableBody(src, dests), data_version: undefined } : tableBody(src, dests)),
+    });
+    const out = await routePairsTable([pair('a', { from: S1, to: D1 }), pair('b', { from: S2, to: D1 })], options(world.fetchFn));
+    expect(out.dataVersion).toBe(VERSION);
+  });
+});
+
+describe('routePairsWithFallback with the /table primary', () => {
+  it('asks the primary by /table and the fallback by /route, only for the pairs left unavailable', async () => {
+    const urls: string[] = [];
+    const fetchFn = stub((url) => {
+      urls.push(url);
+      const [first, ...rest] = coordsOf(url);
+      if (url.startsWith('http://fallback')) return json(200, routeBody(first, rest[0]));
+      const body = tableBody(first, rest);
+      body.durations[0][1] = null;
+      body.distances[0][1] = null;
+      return json(200, body);
+    });
+    const out = await routePairsWithFallback(
+      [pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })],
+      options(fetchFn, { baseUrl: 'http://primary:5000', fallbackBaseUrl: 'http://fallback:5000', primary: 'table' }),
+    );
+    expect(urls.filter((u) => u.startsWith('http://primary'))).toEqual([tableUrl('http://primary:5000', S1, [D1, D2])]);
+    expect(urls.filter((u) => u.startsWith('http://fallback'))).toEqual([routeUrl('http://fallback:5000', pair('b', { from: S1, to: D2 }))]);
+    expect(out.results.map((r) => r.kind)).toEqual(['route', 'route']);
+  });
+
+  it('keeps the primary on /route when no primary is named (the default lane)', async () => {
+    const world = osrmWorld();
+    await routePairsWithFallback([pair('a', { from: S1, to: D1 })], options(world.fetchFn));
+    expect(world.calls.table).toHaveLength(0);
+    expect(world.calls.route).toHaveLength(1);
+  });
+});
+
+describe('the sim lane carries more pairs per call, and only it', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, from: S1, to: D1 }));
+  const problem = (parsed: ReturnType<typeof parseRouteRequest>) => (parsed.ok ? 'ok' : parsed.problem);
+
+  it('names the limit per lane', () => {
+    expect(MAX_SIM_PAIRS_PER_CALL).toBe(2000);
+    expect(pairLimitFor('sim', true)).toBe(MAX_SIM_PAIRS_PER_CALL);
+    expect(pairLimitFor('sim', false)).toBe(MAX_PAIRS_PER_CALL);
+    expect(pairLimitFor('default', true)).toBe(MAX_PAIRS_PER_CALL);
+    expect(pairLimitFor('default', false)).toBe(MAX_PAIRS_PER_CALL);
+  });
+
+  it('takes MAX_SIM_PAIRS_PER_CALL pairs on the sim lane when the sim origin is set, and not one more', () => {
+    expect(problem(parseRouteRequest({ pairs: many(MAX_SIM_PAIRS_PER_CALL), lane: 'sim' }, { simEnabled: true }))).toBe('ok');
+    expect(problem(parseRouteRequest({ pairs: many(MAX_SIM_PAIRS_PER_CALL + 1), lane: 'sim' }, { simEnabled: true }))).toBe('too_many_pairs');
+  });
+
+  it('keeps the default lane, and the sim lane without its origin, at MAX_PAIRS_PER_CALL', () => {
+    expect(problem(parseRouteRequest({ pairs: many(MAX_PAIRS_PER_CALL + 1) }, { simEnabled: true }))).toBe('too_many_pairs');
+    expect(problem(parseRouteRequest({ pairs: many(MAX_PAIRS_PER_CALL + 1), lane: 'sim' }, { simEnabled: false }))).toBe('too_many_pairs');
+    expect(problem(parseRouteRequest({ pairs: many(MAX_PAIRS_PER_CALL + 1), lane: 'sim' }))).toBe('too_many_pairs');
+  });
+
+  it('reads a sim body above MAX_BODY_CHARS only when the sim origin is set', () => {
+    const simBody = JSON.stringify({ pairs: many(1000), lane: 'sim' });
+    const defaultBody = JSON.stringify({ pairs: many(1000) });
+    expect(simBody.length).toBeGreaterThan(MAX_BODY_CHARS);
+    expect(simBody.length).toBeLessThan(MAX_SIM_BODY_CHARS);
+    expect(problem(parseRouteBody(simBody, { simEnabled: true }))).toBe('ok');
+    expect(problem(parseRouteBody(simBody, { simEnabled: false }))).toBe('too_large');
+    expect(problem(parseRouteBody(simBody))).toBe('too_large');
+    expect(problem(parseRouteBody(defaultBody, { simEnabled: true }))).toBe('too_large');
+    expect(problem(parseRouteBody('x'.repeat(MAX_SIM_BODY_CHARS + 1), { simEnabled: true }))).toBe('too_large');
+  });
+});
+
+describe('parseRouteResponse and max_pairs', () => {
+  const ok = (over: Record<string, unknown>) => ({ ok: true, data_version: null, results: [], ...over });
+
+  it('passes on the number of pairs the function will take in one call', () => {
+    expect(parseRouteResponse(200, ok({ max_pairs: 2000 }))).toEqual({ ok: true, dataVersion: null, results: [], maxPairs: 2000 });
+  });
+
+  it.each([0, -5, 1.5, '2000', null, MAX_SIM_PAIRS_PER_CALL + 1])('ignores a max_pairs of %s and keeps the answer', (value) => {
+    const answer = parseRouteResponse(200, ok({ max_pairs: value }));
+    expect(answer).toStrictEqual({ ok: true, dataVersion: null, results: [] });
+  });
+
+  it('has no maxPairs when the function does not say', () => {
+    expect(parseRouteResponse(200, ok({}))).toStrictEqual({ ok: true, dataVersion: null, results: [] });
+  });
+});
+
+describe('how many pairs the browser is told to send next', () => {
+  it('counts the pairs the fallback was asked for', async () => {
+    const world = osrmWorld({
+      table: (_url, src, dests) => {
+        const body = tableBody(src, dests);
+        body.durations[0][0] = null;
+        body.distances[0][0] = null;
+        return json(200, body);
+      },
+    });
+    const opts = { baseUrl: 'http://osrm-sim:5000', fallbackBaseUrl: 'http://osrm:5000', primary: 'table' as const };
+    const some = await routePairsWithFallback([pair('a', { from: S1, to: D1 }), pair('b', { from: S1, to: D2 })], options(world.fetchFn, opts));
+    expect(some.fallbackAsked).toBe(1);
+    const none = await routePairsWithFallback([pair('b', { from: S1, to: D2 })], options(osrmWorld().fetchFn, opts));
+    expect(none.fallbackAsked).toBe(0);
+  });
+
+  it('keeps the sim lane at its limit while the sim engine answers, and drops to the gateway pace when it does not', () => {
+    expect(maxPairsAfter('sim', true, 0)).toBe(MAX_SIM_PAIRS_PER_CALL);
+    expect(maxPairsAfter('sim', true, MAX_PAIRS_PER_CALL)).toBe(MAX_SIM_PAIRS_PER_CALL);
+    expect(maxPairsAfter('sim', true, MAX_PAIRS_PER_CALL + 1)).toBe(MAX_PAIRS_PER_CALL);
+    expect(maxPairsAfter('sim', false, 0)).toBe(MAX_PAIRS_PER_CALL);
+    expect(maxPairsAfter('default', true, 0)).toBe(MAX_PAIRS_PER_CALL);
   });
 });
