@@ -13,15 +13,17 @@ const pt = (n: number) => ({ label: `Testweg ${n}, 10000 Teststadt, Deutschland`
 
 describe('chosenForRung', () => {
   it('takes whole chunks until the rung is reached', () => {
-    const chunks = [[pt(1), pt(2), pt(3)], [pt(4), pt(5)], [pt(6)]];
-    expect(chosenForRung(chunks, 4)).toEqual({ chosen: [pt(1), pt(2), pt(3), pt(4), pt(5)], chunksUsed: 2, full: false });
-    expect(chosenForRung(chunks, 3)).toEqual({ chosen: [pt(1), pt(2), pt(3)], chunksUsed: 1, full: false });
+    const six = (from: number) => Array.from({ length: 6 }, (_, i) => pt(from + i));
+    const chunks = [six(0), six(6), six(12)];
+    expect(chosenForRung(chunks, 10)).toEqual({ chosen: [...six(0), ...six(6)], chunksUsed: 2, full: false });
+    expect(chosenForRung(chunks, 12)).toEqual({ chosen: [...six(0), ...six(6)], chunksUsed: 2, full: false });
+    expect(chosenForRung(chunks, 13)).toEqual({ chosen: [...six(0), ...six(6), ...six(12)], chunksUsed: 3, full: true });
   });
 
   it('is full when every chunk was needed', () => {
     const chunks = [[pt(1)], [pt(2)]];
     expect(chosenForRung(chunks, 99)).toEqual({ chosen: [pt(1), pt(2)], chunksUsed: 2, full: true });
-    expect(chosenForRung(chunks, 2)).toEqual({ chosen: [pt(1), pt(2)], chunksUsed: 2, full: true });
+    expect(chosenForRung(chunks, 8)).toEqual({ chosen: [pt(1), pt(2)], chunksUsed: 2, full: true });
   });
 
   it('holds the browser floor of eight', () => {

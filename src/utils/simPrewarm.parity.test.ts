@@ -56,7 +56,7 @@ function syntheticPool(n: number, seed = 7): PoolAddress[] {
     });
   }
   // Two addresses on one point: the first wins in both orders.
-  out.push({ label: 'Testweg 900, 19999 Teststadt, Deutschland', lat: out[3].lat, lon: out[3].lon });
+  if (n > 3) out.push({ label: 'Testweg 900, 19999 Teststadt, Deutschland', lat: out[3].lat, lon: out[3].lon });
   return out;
 }
 
