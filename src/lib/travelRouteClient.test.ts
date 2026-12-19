@@ -46,6 +46,16 @@ describe('createTravelRouteClient', () => {
     expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer user-token');
   });
 
+  it('passes on how many pairs the function takes next, and drops a value it cannot use (19.12.2026)', async () => {
+    const wide = await harness([reply(200, { ...GOOD, max_pairs: 2000 })]).client.route(PAIRS);
+    expect(wide.ok && wide.maxPairs).toBe(2000);
+    for (const bad of [0, 2001, 1.5, '2000', null]) {
+      const answer = await harness([reply(200, { ...GOOD, max_pairs: bad })]).client.route(PAIRS);
+      expect(answer.ok).toBe(true);
+      expect(answer.ok && 'maxPairs' in answer).toBe(false);
+    }
+  });
+
   it('sends coordinates and ids and nothing else: no address, no name, no time', async () => {
     const { client, calls } = harness([reply(200, GOOD)]);
     await client.route([{ ...PAIRS[0], address: 'Musterstrasse 1', driver: 'Max' } as RoutePair]);

@@ -58,7 +58,12 @@ export interface AddressLocator {
 }
 
 export interface TravelRouter {
-  /** At most MAX_PAIRS_PER_CALL pairs. Never throws; a failure is an `ok: false` answer. */
+  /**
+   * At most MAX_PAIRS_PER_CALL pairs, or as many as the last answer's `maxPairs`
+   * allowed (the simulator's lane on osrm-sim, buildRoutedMatrix); the
+   * Fahrtenanalyse prefetch always sends 100. Never throws; a failure is an
+   * `ok: false` answer.
+   */
   route(pairs: readonly RoutePair[]): Promise<RouteBatchAnswer>;
 }
 

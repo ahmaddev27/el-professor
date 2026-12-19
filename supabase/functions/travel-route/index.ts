@@ -55,6 +55,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsFor } from '../_shared/http.ts'
 import {
+  maxPairsAfter,
   OSRM_ORIGIN,
   parseRouteBody,
   refusalStatus,
@@ -89,8 +90,17 @@ const CONCURRENCY = 4
 /** Inside the router's 60 s worker limit, with room to answer what was routed. */
 const DEADLINE_MS = 25_000
 
-/** The sim lane's local engine; empty turns the lane off and everything uses OSRM_ORIGIN. */
+/**
+ * The sim lane's local engine; empty turns the lane off and everything uses
+ * OSRM_ORIGIN. While it is set, the sim lane takes up to MAX_SIM_PAIRS_PER_CALL
+ * pairs a call and asks osrm-sim with /table, one request per source
+ * (routePairsTable): the simulator's month needs hundreds of thousands of
+ * pairs, and one /route request per pair made that hours. The gateway is still
+ * asked with /route only, for the pairs osrm-sim could not route, at the same
+ * CONCURRENCY.
+ */
 const OSRM_SIM_ORIGIN = Deno.env.get('OSRM_SIM_ORIGIN') ?? ''
+const SIM_ENABLED = OSRM_SIM_ORIGIN !== ''
 
 /** Counts by outcome. Never a coordinate, an id or an address. */
 function tally(results: readonly RouteResult[]): Record<string, number> {
@@ -138,21 +148,27 @@ Deno.serve(async (req: Request) => {
     if (company.error) return refuse('server_error')
     if (!company.data) return refuse('no_company')
 
-    const parsed = parseRouteBody(await req.text())
+    const parsed = parseRouteBody(await req.text(), { simEnabled: SIM_ENABLED })
     if (!parsed.ok) return refuse(parsed.problem)
 
-    const useSim = parsed.lane === 'sim' && OSRM_SIM_ORIGIN !== ''
+    const useSim = parsed.lane === 'sim' && SIM_ENABLED
     const outcome = await routePairsWithFallback(parsed.pairs, {
       fetchFn: fetch,
       baseUrl: useSim ? OSRM_SIM_ORIGIN : OSRM_ORIGIN,
       fallbackBaseUrl: useSim ? OSRM_ORIGIN : undefined,
+      primary: useSim ? 'table' : 'route',
       timeoutMs: REQUEST_TIMEOUT_MS,
       concurrency: CONCURRENCY,
       deadlineMs: DEADLINE_MS,
       now: () => Date.now(),
     })
-    console.log(JSON.stringify({ level: 'info', fn: 'travel-route', pairs: parsed.pairs.length, lane: parsed.lane, outcome: tally(outcome.results) }))
-    return respond({ ok: true, data_version: outcome.dataVersion, results: outcome.results })
+    console.log(JSON.stringify({ level: 'info', fn: 'travel-route', pairs: parsed.pairs.length, lane: parsed.lane, fallback: outcome.fallbackAsked, outcome: tally(outcome.results) }))
+    return respond({
+      ok: true,
+      data_version: outcome.dataVersion,
+      max_pairs: maxPairsAfter(parsed.lane, SIM_ENABLED, outcome.fallbackAsked),
+      results: outcome.results,
+    })
   } catch (err) {
     // The detail names modules and hosts, which is our business and not the
     // caller's: it goes to the log, and the id ties the two together.
