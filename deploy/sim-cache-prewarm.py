@@ -25,10 +25,11 @@ next rung, until a rung takes the whole pool. There is no ceiling on purpose.
 
 Only counts and codes reach the log: a city is the first eight hex digits of its hash.
 
-Installed and scheduled on the host by hand, like otp-housekeeping (HANDOFF.md):
+Installed and scheduled on the host by hand, like otp-housekeeping (HANDOFF.md). A release
+does not ship this file. The cron entry is ONE line in /etc/cron.d/el-professor-sim-prewarm,
+because cron does not join a line ending in a backslash:
 
-  17 * * * * root nice -n 19 ionice -c3 /usr/bin/python3 -I \\
-      /srv/PRO-staging/deploy/sim-cache-prewarm.py staging 2>&1 | logger -t el-professor-sim-prewarm
+  17 * * * * root nice -n 19 ionice -c3 /usr/bin/python3 -I /srv/PRO-staging/deploy/sim-cache-prewarm.py staging 2>&1 | logger -t el-professor-sim-prewarm
 
 Exit codes: 0 ran, was off, deferred, already running, reached its deadline or found
 nothing to do; 1 three failed calls in a row; 2 a configuration it refuses.
