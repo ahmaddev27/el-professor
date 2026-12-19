@@ -349,10 +349,12 @@ describe('the month: what reaches the generator and what it does with it', () =>
   let baseline: FullMonthResult;
   let inert: FullMonthResult;
   let active: FullMonthResult;
-  // The notes that must change nothing: a Blitzer (a past event that does not stop the car, with a car and a time; a timed kontrolle blocks since 14.12.2026),
-  // a neutral note, a note in October, one that ended in August, and another company's.
+  // The notes that must change nothing: a Blitzer with a car and no time (a past event that does not stop the car; a timed kontrolle
+  // blocks since 14.12.2026, and a timed Blitzer places a ride at its minute since 18.12.2026, so neither is here), a neutral note,
+  // a note in October, one that ended in August, and another company's.
+  const timedBlitzer = withExtra(note({ id: 'n-kontrolle', driver_id: ID_A, note_type: 'blitzer', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '10:00', end_time: '10:30' }), { car_id: CAR_1 });
   const inertNotes = notesOf(
-    withExtra(note({ id: 'n-kontrolle', driver_id: ID_A, note_type: 'blitzer', note_planning_behavior: 'must_include_in_plan', is_full_day: false, start_date: '2026-09-22', end_date: '2026-09-22', start_time: '10:00', end_time: '10:30' }), { car_id: CAR_1 }),
+    withExtra(note({ id: 'n-kontrolle', driver_id: ID_A, note_type: 'blitzer', note_planning_behavior: 'must_include_in_plan', is_full_day: true, start_date: '2026-09-22', end_date: '2026-09-22' }), { car_id: CAR_1 }),
     note({ id: 'n-neutral', driver_id: ID_B, note_type: 'general', note_planning_behavior: 'neutral', start_date: '2026-09-01', end_date: '2026-09-30' }),
     note({ id: 'n-oct', driver_id: ID_C, start_date: '2026-10-05', end_date: '2026-10-09' }),
     note({ id: 'n-aug', driver_id: ID_C, start_date: '2026-08-10', end_date: '2026-08-20' }),
@@ -375,6 +377,13 @@ describe('the month: what reaches the generator and what it does with it', () =>
     expect(inert.refusals.some(r => r.reason === 'driver_blocked_by_note')).toBe(false);
     // Not even a review flag on a placed shift: every shift decision is the one made without notes.
     expect(inert.decisions).toEqual(baseline.decisions);
+  });
+
+  it('control: the same Blitzer with a time is no longer inert (owner, 18.12.2026): a ride of that duty runs at its minute', () => {
+    const timed = run(notesOf(timedBlitzer));
+    expect(shape(timed)).not.toEqual(shape(baseline));
+    const ten = at('2026-09-22', 10);
+    expect(timed.month.rides.some(x => x.driver.id === ID_A && x.vehicle.id === CAR_1 && x.startMs !== null && x.endMs !== null && x.startMs <= ten && x.endMs > ten)).toBe(true);
   });
 
   it('the inspection event is a human-review row and moves no ride: no ride of that day sits on or near its time', () => {

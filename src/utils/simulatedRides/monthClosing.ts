@@ -33,6 +33,7 @@ import { grossUpCents } from './grossUp';
 import type { ShareSetting } from './monthlyRate';
 import { BREAK_MINUTES, MAX_DAY_WORK_MINUTES, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
 import { formatStamp } from './time';
+import { DISTINCT_TIP_CEILING_EUROS, MAX_TIP_EUROS } from './tipRule';
 import { startsDuty, type SimRide, type SimShift } from './types';
 
 /**
@@ -377,10 +378,18 @@ export const FARE_GAP_HEADER = 'Differenz Umsatz - Fahrpreise (EUR, angezeigt, n
  */
 export const FARE_GAP_GROSS_HEADER = 'Differenz Umsatz brutto - Fahrpreise (EUR, angezeigt, nicht ausgeglichen)';
 
+/**
+ * The tip a day kept off its rides (18.12.2026): the cents, and any euros the
+ * rides could not carry as whole euros from 0 to 10 with no value twice. Shown
+ * beside the difference, which must equal it; never put on a ride, never booked.
+ */
+export const TIP_REMAINDER_HEADER = 'Trinkgeld-Rest (EUR, angezeigt, nicht auf Fahrten)';
+
 export const UBER_HEADERS: readonly string[] = [
   LABEL_HEADER, 'Zeilenart', 'Datum', 'Bis', 'Fahrer-ID', 'Fahrer', 'Umsatz (EUR, importiert)', 'Aktionen (EUR, importiert)',
   'Bargeld (EUR, importiert)', 'Basis (EUR)', 'Satz (%)', SHARE_HEADER,
-  'Trinkgeld importiert (EUR)', 'Trinkgeld verteilt (EUR, simuliert)', 'Differenz Trinkgeld (EUR, Verteilung)', 'Simulierte Fahrten',
+  'Trinkgeld importiert (EUR)', 'Trinkgeld verteilt (EUR, simuliert)', 'Differenz Trinkgeld (EUR, Verteilung)', TIP_REMAINDER_HEADER,
+  'Simulierte Fahrten',
   'Simulierte Fahrpreise (EUR, nicht tatsaechlich)', 'Echte Fahrpreise (EUR, importiert)', FARE_GAP_HEADER,
   'Formelergebnis (EUR, Unternehmensanteil = Umsatz x Satz)', 'Hinweise', 'Status',
 ];
@@ -465,12 +474,13 @@ function dayTipOutcomes(result: FullMonthResult): Map<string, TipOutcome> {
 }
 
 /**
- * D10 per row: a cent the allocation cannot account for fails; a figure that
+ * D10 per row: a cent the allocation cannot account for fails (the difference
+ * must be exactly the remainder the tip rule kept off the rides); a figure that
  * is missing, or a tip that was not allocated, is incomplete; a row with no
  * share rate needs configuring; the rest is reconciled.
  */
 function dayStatus(d: DriverDayReconciliation, tip: TipOutcome | undefined): string {
-  if (d.tipDifferenceCents !== 0) return 'FAILED';
+  if (d.tipDifferenceCents !== d.tipRemainderCents) return 'FAILED';
   if (d.notes.length > 0 || (tip !== undefined && tip !== 'allocated')) return 'INCOMPLETE';
   return d.shareCents === null ? 'CONFIGURATION_REQUIRED' : 'RECONCILED';
 }
@@ -483,6 +493,7 @@ const PERIOD_NOTE_TEXT: Record<PeriodNote, string> = {
 
 /** The same rule for a weekly row; a week across the month boundary is not in the month at all. */
 function periodStatus(p: PeriodReconciliation, tip: TipOutcome | undefined): string {
+  if (tip === 'allocated' && p.tipsImportedCents - p.tipsAllocatedCents !== p.tipRemainderCents) return 'FAILED';
   if (p.placement !== 'inside_month' || p.notes.length > 0 || (tip !== undefined && tip !== 'allocated')) return 'INCOMPLETE';
   return p.shareCents === null ? 'CONFIGURATION_REQUIRED' : 'RECONCILED';
 }
@@ -502,7 +513,8 @@ export function uberSheetRows(result: FullMonthResult): Row[] {
     return [
       LABEL.derived, 'Tag', d.day, d.day, d.driverId, d.driverName, imported(d.umsatzCents), imported(d.aktionenCents),
       imported(d.bargeldCents), imported(d.basisCents), rateCell(d.rateBasisPoints), euroOrEmpty(d.shareCents),
-      imported(d.tipsImportedCents), euro(d.tipsAllocatedCents), imported(d.tipDifferenceCents), d.simulatedCompleted,
+      imported(d.tipsImportedCents), euro(d.tipsAllocatedCents), imported(d.tipDifferenceCents), imported(d.tipRemainderCents),
+      d.simulatedCompleted,
       euro(d.simulatedFareCents), real === undefined ? '' : (real === null ? FARE_UNREADABLE : euro(real)),
       typeof gap === 'number' ? euro(gap) : gap, euroOrEmpty(d.formulaTotalCents), notes.join('; '), dayStatus(d, tip),
     ];
@@ -516,13 +528,13 @@ export function uberSheetRows(result: FullMonthResult): Row[] {
       LABEL.derived, p.placement === 'inside_month' ? 'Woche im Monat' : 'Woche ueber die Monatsgrenze (nicht im Monat gezaehlt)',
       p.periodStart, p.periodEnd, p.driverId, p.driverName, euro(p.umsatzCents), euro(p.aktionenCents), '', euro(p.umsatzCents),
       rateCell(p.rateBasisPoints), euroOrEmpty(p.shareCents), euro(p.tipsImportedCents), euro(p.tipsAllocatedCents),
-      euro(p.tipsImportedCents - p.tipsAllocatedCents), '', '', '', '', euroOrEmpty(p.shareCents),
+      euro(p.tipsImportedCents - p.tipsAllocatedCents), euro(p.tipRemainderCents), '', '', '', '', euroOrEmpty(p.shareCents),
       notes.join('; '), periodStatus(p, tip),
     ];
   });
   const unallocated = result.financial.tips.filter(t => t.outcome !== 'allocated').map((t): Row => [
     LABEL.derived, 'Trinkgeld nicht verteilt', t.from, t.to, t.driverId, t.driverName, '', '', '', '', '', '',
-    euro(t.importedCents), euro(t.allocatedCents), euro(t.importedCents - t.allocatedCents), t.completedRides, '', '', '', '',
+    euro(t.importedCents), euro(t.allocatedCents), euro(t.importedCents - t.allocatedCents), '', t.completedRides, '', '', '', '',
     TIP_OUTCOME_TEXT[t.outcome] ?? t.outcome, 'INCOMPLETE',
   ]);
   return [uberHeadersOf(result), ...days, ...periods, ...unallocated];
@@ -790,7 +802,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein simulierter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die simulierten Dienste dieses Monats: eine Woche ueber die Monatsgrenze nur mit ihren Tagen im Monat, Stunden aus importierten Fahrten nicht eingerechnet`],
       ['Stundenrahmen', `Mindest- und Hoechstgehalt / Stundenlohn (D5), ohne Zuschlaege: ${NO_PREMIUM}`],
       ['Lohnberechnung nach Regel', '(Umsatz + Aktionen) x Provisionssatz + Trinkgeld, je Uber-Zeile auf Cent gerundet; keine Gehaltsbuchung'],
-      ['Trinkgeld', 'nur aus Uber-Zahlen, centgenau auf simulierte Fahrten verteilt; nie erzeugt'],
+      ['Trinkgeld', `nur aus Uber-Zahlen, nie erzeugt: die ganzen Euro des Tageswerts (abgerundet) zufaellig auf die Fahrten des Fahrers an diesem Tag verteilt, je Fahrt ${MAX_TIP_EUROS} EUR oder weniger in ganzen Euro, kein Wert ueber 0 zweimal am Tag, ausser der Tag hat mehr als ${DISTINCT_TIP_CEILING_EUROS} EUR, und dann nur so oft wie noetig (Entscheidung des Inhabers vom 18.12.2026); die Cent und was die Fahrten so nicht tragen koennen, sind der Trinkgeld-Rest, angezeigt und nie auf eine Fahrt gelegt`],
       ['Stornogebuehr', 'nur wenn die Firma sie eingestellt hat'],
       ['Abgelehnte Auftraege', 'nie im Fahrtenbuch'],
       ['Leerfahrten', 'nie im Fahrtenbuch; eigenes Blatt'],
@@ -813,6 +825,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Regelverletzungen beim Zuruecklesen', result.violations.length === 0 ? 'keine' : result.violations.join('; ')],
       ['Finanzabgleich: Befunde', f.violations.length === 0 ? 'keine' : f.violations.join('; ')],
       ['Trinkgeldwerte nicht verteilt', `${tipsOpen.length} (${euro(tipsOpen.reduce((n, t) => n + t.importedCents, 0))} EUR)`],
+      ['Trinkgeld-Rest (nicht auf Fahrten)', `${euro(f.totals.tipsRemainderCents)} EUR`],
       [grossRateOf(result) === null ? FARE_GAP_TOTAL_LABEL : FARE_GAP_GROSS_TOTAL_LABEL, fareGapTotalText(result)],
       ['Fahrer ausserhalb ihres Stundenrahmens', outsideRange.length === 0 ? 'keine' : outsideRange.map(o => o.driverName).join(', ')],
       ['Abgelehnte Fahrertage', result.refusals.length === 0 ? 'keine'

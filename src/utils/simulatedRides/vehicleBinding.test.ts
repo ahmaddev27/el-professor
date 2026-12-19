@@ -49,7 +49,6 @@ function run(notes: Map<string, BindingNote[]> = new Map(), over: Partial<FullMo
   return out.result;
 }
 const DAY = '2026-09-08'; // a Tuesday
-const SEED_DUTY_STAYS = 2;
 const platesOn = (r: FullMonthResult, driver: string, day: string) =>
   [...new Set(r.month.shifts.filter(s => s.driver.id === driver && s.operatingDay === day).map(s => s.vehicle.plate))];
 const rowsOf = (r: FullMonthResult, event: string) => r.constraints.filter(c => c.event === event);
@@ -120,18 +119,31 @@ describe('placing a binding', () => {
     expect(rowsOf(r, 'vehicle_bound_no_duty')).toHaveLength(1);
   });
 
-  it('a note time outside the duty is reported and the duty does not move', () => {
-    // Own seed (08.12.2026, 4.7.0): the bound driver is placed first, so the duty he draws on DAY can differ from the free run's;
-    // under the file's seed (4242) it did, by the draw and not by the rule. Seed 2 keeps it the same since zero address repeat (14.12.2026) moved every draw.
-    const seed = SEED_DUTY_STAYS;
-    const f = run(new Map(), { seed });
+  it('a note time outside the duty the driver would have drawn moves the duty, and a ride on the bound car runs then', () => {
+    // Owner, 18.12.2026 ("the notes time must be noted too"): until then the duty never moved for a note's time and the
+    // time was only reported. An hour after the free duty's planned end, on the car he did not take that day.
+    const f = run();
     const fOther = platesOn(f, ID_A, DAY)[0] === 'XX-TB1' ? CAR2 : CAR1;
     const shifts = f.month.shifts.filter(s => s.driver.id === ID_A && s.operatingDay === DAY);
-    const late = new Date(Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs)) + 3_600_000).toISOString();
-    const bound = run(notesOf(note({ car_id: fOther, is_full_day: false, ride_start_at: late })), { seed });
-    expect(rowsOf(bound, 'vehicle_bound_time_outside_duty')).toHaveLength(1);
-    expect(bound.month.shifts.filter(s => s.driver.id === ID_A && s.operatingDay === DAY).map(s => s.startMs))
-      .toEqual(run(notesOf(note({ car_id: fOther })), { seed }).month.shifts.filter(s => s.driver.id === ID_A && s.operatingDay === DAY).map(s => s.startMs));
+    const lateMs = Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs)) + 3_600_000;
+    const bound = run(notesOf(note({ car_id: fOther, is_full_day: false, ride_start_at: new Date(lateMs).toISOString() })));
+    expect(rowsOf(bound, 'vehicle_bound_time_outside_duty')).toEqual([]);
+    const at = bound.month.rides.filter(r => r.driver.id === ID_A && r.status === 'completed' && r.startMs !== null && r.endMs !== null
+      && r.startMs <= lateMs && lateMs <= r.endMs);
+    expect(at).toHaveLength(1);
+    expect(at[0].vehicle.plate).toBe(fOther === CAR1 ? 'XX-TB1' : 'XX-TB2');
+  });
+
+  it('a time on the bound car that no duty can hold is reported with the duty, and nothing is made up for it', () => {
+    // Two notes on the same car twelve hours apart: one binding, two times, and a duty of at most 480 minutes holds one.
+    const morning = note({ is_full_day: false, ride_start_at: '2026-09-08T05:30:00Z' });
+    const evening = note({ is_full_day: false, ride_start_at: '2026-09-08T17:30:00Z' });
+    const r = run(notesOf(morning, evening));
+    const rows = rowsOf(r, 'vehicle_bound_time_outside_duty');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].reason).toContain('keine simulierte Fahrt');
+    expect(rows[0].reason).toContain('nichts erfunden');
+    expect(platesOn(r, ID_A, DAY)).toEqual(['XX-TB2']);
   });
 
   it('a bound driver is placed before the others, so nobody takes his car first', () => {
@@ -172,7 +184,7 @@ describe('a month with no binding is the month it was', () => {
   it('prints the binding line on sheet F only when there is one', () => {
     const bound = run(notesOf(note()));
     expect(JSON.stringify(checksSheetRows(bound))).toContain('Fahrzeugbindungen aus Notizen');
-    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.14.0');
+    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.15.0');
   });
 });
 

@@ -361,7 +361,6 @@ describe('the monthly hours summary adapter', () => {
     expect(cells[at('night')]).toBe(hours(sheet.totals.nachtarbeit));
     expect(cells[at('night04')]).toBe(hours(sheet.totals.nacht04));
     expect(cells[at('sunday')]).toBe(hours(sheet.totals.sonntag));
-    expect(cells[at('workingDays')]).toBe(String(sheet.days.filter(d => d.workedMinutes > 0).length));
   });
 
   it('prints the number from the driver file, and a blank where there is none', () => {

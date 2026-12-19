@@ -7406,7 +7406,7 @@ export const de = {
   'simrides.cal.check.code.realTripsKept': 'Echte Fahrten unverändert, ihre Fahrertage nicht simuliert',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.check.code.tipsBacked':    'Trinkgeld nur aus Uber-Zahlen, centgenau',
+  'simrides.cal.check.code.tipsBacked':    'Trinkgeld nur aus Uber-Zahlen, in ganzen Euro',
   'simrides.cal.fin.reason.hand_rows':     'Von Hand erfasste Uber-Zeilen sind nicht abgeglichen',
   'simrides.cal.fin.reason.no_uber_figures': 'Uber meldet für den Monat keine Zahlen',
   'simrides.cal.fin.reason.share_not_computable': 'Anteil für einen Zeitraum nicht berechenbar',
@@ -7470,7 +7470,7 @@ export const de = {
   'simrides.cal.fin.reason.uber_day_in_period': 'Ein Tag ist als Tageswert und in einer Wochensumme importiert',
   'simrides.cal.fin.reason.uber_negative_figure': 'Negativer Uber-Wert: die Zeile ist nicht abgeglichen',
   'simrides.cal.fin.reason.week_across_boundary': 'Wochensumme über die Monatsgrenze: nicht im Monat gezählt',
-  'simrides.cal.fin.status.RECONCILED':    'Trinkgeld centgenau abgeglichen, Unternehmensanteil für jeden Tag berechnet',
+  'simrides.cal.fin.status.RECONCILED':    'Trinkgeld abgeglichen (ganze Euro auf den Fahrten, Rest ausgewiesen), Unternehmensanteil für jeden Tag berechnet',
   'drivers.col.reidey':                  'Reidey',
   'drivers.pending.body':                'Der Name passt nicht sicher zu genau einem Fahrer. Solange das so bleibt, verknüpft das System sie nicht von selbst.',
   'drivers.pending.dialogBody':          'Wählen Sie für jeden Vorschlag den Fahrer, der gemeint ist, oder lehnen Sie ihn ab.',
@@ -8211,4 +8211,8 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.cityTooSmall': 'Die Stadt hat nur {count} geprüfte Adressen, ein Monat ohne wiederholte Adresse braucht mehr. Bitte eine größere Stadt oder weniger Fahrten wählen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.fin.tipsRemainder':        'Trinkgeld-Rest (nicht auf Fahrten)',
+  'simrides.cal.fin.tipsRemainderCaption': 'Cent und ganze Euro, die die Fahrten nach der Regel nicht tragen; angezeigt, nicht gebucht',
 } as const;

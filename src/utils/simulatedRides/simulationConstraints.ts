@@ -281,6 +281,54 @@ export function vehicleBindings(
   return { bindings, conflicts };
 }
 
+/** A time a driver's note names on one operating day, which a simulated ride should run over (owner, 18.12.2026). */
+export interface NoteTimeAnchor {
+  /** The instant the note names: its ride start, else its start time on a one-day note. */
+  at: number;
+  noteId: string;
+  /** The run's car the note names, or null for a note with no car (a Blitzer that names none rides any vehicle). */
+  carId: string | null;
+  plate: string | null;
+}
+
+/**
+ * The times a driver's notes name, per operating day (owner, 18.12.2026: "the
+ * notes time must be noted too"). A `must_include_in_plan` note that is not
+ * rejected and does not block in the simulator (a timed breakdown, control or
+ * accident blocks, 14.12.2026, and its time is a block, not a ride), dated one
+ * day and naming an instant that day, gives an anchor: the duty is placed so a
+ * simulated ride runs at that minute, on the note's car when it names one of
+ * the run's cars. A note naming a car outside the run gives none; a range
+ * gives none, because it names no instant. The day is `bindingDays`' cut, so
+ * the anchor and the vehicle binding of one note always fall on the same day.
+ */
+export function noteTimeAnchors(
+  notes: ReadonlyMap<string, readonly StructuredNote[]>,
+  cars: readonly { id: string; plate: string }[],
+  period: { firstDay: string; lastDay: string },
+  settings: BindingSettings,
+): Map<string, Map<string, NoteTimeAnchor[]>> {
+  const plateOf = new Map(cars.map(c => [c.id, c.plate] as const));
+  const out = new Map<string, Map<string, NoteTimeAnchor[]>>();
+  for (const [driverId, list] of notes) {
+    for (const raw of list) {
+      const note = raw as BindingNote;
+      if (note.note_planning_behavior !== 'must_include_in_plan' || isRejectedNote(note) || blocksInSimulation(note)) continue;
+      const plate = note.car_id ? plateOf.get(note.car_id) : null;
+      if (plate === undefined) continue;
+      const days = bindingDays(note, settings);
+      if (days.length !== 1) continue;
+      const { day, at } = days[0];
+      if (at === null || day < period.firstDay || day > period.lastDay) continue;
+      const perDay = out.get(driverId) ?? new Map<string, NoteTimeAnchor[]>();
+      perDay.set(day, [...(perDay.get(day) ?? []), { at, noteId: note.id, carId: note.car_id ?? null, plate }]);
+      out.set(driverId, perDay);
+    }
+  }
+  for (const perDay of out.values()) for (const list of perDay.values()) list.sort((a, b) => a.at - b.at || a.noteId.localeCompare(b.noteId));
+  return out;
+}
+
 export interface VehicleFacts {
   /** `YYYY-MM-DD`, or null/undefined when not recorded. */
   tuev_gueltig_bis?: string | null;

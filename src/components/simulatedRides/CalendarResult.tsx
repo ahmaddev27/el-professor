@@ -142,12 +142,13 @@ function FinancialBlock({ result }: { result: FullMonthResult }) {
   return (
     <Alert tone={FIN_TONE[fin.status]} title={`${t('simrides.cal.fin.title')} - ${fin.status}: ${t(FIN_STATUS_KEY[fin.status])}`}>
       <p>{t('simrides.cal.fin.separate')}</p>
-      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <KpiCard label={t('simrides.cal.fin.umsatz')} value={formatEuroCents(fin.totals.umsatzCents)} />
         <KpiCard label={t('simrides.cal.fin.share')} value={formatEuroCents(fin.totals.shareCents)} caption={t('simrides.cal.fin.shareCaption')} />
         <KpiCard label={t('simrides.cal.fin.tipsImported')} value={formatEuroCents(fin.totals.tipsImportedCents)} />
         <KpiCard label={t('simrides.cal.fin.tipsAllocated')} value={formatEuroCents(fin.totals.tipsAllocatedCents)} />
         <KpiCard label={t('simrides.cal.fin.tipsUnallocated')} value={formatEuroCents(fin.totals.tipsUnallocatedCents)} />
+        <KpiCard label={t('simrides.cal.fin.tipsRemainder')} value={formatEuroCents(fin.totals.tipsRemainderCents)} caption={t('simrides.cal.fin.tipsRemainderCaption')} />
       </div>
       <ul className="mt-3 grid grid-cols-1 gap-1">
         {fin.reasons.map(r => <li key={r}>{t(FIN_REASON_KEY[r])}</li>)}
