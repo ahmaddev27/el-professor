@@ -822,12 +822,15 @@ describe('sim lane: the response reads cached', () => {
 });
 
 describe('the geocode rule pin', () => {
-  const PINNED = 'f42d1125d7fbf725a570c90448c607ed173e1645bda3265e6818215db2e3a8f0';
+  const PINNED = '5b498d21053964628ac5a97454922c2f5890e790bb0c6f0006eab0eb04161eeb';
   const source = readFileSync('supabase/functions/_shared/geocode-core.ts', 'utf8');
   const MARKERS = [
     'export function searchPath(', 'function toNumber(', 'function numberTokens(', 'export function normalizeHouseNumber(',
     'function osmReference(', 'function readCandidate(', 'export function distanceMeters(', 'function reasonForStatus(',
     'function decide(', 'export function interpretNominatimAnswer(',
+    // the module constants those functions read
+    'const isRecord =', 'const encode =', 'export const HOUSE_RANK =', 'export const SAME_PLACE_METERS =',
+    'const LAT_RANGE:', 'const LON_RANGE:', 'const unlocated =', 'const within =',
   ];
   it('the functions that read a search answer into an Interpretation are unchanged', () => {
     expect(rulePinHash(source, MARKERS), 'the geocode reading changed: bump GEOCODE_CACHE_RULE and update this pin').toBe(PINNED);

@@ -39,6 +39,10 @@
 
 BEGIN;
 
+-- Recorded, not asserted: the first CI run of this file failed on a truncated
+-- double because the kit's session printed floats with fewer digits.
+DO $$ BEGIN RAISE NOTICE 'sim cache kit: session extra_float_digits = %', current_setting('extra_float_digits'); END $$;
+
 -- ─── helpers ────────────────────────────────────────────────────────────────
 
 CREATE OR REPLACE FUNCTION _sc_as(p_who text) RETURNS void
@@ -140,6 +144,8 @@ DO $t$
 DECLARE
   c_label constant text := 'osrm-sim|route-rule-1|kit-engine|data-1';
   r jsonb;
+  v_efd text;
+  v_r0  jsonb;
 BEGIN
   -- the floats the brief names: they must come back as the identical double
   r := _sc_svc(format($q$SELECT sim_route_legs_store(%L, %L::jsonb)::text$q$, c_label, jsonb_build_array(
@@ -161,6 +167,21 @@ BEGIN
                  (r -> 'hits' -> 0 ->> 3)::float8 = 47.123456789012345::float8);
   PERFORM _sc_ok('1  lookup: snap_to is the identical double',
                  (r -> 'hits' -> 0 ->> 4)::float8 = 0.0000001::float8);
+
+  -- The same lookup from a session that prints floats with fewer digits. The
+  -- control shows the setting bites; the lookup pins its own, so it stays exact.
+  -- Mutation control: drop `SET extra_float_digits = 3` from the lookup and the
+  -- two checks after the control fail.
+  v_efd := current_setting('extra_float_digits');
+  PERFORM set_config('extra_float_digits', '0', true);
+  PERFORM _sc_ok('1  control: at extra_float_digits 0 a bare float8 to jsonb loses digits',
+                 (jsonb_build_array(1234.5678901234567::float8) ->> 0)::float8 <> 1234.5678901234567::float8);
+  v_r0 := _sc_svc(format($q$SELECT sim_route_legs_lookup(%L, %L::jsonb)::text$q$, c_label, jsonb_build_array(_sc_key(1))::text));
+  PERFORM _sc_ok('1  lookup at extra_float_digits 0: duration is still the identical double',
+                 (v_r0 -> 'hits' -> 0 ->> 1)::float8 = 1234.5678901234567::float8);
+  PERFORM _sc_ok('1  lookup at extra_float_digits 0: snap_from is still the identical double',
+                 (v_r0 -> 'hits' -> 0 ->> 3)::float8 = 47.123456789012345::float8);
+  PERFORM set_config('extra_float_digits', v_efd, true);
   PERFORM _sc_ok('1  lookup: the second hit is key 3 with its own figures',
                  (r -> 'hits' -> 1 ->> 0) = '2' AND (r -> 'hits' -> 1 ->> 1)::float8 = 120.5::float8
                  AND (r -> 'hits' -> 1 ->> 2)::float8 = 1500.25::float8);
@@ -269,6 +290,8 @@ DECLARE
   c_label constant text := 'geocode-rule-1|nominatim@2026-12-01';
   r jsonb;
   v_answers jsonb;
+  v_efd text;
+  v_r0  jsonb;
 BEGIN
   v_answers := jsonb_build_array(
     jsonb_build_object('h', _sc_hex(1), 'kind', 'located', 'lat', 51.123456789012345, 'lon', 7.0123456789, 'osm', 'way/123'),
@@ -290,6 +313,14 @@ BEGIN
                  (r -> 'hits' -> 1 ->> 'lat')::float8 = 51.123456789012345::float8);
   PERFORM _sc_ok('5  lookup: longitude is the identical double',
                  (r -> 'hits' -> 1 ->> 'lon')::float8 = 7.0123456789::float8);
+  -- from a session at extra_float_digits 0 (mutation control: drop the lookup's
+  -- `SET extra_float_digits = 3` and this fails)
+  v_efd := current_setting('extra_float_digits');
+  PERFORM set_config('extra_float_digits', '0', true);
+  v_r0 := _sc_svc(format($q$SELECT sim_geocode_lookup(%L, %L::jsonb)::text$q$, c_label, jsonb_build_array(_sc_hex(1))::text));
+  PERFORM _sc_ok('5  lookup at extra_float_digits 0: latitude is still the identical double',
+                 (v_r0 -> 'hits' -> 0 ->> 'lat')::float8 = 51.123456789012345::float8);
+  PERFORM set_config('extra_float_digits', v_efd, true);
   PERFORM _sc_eq('5  lookup: osm comes back', r -> 'hits' -> 1 ->> 'osm', 'way/123');
   PERFORM _sc_eq('5  lookup: a null osm stays a JSON null', jsonb_typeof(r -> 'hits' -> 2 -> 'osm'), 'null');
   PERFORM _sc_ok('5  lookup: a located answer has no reason key', NOT (r -> 'hits' -> 1) ? 'reason');
@@ -398,6 +429,63 @@ BEGIN
     || '/' || _sc_count(format('SELECT count(*) FROM app_private.sim_cache_versions WHERE id = %s', v_main))::text, '0/0');
   PERFORM _sc_eq('6  the new version keeps its row',
     _sc_count($q$SELECT count(*) FROM app_private.sim_route_legs l JOIN app_private.sim_cache_versions v ON v.id = l.version_id WHERE v.label LIKE '%data-2'$q$)::text, '1');
+END $t$;
+
+-- A purge that fails inside a store, a timeout included, never fails the store
+-- and is not tried again that day. A trigger stands in for the failure, because
+-- a statement timeout cannot be aimed at one statement inside a function.
+-- Mutation control: change sim_cache_purge_guarded's handlers back to
+-- WHEN OTHERS alone and the 57014 store below raises.
+CREATE OR REPLACE FUNCTION _sc_refuse_delete() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'kit: purge refused' USING ERRCODE = current_setting('kit.sc_errcode');
+END $$;
+
+DO $t$
+DECLARE
+  c_route constant text := 'osrm-sim|route-rule-1|kit-engine|data-2';
+  v_main  bigint;
+  v_code  text;
+  v_out   text;
+  r jsonb;
+  n int := 0;
+BEGIN
+  SELECT id INTO v_main FROM app_private.sim_cache_versions WHERE label = c_route;
+  INSERT INTO app_private.sim_route_legs (version_id, from_lon, from_lat, to_lon, to_lat, duration_s, distance_m, snap_from_m, snap_to_m, last_used_on)
+    VALUES (v_main, 9, 9, 9, 9, 1, 1, 1, 1, current_date - 120);
+  CREATE TRIGGER _sc_refuse_delete BEFORE DELETE ON app_private.sim_route_legs
+    FOR EACH ROW EXECUTE FUNCTION _sc_refuse_delete();
+
+  FOREACH v_code IN ARRAY ARRAY['57014', '22012'] LOOP
+    n := n + 1;
+    PERFORM set_config('kit.sc_errcode', v_code, true);
+    UPDATE app_private.sim_cache_purge_state SET last_done_on = current_date - 1;
+
+    -- control: the trigger really refuses the purge
+    BEGIN
+      PERFORM app_private.sim_cache_purge_if_due();
+      v_out := 'ran';
+    EXCEPTION WHEN query_canceled OR OTHERS THEN
+      GET STACKED DIAGNOSTICS v_out = RETURNED_SQLSTATE;
+    END;
+    PERFORM _sc_eq(format('6  (control) the trigger makes the purge raise %s', v_code), v_out, v_code);
+
+    r := _sc_svc(format($q$SELECT sim_route_legs_store(%L, %L::jsonb)::text$q$, c_route,
+          jsonb_build_array(_sc_leg(70 + n))::text));
+    PERFORM _sc_eq(format('6  a purge raising %s leaves the store ok', v_code), r ->> 'ok', 'true');
+    PERFORM _sc_eq(format('6  and the store kept its leg (%s)', v_code), r ->> 'stored', '1');
+    PERFORM _sc_eq(format('6  the refused purge removed nothing (%s)', v_code),
+      _sc_count(format('SELECT count(*) FROM app_private.sim_route_legs WHERE version_id = %s AND from_lon = 9', v_main))::text, '1');
+    PERFORM _sc_eq(format('6  and the day is marked, so it is not tried again today (%s)', v_code),
+      (SELECT (last_done_on = current_date)::text FROM app_private.sim_cache_purge_state WHERE id = 1), 'true');
+  END LOOP;
+
+  DROP TRIGGER _sc_refuse_delete ON app_private.sim_route_legs;
+  UPDATE app_private.sim_cache_purge_state SET last_done_on = current_date - 1;
+  PERFORM _sc_svc(format($q$SELECT sim_route_legs_store(%L, '[]'::jsonb)::text$q$, c_route));
+  PERFORM _sc_eq('6  (control) without the trigger the next day''s store purges that row',
+    _sc_count(format('SELECT count(*) FROM app_private.sim_route_legs WHERE version_id = %s AND from_lon = 9', v_main))::text, '0');
 END $t$;
 
 -- ─── 7. argument contract ───────────────────────────────────────────────────
@@ -528,7 +616,7 @@ BEGIN
   -- all four definitive reasons are accepted
   PERFORM _sc_eq('7  geocode store: the four definitive reasons are accepted',
     (_sc_svc(format($q$SELECT sim_geocode_store(%L, %L::jsonb)::text$q$, c_g, (
-       SELECT jsonb_agg(jsonb_build_object('h', _sc_hex(100 + n), 'kind', 'unlocated', 'reason', r))
+       SELECT jsonb_agg(jsonb_build_object('h', _sc_hex((100 + n)::int), 'kind', 'unlocated', 'reason', r))
          FROM unnest(ARRAY['not_found', 'too_coarse', 'postcode_mismatch', 'ambiguous']) WITH ORDINALITY u(r, n))::text)) ->> 'stored'), '4');
 END $t$;
 

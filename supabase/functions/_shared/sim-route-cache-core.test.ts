@@ -123,6 +123,21 @@ describe('store selection', () => {
     expect(legsToStore({ ...base, primaryDataVersion: null })).toEqual([]);
   });
 
+  it.each([
+    ['a negative duration', { durationSeconds: -1 }],
+    ['an infinite distance', { distanceMeters: Number.POSITIVE_INFINITY }],
+    ['a NaN snap', { snapMeters: [Number.NaN, 0] as const }],
+    ['a figure past the table\'s bound', { durationSeconds: 1e12 }],
+  ])('leaves out a leg with %s and keeps the rest, so the batch is not refused whole', (_name, patch) => {
+    const bad = { ...route('0'), ...patch } as RouteResult;
+    expect(legsToStore({ ...base, routed: [bad, routed[1], routed[2]] }).map((leg) => leg[4])).toEqual([100]);
+  });
+
+  it('leaves out a leg whose point is outside the key\'s range', () => {
+    const far = { ...pair('0'), to: { lat: 91, lon: 7.09 } };
+    expect(legsToStore({ ...base, missing: [far, missing[1], missing[2]] }).length).toBe(1);
+  });
+
   it('stores a leg once', () => {
     const twice = [pair('0'), pair('9')];
     expect(legsToStore({ ...base, missing: twice, routed: [route('0'), route('9')] }).length).toBe(1);
@@ -162,12 +177,14 @@ describe('routePairsWithFallback exposes who answered', () => {
 
 describe('the rule pin', () => {
   // Bump SIM_ROUTE_CACHE_RULE together with this hash whenever the reading of an OSRM answer changes.
-  const PINNED = '9e5ea5c17950509017791616cff898e5354e5533bf663ddc788a9f85e8ff6bbe';
+  const PINNED = '4463d46df139ef04035d23a3dd213ef9e8ff844e0431515a6aa0936d440f568c';
   const source = readFileSync('supabase/functions/_shared/travel-route-core.ts', 'utf8');
   const MARKERS = [
     'export const coordinate', 'const lonLat', 'export const microdegrees', 'export function routeUrl', 'export function tableUrl',
     'const unavailable', 'function failureForCode(', 'function readRoute(', 'export function interpretOsrmAnswer',
     'function readTableCell(', 'function readTable(', 'function tableBlocks(',
+    // the module constants those functions read
+    'const isRecord =', 'const isNonNegative =', 'const REJECTED_CODES:', 'const ASK_ROUTE:', 'const tableRow =',
   ];
   it('the functions that read an OSRM answer into a RouteResult are unchanged', () => {
     expect(rulePinHash(source, MARKERS), 'the OSRM reading changed: bump SIM_ROUTE_CACHE_RULE and update this pin').toBe(PINNED);

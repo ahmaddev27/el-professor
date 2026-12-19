@@ -35,7 +35,9 @@
   old rows are never read again. app_private.sim_cache_purge_if_due() runs at
   the end of every store, at most once a day, in bounded statements: it removes
   the rows of every version but the newest of each cache, the rows unused for 90
-  days, and the emptied older versions.
+  days, and the emptied older versions. It runs through
+  app_private.sim_cache_purge_guarded(), so a purge that fails or hits a
+  statement timeout never fails the store and is not retried until the next day.
 
   The nightly backup excludes these tables' data (a host step, HANDOFF.md).
 */
@@ -274,6 +276,34 @@ BEGIN
   END IF;
 END $$;
 
+/* What the two store RPCs call. A purge that fails never takes the store with it,
+   and that includes a statement timeout: WHEN OTHERS does not match
+   query_canceled, so it is named, or a timeout inside the purge would fail the
+   store. A purge that failed is not tried again the same day, or every store
+   that day would pay for it again; the next day starts it over. Trapping
+   query_canceled also swallows a cancel aimed at the store itself, which then
+   finishes: what it stored is a correct engine answer either way. */
+CREATE OR REPLACE FUNCTION app_private.sim_cache_purge_guarded()
+RETURNS void
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  BEGIN
+    PERFORM app_private.sim_cache_purge_if_due();
+  EXCEPTION WHEN query_canceled OR OTHERS THEN
+    BEGIN
+      -- the failed attempt's row lock went with its subtransaction
+      PERFORM 1 FROM app_private.sim_cache_purge_state s WHERE s.id = 1 FOR UPDATE SKIP LOCKED;
+      IF FOUND THEN
+        UPDATE app_private.sim_cache_purge_state SET last_done_on = current_date WHERE id = 1;
+      END IF;
+    EXCEPTION WHEN query_canceled OR OTHERS THEN
+      NULL;
+    END;
+  END;
+END $$;
+
 REVOKE ALL ON FUNCTION
   app_private.sim_cache_is_int(jsonb, numeric, numeric),
   app_private.sim_cache_is_real(jsonb, numeric, numeric),
@@ -281,7 +311,8 @@ REVOKE ALL ON FUNCTION
   app_private.sim_route_leg_ok(jsonb),
   app_private.sim_geocode_hash_ok(jsonb),
   app_private.sim_geocode_answer_ok(jsonb),
-  app_private.sim_cache_purge_if_due()
+  app_private.sim_cache_purge_if_due(),
+  app_private.sim_cache_purge_guarded()
   FROM PUBLIC, anon, authenticated, service_role;
 
 -- ─── the four RPCs ──────────────────────────────────────────────────────────
@@ -292,6 +323,10 @@ LANGUAGE plpgsql
 VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, public
+-- float8 becomes jsonb through the float output function, which honours the
+-- session's extra_float_digits: at 0 a figure loses its last digits. Pinned
+-- here, a lookup returns the stored double exactly whatever the caller set.
+SET extra_float_digits = 3
 AS $$
 DECLARE
   v_version bigint;
@@ -396,12 +431,8 @@ BEGIN
   )
   SELECT (SELECT count(*) FROM written), (SELECT n FROM differing) INTO v_stored, v_diff;
 
-  -- A purge that fails never takes the store with it.
-  BEGIN
-    PERFORM app_private.sim_cache_purge_if_due();
-  EXCEPTION WHEN OTHERS THEN
-    NULL;
-  END;
+  -- A purge that fails, or runs out of time, never takes the store with it.
+  PERFORM app_private.sim_cache_purge_guarded();
 
   RETURN jsonb_build_object('ok', true, 'stored', v_stored, 'differing', v_diff);
 END $$;
@@ -412,6 +443,10 @@ LANGUAGE plpgsql
 VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, public
+-- float8 becomes jsonb through the float output function, which honours the
+-- session's extra_float_digits: at 0 a figure loses its last digits. Pinned
+-- here, a lookup returns the stored double exactly whatever the caller set.
+SET extra_float_digits = 3
 AS $$
 DECLARE
   v_version bigint;
@@ -513,11 +548,7 @@ BEGIN
   )
   SELECT (SELECT count(*) FROM written), (SELECT n FROM differing) INTO v_stored, v_diff;
 
-  BEGIN
-    PERFORM app_private.sim_cache_purge_if_due();
-  EXCEPTION WHEN OTHERS THEN
-    NULL;
-  END;
+  PERFORM app_private.sim_cache_purge_guarded();
 
   RETURN jsonb_build_object('ok', true, 'stored', v_stored, 'differing', v_diff);
 END $$;
@@ -556,6 +587,10 @@ BEGIN
     IF NOT coalesce((SELECT 'search_path=pg_catalog, public' = ANY (p.proconfig) FROM pg_proc p WHERE p.oid = v_oid), false) THEN
       RAISE EXCEPTION 'sim cache self-check 1: % lacks its pinned search_path', v_fn;
     END IF;
+    IF v_fn LIKE '%lookup%'
+       AND NOT coalesce((SELECT 'extra_float_digits=3' = ANY (p.proconfig) FROM pg_proc p WHERE p.oid = v_oid), false) THEN
+      RAISE EXCEPTION 'sim cache self-check 1: % lacks extra_float_digits = 3, so a figure could lose digits', v_fn;
+    END IF;
     IF NOT has_function_privilege('service_role', v_oid, 'EXECUTE') THEN
       RAISE EXCEPTION 'sim cache self-check 1: service_role cannot execute %', v_fn;
     END IF;
@@ -568,7 +603,8 @@ BEGIN
 
   -- 2. The purge and the argument helpers: no API role, and no PUBLIC.
   FOREACH v_fn IN ARRAY ARRAY[
-    'app_private.sim_cache_purge_if_due()', 'app_private.sim_cache_is_int(jsonb,numeric,numeric)',
+    'app_private.sim_cache_purge_if_due()', 'app_private.sim_cache_purge_guarded()',
+    'app_private.sim_cache_is_int(jsonb,numeric,numeric)',
     'app_private.sim_cache_is_real(jsonb,numeric,numeric)', 'app_private.sim_route_key_ok(jsonb)',
     'app_private.sim_route_leg_ok(jsonb)', 'app_private.sim_geocode_hash_ok(jsonb)',
     'app_private.sim_geocode_answer_ok(jsonb)'] LOOP
@@ -583,6 +619,20 @@ BEGIN
       RAISE EXCEPTION 'sim cache self-check 2: % is executable by PUBLIC', v_fn;
     END IF;
   END LOOP;
+
+  -- 2b. A store reaches the purge only through the guard, and the guard names
+  --     query_canceled, which WHEN OTHERS does not match: a statement timeout
+  --     inside the purge must not fail the store.
+  FOREACH v_fn IN ARRAY ARRAY['public.sim_route_legs_store(text,jsonb)', 'public.sim_geocode_store(text,jsonb)'] LOOP
+    IF (SELECT p.prosrc FROM pg_proc p WHERE p.oid = v_fn::regprocedure) LIKE '%sim_cache_purge_if_due%'
+       OR (SELECT p.prosrc FROM pg_proc p WHERE p.oid = v_fn::regprocedure) NOT LIKE '%sim_cache_purge_guarded()%' THEN
+      RAISE EXCEPTION 'sim cache self-check 2b: % must call the purge through sim_cache_purge_guarded()', v_fn;
+    END IF;
+  END LOOP;
+  IF (SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'app_private.sim_cache_purge_guarded()'::regprocedure)
+     NOT LIKE '%WHEN query_canceled OR OTHERS%' THEN
+    RAISE EXCEPTION 'sim cache self-check 2b: sim_cache_purge_guarded() does not trap query_canceled';
+  END IF;
 
   -- 3. The schema and the four tables are unreachable for every API role.
   FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP

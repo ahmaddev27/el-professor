@@ -124,6 +124,13 @@ export interface StoreInput {
 /** [from_lon, from_lat, to_lon, to_lat, duration, distance, snap_from, snap_to] */
 export type StoredLeg = readonly [number, number, number, number, number, number, number, number];
 
+/** The bounds the store RPC checks (sim_route_key_ok, sim_route_leg_ok): one leg outside them would refuse the whole batch. */
+const MAX_LEG_FIGURE = 999_999_999_999;
+const figureFits = (value: number): boolean => Number.isFinite(value) && value >= 0 && value <= MAX_LEG_FIGURE;
+const keyFits = ([fromLon, fromLat, toLon, toLat]: LegKey): boolean =>
+  [fromLon, toLon].every((value) => Number.isSafeInteger(value) && Math.abs(value) <= 180_000_000)
+  && [fromLat, toLat].every((value) => Number.isSafeInteger(value) && Math.abs(value) <= 90_000_000);
+
 /**
  * The legs worth keeping: routes osrm-sim itself produced, in a call whose
  * primary data_version is the probe's. Nothing else is ever kept, so a version
@@ -137,10 +144,12 @@ export function legsToStore(input: StoreInput): StoredLeg[] {
     const result = input.routed[index];
     if (!result || result.kind !== 'route' || result.id !== pair.id || input.fallbackAnsweredIds.has(pair.id)) return;
     const key = legKey(pair);
+    const figures = [result.durationSeconds, result.distanceMeters, result.snapMeters[0], result.snapMeters[1]] as const;
+    if (!keyFits(key) || !figures.every(figureFits)) return;
     const text = key.join(',');
     if (seen.has(text)) return;
     seen.add(text);
-    legs.push([...key, result.durationSeconds, result.distanceMeters, result.snapMeters[0], result.snapMeters[1]]);
+    legs.push([...key, ...figures]);
   });
   return legs.slice(0, MAX_CACHE_LEGS);
 }
