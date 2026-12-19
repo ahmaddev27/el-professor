@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePrewarmStep } from './sim-prewarm-request.ts';
+import { parsePrewarmStep, prewarmStepWrites } from './sim-prewarm-request.ts';
 
 const label = 'Testweg 1, 10000 Teststadt, Deutschland';
 
@@ -46,5 +46,16 @@ describe('parsePrewarmStep', () => {
       { step: 'route', chunks: [[51, 7]], want: 1200, fromSource: 0, sourceCount: 0 },
     ];
     for (const body of refused) expect(parsePrewarmStep(body), JSON.stringify(body)?.slice(0, 80)).toBeNull();
+  });
+});
+
+describe('prewarmStepWrites', () => {
+  // The job's default mode is a dry run, like every job on that door: a cron line that
+  // forgets "send" may read the plan and a pool, and must write nothing to the cache.
+  it('names the two steps that write the shared cache, and only those', () => {
+    expect(prewarmStepWrites({ step: 'plan' })).toBe(false);
+    expect(prewarmStepWrites({ step: 'pool', city: 'Teststadt' })).toBe(false);
+    expect(prewarmStepWrites({ step: 'geocode', addresses: [{ label, lat: 51.1, lon: 7.1 }] })).toBe(true);
+    expect(prewarmStepWrites({ step: 'route', keptByChunk: [[]], want: 1200, fromSource: 0, sourceCount: 1 })).toBe(true);
   });
 });
