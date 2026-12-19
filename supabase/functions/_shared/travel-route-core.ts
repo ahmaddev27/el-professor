@@ -8,8 +8,11 @@
  * answer with parseRouteResponse). The wire contract is written down once, here.
  *
  *   POST /functions/v1/travel-route
- *   {"pairs":[{"id":"...","from":{"lat":...,"lon":...},"to":{"lat":...,"lon":...}}, ...]}   1 to 100 pairs
- *     200 {ok:true, data_version: string | null, results: RouteResult[]}
+ *   {"pairs":[{"id":"...","from":{"lat":...,"lon":...},"to":{"lat":...,"lon":...}}, ...], "lane"?: "sim"}
+ *     1 to 100 pairs; 1 to 2000 on the sim lane while the stack runs osrm-sim (pairLimitFor)
+ *     200 {ok:true, data_version: string | null, max_pairs: number, results: RouteResult[]}
+ *         max_pairs is how many pairs the next call may carry (maxPairsAfter); a
+ *         browser that does not read it keeps sending 100, which is always taken.
  *         one result per pair, in request order, matched by id:
  *         {id, kind:"route", durationSeconds, distanceMeters, snapMeters:[from, to]}
  *         {id, kind:"unavailable", reason: one of ROUTE_FAILURE_REASONS}
@@ -60,6 +63,23 @@ export const MAX_PAIRS_PER_CALL = 100;
 const MAX_ID_LENGTH = 80;
 /** A hundred pairs are about 15 KB. Anything near this is not a request from the Fahrtenanalyse. */
 export const MAX_BODY_CHARS = 64 * 1024;
+
+/**
+ * The simulator's lane, while osrm-sim runs, takes this many pairs in one call:
+ * they are answered by /table, one call per source, so a call costs a few dozen
+ * OSRM requests instead of one per pair (19.12.2026, the owner's measurement:
+ * 60x60 in 0.365 s on osrm-sim). Two thousand pairs are about 250 KB of JSON.
+ */
+export const MAX_SIM_PAIRS_PER_CALL = 2000;
+export const MAX_SIM_BODY_CHARS = 512 * 1024;
+
+/**
+ * One /table request carries one source and at most this many destinations.
+ * OSRM refuses a table with more than max-table-size squared cells (TooBig), so
+ * osrm-sim's --max-table-size must be at least the square root of this; a test
+ * in tests/deploy/osrm-sim.test.ts reads the compose file and says so.
+ */
+export const TABLE_DESTINATIONS_PER_CALL = 100;
 
 /**
  * The routing service, by its name on the compose network. A constant and not
@@ -129,6 +149,27 @@ export type RequestProblem = Extract<
   'invalid_request' | 'bad_coordinate' | 'duplicate_id' | 'too_many_pairs' | 'too_large'
 >;
 
+/** Whether the stack runs the sim engine, which is what lets the sim lane carry more pairs. */
+export interface LaneOptions {
+  readonly simEnabled?: boolean;
+}
+
+export function pairLimitFor(lane: RouteLane, simEnabled: boolean): number {
+  return lane === 'sim' && simEnabled ? MAX_SIM_PAIRS_PER_CALL : MAX_PAIRS_PER_CALL;
+}
+
+/**
+ * What the answer tells the browser to send next: the lane's limit, unless the
+ * gateway had to take over more than a default call's worth of pairs. The gateway
+ * routes one pair per request under ridy's rate limit, so a big call it has to
+ * carry runs into the deadline; the browser then sends 100 again until the sim
+ * engine answers once more.
+ */
+export function maxPairsAfter(lane: RouteLane, simEnabled: boolean, fallbackAsked: number): number {
+  const limit = pairLimitFor(lane, simEnabled);
+  return fallbackAsked > MAX_PAIRS_PER_CALL ? MAX_PAIRS_PER_CALL : limit;
+}
+
 export type ParsedRouteRequest =
   | { readonly ok: true; readonly pairs: readonly RoutePair[]; readonly lane: RouteLane }
   | { readonly ok: false; readonly problem: RequestProblem };
@@ -153,11 +194,12 @@ function readPair(entry: unknown): RoutePair | RequestProblem {
 }
 
 /** The body as the function reads it: strict about types, silent about fields it does not use. */
-export function parseRouteRequest(body: unknown): ParsedRouteRequest {
+export function parseRouteRequest(body: unknown, laneOptions: LaneOptions = {}): ParsedRouteRequest {
   if (!isRecord(body) || !Array.isArray(body.pairs) || body.pairs.length === 0) {
     return { ok: false, problem: 'invalid_request' };
   }
-  if (body.pairs.length > MAX_PAIRS_PER_CALL) return { ok: false, problem: 'too_many_pairs' };
+  const lane: RouteLane = body.lane === 'sim' ? 'sim' : 'default';
+  if (body.pairs.length > pairLimitFor(lane, laneOptions.simEnabled === true)) return { ok: false, problem: 'too_many_pairs' };
   const pairs: RoutePair[] = [];
   const seen = new Set<string>();
   for (const entry of body.pairs) {
@@ -167,18 +209,26 @@ export function parseRouteRequest(body: unknown): ParsedRouteRequest {
     seen.add(read.id);
     pairs.push(read);
   }
-  const lane: RouteLane = body.lane === 'sim' ? 'sim' : 'default';
   return { ok: true, pairs, lane };
 }
 
-/** The same, from the text of the request: the size is judged before anything is parsed. */
-export function parseRouteBody(text: string): ParsedRouteRequest {
-  if (text.length > MAX_BODY_CHARS) return { ok: false, problem: 'too_large' };
+/**
+ * The same, from the text of the request. The size is judged before anything is
+ * parsed, against the larger bound only when the sim engine runs; a body above
+ * the default bound is then read, and refused unless it asks for the sim lane.
+ */
+export function parseRouteBody(text: string, laneOptions: LaneOptions = {}): ParsedRouteRequest {
+  const simEnabled = laneOptions.simEnabled === true;
+  if (text.length > (simEnabled ? MAX_SIM_BODY_CHARS : MAX_BODY_CHARS)) return { ok: false, problem: 'too_large' };
+  let body: unknown;
   try {
-    return parseRouteRequest(JSON.parse(text));
+    body = JSON.parse(text);
   } catch {
     return { ok: false, problem: 'invalid_request' };
   }
+  const simLane = isRecord(body) && body.lane === 'sim';
+  if (text.length > MAX_BODY_CHARS && !simLane) return { ok: false, problem: 'too_large' };
+  return parseRouteRequest(body, laneOptions);
 }
 
 const REFUSAL_STATUS: Readonly<Record<RouteRefusalReason, number>> = {
@@ -198,13 +248,35 @@ export const refusalStatus = (reason: RouteRefusalReason): number => REFUSAL_STA
 // -- OSRM ---------------------------------------------------------------------
 
 // Six decimals are about 10 cm. toFixed never writes an exponent, which a URL path could not carry.
-const coordinate = (value: number): string => value.toFixed(6);
+export const coordinate = (value: number): string => value.toFixed(6);
 const lonLat = (point: GeoPoint): string => `${coordinate(point.lon)},${coordinate(point.lat)}`;
+
+/**
+ * A coordinate as the whole microdegrees of the exact text the URLs carry, so two
+ * points that write the same URL share one key (the sim cache's key half).
+ */
+export const microdegrees = (value: number): number => Math.round(Number(coordinate(value)) * 1e6);
+
+/** A one-cell /table around one point: the cheapest question that makes osrm-sim state its data_version. */
+export function probeUrl(baseUrl: string, point: GeoPoint): string {
+  return `${baseUrl}/table/v1/driving/${lonLat(point)};${lonLat(point)}?sources=0&destinations=1`;
+}
 
 /** OSRM reads longitude first. The route only: no geometry, no steps, no alternatives. */
 export function routeUrl(baseUrl: string, pair: RoutePair): string {
   const query = 'overview=false&alternatives=false&steps=false';
   return `${baseUrl}/route/v1/driving/${lonLat(pair.from)};${lonLat(pair.to)}?${query}`;
+}
+
+/**
+ * One source against its destinations. The coordinates are written exactly as
+ * routeUrl writes them, so OSRM snaps the same points either way; no fallback
+ * speed is sent, so an unreachable cell stays null instead of being guessed.
+ */
+export function tableUrl(baseUrl: string, source: GeoPoint, destinations: readonly GeoPoint[]): string {
+  const points = [source, ...destinations].map(lonLat).join(';');
+  const indices = destinations.map((_, n) => n + 1).join(';');
+  return `${baseUrl}/table/v1/driving/${points}?sources=0&destinations=${indices}&annotations=duration,distance`;
 }
 
 export type OsrmInterpretation =
@@ -306,17 +378,26 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-async function askOsrm(url: string, options: RoutePairsOptions): Promise<OsrmInterpretation> {
+type OsrmReply =
+  | { readonly kind: 'answer'; readonly status: number; readonly body: unknown }
+  | { readonly kind: 'no_answer'; readonly reason: 'timeout' | 'unreachable' };
+
+async function fetchOsrm(url: string, options: RoutePairsOptions): Promise<OsrmReply> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
     const response = await options.fetchFn(url, { signal: controller.signal, headers: { accept: 'application/json' } });
-    return interpretOsrmAnswer(response.status, await readJson(response));
+    return { kind: 'answer', status: response.status, body: await readJson(response) };
   } catch (error) {
-    return unavailable(isAbort(error) ? 'timeout' : 'unreachable');
+    return { kind: 'no_answer', reason: isAbort(error) ? 'timeout' : 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function askOsrm(url: string, options: RoutePairsOptions): Promise<OsrmInterpretation> {
+  const reply = await fetchOsrm(url, options);
+  return reply.kind === 'answer' ? interpretOsrmAnswer(reply.status, reply.body) : unavailable(reply.reason);
 }
 
 interface PairAnswer {
@@ -341,6 +422,140 @@ export async function routePairs(pairs: readonly RoutePair[], options: RoutePair
   return { results: answers.map((answer) => answer.result), dataVersion };
 }
 
+// -- /table, the sim lane's way of asking -------------------------------------
+
+export interface RoutePairsTableOptions extends RoutePairsOptions {
+  /** Destinations per /table request; never more than TABLE_DESTINATIONS_PER_CALL. */
+  readonly tableDestinations?: number;
+}
+
+/** One /table request: a source, its distinct destinations, and the input pairs each destination answers. */
+interface TableBlock {
+  readonly source: GeoPoint;
+  readonly destinations: GeoPoint[];
+  /** Per destination, the indices of the input pairs it answers. */
+  readonly pairsAt: number[][];
+}
+
+/** Groups by the coordinates as OSRM receives them, so two pairs that would send the same URL share a cell. */
+function tableBlocks(pairs: readonly RoutePair[], perCall: number): TableBlock[] {
+  const bySource = new Map<string, { source: GeoPoint; destinations: Map<string, { point: GeoPoint; pairs: number[] }> }>();
+  pairs.forEach((pair, index) => {
+    const sourceKey = lonLat(pair.from);
+    let group = bySource.get(sourceKey);
+    if (!group) {
+      group = { source: pair.from, destinations: new Map() };
+      bySource.set(sourceKey, group);
+    }
+    const destinationKey = lonLat(pair.to);
+    const destination = group.destinations.get(destinationKey);
+    if (destination) destination.pairs.push(index);
+    else group.destinations.set(destinationKey, { point: pair.to, pairs: [index] });
+  });
+  const blocks: TableBlock[] = [];
+  for (const group of bySource.values()) {
+    const destinations = [...group.destinations.values()];
+    for (let start = 0; start < destinations.length; start += perCall) {
+      const chunk = destinations.slice(start, start + perCall);
+      blocks.push({ source: group.source, destinations: chunk.map((d) => d.point), pairsAt: chunk.map((d) => d.pairs) });
+    }
+  }
+  return blocks;
+}
+
+/** What one block gave: a cell per destination, or the destinations to ask again one by one with /route. */
+type TableCell =
+  | { readonly kind: 'answered'; readonly found: OsrmInterpretation }
+  | { readonly kind: 'ask_route' };
+
+interface TableReading {
+  readonly cells: readonly TableCell[];
+  readonly dataVersion: string | null;
+}
+
+const ASK_ROUTE: TableCell = { kind: 'ask_route' };
+const tableRow = (value: unknown, width: number): readonly unknown[] | null => {
+  const row: unknown = Array.isArray(value) ? value[0] : undefined;
+  return Array.isArray(row) && row.length === width ? row : null;
+};
+
+function readTableCell(duration: unknown, distance: unknown, sourceSnap: number, destinationSnap: unknown): TableCell {
+  if (!isNonNegative(destinationSnap)) return ASK_ROUTE;
+  if (duration === null && distance === null) return { kind: 'answered', found: unavailable('no_route') };
+  if (!isNonNegative(duration) || !isNonNegative(distance)) return ASK_ROUTE;
+  return {
+    kind: 'answered',
+    found: { kind: 'route', durationSeconds: duration, distanceMeters: distance, snapMeters: [sourceSnap, destinationSnap], dataVersion: null },
+  };
+}
+
+/**
+ * Reads a /table reply for `width` destinations. Only an answer that never came,
+ * or a server error, fails the block outright, as it would fail every /route
+ * request; OSRM refusing the table (a point off the road fails the whole request
+ * with NoSegment), a shape it should not have, or a cell it cannot read sends
+ * those pairs back to /route, so each keeps the exact reason it has always had.
+ */
+function readTable(reply: OsrmReply, width: number): TableReading {
+  const everyCell = (cell: TableCell): TableReading => ({ cells: Array.from({ length: width }, () => cell), dataVersion: null });
+  if (reply.kind === 'no_answer') return everyCell({ kind: 'answered', found: unavailable(reply.reason) });
+  const { status, body } = reply;
+  if (status >= 500) return everyCell({ kind: 'answered', found: unavailable('service_error') });
+  if (!isRecord(body) || body.code !== 'Ok' || status !== 200) return everyCell(ASK_ROUTE);
+  const durations = tableRow(body.durations, width);
+  const distances = tableRow(body.distances, width);
+  const source: unknown = Array.isArray(body.sources) ? body.sources[0] : undefined;
+  const sourceSnap = isRecord(source) ? source.distance : undefined;
+  const destinations = Array.isArray(body.destinations) && body.destinations.length === width ? body.destinations : null;
+  if (!durations || !distances || !destinations || !isNonNegative(sourceSnap)) return everyCell(ASK_ROUTE);
+  const version = body.data_version;
+  return {
+    cells: destinations.map((destination: unknown, n) =>
+      readTableCell(durations[n], distances[n], sourceSnap, isRecord(destination) ? destination.distance : undefined)),
+    dataVersion: typeof version === 'string' && version !== '' ? version : null,
+  };
+}
+
+/**
+ * Routes the pairs with /table: one request per source and up to
+ * TABLE_DESTINATIONS_PER_CALL destinations, a few requests at a time. Each pair
+ * gets exactly the answer routePairs would give it, in input order: the numbers
+ * are OSRM's own, unrounded, the snaps are the source's and that destination's,
+ * and a pair /table could not answer is asked with /route on the same engine.
+ * Never throws.
+ */
+export async function routePairsTable(pairs: readonly RoutePair[], options: RoutePairsTableOptions): Promise<RoutePairsOutcome> {
+  const startedAt = options.now();
+  const perCall = Math.max(1, Math.min(Math.floor(options.tableDestinations ?? TABLE_DESTINATIONS_PER_CALL), TABLE_DESTINATIONS_PER_CALL));
+  const blocks = tableBlocks(pairs, perCall);
+  const readings = await mapWithConcurrency(blocks, options.concurrency, async (block): Promise<TableReading> => {
+    const late = options.now() - startedAt > options.deadlineMs;
+    const reply: OsrmReply = late
+      ? { kind: 'no_answer', reason: 'timeout' }
+      : await fetchOsrm(tableUrl(options.baseUrl, block.source, block.destinations), options);
+    return readTable(reply, block.destinations.length);
+  });
+
+  const results = new Array<RouteResult | undefined>(pairs.length);
+  const askAgain: number[] = [];
+  blocks.forEach((block, b) => {
+    readings[b].cells.forEach((cell, n) => {
+      for (const index of block.pairsAt[n]) {
+        if (cell.kind === 'ask_route') askAgain.push(index);
+        else results[index] = answerFor(pairs[index].id, cell.found).result;
+      }
+    });
+  });
+  const tableVersion = readings.find((reading) => reading.dataVersion !== null)?.dataVersion ?? null;
+  if (askAgain.length === 0) return { results: results as RouteResult[], dataVersion: tableVersion };
+
+  askAgain.sort((a, b) => a - b);
+  const remaining = Math.max(1_000, options.deadlineMs - (options.now() - startedAt));
+  const byRoute = await routePairs(askAgain.map((index) => pairs[index]), { ...options, deadlineMs: remaining });
+  askAgain.forEach((index, n) => { results[index] = byRoute.results[n]; });
+  return { results: results as RouteResult[], dataVersion: tableVersion ?? byRoute.dataVersion };
+}
+
 /** The ids of pairs the engine could not route - the set a fallback engine is asked for. */
 export function unroutedIds(outcome: RoutePairsOutcome): ReadonlySet<string> {
   const ids = new Set<string>();
@@ -363,9 +578,24 @@ export function mergeRouteResults(primary: RoutePairsOutcome, fallback: RoutePai
   );
 }
 
-export interface RoutePairsWithFallbackOptions extends RoutePairsOptions {
+export interface RoutePairsWithFallbackOptions extends RoutePairsTableOptions {
   /** A second engine for the pairs the first could not route. Undefined, or equal to baseUrl, means no fallback. */
   readonly fallbackBaseUrl?: string;
+  /**
+   * How the primary engine is asked: 'route' (one request per pair, the default)
+   * or 'table' (routePairsTable, the sim lane's osrm-sim). The fallback is always
+   * asked with /route: it is the gateway, which forwards /route and nothing else.
+   */
+  readonly primary?: 'route' | 'table';
+}
+
+export interface FallbackOutcome extends RoutePairsOutcome {
+  /** How many pairs the fallback engine was asked for. */
+  readonly fallbackAsked: number;
+  /** The primary engine's own data_version, before the fallback's can stand in for a missing one. */
+  readonly primaryDataVersion: string | null;
+  /** The ids whose answer (route or not) came from the fallback engine. */
+  readonly fallbackAnsweredIds: ReadonlySet<string>;
 }
 
 /**
@@ -377,13 +607,13 @@ export interface RoutePairsWithFallbackOptions extends RoutePairsOptions {
 export async function routePairsWithFallback(
   pairs: readonly RoutePair[],
   options: RoutePairsWithFallbackOptions,
-): Promise<RoutePairsOutcome> {
+): Promise<FallbackOutcome> {
   const startedAt = options.now();
-  const primary = await routePairs(pairs, options);
+  const primary = options.primary === 'table' ? await routePairsTable(pairs, options) : await routePairs(pairs, options);
   const { fallbackBaseUrl } = options;
-  if (fallbackBaseUrl === undefined || fallbackBaseUrl === options.baseUrl) return primary;
+  if (fallbackBaseUrl === undefined || fallbackBaseUrl === options.baseUrl) return { ...primary, fallbackAsked: 0, primaryDataVersion: primary.dataVersion, fallbackAnsweredIds: new Set() };
   const need = unroutedIds(primary);
-  if (need.size === 0) return primary;
+  if (need.size === 0) return { ...primary, fallbackAsked: 0, primaryDataVersion: primary.dataVersion, fallbackAnsweredIds: new Set() };
   const remaining = Math.max(1_000, options.deadlineMs - (options.now() - startedAt));
   const fallback = await routePairs(
     pairs.filter((pair) => need.has(pair.id)),
@@ -392,6 +622,9 @@ export async function routePairsWithFallback(
   return {
     results: mergeRouteResults(primary, fallback),
     dataVersion: primary.dataVersion ?? fallback.dataVersion,
+    fallbackAsked: need.size,
+    primaryDataVersion: primary.dataVersion,
+    fallbackAnsweredIds: need,
   };
 }
 
@@ -401,7 +634,15 @@ export async function routePairsWithFallback(
 export type RouterFailure = RouteRefusalReason | 'function_unreachable' | 'bad_answer';
 
 export type RouteBatchAnswer =
-  | { readonly ok: true; readonly dataVersion: string | null; readonly results: readonly RouteResult[] }
+  | {
+    readonly ok: true;
+    readonly dataVersion: string | null;
+    readonly results: readonly RouteResult[];
+    /** How many pairs the function takes in the next call (max_pairs); absent from a function that does not say. */
+    readonly maxPairs?: number;
+    /** How many results came from the server's shared cache (sim lane); absent from a function that does not say. */
+    readonly cached?: number;
+  }
   | { readonly ok: false; readonly reason: RouterFailure };
 
 function readResult(value: unknown): RouteResult | null {
@@ -428,7 +669,15 @@ function readSuccess(body: Record<string, unknown>): RouteBatchAnswer {
   if (!versionOk || !Array.isArray(body.results)) return { ok: false, reason: 'bad_answer' };
   const results = body.results.map(readResult);
   if (results.some((result) => result === null)) return { ok: false, reason: 'bad_answer' };
-  return { ok: true, dataVersion: typeof version === 'string' ? version : null, results: results as RouteResult[] };
+  const answer = { ok: true as const, dataVersion: typeof version === 'string' ? version : null, results: results as RouteResult[] };
+  // A max_pairs the browser cannot use is ignored, never a reason to throw the routes away.
+  const maxPairs = body.max_pairs;
+  const usable = typeof maxPairs === 'number' && Number.isInteger(maxPairs) && maxPairs >= 1 && maxPairs <= MAX_SIM_PAIRS_PER_CALL;
+  const withMax = usable ? { ...answer, maxPairs } : answer;
+  // Same rule for `cached`: an impossible count reads as absent, never as a reason to drop the routes.
+  const cached = body.cached;
+  const cachedOk = typeof cached === 'number' && Number.isInteger(cached) && cached >= 0 && cached <= results.length;
+  return cachedOk ? { ...withMax, cached } : withMax;
 }
 
 function reasonForStatus(status: number): RouterFailure {

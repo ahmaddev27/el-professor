@@ -1,6 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { rulePinHash } from '../../../src/test-utils/rulePin';
 import {
   GEOCODER_ORIGIN,
+  GEOCODE_CACHE_RULE,
+  addressQueryHash,
+  interpretationFromCache,
+  isCacheableAnswer,
+  simGeocodeCacheLabel,
+  type GeocodeCache,
+  type Interpretation,
   GEOCODE_REFUSAL_REASONS,
   HOUSE_RANK,
   INFRASTRUCTURE_REASONS,
@@ -666,5 +675,164 @@ describe('parseGeocodeResponse', () => {
     expect(parseGeocodeResponse(413, null)).toEqual({ ok: false, reason: 'too_large' });
     expect(parseGeocodeResponse(500, undefined)).toEqual({ ok: false, reason: 'server_error' });
     expect(parseGeocodeResponse(200, { ok: false, reason: 'surprise' })).toEqual({ ok: false, reason: 'bad_answer' });
+  });
+});
+
+describe('sim lane: the request lane', () => {
+  it('reads lane sim, and writes nothing for any other value', () => {
+    const body = { addresses: [{ id: 'a', text: 'Hauptstraße 12, 42651 Solingen' }] };
+    expect(parseGeocodeRequest({ ...body, lane: 'sim' })).toMatchObject({ ok: true, lane: 'sim' });
+    expect(parseGeocodeRequest({ ...body, lane: 'other' })).toEqual({ ok: true, queries: [{ id: 'a', text: 'Hauptstraße 12, 42651 Solingen' }] });
+    expect('lane' in (parseGeocodeRequest(body) as object)).toBe(false);
+  });
+});
+
+describe('sim lane: label, hash and what may be kept', () => {
+  it('has no label (cache off) without a data stamp', () => {
+    expect(simGeocodeCacheLabel(null)).toBeNull();
+    expect(simGeocodeCacheLabel(undefined)).toBeNull();
+    expect(simGeocodeCacheLabel('2026-08-21T17:21:05+00:00')).toBe(`${GEOCODE_CACHE_RULE}|${geocoderVersionLabel('2026-08-21T17:21:05+00:00')}`);
+    expect((simGeocodeCacheLabel('2026-08-21T17:21:05+00:00') ?? '').length).toBeLessThanOrEqual(200);
+  });
+
+  it('hashes the five facts to 64 lower-case hex, stable and distinct', async () => {
+    const a = await addressQueryHash(solingen);
+    expect(a).toMatch(/^[0-9a-f]{64}$/u);
+    expect(await addressQueryHash({ ...solingen })).toBe(a);
+    expect(await addressQueryHash({ ...solingen, houseNumber: '14', houseNumbers: ['14'] })).not.toBe(a);
+  });
+
+  it.each(['not_found', 'too_coarse', 'postcode_mismatch', 'ambiguous'] as const)('keeps %s', (reason) => {
+    expect(isCacheableAnswer({ kind: 'unlocated', reason })).toBe(true);
+  });
+
+  it.each(['rate_limited', 'service_error', 'bad_answer', 'unreachable', 'timeout', 'rejected', 'unparseable', 'no_house_number'] as const)('never keeps %s', (reason) => {
+    expect(isCacheableAnswer({ kind: 'unlocated', reason })).toBe(false);
+  });
+
+  it('keeps a located answer only with a sane osm reference and a point in Germany', () => {
+    expect(isCacheableAnswer({ kind: 'located', lat: 51.16, lon: 7.08, osm: null })).toBe(true);
+    expect(isCacheableAnswer({ kind: 'located', lat: 51.16, lon: 7.08, osm: 'way/123' })).toBe(true);
+    expect(isCacheableAnswer({ kind: 'located', lat: 51.16, lon: 7.08, osm: 'Way/123' })).toBe(false);
+    expect(isCacheableAnswer({ kind: 'located', lat: 51.16, lon: 7.08, osm: 'way/' + '1'.repeat(21) })).toBe(false);
+    expect(isCacheableAnswer({ kind: 'located', lat: 0, lon: 0, osm: null })).toBe(false);
+  });
+
+  it('rebuilds a stored answer with the keys and order the live path gives, and refuses the rest', () => {
+    const live = interpretNominatimAnswer(200, [hit()], solingen);
+    expect(live.kind).toBe('located');
+    const stored = JSON.parse(JSON.stringify({ ...live, extra: 1 }));
+    expect(JSON.stringify(interpretationFromCache(stored))).toBe(JSON.stringify(live));
+    expect(JSON.stringify(interpretationFromCache({ kind: 'unlocated', reason: 'not_found', x: 1 }))).toBe(JSON.stringify({ kind: 'unlocated', reason: 'not_found' }));
+    expect(interpretationFromCache({ kind: 'unlocated', reason: 'timeout' })).toBeNull();
+    expect(interpretationFromCache({ kind: 'unlocated', reason: 'nonsense' })).toBeNull();
+    expect(interpretationFromCache({ kind: 'located', lat: '51', lon: 7, osm: null })).toBeNull();
+    expect(interpretationFromCache(null)).toBeNull();
+  });
+});
+
+describe('sim lane: geocodeAddresses with a cache', () => {
+  const fakeCache = (held: Map<string, Interpretation> = new Map(), opts: { throwOnLookup?: boolean } = {}) => {
+    const stored: { label: string; answers: { hash: string; answer: Interpretation }[] }[] = [];
+    const lookups: string[][] = [];
+    const cache: GeocodeCache = {
+      lookup: async (_label, hashes) => { lookups.push([...hashes]); if (opts.throwOnLookup) throw new Error('down'); return held; },
+      store: (label, answers) => { stored.push({ label, answers: [...answers] }); },
+    };
+    return { cache, stored, lookups };
+  };
+  const two = [query('a'), query('b', 'Hauptstraße 14, 42651 Solingen, Deutschland')];
+
+  it('without a cache the outcome has no cached field (today\'s shape)', async () => {
+    const gw = gateway((path) => json(200, [hitFor(path)]));
+    expect('cached' in (await geocodeAddresses(two, options(gw.fetchFn)))).toBe(false);
+  });
+
+  it('answers a hit without searching, counts it, and the answer equals the live one byte for byte', async () => {
+    const live = await geocodeAddresses([query('a')], options(gateway((path) => json(200, [hitFor(path)])).fetchFn));
+    const liveResult = live.results[0];
+    expect(liveResult.kind).toBe('located');
+    const hash = await addressQueryHash(solingen);
+    const { cache, stored } = fakeCache(new Map([[hash, interpretationFromCache(JSON.parse(JSON.stringify(liveResult)))!]]));
+    const gw = gateway(() => json(500, ''));
+    const out = await geocodeAddresses([query('a')], options(gw.fetchFn, { cache }));
+    expect(JSON.stringify(out.results)).toBe(JSON.stringify(live.results));
+    expect(gw.searches()).toHaveLength(0);
+    expect(out.cached).toBe(1);
+    expect(stored).toHaveLength(0);
+  });
+
+  it('a cached hit does not count toward the failure stop or the deadline', async () => {
+    const hash = await addressQueryHash(solingen);
+    const { cache } = fakeCache(new Map([[hash, { kind: 'unlocated', reason: 'not_found' } as Interpretation]]));
+    const out = await geocodeAddresses([query('a')], options(gateway(() => json(502, '')).fetchFn, { cache, deadlineMs: -1 }));
+    expect(out.results[0]).toEqual({ id: 'a', kind: 'unlocated', reason: 'not_found' });
+  });
+
+  it('stores only the storable fresh answers, once, under the label', async () => {
+    const { cache, stored } = fakeCache();
+    const pattern = ['ok', 'no'];
+    const gw = gateway((path, nth) => (pattern[nth - 1] === 'ok' ? json(200, [hitFor(path)]) : json(200, [])));
+    const out = await geocodeAddresses(two, options(gw.fetchFn, { cache, concurrency: 1 }));
+    expect(out.cached).toBe(0);
+    expect(stored).toHaveLength(1);
+    expect(stored[0].label).toBe(simGeocodeCacheLabel('2026-08-21T17:21:05+00:00'));
+    expect(stored[0].answers.map((x) => x.answer.kind).sort()).toEqual(['located', 'unlocated']);
+    expect(stored[0].answers.every((x) => /^[0-9a-f]{64}$/u.test(x.hash))).toBe(true);
+  });
+
+  it('never stores an infrastructure failure', async () => {
+    const { cache, stored } = fakeCache();
+    await geocodeAddresses(two, options(gateway(() => json(502, '')).fetchFn, { cache, concurrency: 1 }));
+    expect(stored).toHaveLength(0);
+  });
+
+  it('a lookup that throws is today\'s path', async () => {
+    const { cache } = fakeCache(new Map(), { throwOnLookup: true });
+    const gw = gateway((path) => json(200, [hitFor(path)]));
+    const out = await geocodeAddresses([query('a')], options(gw.fetchFn, { cache }));
+    expect(out.results[0].kind).toBe('located');
+    expect(out.cached).toBe(0);
+  });
+
+  it('no data stamp: no lookup, no store', async () => {
+    const { cache, stored, lookups } = fakeCache();
+    const gw = gateway((path) => json(200, [hitFor(path)]), () => json(200, { ...STATUS_OK, data_updated: null }));
+    await geocodeAddresses([query('a')], options(gw.fetchFn, { cache }));
+    expect(lookups).toHaveLength(0);
+    expect(stored).toHaveLength(0);
+  });
+
+  it('an unparseable address is never looked up or stored', async () => {
+    const { cache, lookups, stored } = fakeCache();
+    const out = await geocodeAddresses([query('a', 'nonsense')], options(gateway(() => json(200, [])).fetchFn, { cache }));
+    expect(out.results[0].kind).toBe('unlocated');
+    expect(lookups).toHaveLength(0);
+    expect(stored).toHaveLength(0);
+  });
+});
+
+describe('sim lane: the response reads cached', () => {
+  const body = { ok: true, data_updated: null, results: [{ id: 'a', kind: 'unlocated', reason: 'not_found' }] };
+  it('reads a valid count and ignores an impossible one', () => {
+    expect(parseGeocodeResponse(200, { ...body, cached: 1 })).toMatchObject({ ok: true, cached: 1 });
+    for (const cached of [2, -1, 0.5, '1', null]) expect('cached' in (parseGeocodeResponse(200, { ...body, cached }) as object)).toBe(false);
+    expect('cached' in (parseGeocodeResponse(200, body) as object)).toBe(false);
+  });
+});
+
+describe('the geocode rule pin', () => {
+  const PINNED = '5b498d21053964628ac5a97454922c2f5890e790bb0c6f0006eab0eb04161eeb';
+  const source = readFileSync('supabase/functions/_shared/geocode-core.ts', 'utf8');
+  const MARKERS = [
+    'export function searchPath(', 'function toNumber(', 'function numberTokens(', 'export function normalizeHouseNumber(',
+    'function osmReference(', 'function readCandidate(', 'export function distanceMeters(', 'function reasonForStatus(',
+    'function decide(', 'export function interpretNominatimAnswer(',
+    // the module constants those functions read
+    'const isRecord =', 'const encode =', 'export const HOUSE_RANK =', 'export const SAME_PLACE_METERS =',
+    'const LAT_RANGE:', 'const LON_RANGE:', 'const unlocated =', 'const within =',
+  ];
+  it('the functions that read a search answer into an Interpretation are unchanged', () => {
+    expect(rulePinHash(source, MARKERS), 'the geocode reading changed: bump GEOCODE_CACHE_RULE and update this pin').toBe(PINNED);
   });
 });

@@ -23,6 +23,7 @@ import { describe, expect, it } from 'vitest';
 import {
   interpretOsrmAnswer,
   routePairs,
+  routePairsTable,
   type GeoPoint,
   type RoutePair,
   type RouteResult,
@@ -166,6 +167,79 @@ describe.skipIf(url === '')('the routing container, live', () => {
     console.log(`outside the map: ${JSON.stringify(results[0])} -> ${estimate.kind}${estimate.kind === 'unavailable' ? ` (${estimate.reason})` : ''}; the limit is ${MAX_SNAP_METERS} m`);
     expect(estimate.kind).toBe('unavailable');
   });
+
+  it('gives every pair the same numbers through /table as through /route (19.12.2026, the sim lane)', async () => {
+    // Twelve sources, nine destinations each: the CI container runs --max-table-size=3, so a table
+    // may hold 1 x 9 cells. Only pairs /route places on the road are compared, so no destination
+    // makes OSRM refuse the whole table (NoSegment) and the fallback to /route answers nothing.
+    // A random point lands in a field or a wood about as often as on a street (one round of
+    // 12 x 9 kept 44 pairs on the first CI run, 19.12.2026), so rounds are drawn until 60 pairs
+    // are on the road, the way collect() does above. The bar stays at 60.
+    const random = generator(4242);
+    const kept: RoutePair[] = [];
+    const routeOf = new Map<string, RouteResult>();
+    let dataVersion: string | null | undefined;
+    for (let round = 0; round < 10 && kept.length < 60; round += 1) {
+      const asked: RoutePair[] = [];
+      for (let s = 0; s < 12; s += 1) {
+        const from = offset(CENTER, RADIUS_KM * Math.sqrt(random()), random() * 2 * Math.PI);
+        const source = round * 12 + s;
+        for (let d = 0; d < 9; d += 1) asked.push({ id: `s${source}d${d}`, from, to: offset(from, 0.5 + random() * 4.5, random() * 2 * Math.PI) });
+      }
+      const viaRoute = await routePairs(asked, options());
+      dataVersion ??= viaRoute.dataVersion;
+      viaRoute.results.forEach((result, i) => {
+        routeOf.set(result.id, result);
+        if (wellPlaced(result)) kept.push(asked[i]);
+      });
+    }
+    expect(kept.length).toBeGreaterThanOrEqual(60);
+
+    const services: string[] = [];
+    const counting = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      services.push(/\/(table|route)\/v1\//.exec(String(input))?.[1] ?? 'other');
+      return fetch(input, init);
+    }) as typeof fetch;
+    const started = Date.now();
+    const viaTable = await routePairsTable(kept, { ...options(), fetchFn: counting, tableDestinations: 9 });
+    const tableMs = Date.now() - started;
+    const tables = services.filter((service) => service === 'table').length;
+    const routes = services.filter((service) => service === 'route').length;
+
+    let same = 0;
+    let durationOff = 0;
+    let snapOff = 0;
+    let worstDistance = 0;
+    const distanceOff: number[] = [];
+    viaTable.results.forEach((result, i) => {
+      const before = routeOf.get(kept[i].id);
+      expect(result.id).toBe(kept[i].id);
+      expect(result.kind).toBe('route');
+      if (result.kind !== 'route' || before?.kind !== 'route') return;
+      const gap = Math.abs(result.distanceMeters - before.distanceMeters);
+      if (result.durationSeconds !== before.durationSeconds) durationOff += 1;
+      if (result.snapMeters[0] !== before.snapMeters[0] || result.snapMeters[1] !== before.snapMeters[1]) snapOff += 1;
+      if (gap > 0) distanceOff.push(gap);
+      worstDistance = Math.max(worstDistance, gap);
+      if (gap === 0 && result.durationSeconds === before.durationSeconds && result.snapMeters.every((m, k) => m === before.snapMeters[k])) same += 1;
+    });
+    const text = [
+      '| pairs | /table requests | /route requests from the table path | identical to /route | duration differs | snap differs | distance differs | largest distance gap (m) | table time (ms) |',
+      '|---|---|---|---|---|---|---|---|---|',
+      `| ${kept.length} | ${tables} | ${routes} | ${same} | ${durationOff} | ${snapOff} | ${distanceOff.length} | ${worstDistance.toFixed(1)} | ${tableMs} |`,
+    ].join('\n');
+    console.log(`\n${text}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### /table against /route, pair by pair\n\n${text}\n\n`);
+
+    // The probe measured /table, not the fallback: every cell came from a table.
+    expect(routes).toBe(0);
+    expect(tables).toBe(new Set(kept.map((pair) => pair.id.split('d')[0])).size);
+    expect(viaTable.dataVersion).toBe(dataVersion);
+    // What the sim lane promises: OSRM's own numbers, the same ones /route gives.
+    expect(durationOff).toBe(0);
+    expect(snapOff).toBe(0);
+    expect(distanceOff).toEqual([]);
+  }, 120_000);
 
   it('measures how far the old straight-line estimate was from the road, by distance band', async () => {
     const bands: Measured[][] = [];

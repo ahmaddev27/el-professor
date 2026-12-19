@@ -4479,6 +4479,22 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('uber_pull_note_unlinked(no run)',
      $q$SELECT uber_pull_note_unlinked(gen_random_uuid(), '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
+    -- The simulator's shared routing and geocoding cache (20261219120000): the
+    -- two edge functions' alone, through the service role. A client that could
+    -- call any of the four would read or poison the cached drives and places
+    -- every simulated month is built from. Behaviour: tests/rls/sim-routing-cache.sql.
+    ('sim_route_legs_lookup(empty)',
+     $q$SELECT sim_route_legs_lookup('matrix', '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    ('sim_route_legs_store(empty)',
+     $q$SELECT sim_route_legs_store('matrix', '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    ('sim_geocode_lookup(empty)',
+     $q$SELECT sim_geocode_lookup('matrix', '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    ('sim_geocode_store(empty)',
+     $q$SELECT sim_geocode_store('matrix', '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
     -- The history rebuilt by day (20261130120000): the job's alone, like the
     -- morning writer. A client that could call any of the five would stage a
     -- day Reidey never sent, or rebuild a company's income from it. The owner's

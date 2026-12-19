@@ -38,10 +38,19 @@
  *
  * ## What it reads and writes
  *
- * Nothing and nothing: no table, no storage, no service-role key (it is not in
- * this function's FUNCTION_ENV), no mail. It receives coordinates and ids, calls
- * one fixed address, and logs counts. A coordinate is never logged: the pairs
- * are the places a passenger was picked up and dropped off.
+ * No table, no storage, no mail. The default lane (the Fahrtenanalyse) holds no
+ * database connection of its own: it receives coordinates and ids, calls one
+ * fixed address, and logs counts. A coordinate is never logged: the pairs are the
+ * places a passenger was picked up and dropped off.
+ *
+ * The one exception, since 19.12.2026, is the SIM LANE's shared route cache: with
+ * the service-role key (in FUNCTION_ENV for this reason alone) the function asks
+ * and fills two service_role-only RPCs, sim_route_legs_lookup and
+ * sim_route_legs_store, through _shared/sim-cache-rpc.ts. It keeps only legs
+ * osrm-sim itself measured, as microdegree keys with four numbers; never an
+ * unavailable, never a ridy-gateway answer, never an address. Every failure of
+ * the cache is today's path (_shared/sim-route-cache-flow.ts); the default lane
+ * never touches it.
  *
  * ## It does not decide
  *
@@ -54,7 +63,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsFor } from '../_shared/http.ts'
+import { runAfterResponse } from '../_shared/run-after-response.ts'
+import { simCacheRpc } from '../_shared/sim-cache-rpc.ts'
+import { routeSimWithCache } from '../_shared/sim-route-cache-flow.ts'
 import {
+  maxPairsAfter,
   OSRM_ORIGIN,
   parseRouteBody,
   refusalStatus,
@@ -89,8 +102,17 @@ const CONCURRENCY = 4
 /** Inside the router's 60 s worker limit, with room to answer what was routed. */
 const DEADLINE_MS = 25_000
 
-/** The sim lane's local engine; empty turns the lane off and everything uses OSRM_ORIGIN. */
+/**
+ * The sim lane's local engine; empty turns the lane off and everything uses
+ * OSRM_ORIGIN. While it is set, the sim lane takes up to MAX_SIM_PAIRS_PER_CALL
+ * pairs a call and asks osrm-sim with /table, one request per source
+ * (routePairsTable): the simulator's month needs hundreds of thousands of
+ * pairs, and one /route request per pair made that hours. The gateway is still
+ * asked with /route only, for the pairs osrm-sim could not route, at the same
+ * CONCURRENCY.
+ */
 const OSRM_SIM_ORIGIN = Deno.env.get('OSRM_SIM_ORIGIN') ?? ''
+const SIM_ENABLED = OSRM_SIM_ORIGIN !== ''
 
 /** Counts by outcome. Never a coordinate, an id or an address. */
 function tally(results: readonly RouteResult[]): Record<string, number> {
@@ -138,21 +160,36 @@ Deno.serve(async (req: Request) => {
     if (company.error) return refuse('server_error')
     if (!company.data) return refuse('no_company')
 
-    const parsed = parseRouteBody(await req.text())
+    const parsed = parseRouteBody(await req.text(), { simEnabled: SIM_ENABLED })
     if (!parsed.ok) return refuse(parsed.problem)
 
-    const useSim = parsed.lane === 'sim' && OSRM_SIM_ORIGIN !== ''
-    const outcome = await routePairsWithFallback(parsed.pairs, {
+    const useSim = parsed.lane === 'sim' && SIM_ENABLED
+    const route = (pairs: Parameters<typeof routePairsWithFallback>[0]) => routePairsWithFallback(pairs, {
       fetchFn: fetch,
       baseUrl: useSim ? OSRM_SIM_ORIGIN : OSRM_ORIGIN,
       fallbackBaseUrl: useSim ? OSRM_ORIGIN : undefined,
+      primary: useSim ? 'table' : 'route',
       timeoutMs: REQUEST_TIMEOUT_MS,
       concurrency: CONCURRENCY,
       deadlineMs: DEADLINE_MS,
       now: () => Date.now(),
     })
-    console.log(JSON.stringify({ level: 'info', fn: 'travel-route', pairs: parsed.pairs.length, lane: parsed.lane, outcome: tally(outcome.results) }))
-    return respond({ ok: true, data_version: outcome.dataVersion, results: outcome.results })
+    // Sim lane only: the shared cache decides which pairs are routed. The default lane is exactly as before.
+    const outcome = useSim
+      ? await routeSimWithCache(parsed.pairs, route, { fetchFn: fetch, simOrigin: OSRM_SIM_ORIGIN, rpc: simCacheRpc(), log: (entry) => console.log(JSON.stringify(entry)) })
+      : { ...(await route(parsed.pairs)), cached: 0, afterResponse: null }
+    console.log(JSON.stringify({ level: 'info', fn: 'travel-route', pairs: parsed.pairs.length, lane: parsed.lane, fallback: outcome.fallbackAsked, cached: outcome.cached, outcome: tally(outcome.results) }))
+    if (outcome.afterResponse) {
+      const store = outcome.afterResponse()
+      if (!runAfterResponse(store)) await store
+    }
+    return respond({
+      ok: true,
+      data_version: outcome.dataVersion,
+      max_pairs: maxPairsAfter(parsed.lane, SIM_ENABLED, outcome.fallbackAsked),
+      ...(useSim ? { cached: outcome.cached } : {}),
+      results: outcome.results,
+    })
   } catch (err) {
     // The detail names modules and hosts, which is our business and not the
     // caller's: it goes to the log, and the id ties the two together.

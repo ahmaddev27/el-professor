@@ -1,6 +1,8 @@
 import {
   MAX_PAIRS_PER_CALL,
+  MAX_SIM_PAIRS_PER_CALL,
   type GeoPoint as RouteGeoPoint,
+  type RouteBatchAnswer,
   type RoutePair,
 } from '../../../supabase/functions/_shared/travel-route-core';
 import { MAX_SNAP_METERS, osrmSourceLabel } from '../travelRouting/estimate';
@@ -263,6 +265,20 @@ function nearAndSpread<T>(ranked: readonly T[], near: number, spread: number): T
   return picked;
 }
 
+/** Refusals that say only that the call was too big for the function that took it. */
+const TOO_BIG = new Set(['too_many_pairs', 'too_large']);
+
+/**
+ * How many pairs the next call carries: what the last answer said the function
+ * takes (max_pairs, at most MAX_SIM_PAIRS_PER_CALL), and 100 after an answer that
+ * says nothing or a call that failed. A function that does not run osrm-sim, or
+ * an older one, never says more than 100, so it never receives more.
+ */
+const nextCallSize = (answer: RouteBatchAnswer): number =>
+  answer.ok && answer.maxPairs !== undefined
+    ? Math.max(1, Math.min(Math.floor(answer.maxPairs), MAX_SIM_PAIRS_PER_CALL))
+    : MAX_PAIRS_PER_CALL;
+
 /** Reasons that say the service was busy or away, not that the pair has no road. Worth one more try. */
 const RETRYABLE = new Set(['timeout', 'unreachable', 'service_error', 'rate_limited', 'function_unreachable', 'server_error', 'bad_answer']);
 
@@ -290,6 +306,12 @@ const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTi
 
 /**
  * Every ordered pair of `points`, or the `pairs` given, routed through `router`, one call at a time.
+ *
+ * A call carries 100 pairs until an answer says the function takes more (the
+ * simulator's lane on osrm-sim, answered with /table: 19.12.2026). The size
+ * changes how many calls there are and nothing else: pairs are asked and
+ * written in the same order, and a call refused as too big is asked again in
+ * calls of 100, so the matrix is the same whatever the size.
  *
  * A pair the service answers is a leg; one it refuses, cannot route, or snaps
  * further than `MAX_SNAP_METERS` from a road is a failure with its reason —
@@ -321,12 +343,20 @@ export async function buildRoutedMatrix(
   let done = total - toRoute.length;
   if (done > 0) options.onProgress?.(done, total);
 
-  const ask = async (batch: typeof pairs): Promise<void> => {
+  let callSize = MAX_PAIRS_PER_CALL;
+  // Once a function has refused a call as too big, the rest of the run stays at 100.
+  let capped = false;
+  // A call the server answered wholly from its shared cache cost the routing engine and the
+  // gateway nothing, so the pause that protects them is not owed before the next call.
+  let lastWhollyCached = false;
+  const askOnce = async (batch: typeof pairs): Promise<RouteBatchAnswer> => {
     const routePairs: RoutePair[] = batch.map((p, n) => ({ id: String(n), from: asRoutePoint(p.from), to: asRoutePoint(p.to) }));
     const answer = await router.route(routePairs);
+    lastWhollyCached = answer.ok && answer.cached === answer.results.length && answer.results.length > 0;
+    callSize = capped ? MAX_PAIRS_PER_CALL : nextCallSize(answer);
     if (!answer.ok) {
       for (const p of batch) failures[p.id] = answer.reason;
-      return;
+      return answer;
     }
     dataVersion = dataVersion ?? answer.dataVersion;
     const byId = new Map(answer.results.map(r => [r.id, r]));
@@ -339,23 +369,40 @@ export async function buildRoutedMatrix(
       if (!(result.durationSeconds > 0) || !Number.isFinite(result.distanceMeters)) { failures[p.id] = 'bad_answer'; return; }
       legs[p.id] = { seconds: result.durationSeconds, km: result.distanceMeters / 1000 };
     });
+    return answer;
   };
 
-  for (let i = 0; i < toRoute.length; i += MAX_PAIRS_PER_CALL) {
-    if (i > 0 && options.pauseMs) await sleep(options.pauseMs);
-    const batch = toRoute.slice(i, i + MAX_PAIRS_PER_CALL);
-    await ask(batch);
-    done += batch.length;
+  /** Asks `list` in calls of the current size, pausing between calls; `onBatch` after each part of the list is settled. */
+  const askAll = async (list: typeof pairs, onBatch?: (count: number) => void): Promise<void> => {
+    let i = 0;
+    while (i < list.length) {
+      if (i > 0 && options.pauseMs && !lastWhollyCached) await sleep(options.pauseMs);
+      const batch = list.slice(i, i + callSize);
+      const answer = await askOnce(batch);
+      // A call the function would not take whole is asked again in calls of 100,
+      // each of which it always takes, instead of failing for a reason no retry helps.
+      if (!answer.ok && TOO_BIG.has(answer.reason) && batch.length > MAX_PAIRS_PER_CALL) {
+        capped = true;
+        callSize = MAX_PAIRS_PER_CALL;
+        for (let j = 0; j < batch.length; j += MAX_PAIRS_PER_CALL) {
+          if (options.pauseMs && !lastWhollyCached) await sleep(options.pauseMs);
+          await askOnce(batch.slice(j, j + MAX_PAIRS_PER_CALL));
+        }
+      }
+      i += batch.length;
+      onBatch?.(batch.length);
+    }
+  };
+
+  await askAll(toRoute, count => {
+    done += count;
     options.onProgress?.(done, total);
-  }
+  });
 
   const retry = toRoute.filter(p => RETRYABLE.has(failures[p.id] ?? ''));
   if (retry.length > 0) {
     await sleep(options.retryDelayMs ?? 5000);
-    for (let i = 0; i < retry.length; i += MAX_PAIRS_PER_CALL) {
-      if (i > 0 && options.pauseMs) await sleep(options.pauseMs);
-      await ask(retry.slice(i, i + MAX_PAIRS_PER_CALL));
-    }
+    await askAll(retry);
   }
 
   return {
