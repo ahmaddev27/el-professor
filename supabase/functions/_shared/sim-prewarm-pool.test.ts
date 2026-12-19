@@ -18,6 +18,7 @@ import { poolStep, PREWARM_USER_AGENT } from './sim-prewarm-steps.ts';
  *   - poolStep returning the pool unordered          -> "orders the pool as the browser does"
  *   - poolStep sending no User-Agent                 -> "names itself to the public services"
  *   - poolStep accepting a pool under the minimum    -> "refuses a city the browser refuses"
+ *   - poolStep ignoring Overpass's remark            -> "defers a city when a public service does not answer"
  */
 
 const json = (status: number, body: unknown) =>
@@ -79,6 +80,9 @@ describe('poolStep', () => {
       { search: json(200, [BOX]), overpass: json(504, {}) },
       { search: json(200, [BOX]), overpass: new Error('aborted') },
       { search: json(200, [BOX]), overpass: new Response('not json', { status: 200 }) },
+      // Overpass answers 200 with a remark and a cut-off list when its own budget runs out:
+      // that is a busy service, not a small town.
+      { search: json(200, [BOX]), overpass: json(200, { remark: 'runtime error: Query timed out', elements: elements(10) }) },
     ];
     for (const answer of cases) {
       expect(await poolStep('Teststadt', { fetchFn: services(answer).fetchFn })).toEqual({ ok: false, reason: 'pool_unavailable' });
