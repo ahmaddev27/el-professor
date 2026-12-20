@@ -171,18 +171,33 @@ describe('the real Fahrtenbuch import refuses the file', () => {
 });
 
 const PIN: Record<string, [number, string]> = {
-  'A Fahrten': [330, '1efdfb721015666debee48c3ab7508c9e2fad8d93bb1675758e3596f566b7d89'],
-  'B Monatsuebersicht': [33, 'fd9a486df482ea91107f063d71ee41777b19487a0e195b7032d1a19208584be5'],
-  'C Summe je Fahrer': [5, '2169535f98313ada8ceec6be7cd847bd43495bac579a69988f505c0010ed73c3'],
-  'D Summe je Fahrzeug': [4, 'c134b78c3ec2232fff116022c11cf1dbb49bf36d9559bf7f1056c028e5d9db65'],
-  'E Stornierungen': [26, '7cd2debd91a22c75f8b267b22d29e3f15c1f5706ae0361ec86b611f41acadb8d'],
-  'F Pruefung und Grenzen': [53, '82b6ae379c77013f146909c18099399ef9045b47618ba53d2a82fc6962dd30f4'],
-  'G Routenpruefung': [604, '619d46deca6c71335eab6d5df3787920fc25215b9c6a6c0a5743303f8c60027c'],
+  'A Fahrten': [347, 'c745e0999f9c32c7c0e86cc3ebd31d05c147a7fdfb553ed99e1084a290bcdab1'],
+  'B Monatsuebersicht': [33, 'c0029de312fa6c29a7d37520e7a54f6f35d5465b5bed49cf1c130119c39fc46a'],
+  'C Summe je Fahrer': [5, 'f48c2d5126daf3cc3122500ba9ffe40e1857945895be2d3d93caf95fff40faf5'],
+  'D Summe je Fahrzeug': [4, '03aaf858baad7e437dfabb5c19a93478c7271c4a1a93ccc928d18bf0cb65bd58'],
+  'E Stornierungen': [34, 'cfe1074f129402ae7f8d27cfde77053495c543c67c5d936a8ead2d04bcfe4870'],
+  'F Pruefung und Grenzen': [53, '4f561f446c0382b0c3a334b300b850e57ee36001f612947144ada338c8d741b7'],
+  'G Routenpruefung': [622, '8576d9d107d93713080ee53def9596ffd15283b1f1801c59071110ca2b2a29fa'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
-  'H2 Schichtentscheidungen': [105, '54a6a998db2d87e7445087bc939ef86ec4b4d5bdb527b57342b960d0e6e8e1a9'],
-  'I Quelle und Einstellungen': [84, '9e7919318c3d8f9debd10cca9489484c50abc934f06128c9406187d6bd912130'],
+  'H2 Schichtentscheidungen': [105, 'cd81278f492e54a93d55b3fe5132a597efc31f2207d4016810d25dc8bd4af7a7'],
+  'I Quelle und Einstellungen': [84, 'f314645ca13bb0bcb5072df3b0857aa32a51bb4b8420ad257aa20c1748a84751'],
 };
 
+/**
+ * 20.12.2026 (full-month/4.16.0): per-ISO-week duty variance. A driver whose week caps summed
+ * above MAX_WEEK_WORK_MINUTES had that week divided into equal days (~411 min), so varyDurations
+ * saw caps == minutes, had no headroom, and every working day came out the same length (the owner's
+ * "repeated hours" report). varyDurations now varies within each ISO week up to each day's real
+ * 480-min cap, conserving every ISO-week sum (hence the 2880 cap) and the monthly total, so the
+ * full-availability driver's daily durations differ. Every ride draw of that driver moves and with
+ * it every sheet that holds a ride, a fare or a time: A 330 -> 347 rows, E 26 -> 34 and G 604 -> 622
+ * (varied durations leave some days longer, so more rides fit and more routed gaps and cancellations
+ * land), and B, C, D, F, H2 and I changed hash at the same row counts. Only H (the notes' events, no
+ * ride in it) kept its pin, the signal that the change is ride-draw-only. Every conservation test
+ * (plan == worked per driver, each ISO-week sum <= MAX_WEEK_WORK_MINUTES, day cap <= 480) passes, so
+ * no worked minute moved. The hashes are the new actual values, taken after reading that diff.
+ * PIN_GENERATOR_VERSION below stays 4.3.0: it is the normaliser for the 1bd45e8 comparison of sheet I.
+ */
 /**
  * 18.12.2026 (the tip rule): one cell of sheet F moved and nothing else. The export check's
  * label reads "Trinkgeld nur aus Uber-Zahlen, in ganzen Euro" (was "..., centgenau"), because
