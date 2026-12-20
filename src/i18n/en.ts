@@ -7825,6 +7825,8 @@ export const en: PartialDictionary = {
   'noteTrips.col.state':                   'Status',
   'noteTrips.col.time':                    'Time',
   'noteTrips.description':                 'Trips of {driver} from {from} to {to}. A protected trip stays with its driver in the monthly planning.',
+  'noteTrips.empty.hint':                  'There are no Fahrtenbuch trips for {driver} from {from} to {to}. Once the Fahrtenbuch for this period is imported, the trips appear here.',
+  'noteTrips.empty.title':                 'No trips in the Fahrtenbuch',
   'noteTrips.filter.timeFrom':             'From (time)',
   'noteTrips.filter.timeTo':               'To (time)',
   'noteTrips.loadFailed':                  'The trips could not be loaded. Please open the dialog again.',

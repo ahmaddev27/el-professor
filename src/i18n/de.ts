@@ -7899,6 +7899,8 @@ export const de = {
   'noteTrips.col.state':                   'Status',
   'noteTrips.col.time':                    'Zeit',
   'noteTrips.description':                 'Fahrten von {driver} vom {from} bis {to}. Eine geschützte Fahrt bleibt bei der Monatsplanung beim Fahrer.',
+  'noteTrips.empty.hint':                  'Für {driver} gibt es vom {from} bis {to} keine Fahrten im Fahrtenbuch. Sobald das Fahrtenbuch dieses Zeitraums importiert ist, erscheinen die Fahrten hier.',
+  'noteTrips.empty.title':                 'Keine Fahrten im Fahrtenbuch',
   'noteTrips.filter.timeFrom':             'Von (Uhrzeit)',
   'noteTrips.filter.timeTo':               'Bis (Uhrzeit)',
   'noteTrips.loadFailed':                  'Die Fahrten konnten nicht geladen werden. Bitte erneut öffnen.',
