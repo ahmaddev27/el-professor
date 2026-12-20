@@ -601,8 +601,10 @@ export function NotesPage() {
       note_type:              note.note_type ?? 'general',
       note_planning_behavior: note.note_planning_behavior ?? 'neutral',
       is_full_day:            note.is_full_day ?? false,
-      start_time:             note.start_time ?? '',
-      end_time:               note.end_time   ?? '',
+      // A stepless <input type="time"> only accepts HH:MM; a stored HH:MM:SS
+      // would blank the field on reopen, so the edit looks like it did not save.
+      start_time:             (note.start_time ?? '').slice(0, 5),
+      end_time:               (note.end_time   ?? '').slice(0, 5),
     };
     setFormData(opened);
     setInitialProvenance(provenanceFormOf(note));
