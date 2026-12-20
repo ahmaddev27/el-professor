@@ -294,6 +294,34 @@ BEGIN
     _nt_try('owner', 'TRUNCATE app_private.driver_note_delete_archive'), 'ERR P0001 (no hint)');
 END $$;
 
+-- The one DELETE the archive admits: a company hard delete. platform_company_delete
+-- deletes the companies row (guard_company_hard_delete sets the marker), then purges
+-- every company_id table with no FK, this archive among them. The probe emulates the
+-- marker and deletes a row in a subtransaction it rolls back, so the row, the marker
+-- and §4 are left exactly as they were. The control shows the same DELETE refused
+-- with no marker, so the probe measured the stand-aside and not a vacuous success.
+
+DO $$
+DECLARE
+  v_uid  constant text := 'a0000000-0000-4000-8000-000000000001';
+  v_arow uuid;
+  v_gone text;
+BEGIN
+  SELECT id INTO v_arow FROM app_private.driver_note_delete_archive WHERE note_id = _nt_id('note:g3');
+  BEGIN
+    PERFORM set_config('app_private.company_hard_delete', v_uid, true);
+    DELETE FROM app_private.driver_note_delete_archive WHERE id = v_arow;
+    SELECT count(*)::text INTO v_gone FROM app_private.driver_note_delete_archive WHERE id = v_arow;
+    RAISE EXCEPTION '_nt rollback stand-aside probe';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> '_nt rollback stand-aside probe' THEN v_gone := 'ERR ' || SQLERRM; END IF;
+  END;
+  PERFORM _nt_rec('§3 a company hard delete may purge the archive', v_gone, '0');
+  -- control: with no marker the very same DELETE is refused
+  PERFORM _nt_rec('control: no marker → the DELETE is refused',
+    _nt_try('owner', format('DELETE FROM app_private.driver_note_delete_archive WHERE id = %L', v_arow)), 'ERR P0001 (no hint)');
+END $$;
+
 -- ─── §4 mutation controls ────────────────────────────────────────────────────
 -- Each cut is run on n1, which still has a live link, in a rolled-back
 -- subtransaction. not_authorized and (via the archive NOT NULL) the others are

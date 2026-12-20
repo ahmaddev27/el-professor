@@ -62,6 +62,15 @@ REVOKE ALL ON TABLE app_private.driver_note_delete_archive FROM PUBLIC, anon, au
 -- Append-only: the only writer is the force-delete RPC's INSERT (as the table
 -- owner). SECURITY INVOKER on purpose — as a definer its owner test would never
 -- refuse. ENABLE ALWAYS so session_replication_role = replica does not skip it.
+--
+-- One DELETE is allowed, and only one: a company hard delete. The archive holds
+-- a company's own note history and goes with the company, exactly as its
+-- driver_notes do. platform_company_delete deletes the companies row first —
+-- app_private.guard_company_hard_delete sets this transaction-local marker to
+-- the deleting account's uid before any cascade runs — then purges every
+-- company_id table with no foreign key, this archive among them. A non-empty
+-- marker is set nowhere else, so it unambiguously means that purge is underway.
+-- Every other DELETE, and every UPDATE or TRUNCATE, is still refused.
 CREATE OR REPLACE FUNCTION app_private.driver_note_delete_archive_append_only()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -69,6 +78,10 @@ SECURITY INVOKER
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
+  IF TG_OP = 'DELETE'
+     AND nullif(current_setting('app_private.company_hard_delete', true), '') IS NOT NULL THEN
+    RETURN NULL;
+  END IF;
   RAISE EXCEPTION 'app_private.driver_note_delete_archive is append-only'
     USING ERRCODE = 'P0001';
 END;
