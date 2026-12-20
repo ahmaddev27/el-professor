@@ -8141,4 +8141,9 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.tipsRemainder':        'Tip remainder (not on any ride)',
   'simrides.cal.fin.tipsRemainderCaption': 'Cents, and whole euros the rides cannot carry under the rule; shown, not booked',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'notes.deleteForce.confirm': 'Unbind and delete',
+  'notes.deleteForce.one':     'This note protects 1 Fahrtenbuch trip; the trip will be unbound from the note and the note then deleted.',
+  'notes.deleteForce.other':   'This note protects {count} Fahrtenbuch trips; they will be unbound from the note and the note then deleted.',
 };

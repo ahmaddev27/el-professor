@@ -8215,4 +8215,9 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.tipsRemainder':        'Trinkgeld-Rest (nicht auf Fahrten)',
   'simrides.cal.fin.tipsRemainderCaption': 'Cent und ganze Euro, die die Fahrten nach der Regel nicht tragen; angezeigt, nicht gebucht',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'notes.deleteForce.confirm': 'Entbinden und löschen',
+  'notes.deleteForce.one':     'Diese Notiz schützt 1 Fahrt im Fahrtenbuch; die Fahrt wird von der Notiz entbunden und die Notiz anschließend gelöscht.',
+  'notes.deleteForce.other':   'Diese Notiz schützt {count} Fahrten im Fahrtenbuch; sie werden von der Notiz entbunden und die Notiz anschließend gelöscht.',
 } as const;

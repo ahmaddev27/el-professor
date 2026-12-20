@@ -40,7 +40,7 @@ import { loadNoteRideCounts } from '../lib/noteRidesClient';
 import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
 import { protectedTripErrorText } from '../utils/protectedTrips';
 import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
-import { fetchNoteTripProposals } from '../lib/noteTripsClient';
+import { fetchNoteTripProposals, forceDeleteNote, NOTE_FORCE_DELETE_REASON } from '../lib/noteTripsClient';
 import { createProposalLoader, proposalCount, proposalNoteIds, type Proposal } from '../utils/noteTripProposals';
 
 interface Driver {
@@ -618,27 +618,47 @@ export function NotesPage() {
 
   // Unknown counts (a failed read) warn too: the dialog cannot promise there are none.
   const deleteHasRides = rideCounts === null || (rideCounts.get(deleteConfirm.noteId) ?? 0) > 0;
+  // Protected trips (known > 0) block an ordinary delete; the force path unbinds them.
+  const deleteProtectedCount = (deleteConfirm.open && linkCounts)
+    ? (linkCounts.get(deleteConfirm.noteId) ?? 0) : 0;
+  const deleteHasProtectedTrips = deleteProtectedCount > 0;
+
+  const afterNoteDeleted = (evidence: string | null | undefined) => {
+    showToast('success', t('notes.deleted'));
+    // The note is gone; a document nobody points at is a personal document nobody can reach.
+    if (evidence) void removeEvidenceFile(supabase as unknown as EvidenceClient, evidence);
+    loadNotes();
+    void loadLinkCounts();
+  };
 
   const confirmDeleteNote = async () => {
     const id = deleteConfirm.noteId;
     const evidence = notes.find(note => note.id === id)?.evidence_path;
+    const hasProtected = linkCounts !== null && (linkCounts.get(id) ?? 0) > 0;
     setDeleteConfirm({ open: false, noteId: '' });
     try {
+      if (hasProtected) {
+        // Owner 06.12: delete a linked note by unbinding every live link and
+        // deleting the note in one transaction (public.driver_note_force_delete).
+        const res = await forceDeleteNote(supabase, id, NOTE_FORCE_DELETE_REASON);
+        if (!res.ok) {
+          showToast('error', protectedTripErrorText(t, res.error) || res.error.message || t('common.errorDelete'));
+          return;
+        }
+        afterNoteDeleted(evidence);
+        return;
+      }
       const outcome = await deleteChecked(supabase, 'driver_notes', q =>
         q.eq('id', id).eq('company_id', companyId));
       if (outcome === 'refused') {
         showToast('error', t('common.writeRefused'));
         return;
       }
-      if (outcome === 'gone') showToast('error', t('common.writeAlreadyGone'));
-      else {
-        showToast('success', t('notes.deleted'));
-        // The note is gone; a document nobody points at is a personal document nobody can reach.
-        if (evidence) void removeEvidenceFile(supabase as unknown as EvidenceClient, evidence);
-      }
-      loadNotes();
+      if (outcome === 'gone') { showToast('error', t('common.writeAlreadyGone')); loadNotes(); }
+      else afterNoteDeleted(evidence);
     } catch (error: any) {
-      // A note that still protects trips is refused by the database; say so in words.
+      // Unknown link count or a race: a note that still protects trips is refused
+      // by the database; say so in words (the force path runs only when known).
       showToast('error', protectedTripErrorText(t, error) || error.message || t('common.errorDelete'));
     }
   };
@@ -1395,10 +1415,14 @@ export function NotesPage() {
         onClose={() => setDeleteConfirm({ open: false, noteId: '' })}
         onConfirm={confirmDeleteNote}
         title={t('notes.deleteTitle')}
-        description={deleteHasRides
-          ? `${t('notes.deleteConfirm')} ${t('notes.deleteWithRides')}`
-          : t('notes.deleteConfirm')}
-        confirmLabel={t('common.delete')}
+        description={[
+          t('notes.deleteConfirm'),
+          deleteHasRides ? t('notes.deleteWithRides') : '',
+          deleteHasProtectedTrips
+            ? tPlural({ one: 'notes.deleteForce.one', other: 'notes.deleteForce.other' }, deleteProtectedCount, { count: deleteProtectedCount })
+            : '',
+        ].filter(Boolean).join(' ')}
+        confirmLabel={deleteHasProtectedTrips ? t('notes.deleteForce.confirm') : t('common.delete')}
         cancelLabel={t('common.cancel')}
       />
     </div>
