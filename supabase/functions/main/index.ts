@@ -112,7 +112,9 @@ const FUNCTION_ENV: ReadonlyMap<string, readonly string[]> = new Map<string, rea
   // check above admits any signed-in customer's token.
   // Also opens the sealed Reidey token for the scheduled Uber pull (15.10.2026),
   // so it holds the seal key and the endpoint, and not the pepper PARTNER_ENV adds.
-  ['notify-expiries', [...BASE_ENV, ...SERVICE_ENV, ...SMTP_ENV, 'PARTNER_SEAL_KEY', 'PARTNER_REIDEY_BASE_URL']],
+  // Since 19.12.2026 it runs the simulator cache pre-warmer's steps too, which route on
+  // osrm-sim, so it reads OSRM_SIM_ORIGIN as travel-route does (empty: nothing routed).
+  ['notify-expiries', [...BASE_ENV, ...SERVICE_ENV, ...SMTP_ENV, 'PARTNER_SEAL_KEY', 'PARTNER_REIDEY_BASE_URL', 'OSRM_SIM_ORIGIN']],
   // Google sign-in: calls the oauth_* RPCs as service_role for the signed-in
   // caller. Needs a session, so it is deliberately not in PUBLIC_FUNCTIONS.
   ['oauth-account', [...BASE_ENV, ...SERVICE_ENV]],
