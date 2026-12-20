@@ -7736,4 +7736,7 @@ export const ar: PartialDictionary = {
   'simrides.cal.error.cityTooSmall': 'المدينة فيها {count} عنوانًا موثقًا فقط، وشهر بلا عنوان مكرر يحتاج إلى أكثر. اختر مدينة أكبر أو رحلات أقل.',
   'simrides.cal.fin.tipsRemainder': 'باقي البقشيش (لم يوضع على أي رحلة)',
   'simrides.cal.fin.tipsRemainderCaption': 'السنتات، واليوروهات الكاملة التي لا تتّسع لها الرحلات حسب القاعدة؛ للعرض فقط، لا تُقيَّد',
+  'notes.deleteForce.confirm': 'فك الربط والحذف',
+  'notes.deleteForce.one': 'هذه الملاحظة (Notiz) تحمي رحلة واحدة في سجل الرحلات (Fahrtenbuch)؛ سيتم فك ربط الرحلة بالملاحظة ثم حذف الملاحظة.',
+  'notes.deleteForce.other': 'هذه الملاحظة (Notiz) تحمي {count} رحلة في سجل الرحلات (Fahrtenbuch)؛ سيتم فك ربطها بالملاحظة ثم حذف الملاحظة.',
 };

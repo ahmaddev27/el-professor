@@ -27,6 +27,13 @@ const TRIP_COLUMNS = [
 
 const ID_CHUNK = 100;
 
+/**
+ * The reason stored on every link a force-delete unbinds and in the delete
+ * archive. Fixed German, like the support-session reasons: it is audit data,
+ * not a label, so it is never translated.
+ */
+export const NOTE_FORCE_DELETE_REASON = 'Notiz gelöscht – verknüpfte Fahrten entbunden';
+
 type PageResult<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 
 /** The driver's trips inside the window, in a stable order, in pages of 1000. */
@@ -122,6 +129,52 @@ export function removeNoteTripLink(
     { removed_at: new Date().toISOString(), removed_reason: reason },
     q => q.eq('id', linkId).eq('company_id', companyId).is('removed_at', null),
   );
+}
+
+/**
+ * Removes every live link of a note in one statement, keeping the note. The
+ * removal-only UPDATE trigger stamps the time and the account on each row; the
+ * `removed_at IS NULL` filter and `updateChecked` turn a policy refusal (a 200
+ * with zero rows) into `refused`. Use this to clear a note's protected trips
+ * without deleting the note.
+ */
+export function unlinkAllNoteTripLinks(
+  client: SupabaseClient,
+  companyId: string,
+  noteId: string,
+  reason: string,
+): Promise<WriteOutcome> {
+  return updateChecked(
+    client,
+    'driver_note_trips',
+    { removed_at: new Date().toISOString(), removed_reason: reason },
+    q => q.eq('note_id', noteId).eq('company_id', companyId).is('removed_at', null),
+  );
+}
+
+export type ForceDeleteResult =
+  | { ok: true; linksRemoved: number }
+  | { ok: false; error: { message: string; hint?: string } };
+
+/**
+ * Deletes a note that still protects trips, in one transaction: it archives the
+ * note and its links, soft-removes every live link, then deletes the note (the
+ * now-removed links cascade away). Trips are never touched. The database is the
+ * boundary — the RPC asks the page right and the caller's company, and the
+ * support-write triggers on both tables decide a platform context — so a refusal
+ * comes back as the RPC's error, mapped by the screen with its HINT.
+ */
+export async function forceDeleteNote(
+  client: SupabaseClient,
+  noteId: string,
+  reason: string,
+): Promise<ForceDeleteResult> {
+  const { data, error } = await client.rpc('driver_note_force_delete', {
+    p_note_id: noteId, p_reason: reason,
+  });
+  if (error) return { ok: false, error: { message: error.message, hint: (error as { hint?: string }).hint } };
+  const removed = (data as { links_removed?: number } | null)?.links_removed ?? 0;
+  return { ok: true, linksRemoved: removed };
 }
 
 export type ProposalsResult = { ok: true; rows: Proposal[] } | { ok: false; error: { message: string } };
