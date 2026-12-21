@@ -107,4 +107,14 @@ describe('NoteTripsDialog proposals', () => {
     const save = tree.root.findAll(n => n.type === 'button' && textOf(n) === 'Speichern');
     expect(save[0].props.disabled).toBe(true);
   });
+
+  // Bug 2: an empty picker read as "broken". With no matching Fahrtenbuch trips
+  // the table must say why — and name the driver — never show a bare "no rows".
+  it('explains the empty trip list and names the driver, not a bare placeholder', async () => {
+    const tree = await open([]);
+    const text = textOf(tree.root);
+    expect(text).toContain('Keine Fahrten im Fahrtenbuch');
+    expect(text).toContain('Fahrer Eins');
+    expect(text).not.toContain('Keine Einträge');
+  });
 });

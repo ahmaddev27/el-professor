@@ -7825,6 +7825,8 @@ export const en: PartialDictionary = {
   'noteTrips.col.state':                   'Status',
   'noteTrips.col.time':                    'Time',
   'noteTrips.description':                 'Trips of {driver} from {from} to {to}. A protected trip stays with its driver in the monthly planning.',
+  'noteTrips.empty.hint':                  'There are no Fahrtenbuch trips for {driver} from {from} to {to}. Once the Fahrtenbuch for this period is imported, the trips appear here.',
+  'noteTrips.empty.title':                 'No trips in the Fahrtenbuch',
   'noteTrips.filter.timeFrom':             'From (time)',
   'noteTrips.filter.timeTo':               'To (time)',
   'noteTrips.loadFailed':                  'The trips could not be loaded. Please open the dialog again.',
@@ -8141,4 +8143,9 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.tipsRemainder':        'Tip remainder (not on any ride)',
   'simrides.cal.fin.tipsRemainderCaption': 'Cents, and whole euros the rides cannot carry under the rule; shown, not booked',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'notes.deleteForce.confirm': 'Unbind and delete',
+  'notes.deleteForce.one':     'This note protects 1 Fahrtenbuch trip; the trip will be unbound from the note and the note then deleted.',
+  'notes.deleteForce.other':   'This note protects {count} Fahrtenbuch trips; they will be unbound from the note and the note then deleted.',
 };
