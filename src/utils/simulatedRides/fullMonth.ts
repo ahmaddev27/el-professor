@@ -432,7 +432,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.13.0 (14.12.2026): a timed breakdown, control or accident note blocks its driver in its clock window (simulator only).
 // 4.14.0 (14.12.2026): no address is used twice in a calendar month (Abholort, Zielort, cancelled order, waiting stop), drawn without replacement from a much larger pool; a month the pool cannot cover is refused as address_pool_too_small, never finished with a repeat.
 // 4.15.0 (18.12.2026): a timed note that does not block (a Blitzer, or a binding note with a time) places the driver's duty so a ride runs at that minute, on the note's car when it names one; a time no duty can hold is a sheet H row and nothing is invented. Tips are whole euros 0-10 per ride, no value twice per driver-day up to 55 euros, the cents a remainder.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.15.0';
+// 4.16.0 (20.12.2026): a driver's daily worked-hours no longer repeat one value. varyDurations now redistributes within each ISO week up to each day's own raw capacity (<= 480), not the week-divided ~411 share that left a capacity-bound seven-day driver no headroom; the 48-hour week and the monthly total stay exact. The Stundennachweis daily duty length therefore varies day to day instead of printing the same two shifts (owner, 20.12.2026).
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.16.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,

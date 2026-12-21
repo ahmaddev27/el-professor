@@ -363,6 +363,32 @@ describe('varyDurations: seeded redistribution that moves no total and no cap', 
     const b = varyDurations([300, 300, 300, 300], [450, 450, 450, 450], 60, createRng(7));
     expect(a).toEqual(b);
   });
+
+  it('with weekKeys, varies up to the RAW cap yet keeps every ISO-week sum', () => {
+    // Two weeks of seven flat ~411-minute days (a 2880 week spread over 7). The
+    // old no-op was the share (411) used as the ceiling; with the raw 480 cap the
+    // days vary, and every transfer stays inside its week — so each week's 2880
+    // is conserved and nothing leaks across the boundary. This is the fix: a
+    // capacity-bound week of identical days becomes a realistic, varied week.
+    const minutes = [411, 411, 411, 411, 411, 414, 411, 411, 411, 411, 411, 411, 414, 411];
+    const caps = minutes.map(() => 480);
+    const keys = [...Array(7).fill('A'), ...Array(7).fill('B')];
+    const out = varyDurations(minutes, caps, 60, createRng(4711), keys);
+    expect(out.slice(0, 7).reduce((s, m) => s + m, 0)).toBe(2880); // week A conserved
+    expect(out.slice(7).reduce((s, m) => s + m, 0)).toBe(2880); // week B conserved, no leak across
+    expect(new Set(out.slice(0, 7)).size).toBeGreaterThan(1); // was flat 411 everywhere; now varies
+    out.forEach(m => {
+      expect(m).toBeGreaterThanOrEqual(60);
+      expect(m).toBeLessThanOrEqual(480);
+    });
+  });
+
+  it('with share-divided caps and no weekKeys, a capacity-bound week stays flat (the defect)', () => {
+    // The old call site passed the week-divided ~411 share as the ceiling, so a
+    // full week sitting at that share had zero headroom and nothing could move.
+    const out = varyDurations([411, 411, 411, 411, 411, 414, 411], [411, 411, 411, 411, 411, 414, 411], 60, createRng(4711));
+    expect(out).toEqual([411, 411, 411, 411, 411, 414, 411]);
+  });
 });
 
 describe('class 1b: a run seed varies the day minutes, keeping the total and every cap', () => {
@@ -404,6 +430,58 @@ describe('class 1b: a run seed varies the day minutes, keeping the total and eve
 
   it('with no seed the flat base stands unchanged (the pure-plan path)', () => {
     for (const d of planned(planDriverMonth(ANNA, inputs()))) expect(d.plannedMinutes).toBe(300);
+  });
+});
+
+describe('class 1c: a capacity-bound seven-day driver no longer repeats one shift length', () => {
+  // A full-day, all-week, high-salary driver whose target >= capacity, so every
+  // full ISO week is filled to its 2880 cap. capByWeek divides that evenly into
+  // ~411-minute days; before the fix varyDurations saw the ~411 share as the
+  // ceiling and could move nothing, so every working day was the same length
+  // (the owner's "ساعات مرتبة ومكررة" complaint). The raw-cap + weekKeys fix
+  // varies the days within each week while keeping the 2880 and the total exact.
+  const ANDREY = {
+    ...ANNA, allowedWeekdays: null, isFullDayAvailable: true,
+    workWindowStart: null, workWindowEnd: null, minSalary: 5600, maxSalary: 5600,
+  };
+  const weekSums = (p: ReturnType<typeof planDriverMonth>) => {
+    const m = new Map<string, number>();
+    for (const d of p.days) m.set(isoWeekStart(d.date), (m.get(isoWeekStart(d.date)) ?? 0) + d.plannedMinutes);
+    return m;
+  };
+
+  it('varies the day lengths within a full week instead of repeating one value', () => {
+    const flat = planDriverMonth(ANDREY, inputs()); // no seed: the old flat shape
+    const seeded = planDriverMonth(ANDREY, inputs({ seed: 4711 }));
+    // Find a full seven-day ISO week (all in-month) and prove it was flat, now varied.
+    const byWeekFlat = new Map<string, number[]>();
+    for (const d of flat.days.filter(x => x.plannedMinutes > 0)) {
+      const k = isoWeekStart(d.date);
+      (byWeekFlat.get(k) ?? byWeekFlat.set(k, []).get(k)!).push(d.plannedMinutes);
+    }
+    const fullWeek = [...byWeekFlat.entries()].find(([, v]) => v.length === 7);
+    expect(fullWeek).toBeDefined();
+    const [fullKey, flatVals] = fullWeek!;
+    expect(new Set(flatVals).size).toBeLessThanOrEqual(2); // flat: all ~411 (± the +1 remainder)
+    const seededVals = seeded.days.filter(d => isoWeekStart(d.date) === fullKey && d.plannedMinutes > 0).map(d => d.plannedMinutes);
+    expect(new Set(seededVals).size).toBeGreaterThan(2); // varied
+  });
+
+  it('keeps every ISO-week sum exactly as the flat plan had it (no leak across weeks)', () => {
+    const flat = weekSums(planDriverMonth(ANDREY, inputs()));
+    const seeded = weekSums(planDriverMonth(ANDREY, inputs({ seed: 4711 })));
+    expect([...seeded.keys()].sort()).toEqual([...flat.keys()].sort());
+    for (const [k, v] of seeded) {
+      expect(v).toBe(flat.get(k)); // each week conserved to the minute
+      expect(v).toBeLessThanOrEqual(MAX_WEEK_WORK_MINUTES);
+    }
+  });
+
+  it('keeps the monthly total and the day cap after variation', () => {
+    const flat = planDriverMonth(ANDREY, inputs());
+    const seeded = planDriverMonth(ANDREY, inputs({ seed: 4711 }));
+    expect(seeded.plannedMinutes).toBe(flat.plannedMinutes);
+    for (const d of seeded.days) expect(d.plannedMinutes).toBeLessThanOrEqual(MAX_DAY_WORK_MINUTES);
   });
 });
 

@@ -85,7 +85,11 @@ describe('a duty\'s first order comes after an idle lead-in', () => {
     // to the minute, so the worked == plan check below still holds; driverMonthPlan.test.ts pins the
     // conservation. The 4.6.0 value (flat spread, taken on d02ede2) was
     // c2fe4f263204a9f2779e15127cce989fd7fd53cf624d96c940d7937ede072103.
-    expect(hash).toBe('df088c7e8ef052cfbaf3466bdd86a77afc0490745dad2205141f477820a5e3dc');
+    // Moved again 20.12.2026 (full-month/4.16.0): varyDurations now redistributes per ISO week up to each
+    // day's own 480-min cap, so a driver whose week availability exceeds the 2880-min cap gets varied days
+    // instead of equal ~411-min ones; each ISO-week sum and the monthly total stay conserved (worked == plan
+    // still holds). The 4.8.0 value was df088c7e8ef052cfbaf3466bdd86a77afc0490745dad2205141f477820a5e3dc.
+    expect(hash).toBe('18728441db9e3181fe15051aff22fbb9ef4c51e61129d23ed7f1806f690ebb5f');
     const worked: Record<string, number> = {};
     for (const s of result.month.shifts) {
       const key = `${s.driver.id}|${s.operatingDay}`;
