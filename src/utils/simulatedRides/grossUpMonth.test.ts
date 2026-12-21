@@ -86,13 +86,20 @@ const MEASURED: FareTariffRecord = measureFareTariff({ rows: syntheticRealTrips(
 const NET_UMSATZ_CENTS = 2_156_000;
 
 /**
- * The count of completed rides `full-month/4.10.0` built for exactly these
- * inputs (fixed 30 %, the measured tariff, the net as the study target),
- * measured on the code before the change. The calendar month's wait for the
- * next order is untouched when no gross-up applies, so a month without a share
- * setting still builds exactly this count.
+ * The count of completed rides the generator builds for exactly these inputs
+ * (fixed 30 %, the measured tariff, the net as the study target) when no
+ * gross-up applies. The calendar month's wait for the next order is untouched
+ * by a no-share run, so a month without a share setting still builds exactly
+ * this count.
+ *
+ * It was 1400 under `full-month/4.10.0`. `full-month/4.16.0` (20.12.2026)
+ * varies each duty's length within its ISO week up to the day's real 480-min
+ * cap instead of leaving a full-availability week divided into equal flat
+ * days, so these ten full-availability drivers' duties — and the ride draws
+ * on them — move: the plain no-share count is 1412 now. Read from a real run,
+ * not regenerated blindly.
  */
-const COMPLETED_4_10_0 = 1400;
+const COMPLETED_PLAIN = 1412;
 
 const FIXED_30: ShareSetting = { mode: 'fixed', percent: 30 };
 
@@ -127,7 +134,7 @@ const band = (() => {
 
 describe('the calendar month shows the gross the customer paid (owner, 13.12.2026)', () => {
   it('is a new generator version', () => {
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.15.0');
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.16.0');
   });
 
   it('reaches umsatz / (1 - r) with fewer rides, each inside the measured band on average', () => {
@@ -137,14 +144,14 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
     expect(Math.abs(fareTotal(r) - target!)).toBeLessThanOrEqual(tolerance(r));
     // The rejected rule net x (1 + r) would be 2 802 800: far outside the tolerance.
     expect(Math.abs(fareTotal(r) - Math.round(NET_UMSATZ_CENTS * 1.3))).toBeGreaterThan(tolerance(r));
-    expect(completed(r).length).toBeLessThan(COMPLETED_4_10_0);
+    expect(completed(r).length).toBeLessThan(COMPLETED_PLAIN);
     const average = fareTotal(r) / completed(r).length;
     expect(average).toBeGreaterThanOrEqual(band.lowCents);
     expect(average).toBeLessThanOrEqual(band.highCents);
     expect(r.provenance.studyMode).toMatchObject({ enabled: true, targetUmsatzCents: target });
     expect(r.provenance.grossUp).toMatchObject({
       netUmsatzCents: NET_UMSATZ_CENTS, rateBasisPoints: 3000, grossTargetCents: target,
-      rideCountBefore: COMPLETED_4_10_0, rideCountAfter: completed(r).length, status: 'reduced',
+      rideCountBefore: COMPLETED_PLAIN, rideCountAfter: completed(r).length, status: 'reduced',
     });
     expect(r.provenance.grossUp!.waitMedianScale).toBeGreaterThan(1);
     expect(r.provenance.grossUp).toMatchObject({ meanFareCents: band.meanCents, meanFareSource: 'measured_band', averageInBand: true });
@@ -209,7 +216,7 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
       expect(value('Uber-Provision r (%)')).toBe(30);
       expect(value('Umsatz netto laut Uber (EUR)')).toBe('21560.00');
       expect(value('Ziel Fahrpreise brutto = Umsatz / (1 - r) (EUR)')).toBe('30800.00');
-      expect(value('Fahrten bei bisheriger Wartezeit')).toBe(COMPLETED_4_10_0);
+      expect(value('Fahrten bei bisheriger Wartezeit')).toBe(COMPLETED_PLAIN);
       expect(value('Fahrten im Monat (abgeschlossen)')).toBe(completed(r).length);
       expect(value('Mittlerer Fahrpreis (EUR)')).toBe((band.meanCents / 100).toFixed(2));
       expect(value('Mittlerer Fahrpreis, Herkunft')).toBe('echte Fahrten der Firma (gemessenes Band)');
@@ -219,11 +226,11 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
     }
   }, 180_000);
 
-  it('keeps the net target and the 4.10.0 count when no share setting is given', () => {
+  it('keeps the net target and the plain no-share count when no share setting is given', () => {
     const r = run();
     expect(r.provenance.grossUp).toBeUndefined();
     expect(r.provenance.studyMode).toMatchObject({ enabled: true, targetUmsatzCents: NET_UMSATZ_CENTS });
-    expect(completed(r).length).toBe(COMPLETED_4_10_0);
+    expect(completed(r).length).toBe(COMPLETED_PLAIN);
     expect(Math.abs(fareTotal(r) - NET_UMSATZ_CENTS)).toBeLessThanOrEqual(tolerance(r));
     expect(JSON.stringify(sourceSheetRows(r))).not.toContain('Uber-Provision');
   }, 180_000);
@@ -234,12 +241,12 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
     const g = r.provenance.grossUp!;
     expect(Math.abs(fareTotal(r) - target)).toBeLessThanOrEqual(tolerance(r));
     expect(g).toMatchObject({
-      grossTargetCents: target, meanFareSource: 'month_fares', rideCountBefore: COMPLETED_4_10_0,
-      rideCountAfter: COMPLETED_4_10_0, waitMedianScale: 1, averageInBand: null, status: 'not_reduced',
+      grossTargetCents: target, meanFareSource: 'month_fares', rideCountBefore: COMPLETED_PLAIN,
+      rideCountAfter: COMPLETED_PLAIN, waitMedianScale: 1, averageInBand: null, status: 'not_reduced',
     });
     expect(g.meanFareCents).toBeGreaterThan(0);
     expect(g.rideCountTarget).toBe(Math.max(1, Math.round(target / known(g.meanFareCents))));
-    expect(g.rideCountTarget).toBeGreaterThan(COMPLETED_4_10_0);
+    expect(g.rideCountTarget).toBeGreaterThan(COMPLETED_PLAIN);
   }, 180_000);
 
   it('with the standard tariff, has fewer rides when the gross needs fewer than the month holds', () => {
@@ -249,11 +256,11 @@ describe('the calendar month shows the gross the customer paid (owner, 13.12.202
     const g = r.provenance.grossUp!;
     expect(Math.abs(fareTotal(r) - target)).toBeLessThanOrEqual(tolerance(r));
     expect(g).toMatchObject({
-      grossTargetCents: target, meanFareSource: 'month_fares', rideCountBefore: COMPLETED_4_10_0,
+      grossTargetCents: target, meanFareSource: 'month_fares', rideCountBefore: COMPLETED_PLAIN,
       rideCountAfter: completed(r).length, averageInBand: null, status: 'reduced',
     });
     expect(g.rideCountTarget).toBe(Math.max(1, Math.round(target / known(g.meanFareCents))));
-    expect(completed(r).length).toBeLessThan(COMPLETED_4_10_0);
+    expect(completed(r).length).toBeLessThan(COMPLETED_PLAIN);
     expect(g.waitMedianScale).toBeGreaterThan(1);
   }, 180_000);
 });

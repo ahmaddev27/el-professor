@@ -101,7 +101,15 @@ describe('placing a duty around a note\'s time', () => {
       const shifts = shiftsOn(free, ID_A, day);
       expect(shifts.length).toBeGreaterThan(0);
       // An hour after the free duty's planned end: the duty as drawn without the note cannot hold it.
-      const lateMs = Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs)) + 3_600_000;
+      // Since 4.16.0 a duty can run its full 480 minutes and sit at the end of the work window (measured: 19:00-03:30), so
+      // end + 1 h may fall past the 04:00 cut and name the NEXT operating day, or past the window the duty cannot leave
+      // (a note at 03:59 is then correctly reported on sheet H, nothing invented). The hour is taken on the other side of
+      // the duty then, before its start, where the window leaves room. Either way: a minute the free duty cannot hold.
+      const freeStartMs = Math.min(...shifts.map(s => s.startMs));
+      const freeEndMs = Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs));
+      const dayCutMs = Date.parse(`${day}T04:00:00+02:00`) + 86_400_000;
+      const lateMs = freeEndMs + 3_600_000 < dayCutMs - 3_600_000 ? freeEndMs + 3_600_000 : freeStartMs - 3_600_000;
+      expect(lateMs > freeEndMs || lateMs < freeStartMs, day).toBe(true);
       const note = blitzer(day, '00:00', { ride_start_at: new Date(lateMs).toISOString() });
       const r = run(notesOf(note));
       const duty = shiftsOn(r, ID_A, day);
@@ -175,8 +183,11 @@ describe('a month whose notes name no time is the month it was', () => {
     const earlier = (day: string) => day < '2026-09-30';
     expect(JSON.stringify(ridesWhere(anchored, earlier))).toBe(JSON.stringify(ridesWhere(plain, earlier)));
     expect(ridesWhere(plain, earlier).length).toBeGreaterThan(600);
-    // And the other driver's duty on that day stays where it was.
-    const otherOnTheDay = (r: FullMonthResult) => JSON.stringify(shiftsOn(r, ID_B, '2026-09-30').map(s => [s.startMs, s.vehicle.id]));
+    // And the other driver's duty on that day keeps its vehicle and its lengths. Its START may move: both drivers draw
+    // their slot from the one shared random stream, and the anchored driver draws from his note's slots instead of the
+    // whole day, so who is placed after him gets other draws (measured at 4.16.0: only 30.09 moves, every earlier day is
+    // byte-identical above). What the plan fixes, and must not move, is the duty's length and car.
+    const otherOnTheDay = (r: FullMonthResult) => JSON.stringify(shiftsOn(r, ID_B, '2026-09-30').map(s => [(s.plannedEndMs ?? s.endMs) - s.startMs, s.vehicle.id]));
     expect(otherOnTheDay(anchored)).toBe(otherOnTheDay(plain));
     expect(shiftsOn(plain, ID_B, '2026-09-30').length).toBeGreaterThan(0);
   });

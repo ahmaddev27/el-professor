@@ -266,7 +266,8 @@ describe('the wait for the next order (owner, 27.11.2026)', () => {
     // 4.13.0 (#524): a timed breakdown, control or accident note blocks its driver in its window (simulator only).
     // 4.12.0 since 13.12.2026: a grossed-up month reaches its count, and sheet 4 sets the fares against the gross. A month without the gross-up draws the same rides as 4.11.0.
     // 4.15.0 since 18.12.2026: a note's time places a ride at its minute; tips are whole euros (4.14.0: zero address repeat).
-    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.15.0');
+    // 4.16.0 since 20.12.2026: a driver whose weekly availability exceeds the 2880-min legal cap gets per-ISO-week varied duty lengths (up to each day's own 480-min cap) instead of equal ~411-min days; each ISO-week sum and the monthly total are conserved, so a capacity-bound full-week driver's shifts stop repeating (driverMonthPlan varyDurations).
+    expect(FULL_MONTH_GENERATOR_VERSION).toBe('full-month/4.16.0');
     expect(CALENDAR_MAX_WAIT_SECONDS).toBe(1_800);
   });
 });
