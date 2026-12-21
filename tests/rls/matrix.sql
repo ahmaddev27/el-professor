@@ -3984,6 +3984,18 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
      $q$SELECT has_function_privilege(current_user, 'public.driver_month_assignment_release(uuid,text,text)', 'EXECUTE')::text$q$,
      'NYYYYYY', NULL),
 
+    -- driver_note_force_delete (20261220120000): deletes the note and soft-removes
+    -- its driver_note_trips links in one transaction, so it CHANGES STATE and the
+    -- one-probe-per-principal-against-one-fixture model would consume the note on
+    -- the first success. Probed here for the EXECUTE grant only -- revoked from
+    -- anon and service_role, granted to authenticated. Its per-principal authz
+    -- (viewer refused with not_authorized, a note of another company not_found,
+    -- the archive append-only and unreachable by any API role, the mutation
+    -- controls) is driven call-by-call in tests/rls/driver-note-force-delete.sql.
+    ('driver_note_force_delete(execute grant only)',
+     $q$SELECT has_function_privilege(current_user, 'public.driver_note_force_delete(uuid,text)', 'EXECUTE')::text$q$,
+     'NYYYYYY', NULL),
+
     -- the Abrechnung and cash RPCs: security invoker, so they return what the
     -- income, receipts and cash_transactions policies let the caller read.
     -- anon's EXECUTE revoked by 20260427075001 and 20260428102656.

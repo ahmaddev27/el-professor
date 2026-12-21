@@ -17,7 +17,8 @@ import {
 } from '../../utils/noteTripProposals';
 import {
   Alert, Badge, Button, Checkbox, DataTable, Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle, Field, Input, LtrFigure, NativeSelect, cn, ltrFigureText, type DataTableColumn,
+  DialogHeader, DialogTitle, EmptyState, Field, Input, LtrFigure, NativeSelect, cn, ltrFigureText,
+  type DataTableColumn,
 } from '../ui';
 import { controlFrameClass } from '../ui/Input';
 
@@ -287,6 +288,19 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
             rowActions={removeAction}
             rowActionsLabel={t('noteTrips.remove')}
             scrollClassName="max-h-[24rem]"
+            emptyState={
+              <EmptyState
+                size="sm"
+                title={t('noteTrips.empty.title')}
+                description={tripWindow
+                  ? t('noteTrips.empty.hint', {
+                      driver: note?.driverName ?? '',
+                      from: germanDate(tripWindow.from),
+                      to: germanDate(tripWindow.to),
+                    })
+                  : t('noteTrips.noWindow')}
+              />
+            }
           />
         )}
 

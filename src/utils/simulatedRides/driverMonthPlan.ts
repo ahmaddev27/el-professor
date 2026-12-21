@@ -462,19 +462,40 @@ function evenlyChosen(n: number, k: number): number[] {
  * `floor`, and puts them on another, never above that day's ceiling: its
  * `caps[i]`, but not over a single shift's 360-minute part cap for a day that
  * is not already a split duty, so no worked day gains a new mid-shift break.
- * So the planned
- * set and its sum are conserved to the minute, and the day cap (480), the week
- * cap (already folded into `caps` by `capByWeek`) and the 60-minute floor hold
- * by construction. A day below `floor` (the capacity-bound fallback) is left
- * out and untouched. Fewer than two planned days, or no headroom (every day at
- * its cap), is a no-op. Deterministic in `rng`: the same seed gives the same
- * month.
+ * So the planned set and its sum are conserved to the minute, the day cap (480)
+ * and the 60-minute floor hold by construction, and the week cap holds too: a
+ * transfer only ever moves minutes between two days of the SAME ISO week (per
+ * `weekKeys`), so every week keeps the sum `spreadMinutes` gave it. That is why
+ * the caller may pass each day's OWN capacity (up to 480) as `caps` rather than
+ * its week-divided share: a 48-hour week spread flat over seven equal ~411-min
+ * days can then become 8 h + 7 h + 6 h …, which is the variance the month was
+ * missing — the week-divided cap left a capacity-bound driver no headroom, so
+ * every day sat at its cap and `varyDurations` was a guaranteed no-op. With no
+ * `weekKeys` every day is one group (the old global behaviour, kept for the
+ * direct unit tests). A day below `floor` (the capacity-bound fallback) is left
+ * out and untouched. A week with fewer than two planned days, or no headroom in
+ * it, is a no-op for that week. Deterministic in `rng`: the same seed gives the
+ * same month.
  */
-export function varyDurations(minutes: readonly number[], caps: readonly number[], floor: number, rng: Rng): number[] {
+export function varyDurations(
+  minutes: readonly number[],
+  caps: readonly number[],
+  floor: number,
+  rng: Rng,
+  weekKeys?: readonly string[],
+): number[] {
   const out = [...minutes];
-  const active = out.map((m, i) => (m >= floor ? i : -1)).filter(i => i >= 0);
-  const n = active.length;
-  if (n < 2) return out;
+  // Group the planned days (>= floor) by ISO week; a transfer stays inside one
+  // group, so each week's sum — hence its 2880-minute cap — is left exactly as
+  // `spreadMinutes` set it. No keys => a single group = the old global pass.
+  const keys = weekKeys ?? out.map(() => '*');
+  const byWeek = new Map<string, number[]>();
+  out.forEach((m, i) => {
+    if (m < floor) return;
+    const g = byWeek.get(keys[i]);
+    if (g) g.push(i);
+    else byWeek.set(keys[i], [i]);
+  });
   // Each worked day drifts by at most VARY_BAND_FRACTION of its own share, so a
   // month reads as genuinely different days without a driver swinging from a full
   // shift to a sliver — a modest, realistic spread, not floor-to-cap. A day's
@@ -482,9 +503,9 @@ export function varyDurations(minutes: readonly number[], caps: readonly number[
   // or under the 360-minute part cap) — the part cap, so varying never adds a
   // mid-shift break; a day already over the part cap (an inherent split for a
   // high-hour driver) keeps its full cap. Giving is bounded by the floor and the
-  // band. Giving and taking are balanced, so the month's total and every week cap
-  // (already folded into `caps` by `capByWeek`) are preserved to the minute while
-  // only the day-to-day shape changes. Deterministic in `rng`.
+  // band. Giving and taking are balanced within each week, so the month's total
+  // and every week cap are preserved to the minute while only the day-to-day
+  // shape changes. Deterministic in `rng`.
   const bandOf = (i: number) => Math.round(minutes[i] * VARY_BAND_FRACTION);
   const lowOf = (i: number) => Math.max(floor, minutes[i] - bandOf(i));
   const highOf = (i: number) =>
@@ -493,17 +514,21 @@ export function varyDurations(minutes: readonly number[], caps: readonly number[
       minutes[i] + bandOf(i),
       out[i] > MAX_PART_MINUTES ? caps[i] : MAX_PART_MINUTES,
     );
-  for (let r = 0; r < n * 8; r++) {
-    const pa = rng.int(0, n - 1);
-    let pb = rng.int(0, n - 1);
-    if (pb === pa) pb = (pb + 1) % n;
-    const a = active[pa];
-    const b = active[pb];
-    const room = Math.min(out[a] - lowOf(a), highOf(b) - out[b]);
-    if (room <= 0) continue;
-    const amount = rng.int(1, room);
-    out[a] -= amount;
-    out[b] += amount;
+  for (const active of byWeek.values()) {
+    const n = active.length;
+    if (n < 2) continue;
+    for (let r = 0; r < n * 8; r++) {
+      const pa = rng.int(0, n - 1);
+      let pb = rng.int(0, n - 1);
+      if (pb === pa) pb = (pb + 1) % n;
+      const a = active[pa];
+      const b = active[pb];
+      const room = Math.min(out[a] - lowOf(a), highOf(b) - out[b]);
+      if (room <= 0) continue;
+      const amount = rng.int(1, room);
+      out[a] -= amount;
+      out[b] += amount;
+    }
   }
   return out;
 }
@@ -628,12 +653,18 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   }
   // The base spread water-fills, so every worked day came out with nearly the
   // same minutes. When the run gives a seed, vary the minutes day to day - same
-  // total, same floor and week-capped ceiling - so a month is not the same
-  // shift repeated. No seed (the pure plan tests) keeps the flat base.
+  // monthly total, same floor, same week cap - so a month is not the same shift
+  // repeated. No seed (the pure plan tests) keeps the flat base. The ceiling is
+  // each day's OWN capacity (its raw window cap, up to 480), not the ~411/day
+  // share capByWeek divided the week cap into: with the share as the ceiling a
+  // capacity-bound driver had no headroom and every day stayed flat. The week
+  // keys keep every transfer inside one ISO week, so the 2880-minute week cap
+  // holds even though the ceiling is now the full day cap.
   if (inputs.seed !== undefined) {
-    const chosenCaps = chosen.map(k2 => caps[k2]);
+    const ceilings = chosen.map(k2 => open[k2].d.capacityMinutes);
+    const weekKeys = chosen.map(k2 => isoWeekStart(open[k2].d.date));
     const rng = createRng(fnv1a32(`${inputs.seed}:driver-duration:${config.id}`));
-    minutes = varyDurations(minutes, chosenCaps, MIN_DAY_MINUTES, rng);
+    minutes = varyDurations(minutes, ceilings, MIN_DAY_MINUTES, rng, weekKeys);
   }
   const plannedByIndex = new Map(chosen.map((k2, j) => [open[k2].i, minutes[j]]));
   const plannedDays = days.map((d, i) => {

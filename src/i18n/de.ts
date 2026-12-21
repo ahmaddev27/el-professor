@@ -7899,6 +7899,8 @@ export const de = {
   'noteTrips.col.state':                   'Status',
   'noteTrips.col.time':                    'Zeit',
   'noteTrips.description':                 'Fahrten von {driver} vom {from} bis {to}. Eine geschützte Fahrt bleibt bei der Monatsplanung beim Fahrer.',
+  'noteTrips.empty.hint':                  'Für {driver} gibt es vom {from} bis {to} keine Fahrten im Fahrtenbuch. Sobald das Fahrtenbuch dieses Zeitraums importiert ist, erscheinen die Fahrten hier.',
+  'noteTrips.empty.title':                 'Keine Fahrten im Fahrtenbuch',
   'noteTrips.filter.timeFrom':             'Von (Uhrzeit)',
   'noteTrips.filter.timeTo':               'Bis (Uhrzeit)',
   'noteTrips.loadFailed':                  'Die Fahrten konnten nicht geladen werden. Bitte erneut öffnen.',
@@ -8215,4 +8217,9 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.fin.tipsRemainder':        'Trinkgeld-Rest (nicht auf Fahrten)',
   'simrides.cal.fin.tipsRemainderCaption': 'Cent und ganze Euro, die die Fahrten nach der Regel nicht tragen; angezeigt, nicht gebucht',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'notes.deleteForce.confirm': 'Entbinden und löschen',
+  'notes.deleteForce.one':     'Diese Notiz schützt 1 Fahrt im Fahrtenbuch; die Fahrt wird von der Notiz entbunden und die Notiz anschließend gelöscht.',
+  'notes.deleteForce.other':   'Diese Notiz schützt {count} Fahrten im Fahrtenbuch; sie werden von der Notiz entbunden und die Notiz anschließend gelöscht.',
 } as const;
