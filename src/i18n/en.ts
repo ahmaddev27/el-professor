@@ -8148,4 +8148,8 @@ export const en: PartialDictionary = {
   'notes.deleteForce.confirm': 'Unbind and delete',
   'notes.deleteForce.one':     'This note protects 1 Fahrtenbuch trip; the trip will be unbound from the note and the note then deleted.',
   'notes.deleteForce.other':   'This note protects {count} Fahrtenbuch trips; they will be unbound from the note and the note then deleted.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noDriverHours': 'No driver has an hours range. Please enter an hourly wage and a salary range (min/max) on the Fahrer page. Nothing was generated.',
+  'simrides.cal.error.noRides':       'No rides could be generated for this month. Please check driver planning, vehicles and notes. Nothing was generated.',
 };

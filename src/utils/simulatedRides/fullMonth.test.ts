@@ -322,6 +322,21 @@ describe('refusals of the input', () => {
   it('an address pool that is too small', () => {
     expect(generateFullMonth(input({ pool: POOL.slice(0, 7) }))).toEqual({ ok: false, failure: { kind: 'address_pool_too_small' } });
   });
+
+  // owner, 21.12.2026: no driver has a usable hours range (Khaled Alkeek had six
+  // drivers with no Stundenlohn and no Gehaltsspanne), so the month produces no
+  // completed ride and calibration cannot run. Refuse with a clear reason rather
+  // than throwing the English string out of calibrateTariffToTarget.
+  it('a study-mode month with no usable driver is refused, not thrown', () => {
+    const bare: FullMonthDriver[] = [
+      { id: ID_A, name: 'Fahrer Alpha' },
+      { id: ID_B, name: 'Fahrer Beta' },
+    ];
+    expect(generateFullMonth(input({ drivers: bare, studyMode: { enabled: true, targetUmsatzCents: 2_317_680 } }))).toEqual({
+      ok: false,
+      failure: { kind: 'no_simulated_rides', reason: 'driver_configuration' },
+    });
+  });
 });
 
 describe('the share (29.11.2026: D1 only)', () => {
