@@ -91,6 +91,11 @@ const BASE_REFUSAL_KEYS: Record<BaseRefusal, TranslationKey> = {
 const FULL_MONTH_FAILURE_KEY = (failure: FullMonthFailure): TranslationKey => {
   if (failure.kind === 'month_out_of_range') return 'simrides.cal.error.month';
   if (failure.kind === 'address_pool_too_small') return 'simrides.cal.error.poolSmall';
+  if (failure.kind === 'no_simulated_rides') {
+    return failure.reason === 'driver_configuration'
+      ? 'simrides.cal.error.noDriverHours'
+      : 'simrides.cal.error.noRides';
+  }
   return 'simrides.cal.error.settings';
 };
 

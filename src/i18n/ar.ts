@@ -7741,4 +7741,6 @@ export const ar: PartialDictionary = {
   'notes.deleteForce.confirm': 'فك الربط والحذف',
   'notes.deleteForce.one': 'هذه الملاحظة (Notiz) تحمي رحلة واحدة في سجل الرحلات (Fahrtenbuch)؛ سيتم فك ربط الرحلة بالملاحظة ثم حذف الملاحظة.',
   'notes.deleteForce.other': 'هذه الملاحظة (Notiz) تحمي {count} رحلة في سجل الرحلات (Fahrtenbuch)؛ سيتم فك ربطها بالملاحظة ثم حذف الملاحظة.',
+  'simrides.cal.error.noDriverHours': 'لا يوجد لأي سائق إطار ساعات. فضلًا أدخل أجر الساعة ونطاق الراتب (Min-/Max-Gehalt) في صفحة السائقين (Fahrer). لم يُنشأ شيء.',
+  'simrides.cal.error.noRides': 'تعذّر إنشاء أي رحلات لهذا الشهر. فضلًا تحقّق من تخطيط السائقين والمركبات والملاحظات. لم يُنشأ شيء.',
 };

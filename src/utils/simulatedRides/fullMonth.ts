@@ -531,6 +531,17 @@ export type FullMonthFailure =
        * use, instead of growing the set a step at a time; the month itself never reads it.
        */
       reached?: { labels: number; plannedShare: number };
+    }
+  | {
+      /**
+       * A calendar month produced no simulated completed ride, so its fares cannot be
+       * calibrated to the real Uber earnings (owner, 21.12.2026). `driver_configuration`
+       * when no driver has a usable hours range (missing Stundenlohn or Gehaltsspanne, so
+       * every driver is configuration_required); `other` for any other empty month. Replaces
+       * a raw throw out of calibrateTariffToTarget that reached the screen in English.
+       */
+      kind: 'no_simulated_rides';
+      reason: 'driver_configuration' | 'other';
     };
 
 interface Busy {
@@ -1172,6 +1183,15 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   let studyModeProvenance: Provenance['studyMode'] = null;
   let grossUpProvenance: GrossUpRecord | null = null;
   const studyTargetCents = pass.grossUp ? pass.grossUp.grossTargetCents : input.studyMode?.targetUmsatzCents ?? null;
+  // Calibration scales the fares to the month's real Uber earnings, which needs at least one
+  // simulated completed ride. When the plan produced none — most often because no driver has a
+  // usable hours range (no Stundenlohn or Gehaltsspanne, so every driver is configuration_required)
+  // — refuse with a clear reason instead of throwing deep inside calibrateTariffToTarget, whose
+  // English message used to reach the screen (owner, 21.12.2026). Byte-identical for any month
+  // that has rides, so no generator version bump and the goldens are untouched.
+  if (completedRides === 0 && input.studyMode?.enabled && studyTargetCents !== null && studyTargetCents > 0) {
+    return { ok: false, failure: { kind: 'no_simulated_rides', reason: driverPlans.some(p => p.planned) ? 'other' : 'driver_configuration' } };
+  }
   if (input.studyMode?.enabled && studyTargetCents !== null && studyTargetCents > 0) {
     const calibratedTariff = calibrateTariffToTarget(DEFAULT_BASE_TARIFF, month, studyTargetCents);
     applyCalibratedTariff(month, calibratedTariff);

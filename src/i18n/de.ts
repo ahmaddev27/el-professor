@@ -8222,4 +8222,8 @@ export const de = {
   'notes.deleteForce.confirm': 'Entbinden und löschen',
   'notes.deleteForce.one':     'Diese Notiz schützt 1 Fahrt im Fahrtenbuch; die Fahrt wird von der Notiz entbunden und die Notiz anschließend gelöscht.',
   'notes.deleteForce.other':   'Diese Notiz schützt {count} Fahrten im Fahrtenbuch; sie werden von der Notiz entbunden und die Notiz anschließend gelöscht.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noDriverHours': 'Kein Fahrer hat einen Stundenrahmen. Bitte auf der Fahrer-Seite Stundenlohn und Gehaltsspanne (Min-/Max-Gehalt) eintragen. Es wurde nichts erzeugt.',
+  'simrides.cal.error.noRides':       'Für diesen Monat konnten keine Fahrten erzeugt werden. Bitte Fahrerplanung, Fahrzeuge und Notizen prüfen. Es wurde nichts erzeugt.',
 } as const;
