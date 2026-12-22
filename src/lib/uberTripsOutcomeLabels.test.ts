@@ -23,11 +23,14 @@ describe('parseUnknownStatusDetail', () => {
 });
 
 describe('the documented words and the tone', () => {
-  it('names the five documented words and nothing else', () => {
-    for (const w of ['delivery_failed', 'fare_split', 'failed', 'payment_failed', 'reserved']) {
+  it('names the two documented words and nothing else', () => {
+    for (const w of ['payment_failed', 'reserved']) {
       expect(isDocumentedUnruledWord(w), w).toBe(true);
     }
-    for (const w of ['refunded', 'completed', 'rider_cancelled', 'Failed', '']) expect(isDocumentedUnruledWord(w), w).toBe(false);
+    // The three failed/split words are ruled now (20261222120000), so they are no longer documented-but-unruled.
+    for (const w of ['delivery_failed', 'fare_split', 'failed', 'refunded', 'completed', 'rider_cancelled', 'Reserved', '']) {
+      expect(isDocumentedUnruledWord(w), w).toBe(false);
+    }
   });
 
   it('a held day is a caution, not a failure', () => {
