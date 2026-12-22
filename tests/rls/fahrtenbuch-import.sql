@@ -244,8 +244,10 @@ BEGIN
     NOT EXISTS (SELECT 1 FROM pg_policies
                  WHERE schemaname = 'public' AND tablename = 'fahrtenbuch_trips' AND cmd = 'UPDATE'));
 
-  PERFORM _fi_ok('shape: fourteen fahrtenbuch helpers in app_private',
-    (SELECT count(*) = 14 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  -- Sixteen since 20261222140000 added fahrtenbuch_match_driver and
+  -- fahrtenbuch_backfill_pull_driver (the pulled-trip driver link).
+  PERFORM _fi_ok('shape: sixteen fahrtenbuch helpers in app_private',
+    (SELECT count(*) = 16 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'app_private' AND p.proname LIKE 'fahrtenbuch\_%'));
 
   FOR v_fn IN
