@@ -244,8 +244,10 @@ BEGIN
     NOT EXISTS (SELECT 1 FROM pg_policies
                  WHERE schemaname = 'public' AND tablename = 'fahrtenbuch_trips' AND cmd = 'UPDATE'));
 
-  PERFORM _fi_ok('shape: fourteen fahrtenbuch helpers in app_private',
-    (SELECT count(*) = 14 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  -- Sixteen since 20261222140000 added fahrtenbuch_match_driver and
+  -- fahrtenbuch_backfill_pull_driver (the pulled-trip driver link).
+  PERFORM _fi_ok('shape: sixteen fahrtenbuch helpers in app_private',
+    (SELECT count(*) = 16 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'app_private' AND p.proname LIKE 'fahrtenbuch\_%'));
 
   FOR v_fn IN
@@ -273,11 +275,14 @@ END $$;
 DO $$
 DECLARE
   c_message CONSTANT text := 'ERR P0001 fahrtenbuch_trips: immutable fields cannot be modified after insert.';
-  -- 20260606035519's 21, then the eleven 20260922100000 adds.
+  -- 20260606035519's 21, then the eleven 20260922100000 adds. original_driver_id
+  -- left this blanket "any change refused" list when 20261222140000 made it
+  -- fill-once (NULL -> value allowed once); its fill-once semantics are probed in
+  -- tests/rls/uber-pull-link-driver.sql.
   c_old CONSTANT text[] := ARRAY[
     'trip_date', 'start_time', 'end_time', 'duration_minutes', 'car_id', 'car_identifier',
     'route_start', 'route_end', 'description', 'price_amount', 'cash_amount', 'online_amount',
-    'tip_amount', 'action_amount', 'raw_data_json', 'original_driver_id', 'original_driver_name',
+    'tip_amount', 'action_amount', 'raw_data_json', 'original_driver_name',
     'import_id', 'company_id', 'source_status', 'is_canceled'];
   c_new CONSTANT text[] := ARRAY[
     'start_at', 'end_at', 'time_zone', 'time_source', 'trip_status', 'needs_review',
