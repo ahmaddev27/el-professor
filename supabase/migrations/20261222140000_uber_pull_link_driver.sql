@@ -62,24 +62,30 @@ REVOKE ALL ON FUNCTION app_private.fahrtenbuch_match_driver(uuid, text)
 
 -- ─── A. fill the driver at insert, for the pull writer only ──────────────────
 
--- SECURITY INVOKER: current_user is the caller's role. The sanctioned writer is
--- fahrtenbuch_uber_trips_apply, a SECURITY DEFINER function owned by
--- supabase_admin, so this runs as supabase_admin during a pull and reaches
--- app_private. A client insert carrying a uber_trip_uuid is a forgery the next
--- trigger (fahrtenbuch_trips_refuse_pull_forgery) refuses; this returns early
--- for an API role and never touches app_private for it.
+-- SECURITY DEFINER, owned by supabase_admin, so the body may name app_private.
+-- The assertions.sql catalogue rule forbids a SECURITY INVOKER function an API
+-- role can reach from naming a schema that role cannot use (the PR #117 class):
+-- an INVOKER trigger here would be refused 42501 the moment an authenticated
+-- caller inserted a trip, and the kit refuses the pattern even behind a
+-- current_user guard. A definer sidesteps it and keeps the one shared match
+-- rule (no inlined duplicate that could drift from the backfill's).
+--
+-- This cannot be abused by an API role: the WHEN clause fires only for a pulled,
+-- unlinked trip (uber_trip_uuid set, original_driver_id NULL), and
+-- fahrtenbuch_trips_refuse_pull_forgery refuses any API role inserting such a
+-- row. The only writer that reaches it is fahrtenbuch_uber_trips_apply (itself a
+-- SECURITY DEFINER function owned by supabase_admin). The body reads only the
+-- row's own company and name and writes only NEW; it is a BEFORE INSERT trigger
+-- with no other side effect.
 CREATE OR REPLACE FUNCTION public.fahrtenbuch_trips_fill_pull_driver()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  c_api_roles CONSTANT text[] := ARRAY['anon', 'authenticated', 'service_role'];
   v_drv uuid;
 BEGIN
-  IF current_user::text = ANY (c_api_roles) THEN
-    RETURN NEW;
-  END IF;
   v_drv := app_private.fahrtenbuch_match_driver(NEW.company_id, NEW.original_driver_name);
   IF v_drv IS NOT NULL THEN
     NEW.original_driver_id := v_drv;
@@ -90,6 +96,11 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+-- A trigger function cannot be called directly, but revoke anyway to match the
+-- SECURITY DEFINER discipline.
+REVOKE ALL ON FUNCTION public.fahrtenbuch_trips_fill_pull_driver()
+  FROM PUBLIC, anon, authenticated, service_role;
 
 DROP TRIGGER IF EXISTS tg_fahrtenbuch_trips_fill_pull_driver ON public.fahrtenbuch_trips;
 CREATE TRIGGER tg_fahrtenbuch_trips_fill_pull_driver
@@ -210,7 +221,8 @@ DO $$
 DECLARE
   v_def text := pg_get_functiondef('public.protect_fahrtenbuch_immutable_fields()'::regprocedure);
 BEGIN
-  -- A. the fill trigger exists, BEFORE INSERT, and is SECURITY INVOKER.
+  -- A. the fill trigger exists, BEFORE INSERT, and is SECURITY DEFINER (so its
+  -- body may name app_private without tripping assertions.sql's catalogue rule).
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger g
      WHERE g.tgrelid = 'public.fahrtenbuch_trips'::regclass
@@ -221,8 +233,8 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'self-check: the fill trigger is missing or not BEFORE INSERT';
   END IF;
-  IF (SELECT prosecdef FROM pg_proc WHERE oid = 'public.fahrtenbuch_trips_fill_pull_driver()'::regprocedure) THEN
-    RAISE EXCEPTION 'self-check: the fill trigger function must be SECURITY INVOKER';
+  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.fahrtenbuch_trips_fill_pull_driver()'::regprocedure) THEN
+    RAISE EXCEPTION 'self-check: the fill trigger function must be SECURITY DEFINER';
   END IF;
 
   -- B. the driver is fill-once; every other column is still refused on any change.
