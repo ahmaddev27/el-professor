@@ -268,7 +268,13 @@ export function useFahrtenbuch() {
       const { data, error } = await supabase
         .from('fahrtenbuch_imports')
         .select('*')
+        // Ordered by the operating month the data is about, newest first — not by
+        // when the pull ran. A late pull of an older month (e.g. a September
+        // backfill run today) must still sort below December, never above it.
+        // imported_at only breaks ties between two imports of the same month.
         .eq('company_id', companyId)
+        .order('year', { ascending: false })
+        .order('month', { ascending: false })
         .order('imported_at', { ascending: false });
       if (error) throw error;
       const rows = (data as FahrtenbuchImport[]) || [];

@@ -160,10 +160,10 @@ describe('the Uber trips pull raw record', () => {
 
 describe('the status rule: the writer and the edge job agree', () => {
   const contractBody = between(CONTRACT.text, 'FUNCTION app_private.uber_trip_contract_valid', 'FUNCTION app_private.uber_trip_valid');
-  const validBody = between(VALID.text, 'FUNCTION app_private.uber_trip_valid', 'REVOKE ALL ON FUNCTION app_private.uber_trip_contract_valid');
+  const validBody = between(VALID.text, 'FUNCTION app_private.uber_trip_valid', 'REVOKE ALL ON FUNCTION app_private.uber_trip_valid');
 
   it('is read from the newest migration that defines each function', () => {
-    expect(VALID.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
+    expect(VALID.file).toBe('20261222120000_uber_trips_rule_failed_statuses.sql');
     expect(CONTRACT.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
     expect(RAW.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
     expect(SUSPECT.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
@@ -177,26 +177,29 @@ describe('the status rule: the writer and the edge job agree', () => {
     expect(isStorableTripStatus('x'.repeat(TRIP_STATUS_MAX_CODEPOINTS + 1))).toBe(false);
   });
 
-  it('the vocabulary is exactly the three words, on top of the contract', () => {
+  it('the vocabulary is exactly the six ruled words, on top of the contract', () => {
     expect(validBody).toContain('app_private.uber_trip_contract_valid(t)');
-    expect(validBody).toContain("IN ('completed', 'rider_cancelled', 'driver_cancelled')");
-    expect([...validBody.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).filter((w) => w.includes('_') || w === 'completed'))
-      .toEqual([...KNOWN_TRIP_STATUSES]);
-    expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
+    expect(validBody).toContain("IN ('completed', 'rider_cancelled', 'driver_cancelled', 'delivery_failed', 'failed', 'fare_split')");
+    // Read the IN-list itself, so a word without an underscore (failed) is not dropped.
+    const inList = between(validBody, "IN (", ')');
+    expect([...inList.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual([...KNOWN_TRIP_STATUSES]);
+    expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled', 'delivery_failed', 'failed', 'fare_split']);
   });
 
-  it('control: a vocabulary with a fourth word, or none, is caught', () => {
-    const more = validBody.replace("'driver_cancelled')", "'driver_cancelled', 'refunded')");
+  it('control: a vocabulary with a seventh word, or none, is caught', () => {
+    const more = validBody.replace("'fare_split')", "'fare_split', 'refunded')");
     expect(more).not.toBe(validBody);
-    expect(more).not.toContain("IN ('completed', 'rider_cancelled', 'driver_cancelled')");
+    expect(more).not.toContain("IN ('completed', 'rider_cancelled', 'driver_cancelled', 'delivery_failed', 'failed', 'fare_split')");
     const none = validBody.replace('app_private.uber_trip_contract_valid(t)', 'true');
     expect(none).not.toContain('app_private.uber_trip_contract_valid(t)');
   });
 
-  it('the apply names the three words once, as completed and the two cancellations', () => {
+  it('the apply reads completed and the two named cancellations by name', () => {
     const apply = VALID.text.slice(VALID.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
     expect(apply).toContain("v_t ->> 'status' IN ('rider_cancelled', 'driver_cancelled')");
     expect(apply).toContain("v_t ->> 'status' = 'completed'");
+    // is_canceled follows NOT completed, so a newly-ruled cancellation stores consistently.
+    expect(apply).toContain("v_raw ->> 'Fahrtstatus', NOT v_completed, v_row.idx::integer");
   });
 
   const suspectBody = between(SUSPECT.text, 'FUNCTION app_private.uber_trip_status_suspect', 'REVOKE ALL ON FUNCTION app_private.uber_trip_status_suspect');

@@ -60,8 +60,18 @@ export type DayReason = typeof DAY_REASONS[number];
  * The statuses the pull has a rule for. Any other word passes the contract
  * (a non-blank string) but has no rule: the day that holds one is held back
  * and settled `unknown_status` (20261209120000), never stored.
+ *
+ * completed is stored as a completed ride; the five cancellations are stored
+ * as a cancellation. The three failed/split words (delivery_failed, failed,
+ * fare_split) describe an order that produced no completed ride, so each is
+ * stored as a cancellation exactly like the two known cancellations — Storniert,
+ * is_canceled true, the fee in Fahrpreis, no clock times, the word kept verbatim
+ * in uber_trip_status — and flagged needs_review only for status_suspect, never
+ * unknown_status, which the pulled path must not write (20261222120000).
  */
-export const KNOWN_TRIP_STATUSES = ['completed', 'rider_cancelled', 'driver_cancelled'] as const;
+export const KNOWN_TRIP_STATUSES = [
+  'completed', 'rider_cancelled', 'driver_cancelled', 'delivery_failed', 'failed', 'fare_split',
+] as const;
 /** A status longer than this, counted in code points as the writer does, breaks the contract. */
 export const TRIP_STATUS_MAX_CODEPOINTS = 64;
 /** The whitespace set the writer's blank test uses: space, tab, newline, return, form feed, vertical tab. */
@@ -75,10 +85,13 @@ export function isRuledTripStatus(status: string): boolean {
  * The other statuses Uber documents (REPORT_TYPE_TRIP_ACTIVITY on
  * https://developer.uber.com/docs/vehicles/references/api/v1/vehicle-suppliers/suppliers/performance-based-reports-fleet).
  * They have no rule until the owner says what the word means; the card
- * tells them apart from a word Uber does not document.
+ * tells them apart from a word Uber does not document. delivery_failed,
+ * failed and fare_split were moved into the ruled set in 20261222120000, so
+ * only payment_failed and reserved — neither of which occurs in Reidey's
+ * data — remain documented but unruled.
  */
 export const DOCUMENTED_UNRULED_STATUSES = [
-  'delivery_failed', 'fare_split', 'failed', 'payment_failed', 'reserved',
+  'payment_failed', 'reserved',
 ] as const;
 
 /** A status the writer accepts: a non-blank string of at most 64 code points. */

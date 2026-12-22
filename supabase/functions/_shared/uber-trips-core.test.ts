@@ -182,9 +182,11 @@ describe('parseTripsBody', () => {
     expect(parse(body([trip({ status: 'x'.repeat(65) })])).ok).toBe(false);
   });
 
-  it('knows the three named statuses and no other', () => {
-    expect(KNOWN_TRIP_STATUSES).toEqual(['completed', 'rider_cancelled', 'driver_cancelled']);
+  it('knows the six named statuses and no other', () => {
+    expect(KNOWN_TRIP_STATUSES).toEqual(
+      ['completed', 'rider_cancelled', 'driver_cancelled', 'delivery_failed', 'failed', 'fare_split']);
     expect(isRuledTripStatus('completed')).toBe(true);
+    expect(isRuledTripStatus('delivery_failed')).toBe(true);
     expect(isRuledTripStatus('canceled')).toBe(false);
   });
 
@@ -343,7 +345,7 @@ describe('a status without a rule holds its day (20261209120000)', () => {
     expect(unknownStatusDetail(held.get('2026-12-02')!)).toBe('2|refunded');
   });
 
-  it('the three ruled words never hold', () => {
+  it('the six ruled words never hold', () => {
     for (const status of KNOWN_TRIP_STATUSES) expect(unruledStatusByDay([at(1, { status })]).size).toBe(0);
   });
 
@@ -351,8 +353,8 @@ describe('a status without a rule holds its day (20261209120000)', () => {
     expect(unknownStatusDetail({ count: 3, word: 'a|b' })).toBe('3|a b');
   });
 
-  it('the documented words are exactly the five and none is ruled', () => {
-    expect([...DOCUMENTED_UNRULED_STATUSES]).toEqual(['delivery_failed', 'fare_split', 'failed', 'payment_failed', 'reserved']);
+  it('the documented words are exactly the two and none is ruled', () => {
+    expect([...DOCUMENTED_UNRULED_STATUSES]).toEqual(['payment_failed', 'reserved']);
     for (const w of DOCUMENTED_UNRULED_STATUSES) expect((KNOWN_TRIP_STATUSES as readonly string[]).includes(w)).toBe(false);
   });
 

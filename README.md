@@ -19,6 +19,7 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 
 ## Waiting on the owner
 
+- Promoting the Uber-trips status fix to production, to unblock the September–November Fahrtenbuch backfill. The trips pull held a whole operating day fail-closed when a ride carried a status word with no rule (`delivery_failed`, `failed`, `fare_split`), so those days never imported and the backfill stalled. Once promoted, every connected company's missing days from 01.09.2026 fill in progressively over the morning runs — not instantly, and only days Uber still returns (details in [HANDOFF.md](HANDOFF.md)).
 - Two flags on the host's nightly backup, so the simulator's shared cache rows stay out of the dump (PR #541; the exact line is in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - Switching on the simulator cache pre-warmer on staging: copy the script to the host, set the flag, install the one-line cron (the steps are in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).

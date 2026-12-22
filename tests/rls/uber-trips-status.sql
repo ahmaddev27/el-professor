@@ -119,7 +119,7 @@ DECLARE
   co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
   d  constant text := '2026-07-06';
   v_sql text := 'SELECT public.fahrtenbuch_uber_trips_apply(%L, DATE ''2026-07-06'', DATE ''2026-07-06'', ARRAY[DATE ''2026-07-06''], %L::jsonb)';
-  v_words text[] := ARRAY['refunded', 'reserved', 'fare_split', 'delivery_failed', 'failed', 'payment_failed', 'Completed'];
+  v_words text[] := ARRAY['refunded', 'reserved', 'payment_failed', 'Completed'];
   v_before text; v_res text; i int;
 BEGIN
   FOR i IN 1 .. cardinality(v_words) LOOP
@@ -197,6 +197,55 @@ BEGIN
   PERFORM _utk_ok('ruled: driver_cancelled is cancelled, Storniert, the word verbatim',
     v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
     AND v_t.source_status = 'Storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'driver_cancelled');
+END $$;
+
+-- ─── 3b. the three failed/split words store as a plain cancellation ──────────
+
+-- delivery_failed, failed and fare_split are ruled since 20261222120000: each is
+-- stored exactly as the two named cancellations — trip_status cancelled,
+-- is_canceled true, Storniert, no clock times, the word kept verbatim in
+-- uber_trip_status — and never carries the review reason unknown_status (section
+-- 4 pins that no pulled row does). status_suspect is gated to the two named
+-- cancellations, so these words are never flagged even with completion traces.
+DO $$
+DECLARE
+  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  d  constant text := '2026-06-13';
+  r jsonb; v_t public.fahrtenbuch_trips;
+BEGIN
+  r := public.fahrtenbuch_uber_trips_apply(co, DATE '2026-06-13', DATE '2026-06-13',
+    ARRAY[DATE '2026-06-13'], jsonb_build_array(
+      -- delivery_failed and failed: dispatched, never started, a fee, no times.
+      _utk_trip('55555555-5555-4555-8555-5555555555b1', 'delivery_failed', d || ' 10:00:00', NULL,
+                '{"distance_km": null}'),
+      _utk_trip('55555555-5555-4555-8555-5555555555b2', 'failed', d || ' 11:00:00', NULL,
+                '{"distance_km": null}'),
+      -- fare_split: carries both clock times, a fee and a distance; a named
+      -- cancellation with this shape would be status_suspect, but this word is
+      -- not one, so it must store unflagged.
+      _utk_trip('55555555-5555-4555-8555-5555555555b3', 'fare_split', d || ' 12:00:00', d || ' 12:05:00')));
+  PERFORM _utk_ok('ruled failed/split: the day stores all three',
+    r -> 'days' -> 0 ->> 'outcome' = 'imported' AND (r -> 'days' -> 0 ->> 'inserted')::int = 3
+    AND (r -> 'days' -> 0 ->> 'needs_review')::int = 0);
+
+  v_t := _utk_row('55555555-5555-4555-8555-5555555555b1');
+  PERFORM _utk_ok('ruled: delivery_failed is cancelled, Storniert, unflagged, the word verbatim, no times',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND NOT v_t.needs_review
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert' AND v_t.source_status = 'Storniert'
+    AND v_t.raw_data_json ->> 'uber_trip_status' = 'delivery_failed'
+    AND v_t.start_at IS NULL AND v_t.end_at IS NULL AND v_t.plausibility_status = 'canceled');
+  v_t := _utk_row('55555555-5555-4555-8555-5555555555b2');
+  PERFORM _utk_ok('ruled: failed is cancelled, Storniert, unflagged, the word verbatim',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND NOT v_t.needs_review
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert' AND v_t.source_status = 'Storniert'
+    AND v_t.raw_data_json ->> 'uber_trip_status' = 'failed');
+  v_t := _utk_row('55555555-5555-4555-8555-5555555555b3');
+  PERFORM _utk_ok('ruled: fare_split with completion traces is still cancelled and unflagged (suspect is gated to the two named words)',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND NOT v_t.needs_review
+    AND NOT ('status_suspect' = ANY (v_t.review_reasons))
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
+    AND v_t.raw_data_json ->> 'uber_trip_status' = 'fare_split'
+    AND v_t.start_at IS NULL AND v_t.end_at IS NULL);
 END $$;
 
 -- ─── 4. no pulled row is unknown ────────────────────────────────────────────
