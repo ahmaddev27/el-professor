@@ -1567,7 +1567,6 @@ export const en: PartialDictionary = {
   'fleet.planningActive':                  'Planning active',
   'fleet.planningEnabled':                 'Active for planning',
   'fleet.planningFullSalary':              'Full salary (all on the bank)',
-  'fleet.planningFullSalaryHint':          'Planning targets the full computed monthly salary (Uber month). Min/Max are ignored.',
   'fleet.planningPriority':                'Planning priority',
   'fleet.planningPriorityHint':            'Lower number = higher priority',
   'fleet.planningSettings':                'Planning settings',
@@ -8160,4 +8159,11 @@ export const en: PartialDictionary = {
   'import.typedNote.one':   '{count} vehicle type filled in from Reidey.',
   'import.typedNote.other': '{count} vehicle types filled in from Reidey.',
   'import.update.typed':    'Vehicle type filled in',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.bankSalaryFullHint':  'Everything earned goes to the bank: planning targets the full computed monthly salary (Uber month).',
+  'fleet.bankSalaryRange':     'Salary range (min–max)',
+  'fleet.bankSalaryRangeHint': 'The bank salary stays between the minimum and maximum, even when more was earned.',
+  'fleet.bankSalaryTitle':     'Salary paid to the bank',
+  'fleet.hourlyRateBothHint':  'Turns the salary into hours, for both alternatives.',
 };

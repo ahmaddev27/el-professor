@@ -1591,7 +1591,6 @@ export const de = {
   'fleet.planningActive':                  'Planung aktiv',
   'fleet.planningEnabled':                 'Für Planung aktiv',
   'fleet.planningFullSalary':              'Volles Gehalt (alles auf die Bank)',
-  'fleet.planningFullSalaryHint':          'Die Planung zielt auf das volle berechnete Monatsgehalt (Uber-Monat). Min/Max werden ignoriert.',
   'fleet.planningPriority':                'Planungspriorität',
   'fleet.planningPriorityHint':            'Niedrigere Zahl = höhere Priorität',
   'fleet.planningSettings':                'Planungseinstellungen',
@@ -8234,4 +8233,11 @@ export const de = {
   'import.typedNote.one':   '{count} Fahrzeugtyp aus Reidey ergänzt.',
   'import.typedNote.other': '{count} Fahrzeugtypen aus Reidey ergänzt.',
   'import.update.typed':    'Fahrzeugtyp ergänzt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'fleet.bankSalaryFullHint':  'Alles, was verdient wurde, geht auf die Bank: Die Planung zielt auf das volle berechnete Monatsgehalt (Uber-Monat).',
+  'fleet.bankSalaryRange':     'Gehaltsspanne (Min–Max)',
+  'fleet.bankSalaryRangeHint': 'Das Bankgehalt bleibt zwischen Mindest- und Höchstgehalt, auch wenn mehr verdient wurde.',
+  'fleet.bankSalaryTitle':     'Gehalt auf die Bank',
+  'fleet.hourlyRateBothHint':  'Rechnet das Gehalt in Stunden um, bei beiden Varianten.',
 } as const;

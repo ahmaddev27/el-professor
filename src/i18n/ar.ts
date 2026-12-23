@@ -1505,7 +1505,6 @@ export const ar: PartialDictionary = {
   'fleet.planningActive': 'التخطيط مفعّل',
   'fleet.planningEnabled': 'مفعّل للتخطيط',
   'fleet.planningFullSalary': 'الراتب الكامل (كله على البنك)',
-  'fleet.planningFullSalaryHint': 'تستهدف الخطة كامل الراتب الشهري المحسوب (شهر أوبر). يتم تجاهل الحد الأدنى/الأقصى.',
   'fleet.planningPriority': 'أولوية التخطيط',
   'fleet.planningPriorityHint': 'الرقم الأقل = أولوية أعلى',
   'fleet.planningSettings': 'إعدادات التخطيط',
@@ -7747,4 +7746,9 @@ export const ar: PartialDictionary = {
   'import.typedNote.one': 'أُضيف نوع مركبة (Fahrzeugtyp) من Reidey: {count}.',
   'import.typedNote.other': 'أنواع المركبات (Fahrzeugtyp) المضافة من Reidey: {count}.',
   'import.update.typed': 'أُضيف نوع المركبة (Fahrzeugtyp)',
+  'fleet.bankSalaryFullHint': 'كل ما تم كسبه يذهب إلى البنك: تستهدف الخطة كامل الراتب الشهري المحسوب (شهر أوبر).',
+  'fleet.bankSalaryRange': 'نطاق الراتب (الحد الأدنى والأقصى)',
+  'fleet.bankSalaryRangeHint': 'يبقى راتب البنك بين الحد الأدنى والأقصى، حتى لو كان المكتسب أكثر.',
+  'fleet.bankSalaryTitle': 'الراتب المحوّل إلى البنك',
+  'fleet.hourlyRateBothHint': 'يحوّل الراتب إلى ساعات، في كلا الخيارين.',
 };
