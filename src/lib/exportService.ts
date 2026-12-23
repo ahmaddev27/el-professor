@@ -15,7 +15,7 @@
  * was unreachable. They no longer do: the rows are still in the page, but the
  * service is a separate round trip.
  */
-import type { WorkbookPayload } from './workbookContract';
+import type { StyledWorkbookPayload, WorkbookPayload } from './workbookContract';
 
 export type ExportFailureKind =
   | 'unreachable' // fetch failed, or the gateway/service answered 502/503/504
@@ -88,7 +88,10 @@ function endpoint(baseUrl?: string): string {
 }
 
 /** Posts the payload and answers the workbook, or throws an ExportServiceError. */
-export async function fetchWorkbook(payload: WorkbookPayload, deps: ExportServiceDeps = {}): Promise<Blob> {
+export async function fetchWorkbook(
+  payload: WorkbookPayload | StyledWorkbookPayload,
+  deps: ExportServiceDeps = {},
+): Promise<Blob> {
   const getToken = deps.getAccessToken ?? currentAccessToken;
   const refresh = deps.refreshSession ?? refreshedSession;
   const body = JSON.stringify(payload);

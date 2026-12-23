@@ -8156,4 +8156,10 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'import.typedNote': '{typed} vehicle types filled in from Reidey.',
   'simrides.cal.error.noOpenDay': 'No day to simulate: real rides are never overwritten, and days without Uber earnings are not simulated. Driver-days with real rides (import or Uber pull): {realTrips} · without Uber earnings: {noUber} · blocked for other reasons (weekday, absence, working-time window): {other}. The real rides are in the Fahrtenbuch under Dokumente. Nothing was generated.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'export.reason.unsupported_version': 'this page is out of date, please reload it',
+  'ui.export.letterhead.vatId':        'VAT ID {id}',
+  'ui.export.meta.createdOn':          'Created on {date}',
+  'ui.export.pageLabel':               'Page {page} of {pages}',
 };
