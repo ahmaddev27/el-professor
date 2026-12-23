@@ -8229,4 +8229,5 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'import.typedNote': '{typed} Fahrzeugtypen aus Reidey ergänzt.',
+  'simrides.cal.error.noOpenDay': 'Kein Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
 } as const;

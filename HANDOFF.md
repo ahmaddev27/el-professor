@@ -2,7 +2,24 @@
 
 Last updated: **23.12.2026**
 
-- **23.12.2026 (latest) — an empty `cars.fahrzeugtyp` is filled from Reidey's make and model** (branch `fix/fahrzeugtyp-from-reidey`, into `staging`; migration `20261223100000`; no `SCHEMA_EPOCH` bump, everything additive).
+- **23.12.2026 (latest): when every day of a study-mode month already holds real trips, the simulator now says so instead of reporting missing driver hours** (branch `fix/sim-no-open-day`, into `staging`). No migration, no generator change, no version bump.
+  - **The defect.** A customer company had entered every driver's hours by hand, and "Fahrten erzeugen" still said "no driver hours".
+    - Every driver-day of that month either held real trips (an import or the Uber pull) or had no Uber earnings. So every driver plan was `no_eligible_day`, and nothing was left to simulate.
+    - The refusal read `driverPlans.some(p => p.planned) ? 'other' : 'driver_configuration'`, so any month with no planned driver blamed the configuration.
+  - **The fix.** `noRidesReason(plans)` in `src/utils/simulatedRides/fullMonth.ts` decides:
+    - any planned driver → `other`;
+    - no driver left after `inactive` and `planning_disabled` → `driver_configuration`;
+    - every remaining driver `no_eligible_day` → `no_open_day`, with the driver-days counted (`realTrips`, `noUberActivity`, `other`);
+    - every remaining driver `configuration_required` → `driver_configuration`;
+    - a mix → `other`.
+  - **The screen.** `SimulatedRidesPage` maps `no_open_day` to `simrides.cal.error.noOpenDay` (de, en and ar) with the three counts (`FULL_MONTH_FAILURE_VARS`).
+  - **The rule it explains is unchanged**: no simulation over imported or pulled trips.
+  - **On that company's data:** September to December are covered by real or pulled trips, so there is nothing to simulate there. June to August can be simulated.
+  - **Checks.**
+    - `fullMonth.test.ts` has six new tests, including an integration test in which a month whose every day holds a real trip is refused as `no_open_day`. With the old ternary restored, that integration test fails.
+    - The page, calendar, i18n and arrow suites pass: 11 files, 163 tests.
+    - Both ratchets are at their baseline.
+- **23.12.2026 — an empty `cars.fahrzeugtyp` is filled from Reidey's make and model** (branch `fix/fahrzeugtyp-from-reidey`, into `staging`; migration `20261223100000`; no `SCHEMA_EPOCH` bump, everything additive).
   - Reidey adds nullable string keys `make` and `model` per vehicle; an old Reidey sends neither and nothing changes. `partner_vehicle_roster_apply` reads them only as JSON strings, trims, joins with one space, caps at 80 and then trims; empty is NULL; a NULL never replaces the stored `partner_vehicle_links.proposed_fahrzeugtyp`.
   - `app_private.partner_vehicle_fill_fahrzeugtyp(company)` copies it to linked cars only where `cars.fahrzeugtyp IS NULL`. Called by the roster apply and `partner_vehicles_import`, whose answer gains `typed`; the update card says how many.
   - The edge function passes the page through untouched, so it needed no change. The Fahrtenbuch upload creates no car and sets no `fahrzeugtyp`.
