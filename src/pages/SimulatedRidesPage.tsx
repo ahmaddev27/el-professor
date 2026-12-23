@@ -20,7 +20,7 @@ import { loadSimulationSettings, saveSimulationSettings, type CompanySimulationS
 import { createTravelRouteClient } from '../lib/travelRouteClient';
 import { loadCompanyDrivers, loadSettings } from '../lib/tripAnalysisClient';
 import type { CompanyDriver } from '../lib/tripAnalysisView';
-import type { TranslationKey } from '../i18n';
+import type { TranslationKey, TranslationVars } from '../i18n';
 import { engineText } from '../i18n/engineMessage';
 import type { SimulationTenantSettings } from '../utils/simulatedRides/tenantSettings';
 import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
@@ -92,11 +92,22 @@ const FULL_MONTH_FAILURE_KEY = (failure: FullMonthFailure): TranslationKey => {
   if (failure.kind === 'month_out_of_range') return 'simrides.cal.error.month';
   if (failure.kind === 'address_pool_too_small') return 'simrides.cal.error.poolSmall';
   if (failure.kind === 'no_simulated_rides') {
+    if (failure.reason === 'no_open_day' && failure.days) return 'simrides.cal.error.noOpenDay';
     return failure.reason === 'driver_configuration'
       ? 'simrides.cal.error.noDriverHours'
       : 'simrides.cal.error.noRides';
   }
   return 'simrides.cal.error.settings';
+};
+
+// The counts the no-open-day sentence names, so the operator sees why every day was closed (23.12.2026).
+const FULL_MONTH_FAILURE_VARS = (failure: FullMonthFailure): TranslationVars | undefined => {
+  if (failure.kind !== 'no_simulated_rides' || failure.reason !== 'no_open_day' || !failure.days) return undefined;
+  return {
+    realTrips: String(failure.days.realTrips),
+    noUber: String(failure.days.noUberActivity),
+    other: String(failure.days.other),
+  };
 };
 
 const monthBounds = (year: number, month: number): { first: string; last: string } => {
@@ -393,7 +404,7 @@ export default function SimulatedRidesPage() {
         const cityHasNoMore = outcome.failure.kind === 'address_pool_too_small' && sourcing.poolDrawnInFull;
         throw new Error(cityHasNoMore
           ? t('simrides.cal.error.cityTooSmall', { count: String(sourcing.points.length) })
-          : t(FULL_MONTH_FAILURE_KEY(outcome.failure)));
+          : t(FULL_MONTH_FAILURE_KEY(outcome.failure), FULL_MONTH_FAILURE_VARS(outcome.failure)));
       }
       setCalendarResult(await completeRouteChecks(outcome.result, sourcing.travel, {
         router: createTravelRouteClient({}, 'sim'), storage: typeof window === 'undefined' ? null : window.localStorage,

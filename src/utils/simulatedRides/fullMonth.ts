@@ -537,12 +537,58 @@ export type FullMonthFailure =
        * A calendar month produced no simulated completed ride, so its fares cannot be
        * calibrated to the real Uber earnings (owner, 21.12.2026). `driver_configuration`
        * when no driver has a usable hours range (missing Stundenlohn or Gehaltsspanne, so
-       * every driver is configuration_required); `other` for any other empty month. Replaces
-       * a raw throw out of calibrateTariffToTarget that reached the screen in English.
+       * every driver is configuration_required); `no_open_day` when every driver that could
+       * be planned had no day left to simulate, because each driver-day already holds a real
+       * trip (an import or the Uber pull) or carries no Uber earnings (owner, 23.12.2026),
+       * with the driver-day counts in `days`; `other` for any other empty month. Replaces a
+       * raw throw out of calibrateTariffToTarget that reached the screen in English.
        */
       kind: 'no_simulated_rides';
-      reason: 'driver_configuration' | 'other';
+      reason: 'driver_configuration' | 'no_open_day' | 'other';
+      /** Only for `no_open_day`: the candidate drivers' days by why they stayed closed. */
+      days?: NoOpenDayCounts;
     };
+
+/** The days of the drivers that could have been planned, by why none of them was open. */
+export interface NoOpenDayCounts {
+  /** Driver-days that already hold a real trip (an import or the Uber pull). */
+  realTrips: number;
+  /** Driver-days with no Uber earnings. */
+  noUberActivity: number;
+  /** Driver-days closed for any other reason (weekday, absence, working-time window, clock). */
+  other: number;
+}
+
+export type NoRidesReason =
+  | { reason: 'driver_configuration' | 'other' }
+  | { reason: 'no_open_day'; days: NoOpenDayCounts };
+
+/**
+ * Why a month whose plan produced no simulated completed ride produced none, read from the
+ * driver plans alone (owner, 23.12.2026). An inactive driver or one not to be planned is not
+ * a candidate; when no candidate remains, or every candidate lacks a usable hours range, the
+ * reason is the configuration. When every candidate has a usable range but no open day, the
+ * reason is `no_open_day`, with the candidates' days counted by status. Anything else (a
+ * planned driver, or a mix of the two) is `other`.
+ */
+export function noRidesReason(plans: readonly DriverMonthPlan[]): NoRidesReason {
+  if (plans.some(p => p.planned)) return { reason: 'other' };
+  const candidates = plans.filter(p => p.notPlannedReason !== 'inactive' && p.notPlannedReason !== 'planning_disabled');
+  if (candidates.length === 0) return { reason: 'driver_configuration' };
+  if (candidates.every(p => p.notPlannedReason === 'no_eligible_day')) {
+    const days: NoOpenDayCounts = { realTrips: 0, noUberActivity: 0, other: 0 };
+    for (const plan of candidates) {
+      for (const day of plan.days) {
+        if (day.status === 'real_trips') days.realTrips += 1;
+        else if (day.status === 'no_uber_activity') days.noUberActivity += 1;
+        else days.other += 1;
+      }
+    }
+    return { reason: 'no_open_day', days };
+  }
+  if (candidates.every(p => p.notPlannedReason === 'configuration_required')) return { reason: 'driver_configuration' };
+  return { reason: 'other' };
+}
 
 interface Busy {
   start: number;
@@ -1184,13 +1230,14 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   let grossUpProvenance: GrossUpRecord | null = null;
   const studyTargetCents = pass.grossUp ? pass.grossUp.grossTargetCents : input.studyMode?.targetUmsatzCents ?? null;
   // Calibration scales the fares to the month's real Uber earnings, which needs at least one
-  // simulated completed ride. When the plan produced none — most often because no driver has a
-  // usable hours range (no Stundenlohn or Gehaltsspanne, so every driver is configuration_required)
-  // — refuse with a clear reason instead of throwing deep inside calibrateTariffToTarget, whose
+  // simulated completed ride. When the plan produced none — because no driver has a usable hours
+  // range (no Stundenlohn or Gehaltsspanne, so every driver is configuration_required), or because
+  // every driver-day already holds a real trip or carries no Uber earnings (owner, 23.12.2026) —
+  // refuse with a clear reason instead of throwing deep inside calibrateTariffToTarget, whose
   // English message used to reach the screen (owner, 21.12.2026). Byte-identical for any month
   // that has rides, so no generator version bump and the goldens are untouched.
   if (completedRides === 0 && input.studyMode?.enabled && studyTargetCents !== null && studyTargetCents > 0) {
-    return { ok: false, failure: { kind: 'no_simulated_rides', reason: driverPlans.some(p => p.planned) ? 'other' : 'driver_configuration' } };
+    return { ok: false, failure: { kind: 'no_simulated_rides', ...noRidesReason(driverPlans) } };
   }
   if (input.studyMode?.enabled && studyTargetCents !== null && studyTargetCents > 0) {
     const calibratedTariff = calibrateTariffToTarget(DEFAULT_BASE_TARIFF, month, studyTargetCents);

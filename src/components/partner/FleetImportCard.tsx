@@ -249,7 +249,7 @@ function ImportOutcome({ scope, title, seen, result }: {
   scope: ImportScope; title: string; seen: number; result: Extract<LegOutcome, { status: 'done' }>['result'];
 }) {
   const { t } = useTranslation();
-  const nothing = result.created + result.linked + result.skipped.length === 0;
+  const nothing = result.created + result.linked + result.skipped.length + (result.typed ?? 0) === 0;
 
   return (
     <div className="space-y-3">
@@ -262,6 +262,9 @@ function ImportOutcome({ scope, title, seen, result }: {
               linked: String(result.linked),
               skipped: String(result.skipped.length),
             })}
+        {result.typed !== null && result.typed > 0
+          ? ` ${t('import.typedNote', { typed: String(result.typed) })}`
+          : ''}
       </Alert>
       <SkippedList scope={scope} skipped={result.skipped} />
     </div>

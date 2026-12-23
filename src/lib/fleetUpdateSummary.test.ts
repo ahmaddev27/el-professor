@@ -6,7 +6,7 @@ type Done = Extract<LegOutcome, { status: 'done' }>;
 const leg = (pull: Partial<Done['pull']>, result: Partial<Done['result']>): Done => ({
   scope: 'drivers', status: 'done', seen: 0,
   pull: { seen: null, new: null, departed: null, returned: null, truncated: false, ...pull },
-  result: { created: 1, linked: 2, pending: null, skipped: [], ...result },
+  result: { created: 1, linked: 2, pending: null, typed: null, skipped: [], ...result },
 } as Done);
 
 describe('updateFigures', () => {

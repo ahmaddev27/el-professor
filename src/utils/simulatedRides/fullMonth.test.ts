@@ -5,10 +5,12 @@ import {
   CALENDAR_MAX_WAIT_SECONDS,
   FULL_MONTH_GENERATOR_VERSION,
   generateFullMonth,
+  noRidesReason,
   type FullMonthDriver,
   type FullMonthInput,
   type FullMonthResult,
 } from './fullMonth';
+import type { DriverMonthPlan } from './driverMonthPlan';
 import { DEFAULT_OPTIONS } from './generator';
 import { DEFAULT_SIMULATION_TENANT_SETTINGS } from './tenantSettings';
 import type { GeoPoint, PoolAddress, SimRide } from './types';
@@ -323,7 +325,7 @@ describe('refusals of the input', () => {
     expect(generateFullMonth(input({ pool: POOL.slice(0, 7) }))).toEqual({ ok: false, failure: { kind: 'address_pool_too_small' } });
   });
 
-  // owner, 21.12.2026: no driver has a usable hours range (Khaled Alkeek had six
+  // owner, 21.12.2026: no driver has a usable hours range (a customer company had six
   // drivers with no Stundenlohn and no Gehaltsspanne), so the month produces no
   // completed ride and calibration cannot run. Refuse with a clear reason rather
   // than throwing the English string out of calibrateTariffToTarget.
@@ -372,5 +374,58 @@ describe('study mode (owner, 02.12.2026): one set of fares for every reader', ()
     const r = run({ seed: 99, studyMode: { enabled: false, targetUmsatzCents: 123456 } });
     expect(completedFareCents(r)).toBe(completedFareCents(plain));
     expect(r.provenance.studyMode).toMatchObject({ enabled: false, scaleFactor: null });
+  });
+});
+
+// owner, 23.12.2026: a company whose drivers carry a full hours range saw
+// "no driver hours" because every Uber-active driver-day already held a real
+// trip (the Uber pull fills the Fahrtenbuch), so no day was left to simulate.
+// The refusal now says which of the two it was, with the day counts.
+describe('why a study-mode month produced no ride', () => {
+  const plan = (
+    notPlannedReason: DriverMonthPlan['notPlannedReason'],
+    statuses: readonly string[] = [],
+    planned = false,
+  ): DriverMonthPlan => ({
+    planned,
+    notPlannedReason,
+    days: statuses.map(status => ({ status })),
+  }) as unknown as DriverMonthPlan;
+
+  it('a planned driver means something else stopped the month', () => {
+    expect(noRidesReason([plan(null, ['planned'], true), plan('no_eligible_day', ['real_trips'])])).toEqual({ reason: 'other' });
+  });
+
+  it('every candidate without an open day: real trips, no Uber earnings and the rest are counted', () => {
+    expect(noRidesReason([
+      plan('no_eligible_day', ['real_trips', 'real_trips', 'no_uber_activity', 'weekday_not_allowed']),
+      plan('no_eligible_day', ['real_trips', 'absent', 'no_uber_activity', 'window_too_short']),
+      plan('inactive', ['driver_not_planned', 'driver_not_planned']),
+    ])).toEqual({ reason: 'no_open_day', days: { realTrips: 3, noUberActivity: 2, other: 3 } });
+  });
+
+  it('every candidate without a usable hours range is the configuration', () => {
+    expect(noRidesReason([plan('configuration_required'), plan('configuration_required')])).toEqual({ reason: 'driver_configuration' });
+  });
+
+  it('no candidate at all (only inactive or not planned drivers) stays the configuration', () => {
+    expect(noRidesReason([plan('inactive'), plan('planning_disabled')])).toEqual({ reason: 'driver_configuration' });
+    expect(noRidesReason([])).toEqual({ reason: 'driver_configuration' });
+  });
+
+  it('a mix of missing configuration and missing days is neither alone', () => {
+    expect(noRidesReason([plan('configuration_required'), plan('no_eligible_day', ['real_trips'])])).toEqual({ reason: 'other' });
+  });
+
+  it('a month whose every driver-day holds a real trip is refused as no_open_day, not as missing hours', () => {
+    const days = new Set(Array.from({ length: 30 }, (_, i) => ymd(2026, 9, i + 1)));
+    const realTripDays = new Map(DRIVERS.map(d => [d.id, days] as const));
+    const out = generateFullMonth(input({ realTripDays, studyMode: { enabled: true, targetUmsatzCents: 2_317_680 } }));
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.failure).toMatchObject({ kind: 'no_simulated_rides', reason: 'no_open_day' });
+    if (out.failure.kind !== 'no_simulated_rides' || !out.failure.days) throw new Error('days missing');
+    expect(out.failure.days.realTrips).toBeGreaterThan(0);
+    expect(out.failure.days.noUberActivity).toBe(0);
   });
 });
