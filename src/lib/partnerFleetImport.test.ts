@@ -10,7 +10,7 @@ describe('parseImportResult', () => {
       skipped: [{ link_id: 'a', name: 'Unbekannter Fahrer', reason: 'name_missing' }],
     }, 'drivers');
     expect(result).toEqual({
-      created: 2, linked: 1, pending: 1,
+      created: 2, linked: 1, pending: 1, typed: null,
       skipped: [{ linkId: 'a', label: 'Unbekannter Fahrer', reason: 'name_missing' }],
     });
   });
@@ -21,6 +21,20 @@ describe('parseImportResult', () => {
       skipped: [{ link_id: 'b', plate: 'M-AB 1', reason: 'plate_unavailable' }],
     }, 'vehicles');
     expect(result?.skipped[0]).toMatchObject({ label: 'M-AB 1', reason: 'plate_unavailable' });
+  });
+
+  it('reads how many cars the vehicle import typed', () => {
+    const row = { ok: true, created: 1, linked: 0, skipped: [] };
+    expect(parseImportResult({ ...row, typed: 3 }, 'vehicles')?.typed).toBe(3);
+    expect(parseImportResult({ ...row, typed: 0 }, 'vehicles')?.typed).toBe(0);
+  });
+
+  it('keeps typed null when the answer did not carry it, or carries a bad one', () => {
+    const row = { ok: true, created: 1, linked: 0, skipped: [] };
+    expect(parseImportResult(row, 'vehicles')?.typed).toBeNull();
+    expect(parseImportResult({ ...row, typed: '2' }, 'vehicles')?.typed).toBeNull();
+    expect(parseImportResult({ ...row, typed: -1 }, 'vehicles')?.typed).toBeNull();
+    expect(parseImportResult({ ...row, typed: 2 }, 'drivers')?.typed).toBeNull();
   });
 
   it('refuses an answer without counts instead of reporting zero', () => {

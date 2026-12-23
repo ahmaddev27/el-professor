@@ -7743,4 +7743,5 @@ export const ar: PartialDictionary = {
   'notes.deleteForce.other': 'هذه الملاحظة (Notiz) تحمي {count} رحلة في سجل الرحلات (Fahrtenbuch)؛ سيتم فك ربطها بالملاحظة ثم حذف الملاحظة.',
   'simrides.cal.error.noDriverHours': 'لا يوجد لأي سائق إطار ساعات. فضلًا أدخل أجر الساعة ونطاق الراتب (Min-/Max-Gehalt) في صفحة السائقين (Fahrer). لم يُنشأ شيء.',
   'simrides.cal.error.noRides': 'تعذّر إنشاء أي رحلات لهذا الشهر. فضلًا تحقّق من تخطيط السائقين والمركبات والملاحظات. لم يُنشأ شيء.',
+  'import.typedNote': 'تمت إضافة {typed} من أنواع المركبات (Fahrzeugtyp) من Reidey.',
 };

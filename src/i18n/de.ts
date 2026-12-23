@@ -8226,4 +8226,7 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverHours': 'Kein Fahrer hat einen Stundenrahmen. Bitte auf der Fahrer-Seite Stundenlohn und Gehaltsspanne (Min-/Max-Gehalt) eintragen. Es wurde nichts erzeugt.',
   'simrides.cal.error.noRides':       'Für diesen Monat konnten keine Fahrten erzeugt werden. Bitte Fahrerplanung, Fahrzeuge und Notizen prüfen. Es wurde nichts erzeugt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'import.typedNote': '{typed} Fahrzeugtypen aus Reidey ergänzt.',
 } as const;
