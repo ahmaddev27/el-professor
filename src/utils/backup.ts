@@ -110,6 +110,13 @@ export const BACKUP_TABLES: readonly string[] = [
   'income',
   'fixed_costs',
 
+  // Umsatzrechnungen (20261224130000): the number series, each issued document
+  // with its letterhead snapshot, and its numbered lines. They are the
+  // company's own financial records and cannot be rebuilt from `income`.
+  'income_invoice_series',
+  'income_invoice_documents',
+  'income_invoices',
+
   // Gehälter and the cash ledger. `cash_transactions` is legacy — one reference
   // in the whole SPA, this list — but old rows still exist and a backup carries
   // them; `cash_movements` and `salary_cash_receipts` are the live ledger
