@@ -12,7 +12,8 @@
  * The driver import is read from 20261128120000, its live definition: that
  * migration restated 20261127120000's body (the rule "link only when certain")
  * with one change, a row a person unlinked is skipped before the rule is asked.
- * The vehicle import is 20261223100000's. The rule itself lives in
+ * The vehicle import is 20261223100000's and the vehicle roster apply is
+ * 20261224100000's. The rule itself lives in
  * app_private.partner_driver_certain_match and is pinned from 20261127120000.
  */
 import { readFileSync } from 'node:fs';
@@ -21,6 +22,11 @@ import { describe, expect, it } from 'vitest';
 
 const FAHRZEUGTYP_SQL = readFileSync(
   path.resolve(__dirname, '../../supabase/migrations/20261223100000_partner_vehicle_fahrzeugtyp.sql'),
+  'utf8',
+);
+
+const IMPORT_ONLY_SQL = readFileSync(
+  path.resolve(__dirname, '../../supabase/migrations/20261224100000_partner_vehicle_fill_import_only.sql'),
   'utf8',
 );
 
@@ -98,7 +104,14 @@ describe('partner_vehicles_import', () => {
     expect(vehicles).not.toMatch(/PG_EXCEPTION_DETAIL/);
   });
 
-  it('never rewrites a car', () => {
+  it('writes a car only through the fill, which touches an empty type alone', () => {
+    const roster = bodyIn(IMPORT_ONLY_SQL, 'public', 'partner_vehicle_roster_apply');
+    const fill = bodyIn(FAHRZEUGTYP_SQL, 'app_private', 'partner_vehicle_fill_fahrzeugtyp');
+    // The service-role roster apply writes no cars row at all.
+    expect(roster).not.toMatch(/(UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+(public\.)?cars\b/i);
+    expect(roster).not.toContain('partner_vehicle_fill_fahrzeugtyp');
     expect(vehicles).not.toMatch(/UPDATE\s+(public\.)?cars/i);
+    expect(vehicles).toContain('app_private.partner_vehicle_fill_fahrzeugtyp(v_company)');
+    expect(fill).toContain('c.fahrzeugtyp IS NULL');
   });
 });
