@@ -8152,4 +8152,7 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverHours': 'No driver has an hours range. Please enter an hourly wage and a salary range (min/max) on the Fahrer page. Nothing was generated.',
   'simrides.cal.error.noRides':       'No rides could be generated for this month. Please check driver planning, vehicles and notes. Nothing was generated.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noOpenDay': 'No day to simulate: real rides are never overwritten, and days without Uber earnings are not simulated. Driver-days with real rides (import or Uber pull): {realTrips} · without Uber earnings: {noUber} · blocked for other reasons (weekday, absence, working-time window): {other}. The real rides are in the Fahrtenbuch under Dokumente. Nothing was generated.',
 };

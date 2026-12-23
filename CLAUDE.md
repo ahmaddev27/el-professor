@@ -647,6 +647,14 @@ Rules that are easy to undo:
   - **What a report says:** the provenance carries `grossUp` (net, rate, gross target, mean fare and source, rides before/target/after, wait factor, average inside the band, status `reduced`/`not_reduced`), and the Betriebsbericht's source sheet and the Monatsabschluss print it. SIMULIERT, the import refusal (`20261201130000`, restored by `20261210130000`) and the weeks path are untouched.
   - **The cost:** a grossed-up month counts its rides up to six times before building (factors 1, 50, then halving).
 - **A month with no completed ride is not exportable** (`rides_generated` fails), and a missing Uber value prints "nicht gelesen", never 0.
+- **A study-mode month the plan cannot open a single day of is refused as `no_open_day`, never as missing hours (23.12.2026; no migration, no generator change).** `noRidesReason(plans)` (`fullMonth.ts`) names the reason. Until then, any month without a planned driver read `driver_configuration`, so a month the Uber pull already covered told the operator to enter hours they had entered.
+  - Any planned driver → `other`.
+  - No driver left after `inactive` and `planning_disabled` → `driver_configuration`.
+  - Every remaining driver `no_eligible_day` → `no_open_day`, with the driver-days counted as `real_trips`, `no_uber_activity` and the rest (`NoOpenDayCounts`).
+  - Every remaining driver `configuration_required` → `driver_configuration`.
+  - A mix → `other`.
+  
+  The screen prints `simrides.cal.error.noOpenDay` with the three counts and points to the Fahrtenbuch. The rule it explains stands: a day holding imported or pulled trips is never simulated over.
 - **`scripts/fleetbook-report-verify.py` rounds to hundredths half away from zero, as the workbook does** (`Math.round(km * 100)`, `toCents`), never with Python's `round()` (half to even). `scripts/fleetbook-report-verify.test.ts` compares its `--cents` seam with `toCents`.
 - `calendarRun.ts` is the screen's mapping into the generator; `scripts/fleetbook-round8-month.mts` uses the same function. Its `--fetch` accepts staging and DEMO Monatsplanung GmbH only, and its outputs stay out of the repository.
 

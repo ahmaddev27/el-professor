@@ -8226,4 +8226,7 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverHours': 'Kein Fahrer hat einen Stundenrahmen. Bitte auf der Fahrer-Seite Stundenlohn und Gehaltsspanne (Min-/Max-Gehalt) eintragen. Es wurde nichts erzeugt.',
   'simrides.cal.error.noRides':       'Für diesen Monat konnten keine Fahrten erzeugt werden. Bitte Fahrerplanung, Fahrzeuge und Notizen prüfen. Es wurde nichts erzeugt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noOpenDay': 'Kein Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
 } as const;

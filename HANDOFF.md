@@ -2,7 +2,24 @@
 
 Last updated: **23.12.2026**
 
-- **23.12.2026 (latest) — the note-trips dialog's time filter handles a window across midnight** (branch `fix/note-trips-time-wrap`, into `staging`; UI-only, `src/utils/noteTripWindow.ts`). Follow-up to the picker work below: a note like 06:00→03:00 hid every trip even though the server returned them (`matchesTime` could not be true with from > to). With both bounds set and from > to the filter now matches `hhmm >= from OR hhmm <= to`, inclusive; every other case is unchanged.
+- **23.12.2026 (latest): when every day of a study-mode month already holds real trips, the simulator now says so instead of reporting missing driver hours** (branch `fix/sim-no-open-day`, into `staging`). No migration, no generator change, no version bump.
+  - **The defect.** A customer company had entered every driver's hours by hand, and "Fahrten erzeugen" still said "no driver hours".
+    - Every driver-day of that month either held real trips (an import or the Uber pull) or had no Uber earnings. So every driver plan was `no_eligible_day`, and nothing was left to simulate.
+    - The refusal read `driverPlans.some(p => p.planned) ? 'other' : 'driver_configuration'`, so any month with no planned driver blamed the configuration.
+  - **The fix.** `noRidesReason(plans)` in `src/utils/simulatedRides/fullMonth.ts` decides:
+    - any planned driver → `other`;
+    - no driver left after `inactive` and `planning_disabled` → `driver_configuration`;
+    - every remaining driver `no_eligible_day` → `no_open_day`, with the driver-days counted (`realTrips`, `noUberActivity`, `other`);
+    - every remaining driver `configuration_required` → `driver_configuration`;
+    - a mix → `other`.
+  - **The screen.** `SimulatedRidesPage` maps `no_open_day` to `simrides.cal.error.noOpenDay` (de, en and ar) with the three counts (`FULL_MONTH_FAILURE_VARS`).
+  - **The rule it explains is unchanged**: no simulation over imported or pulled trips.
+  - **On that company's data:** September to December are covered by real or pulled trips, so there is nothing to simulate there. June to August can be simulated.
+  - **Checks.**
+    - `fullMonth.test.ts` has six new tests, including an integration test in which a month whose every day holds a real trip is refused as `no_open_day`. With the old ternary restored, that integration test fails.
+    - The page, calendar, i18n and arrow suites pass: 11 files, 163 tests.
+    - Both ratchets are at their baseline.
+- **23.12.2026: the note-trips dialog's time filter handles a window across midnight** (branch `fix/note-trips-time-wrap`, into `staging`; UI-only, `src/utils/noteTripWindow.ts`). Follow-up to the picker work below: a note like 06:00→03:00 hid every trip even though the server returned them (`matchesTime` could not be true with from > to). With both bounds set and from > to the filter now matches `hhmm >= from OR hhmm <= to`, inclusive; every other case is unchanged.
 - **23.12.2026 — Uber-pulled trips are linked to their driver, so the note→protected-trips picker is no longer empty on pulled months** (branch `fix/uber-pull-link-driver`, [PR #556](https://github.com/ahmaddev27/el-professor/pull/556) into `staging`; migration `20261222140000`; no `SCHEMA_EPOCH` bump — a fill-only trigger, a fill-once relaxation and a backfill, no change to an existing object's meaning that a rollback could not survive).
   - **The bug the owner hit on production.** Opening **رحلات الملاحظة** for a driver on a pulled month (Ahmed Hemaid, 15–17.10, plate SG-YA15) showed no trips, though `original_driver_name` held the exact name. Root cause: the trips pull (slice 1) writes `original_driver_id = NULL` (it does not link by `uber_driver_uuid`), but `public.note_trip_proposals` matches a note to trips by `original_driver_id = note.driver_id`, so `NULL = <uuid>` is never true. Uploaded trips are fine — the import parser fills the id.
   - **The fix (root, durable), one shared rule `app_private.fahrtenbuch_match_driver(company, name)`** — exact normalized-name match (`regexp_replace(lower(name),'[^a-z0-9]','','g')`, the import's `matchDriverName` **minus** the substring fallback, because the nightly job must never guess; ambiguous or no match → NULL, nothing filled):
