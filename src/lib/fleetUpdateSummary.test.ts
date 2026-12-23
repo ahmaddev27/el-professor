@@ -25,4 +25,12 @@ describe('updateFigures', () => {
     const f = updateFigures('vehicles', leg({}, { skipped: [{ linkId: 'x', label: 'y', reason: 'name_missing' }] } as never));
     expect(f[f.length - 1]).toEqual({ key: 'import.update.skipped', count: 1 });
   });
+  it('states how many vehicle types were filled, only when some were', () => {
+    const figure = (scope: 'drivers' | 'vehicles', typed: number | null) =>
+      updateFigures(scope, leg({}, { typed })).find(x => x.key === 'import.update.typed');
+    expect(figure('vehicles', 3)).toEqual({ key: 'import.update.typed', count: 3 });
+    expect(figure('vehicles', 0)).toBeUndefined();
+    expect(figure('vehicles', null)).toBeUndefined();
+    expect(figure('drivers', 3)).toBeUndefined();
+  });
 });

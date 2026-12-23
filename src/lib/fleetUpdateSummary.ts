@@ -24,7 +24,7 @@ function present(key: TranslationKey, count: number | null): UpdateFigure[] {
  * Drivers: seen, added, linked automatically, waiting for a decision, departed.
  * `created` are drivers the import added and linked; `linked` matched an
  * existing driver. Vehicles carry no decision step, so they show what was
- * skipped instead.
+ * skipped instead, and how many empty Fahrzeugtypen were filled.
  */
 export function updateFigures(scope: ImportScope, leg: DoneLeg): UpdateFigure[] {
   const { pull, result } = leg;
@@ -35,6 +35,10 @@ export function updateFigures(scope: ImportScope, leg: DoneLeg): UpdateFigure[] 
   ];
   const tail = scope === 'drivers'
     ? present('import.update.pending', result.pending)
-    : [{ key: 'import.update.skipped' as const, count: result.skipped.length }];
+    : [
+      { key: 'import.update.skipped' as const, count: result.skipped.length },
+      // Stated only when something was filled: most runs fill nothing.
+      ...present('import.update.typed', result.typed || null),
+    ];
   return [...common, ...tail, ...present('import.update.departed', pull.departed)];
 }

@@ -7743,6 +7743,8 @@ export const ar: PartialDictionary = {
   'notes.deleteForce.other': 'هذه الملاحظة (Notiz) تحمي {count} رحلة في سجل الرحلات (Fahrtenbuch)؛ سيتم فك ربطها بالملاحظة ثم حذف الملاحظة.',
   'simrides.cal.error.noDriverHours': 'لا يوجد لأي سائق إطار ساعات. فضلًا أدخل أجر الساعة ونطاق الراتب (Min-/Max-Gehalt) في صفحة السائقين (Fahrer). لم يُنشأ شيء.',
   'simrides.cal.error.noRides': 'تعذّر إنشاء أي رحلات لهذا الشهر. فضلًا تحقّق من تخطيط السائقين والمركبات والملاحظات. لم يُنشأ شيء.',
-  'import.typedNote': 'تمت إضافة {typed} من أنواع المركبات (Fahrzeugtyp) من Reidey.',
   'simrides.cal.error.noOpenDay': 'لا يوجد يوم للمحاكاة: الرحلات الحقيقية لا تُستبدل أبداً، والأيام التي لا دخل فيها من Uber لا تُحاكى. أيام سائقين فيها رحلات حقيقية (استيراد أو سحب من Uber): {realTrips} · بلا دخل من Uber: {noUber} · محجوبة لأسباب أخرى (يوم الأسبوع، غياب، نافذة وقت العمل): {other}. الرحلات الحقيقية في سجل الرحلات (Fahrtenbuch) ضمن صفحة المستندات (Dokumente). لم يُنشأ شيء.',
+  'import.typedNote.one': 'أُضيف نوع مركبة (Fahrzeugtyp) من Reidey: {count}.',
+  'import.typedNote.other': 'أنواع المركبات (Fahrzeugtyp) المضافة من Reidey: {count}.',
+  'import.update.typed': 'أُضيف نوع المركبة (Fahrzeugtyp)',
 };
