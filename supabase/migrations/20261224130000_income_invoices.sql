@@ -284,12 +284,9 @@ END $mig$;
 
 -- SECURITY DEFINER because the plan lives in app_private. It answers one word
 -- about the caller's own company:
---   open     the rebuild still has to write or re-ask a week up to the period
---   waiting  it waits for the administrator's Freigabe (nothing moves yet),
---            or every such week is held until the next one
+--   open     the rebuild is running and has not yet passed the period
+--   waiting  it waits for the administrator's Freigabe (nothing moves yet)
 --   none     no rebuild touches the period
--- Read per week: `applied_through` is the furthest week applied, and a week
--- held or waiting for its re-ask is passed over behind it.
 CREATE OR REPLACE FUNCTION public.income_invoice_history_state(p_to date)
 RETURNS text
 LANGUAGE plpgsql
@@ -300,13 +297,11 @@ AS $$
 DECLARE
   v_company uuid := public.get_active_company_id();
   v_plan    record;
-  v_pending integer;
-  v_unheld  integer;
 BEGIN
   IF v_company IS NULL THEN
     RETURN 'none';
   END IF;
-  SELECT p.had_uber_rows, p.approved_at, p.measured_at, p.oldest_day, p.stage_end, p.finished_at
+  SELECT p.had_uber_rows, p.approved_at, p.measured_at, p.oldest_day, p.applied_through, p.finished_at
     INTO v_plan FROM app_private.uber_history_plans p WHERE p.company_id = v_company;
   IF NOT FOUND OR v_plan.finished_at IS NOT NULL
      OR app_private.uber_history_eligible(v_company) IS NOT TRUE THEN
@@ -314,27 +309,11 @@ BEGIN
     RETURN 'none';
   END IF;
   IF v_plan.measured_at IS NOT NULL
-     AND (v_plan.oldest_day IS NULL OR p_to < v_plan.oldest_day) THEN
+     AND (v_plan.oldest_day IS NULL OR p_to < v_plan.oldest_day
+          OR coalesce(p_to < v_plan.applied_through + 7, false)) THEN
     RETURN 'none';
   END IF;
-  IF v_plan.measured_at IS NOT NULL THEN
-    -- `uber_history_next_week`'s choice, plus the held and the awaiting.
-    SELECT count(*), count(*) FILTER (WHERE w.held_reason IS NULL) INTO v_pending, v_unheld
-      FROM generate_series(v_plan.oldest_day, least(v_plan.stage_end, p_to), interval '7 days') g(m)
-      LEFT JOIN app_private.uber_history_weeks w ON w.company_id = v_company AND w.monday = g.m::date
-     WHERE w.monday IS NULL
-        OR (w.applied_at IS NULL
-            AND (w.held_reason IS NOT NULL OR w.examined_at IS NULL
-                 OR EXISTS (SELECT 1 FROM app_private.uber_history_days d
-                             WHERE d.company_id = v_company
-                               AND d.day BETWEEN g.m::date AND g.m::date + 6
-                               AND d.pulled_at > w.examined_at)))
-        OR app_private.uber_history_week_awaits_reask(v_company, g.m::date);
-    IF v_pending = 0 THEN
-      RETURN 'none';
-    END IF;
-  END IF;
-  IF (v_plan.had_uber_rows AND v_plan.approved_at IS NULL) OR v_unheld = 0 THEN
+  IF v_plan.had_uber_rows AND v_plan.approved_at IS NULL THEN
     RETURN 'waiting';
   END IF;
   RETURN 'open';
@@ -510,11 +489,6 @@ BEGIN
   IF FOUND THEN
     IF v_doc.request_fingerprint IS DISTINCT FROM v_fingerprint THEN
       RETURN jsonb_build_object('ok', false, 'reason', 'request_id_conflict');
-    END IF;
-    -- A wholly cancelled document is not the invoice the person is asking for.
-    IF NOT EXISTS (SELECT 1 FROM public.income_invoices i
-                    WHERE i.document_id = v_doc.id AND i.status = 'issued') THEN
-      RETURN jsonb_build_object('ok', false, 'reason', 'request_cancelled');
     END IF;
     RETURN jsonb_build_object('ok', true, 'replay', true, 'document_id', v_doc.id,
       'numbers', (SELECT jsonb_agg(i.number ORDER BY i.position)

@@ -1,6 +1,6 @@
 /**
  * The constants the database decides by, restated for the screen. A test reads
- * `20261224130000_income_invoices.sql` and fails when the two part.
+ * `20261224130000` and `20261224140000` migrations and fails when the two part.
  */
 import { WINDOW_DAYS } from '../../../supabase/functions/_shared/uber-pull-core';
 

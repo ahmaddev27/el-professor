@@ -2,7 +2,10 @@
 
 Last updated: **24.12.2026**
 
-- **24.12.2026 (latest): Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
+- **24.12.2026 (latest): three review fixes to Umsatzrechnungen** (branch `feat/uber-revenue-invoice`, a second PR into `staging` after #566; migration `20261224140000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
+  - The history state is read per week; a wholly cancelled document answers `request_cancelled` instead of replaying; a lost answer whose issue committed refreshes the list.
+  - `tests/rls/income-invoices.sql` covers the first two and runs in CI only.
+- **24.12.2026: Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
   - **What.** On Umsätze: create (week, month or free period; one row per week or one row), preview, issue, list, download, cancel. Numbers are gapless from a start number an administrator sets once.
   - **Waiting on the owner before any real invoice on production.** His answers to design decisions 1 (title "Rechnung"), 4 (issuable eight days after the period) and 5 (plain continuous number), and the Steuerberater's confirmation of the wording. The document shows no VAT amount, and "(Versteuert)" is over Uber's figure net of its commission.
   - **Not built.** The Excel file (waits for the Excel house style branch).

@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CORRECTION_DAYS, INVOICE_REASONS, MAX_PERIOD_DAYS } from './rules';
 
-const sql = readFileSync('supabase/migrations/20261224130000_income_invoices.sql', 'utf8');
+// The later file restates two of the functions, so both are read.
+const sql = ['20261224130000_income_invoices', '20261224140000_income_invoices_history_replay']
+  .map(name => readFileSync(`supabase/migrations/${name}.sql`, 'utf8'))
+  .join('\n');
 
 describe('Umsatzrechnung rules agree with the migration', () => {
   it('uses the same morning cut and correction window', () => {
