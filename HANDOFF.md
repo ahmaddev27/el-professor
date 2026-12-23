@@ -2,7 +2,8 @@
 
 Last updated: **23.12.2026**
 
-- **23.12.2026 (latest): when every day of a study-mode month already holds real trips, the simulator now says so instead of reporting missing driver hours** (branch `fix/sim-no-open-day`, into `staging`). No migration, no generator change, no version bump.
+- **23.12.2026 (latest): operational Excel exports have a house style again (contract version 2; branch `feat/excel-house-style`, into `staging`).** No migration, no new dependency. `exportTableToExcel` / `exportSheetsToExcel` now send typed tables and the export service draws them, with the customer company's own letterhead and no El-Professor mark. Version 1 is unchanged (old tabs, Fahrtenanalyse report). A rollback makes a new tab say "reload" and write no file. Not switched: Fahrtenanalyse report, the two Monatsplanung previews, Fahrerübersicht. **Open after deploy:** open one file in Excel by eye, and measure a large styled export's memory and time on staging.
+- **23.12.2026: when every day of a study-mode month already holds real trips, the simulator now says so instead of reporting missing driver hours** (branch `fix/sim-no-open-day`, into `staging`). No migration, no generator change, no version bump.
   - **The defect.** A customer company had entered every driver's hours by hand, and "Fahrten erzeugen" still said "no driver hours".
     - Every driver-day of that month either held real trips (an import or the Uber pull) or had no Uber earnings. So every driver plan was `no_eligible_day`, and nothing was left to simulate.
     - The refusal read `driverPlans.some(p => p.planned) ? 'other' : 'driver_configuration'`, so any month with no planned driver blamed the configuration.
