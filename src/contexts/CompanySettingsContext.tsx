@@ -162,6 +162,9 @@ export const CompanySettingsProvider: React.FC<{ children: ReactNode }> = ({ chi
   );
 };
 
+/** For what works without the provider too (a screen test, the harness). */
+export const useOptionalCompanySettings = () => useContext(CompanySettingsContext);
+
 export const useCompanySettings = () => {
   const context = useContext(CompanySettingsContext);
   if (context === undefined) {

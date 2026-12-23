@@ -6,6 +6,7 @@ import {
   type ExportOptions,
 } from '../utils/excelExport';
 import { applyColumnSelection, saveRemembered } from '../utils/exportColumnSelection';
+import { useExportDressing } from '../hooks/useExportLetterhead';
 
 /**
  * Opens the column chooser, then writes the file with the chosen columns.
@@ -80,7 +81,16 @@ export function ExportPickerProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** What a screen calls instead of `exportTableToExcel` / `exportSheetsToExcel`. */
+/**
+ * What a screen calls instead of `exportTableToExcel` / `exportSheetsToExcel`.
+ * The one place the company's letterhead is added: the provider sits above the
+ * company settings, so it cannot read them itself.
+ */
 export function useColumnPickerExport(): ColumnPickerExport {
-  return useContext(ExportPickerContext);
+  const api = useContext(ExportPickerContext);
+  const dress = useExportDressing();
+  return useMemo<ColumnPickerExport>(() => ({
+    table: (tableId, options, onWritten) => api.table(tableId, dress(options), onWritten),
+    sheets: (tableId, filename, options, onWritten) => api.sheets(tableId, filename, options.map(dress), onWritten),
+  }), [api, dress]);
 }

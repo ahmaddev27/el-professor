@@ -353,7 +353,7 @@ export default function BargeldbestandPage() {
       moduleName: t('nav.bargeldbestand'),
       filterSummary: filters,
       columns: [
-        { key: 'date',        label: t('common.date'),        width: 14, format: v => new Date(v as string).toLocaleDateString('de-DE') },
+        { key: 'date',        label: t('common.date'),        width: 14, type: 'date' },
         { key: 'type',        label: t('fleet.typeColumn'),    width: 14, format: v => v === 'income' ? t('bargeld.incomeCol') : t('bargeld.expenseCol') },
         { key: 'driver_name', label: t('common.driver'),        width: 22 },
         { key: 'description', label: t('common.description'),  width: 36 },

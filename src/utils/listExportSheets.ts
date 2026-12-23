@@ -1,21 +1,13 @@
 /**
- * The workbooks that are a SET of tables, drawn by the styled exporter.
+ * The workbooks that are a SET of tables.
  *
  * ## Why this module exists
  *
- * Umsätze, Gehälter and Notizen each export several related tables in one file,
- * and all three built them with `XLSX.utils.json_to_sheet` or `aoa_to_sheet` on
- * the community `xlsx` build. That build discards every style on write — the
- * header of `excelExport.ts` measures it: one hard-coded font, two fills and one
- * empty border for the whole file — so the fills and bold headers those
- * functions described drew **nothing**, and every figure was written as a STRING
- * by `.toFixed(2)`, so Excel could not sum a column of money. That is what the
- * owner reported on 01.10.2026.
- *
+ * Umsätze, Gehälter and Notizen each export several related tables in one file.
  * Each builder here returns one `ExportOptions` per sheet, which
- * `exportSheetsToExcel` draws through `exceljs` exactly as every other list in
- * the product is drawn: title band, meta row, column headers, banded rows,
- * borders, German number formats, a totals row, a freeze pane and an autofilter.
+ * `exportSheetsToExcel` describes to the export service: every sheet gets the
+ * company's house style, and every figure stays a number (owner, 01.10.2026:
+ * the earlier browser-written sheets had no styles and wrote money as text).
  *
  * ## What is deliberately unchanged
  *
@@ -140,7 +132,7 @@ export function buildIncomeSheets(
     columns: [
       { key: 'type',   label: 'Typ',    width: 20 },
       { key: 'amount', label: 'Betrag', width: 16, align: 'right', type: 'money' },
-      { key: 'quota',  label: 'Anteil (%)', width: 12, align: 'right', type: 'percent' },
+      { key: 'quota',  label: 'Anteil',     width: 12, align: 'right', type: 'percent' },
     ],
     rows: INCOME_TYPES.map((type): ExportRow => {
       const sum = sumOf(incomes.filter(income => income.type === type));
@@ -282,7 +274,7 @@ export function buildSalarySheets(
     columns: [
       { key: 'driver',  label: 'Fahrer',          width: 26 },
       { key: 'revenue', label: 'Umsatz',          width: 16, align: 'right', type: 'money' },
-      { key: 'ratio',   label: 'Anteil (%)',      width: 11, align: 'right', type: 'percent' },
+      { key: 'ratio',   label: 'Anteil',          width: 11, align: 'right', type: 'percent' },
       { key: 'share',   label: 'Umsatzanteil',    width: 17, align: 'right', type: 'money' },
       { key: 'tips',    label: 'Trinkgeld',       width: 15, align: 'right', type: 'money' },
       { key: 'due',     label: 'Fälliger Betrag', width: 18, align: 'right', type: 'money' },
