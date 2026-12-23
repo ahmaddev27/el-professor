@@ -18,7 +18,8 @@
  *
  * The list is closed, and it is shorter than it looks: the Stundennachweis PDF,
  * the Fahrtenbuch XLSX, the Trinkgeld-Quittung, the Gehaltsquittung (its text
- * is built in utils/salaryCashReceiptDocument.ts), the Mietwagenauftrag, and the
+ * is built in utils/salaryCashReceiptDocument.ts), the Mietwagenauftrag, the
+ * Umsatzrechnung PDF (utils/incomeInvoice/documentText.ts), and the
  * two legal pages — the Impressum and the Datenschutzerklärung, German legal
  * documents whose headings and labels live in lib/legalPages.ts; the English UI
  * says in one line that they are German (the Arabic UI says it too). A

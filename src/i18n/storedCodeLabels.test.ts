@@ -53,6 +53,7 @@ import { APPROVAL_LOOK, STATUS_CFG as PLATFORM_COMPANY_STATUS, SUBSCRIPTION_LOOK
 import { UBER_PULL_OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
 import { UBER_TRIPS_OUTCOME_KEYS } from '../lib/uberTripsOutcomeLabels';
 import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
+import { INCOME_INVOICE_SPLIT_LABEL_KEYS, INCOME_INVOICE_STATUS_LABEL_KEYS } from '../utils/incomeInvoiceLabelKeys';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path: string): string => readFileSync(fileURLToPath(new URL(path, ROOT)), 'utf8');
@@ -319,6 +320,19 @@ describe('every stored code has a word', () => {
     const copy: Record<string, string> = { ...NOTE_TYPE_LABEL_KEYS };
     delete copy.wait;
     expect(missingFrom(Object.keys(copy), domainOf('driver_notes_note_type_known'))).toEqual(['wait']);
+  });
+});
+
+describe('Umsatzrechnungen', () => {
+  it('names every status and split mode the database holds', () => {
+    expect(missingFrom(Object.keys(INCOME_INVOICE_STATUS_LABEL_KEYS), domainOf('income_invoices_status_check'))).toEqual([]);
+    expect(missingFrom(Object.keys(INCOME_INVOICE_SPLIT_LABEL_KEYS), domainOf('income_invoice_documents_split_mode_check'))).toEqual([]);
+  });
+
+  it('control: the status map without cancelled is caught', () => {
+    const copy: Record<string, string> = { ...INCOME_INVOICE_STATUS_LABEL_KEYS };
+    delete copy.cancelled;
+    expect(missingFrom(Object.keys(copy), domainOf('income_invoices_status_check'))).toEqual(['cancelled']);
   });
 });
 
