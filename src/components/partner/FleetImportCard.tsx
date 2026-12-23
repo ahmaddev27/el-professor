@@ -248,7 +248,7 @@ export function LegOutcomeView({ outcome }: { outcome: FleetOutcome }) {
 function ImportOutcome({ scope, title, seen, result }: {
   scope: ImportScope; title: string; seen: number; result: Extract<LegOutcome, { status: 'done' }>['result'];
 }) {
-  const { t } = useTranslation();
+  const { t, tPlural } = useTranslation();
   const nothing = result.created + result.linked + result.skipped.length + (result.typed ?? 0) === 0;
 
   return (
@@ -263,7 +263,9 @@ function ImportOutcome({ scope, title, seen, result }: {
               skipped: String(result.skipped.length),
             })}
         {result.typed !== null && result.typed > 0
-          ? ` ${t('import.typedNote', { typed: String(result.typed) })}`
+          ? ` ${tPlural({ one: 'import.typedNote.one', other: 'import.typedNote.other' }, result.typed, {
+              count: String(result.typed),
+            })}`
           : ''}
       </Alert>
       <SkippedList scope={scope} skipped={result.skipped} />

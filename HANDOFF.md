@@ -1,8 +1,12 @@
 # Handoff
 
-Last updated: **23.12.2026**
+Last updated: **24.12.2026**
 
-- **23.12.2026 (latest): when every day of a study-mode month already holds real trips, the simulator now says so instead of reporting missing driver hours** (branch `fix/sim-no-open-day`, into `staging`). No migration, no generator change, no version bump.
+- **24.12.2026 (latest): the Fahrzeugtyp fill happens in the administrator's import only, and both cards state it** (branch `fix/fahrzeugtyp-fill-import-only`, into `staging`; migration `20261224100000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
+  - **Why.** The roster apply (service role, from `partner-pull`) filled types before the import ran, so the import's `typed` missed those cars; in a support session it changed `cars` with no `support_write.cars.update` row; the Fahrzeuge update card never showed the count.
+  - **Now.** `partner_vehicle_roster_apply` only stores `proposed_fahrzeugtyp`. `partner_vehicles_import` is unchanged and fills and counts. Make and model are trimmed of all whitespace, the no-break space included. The helper is revoked from `service_role` too.
+  - **Note.** A type an administrator clears is filled again on the next update. A rollback leaves filled types in place (and restores nothing).
+- **23.12.2026: when every day of a study-mode month already holds real trips, the simulator now says so instead of reporting missing driver hours** (branch `fix/sim-no-open-day`, into `staging`). No migration, no generator change, no version bump.
   - **The defect.** A customer company had entered every driver's hours by hand, and "Fahrten erzeugen" still said "no driver hours".
     - Every driver-day of that month either held real trips (an import or the Uber pull) or had no Uber earnings. So every driver plan was `no_eligible_day`, and nothing was left to simulate.
     - The refusal read `driverPlans.some(p => p.planned) ? 'other' : 'driver_configuration'`, so any month with no planned driver blamed the configuration.

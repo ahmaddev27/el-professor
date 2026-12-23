@@ -14,6 +14,7 @@ const world = vi.hoisted(() => ({
   connected: true,
   isAdmin: true,
   invoke: vi.fn(),
+  typed: 0,
   fake: null as null | ReturnType<typeof import('../../test-utils/fakeSupabase').createFakeSupabase>,
   translation: {
     t: (key: string) => key,
@@ -27,6 +28,9 @@ vi.mock('../../lib/supabase', async () => {
     if (call.table === 'partner_connections') return { data: world.connected ? [{ id: 'p1' }] : [], error: null };
     if (call.table === 'rpc:partner_drivers_import') {
       return { data: { ok: true, created: 2, linked: 1, skipped: [] }, error: null };
+    }
+    if (call.table === 'rpc:partner_vehicles_import') {
+      return { data: { ok: true, created: 0, linked: 0, typed: world.typed, skipped: [] }, error: null };
     }
     return { data: [], error: null };
   });
@@ -43,9 +47,10 @@ vi.mock('../../lib/uberBackfillDeps', () => ({ supabaseBackfillDeps: vi.fn() }))
 const { FleetUpdateButton, FleetUpdateOutcome } = await import('./FleetUpdate');
 const { FleetImportShortcut } = await import('./FleetImportShortcut');
 const { useFleetUpdate } = await import('./useFleetUpdate');
+const { LegOutcomeView } = await import('./FleetImportCard');
 
-function Page({ onImported }: { onImported?: () => void }) {
-  const update = useFleetUpdate('drivers', onImported);
+function Page({ onImported, scope = 'drivers' }: { onImported?: () => void; scope?: 'drivers' | 'vehicles' }) {
+  const update = useFleetUpdate(scope, onImported);
   return createElement('div', null, createElement(FleetUpdateButton, { update }), createElement(FleetUpdateOutcome, { update }));
 }
 
@@ -61,6 +66,7 @@ const rpcs = () => (world.fake?.calls ?? []).filter(c => c.table.startsWith('rpc
 beforeEach(() => {
   world.connected = true;
   world.isAdmin = true;
+  world.typed = 0;
   world.fake?.calls.splice(0);
   world.invoke.mockReset();
   world.invoke.mockResolvedValue({ data: { ok: true, seen: 3 }, error: null });
@@ -103,6 +109,45 @@ describe('the update button', () => {
     const tree = await render(createElement(Page));
     await press(buttonsLabelled(tree, 'import.shortcut.updateDrivers')[0]);
     expect(JSON.stringify(tree.toJSON())).not.toContain('import.error.pullGeneric');
+  });
+});
+
+describe('the filled vehicle types', () => {
+  const updateText = async (typed: number) => {
+    world.typed = typed;
+    const tree = await render(createElement(Page, { scope: 'vehicles' }));
+    await press(buttonsLabelled(tree, 'import.shortcut.updateVehicles')[0]);
+    return JSON.stringify(tree.toJSON());
+  };
+
+  it('are stated on the update card when some were filled', async () => {
+    expect(await updateText(2)).toContain('import.update.typed');
+  });
+
+  it('are not mentioned on the update card when none were', async () => {
+    expect(await updateText(0)).not.toContain('import.update.typed');
+  });
+
+  const cardText = async (typed: number | null) => {
+    const result = { created: 0, linked: 0, pending: null, typed, skipped: [] };
+    const pull = { seen: 4, new: 0, departed: null, returned: null, truncated: false };
+    const outcome = { scope: 'vehicles' as const, status: 'done' as const, seen: 4, pull, result };
+    return JSON.stringify((await render(createElement(LegOutcomeView, { outcome }))).toJSON());
+  };
+
+  it('count as a change on the import card, in the singular and the plural', async () => {
+    const one = await cardText(1);
+    expect(one).toContain('import.typedNote.one');
+    expect(one).not.toContain('import.nothingNew');
+    expect(await cardText(3)).toContain('import.typedNote.other');
+  });
+
+  it('leave the import card at "nothing new" when none were filled', async () => {
+    for (const typed of [0, null]) {
+      const text = await cardText(typed);
+      expect(text).toContain('import.nothingNew');
+      expect(text).not.toContain('import.typedNote');
+    }
   });
 });
 
