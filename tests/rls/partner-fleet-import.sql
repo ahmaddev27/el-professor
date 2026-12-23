@@ -27,6 +27,10 @@
 --        have is linked (29), a missing plate and a plate held by ANOTHER
 --        company are reported and the other company is not named (31-33), the
 --        car limit is honoured and not raised (35, 36).
+--    §5b the vehicle type from the partner's make and model (20261223100000):
+--        stored, joined, capped, non-string ignored, NULL keeps the stored value,
+--        fills NULL only and never overwrites, the import's typed count, the
+--        shape of the restated functions (45-56).
 --    §6  who may call, again, and the table: a platform account inside a
 --        support or a view session is refused with its own reason (37-40);
 --        partner_vehicle_links has no client write (41), the grants (42).
@@ -477,6 +481,91 @@ BEGIN
   -- writes the stored allowance.
   PERFORM _fi_rec(36, 'the stored allowance was not raised',
     (SELECT subscription_car_limit::text FROM companies WHERE id = co_a), v_limit_before::text);
+END $$;
+
+-- ─── 5b. the vehicle type from the partner's make and model (20261223100000) ─
+
+DO $$
+DECLARE
+  admin_a constant uuid := 'a0000000-0000-4000-8000-000000000001';
+  co_a constant uuid := 'c0000000-0000-4000-8000-00000000000a';
+  co_b constant uuid := 'c0000000-0000-4000-8000-00000000000b';
+  v_page jsonb := jsonb_build_array(
+    jsonb_build_object('id', 5001, 'license_plate', 'N-AA 1', 'make', 'Acme', 'model', '  Zed 3 '),
+    jsonb_build_object('id', 5002, 'license_plate', 'N-AA 2', 'make', 'Solo'),
+    jsonb_build_object('id', 5003, 'license_plate', 'N-AA 3', 'model', 'OnlyModel'),
+    jsonb_build_object('id', 5004, 'license_plate', 'N-AA 4', 'make', 7, 'model', jsonb_build_object('a', 1)),
+    jsonb_build_object('id', 5005, 'license_plate', 'N-AA 5', 'make', '   ', 'model', ''),
+    jsonb_build_object('id', 5006, 'license_plate', 'N-AA 6', 'make', repeat('x', 100)),
+    jsonb_build_object('id', 5007, 'license_plate', 'N-AA 7', 'make', repeat('a', 79), 'model', 'bbb'));
+  v_out text;
+BEGIN
+  PERFORM partner_vehicle_roster_apply(co_a, 'reidey', v_page);
+  PERFORM _fi_rec(45, 'make and model are stored, joined with one space, trimmed; one part alone is kept',
+    (SELECT string_agg(coalesce(proposed_fahrzeugtyp, '-'), '|' ORDER BY external_vehicle_id)
+       FROM partner_vehicle_links WHERE company_id = co_a AND external_vehicle_id IN ('5001','5002','5003')),
+    'Acme Zed 3|Solo|OnlyModel');
+  PERFORM _fi_rec(46, 'a non-string make or model is ignored, and a blank one stores NULL',
+    (SELECT string_agg(coalesce(proposed_fahrzeugtyp, '-'), '|' ORDER BY external_vehicle_id)
+       FROM partner_vehicle_links WHERE company_id = co_a AND external_vehicle_id IN ('5004','5005')),
+    '-|-');
+  PERFORM _fi_rec(47, 'the joined text is capped at 80 characters, then trimmed (a cut at a space leaves 79)',
+    (SELECT string_agg(length(proposed_fahrzeugtyp)::text, '|' ORDER BY external_vehicle_id)
+       FROM partner_vehicle_links WHERE company_id = co_a AND external_vehicle_id IN ('5006','5007')),
+    '80|79');
+
+  -- An old Reidey sends neither key.
+  PERFORM partner_vehicle_roster_apply(co_a, 'reidey',
+    jsonb_build_array(jsonb_build_object('id', 5001, 'license_plate', 'N-AA 1')));
+  PERFORM _fi_rec(48, 'a page with neither key keeps the stored proposal',
+    (SELECT proposed_fahrzeugtyp FROM partner_vehicle_links WHERE company_id = co_a AND external_vehicle_id = '5001'),
+    'Acme Zed 3');
+  PERFORM partner_vehicle_roster_apply(co_a, 'reidey',
+    jsonb_build_array(jsonb_build_object('id', 5001, 'license_plate', 'N-AA 1', 'make', 'Acme', 'model', 'Zed 4')));
+  PERFORM _fi_rec(49, 'a newer value replaces the stored one',
+    (SELECT proposed_fahrzeugtyp FROM partner_vehicle_links WHERE company_id = co_a AND external_vehicle_id = '5001'),
+    'Acme Zed 4');
+
+  -- The linked cars of section 5: M-AB 123 has no type, K-XY 789 gets one typed by hand.
+  UPDATE cars SET fahrzeugtyp = 'Typed By Hand' WHERE company_id = co_a AND kennzeichen = 'K-XY 789';
+  PERFORM partner_vehicle_roster_apply(co_a, 'reidey', jsonb_build_array(
+    jsonb_build_object('id', 4001, 'license_plate', 'm ab123', 'make', 'Kit', 'model', 'Alpha'),
+    jsonb_build_object('id', 4002, 'license_plate', 'k-xy  789', 'make', 'Kit', 'model', 'Beta')));
+  PERFORM _fi_rec(50, 'the apply fills a linked car that has no type',
+    (SELECT fahrzeugtyp FROM cars WHERE company_id = co_a AND kennzeichen = 'M-AB 123'), 'Kit Alpha');
+  PERFORM _fi_rec(51, 'and never overwrites one that already has a type',
+    (SELECT fahrzeugtyp FROM cars WHERE company_id = co_a AND kennzeichen = 'K-XY 789'), 'Typed By Hand');
+  PERFORM _fi_rec(52, 'another company''s car is untouched',
+    (SELECT count(*)::text FROM cars WHERE company_id = co_b AND fahrzeugtyp IS NOT NULL), '0');
+
+  -- The import: only the proposals of the two plates below are left pending.
+  DELETE FROM partner_vehicle_links WHERE company_id = co_a AND external_vehicle_id IN ('5001','5002','5003','5004','5005','5006','5007');
+  PERFORM partner_vehicle_roster_apply(co_a, 'reidey', jsonb_build_array(
+    jsonb_build_object('id', 5010, 'license_plate', 'N-IM 1', 'make', 'Imp', 'model', 'Ort'),
+    jsonb_build_object('id', 5011, 'license_plate', 'N-IM 2')));
+  v_out := _fi_call(admin_a, $q$SELECT partner_vehicles_import()::text$q$);
+  PERFORM _fi_rec(53, 'the import answers how many cars it typed',
+    (v_out::jsonb ->> 'typed'), '1');
+  PERFORM _fi_rec(54, 'the created car carries the type, and the one with no proposal stays NULL',
+    (SELECT string_agg(kennzeichen || '=' || coalesce(fahrzeugtyp, '-'), ',' ORDER BY kennzeichen)
+       FROM cars WHERE company_id = co_a AND kennzeichen IN ('N-IM 1', 'N-IM 2')),
+    'N-IM 1=Imp Ort,N-IM 2=-');
+
+  PERFORM _fi_rec(55, 'the column refuses a blank or an over-long proposal',
+    (SELECT count(*)::text FROM pg_constraint
+      WHERE conrelid = 'public.partner_vehicle_links'::regclass
+        AND conname = 'partner_vehicle_links_proposed_fahrzeugtyp_check'), '1');
+  PERFORM _fi_rec(56, 'the restated functions kept SECURITY DEFINER with a pinned path, and the helper is closed to API roles',
+    (SELECT count(*)::text FROM pg_proc p
+      WHERE p.prosecdef AND 'search_path=pg_catalog, public' = ANY (p.proconfig)
+        AND p.oid IN ('public.partner_vehicle_roster_apply(uuid,text,jsonb)'::regprocedure,
+                      'public.partner_vehicles_import(text)'::regprocedure,
+                      'app_private.partner_vehicle_fill_fahrzeugtyp(uuid)'::regprocedure))
+    || ' ' ||
+    has_function_privilege('anon', 'app_private.partner_vehicle_fill_fahrzeugtyp(uuid)', 'EXECUTE')::text || '/' ||
+    has_function_privilege('authenticated', 'app_private.partner_vehicle_fill_fahrzeugtyp(uuid)', 'EXECUTE')::text || '/' ||
+    has_function_privilege('service_role', 'public.partner_vehicle_roster_apply(uuid,text,jsonb)', 'EXECUTE')::text,
+    '3 false/false/true');
 END $$;
 
 -- ─── 6. platform sessions, and the table ────────────────────────────────────

@@ -12,15 +12,15 @@
  * The driver import is read from 20261128120000, its live definition: that
  * migration restated 20261127120000's body (the rule "link only when certain")
  * with one change, a row a person unlinked is skipped before the rule is asked.
- * The vehicle import is still 20261015110000's. The rule itself lives in
+ * The vehicle import is 20261223100000's. The rule itself lives in
  * app_private.partner_driver_certain_match and is pinned from 20261127120000.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const SQL = readFileSync(
-  path.resolve(__dirname, '../../supabase/migrations/20261015110000_partner_fleet_import.sql'),
+const FAHRZEUGTYP_SQL = readFileSync(
+  path.resolve(__dirname, '../../supabase/migrations/20261223100000_partner_vehicle_fahrzeugtyp.sql'),
   'utf8',
 );
 
@@ -41,7 +41,6 @@ function bodyIn(sql: string, schema: string, name: string): string {
   const open = sql.indexOf('AS $$', start);
   return sql.slice(open, sql.indexOf('$$;', open + 5));
 }
-const body = (name: string): string => bodyIn(SQL, 'public', name);
 
 describe('partner_drivers_import', () => {
   const drivers = bodyIn(UNLINK_SQL, 'public', 'partner_drivers_import');
@@ -92,7 +91,7 @@ describe('partner_drivers_import', () => {
 });
 
 describe('partner_vehicles_import', () => {
-  const vehicles = body('partner_vehicles_import');
+  const vehicles = bodyIn(FAHRZEUGTYP_SQL, 'public', 'partner_vehicles_import');
 
   it('never reads an exception detail, which could name another company', () => {
     expect(vehicles).toContain('WHEN unique_violation');
