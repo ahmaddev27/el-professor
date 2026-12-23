@@ -63,6 +63,27 @@ describe('filters', () => {
     expect(filterNoteTrips(trips, { plate: '', timeFrom: '08:00', timeTo: '22:15' }).map(x => x.id)).toEqual(['a', 'b']);
     expect(filterNoteTrips(trips, { plate: '', timeFrom: '', timeTo: '' })).toHaveLength(3);
   });
+  describe('time window', () => {
+    const at = (t: string | null, i: number) => trip({ id: `x${i}`, start_time: t });
+    const times = ['21:27:00', '08:41:00', '06:00:00', '01:30:00', '03:00:00', '04:00:00', '05:59:00', null];
+    const all = times.map(at);
+    const ids = (from: string, to: string) =>
+      filterNoteTrips(all, { plate: '', timeFrom: from, timeTo: to }).map(x => x.start_time);
+    it('a window across midnight (from after to) matches from-or-later and to-or-earlier, inclusive', () => {
+      expect(ids('06:00', '03:00')).toEqual(['21:27:00', '08:41:00', '06:00:00', '01:30:00', '03:00:00']);
+    });
+    it('a same-day window is unchanged', () => {
+      expect(ids('06:00', '09:00')).toEqual(['08:41:00', '06:00:00']);
+    });
+    it('one bound only is unchanged', () => {
+      expect(ids('06:00', '')).toEqual(['21:27:00', '08:41:00', '06:00:00']);
+      expect(ids('', '03:00')).toEqual(['01:30:00', '03:00:00']);
+    });
+    it('both empty keeps a trip without a time; from equal to matches only that minute', () => {
+      expect(ids('', '')).toHaveLength(8);
+      expect(ids('06:00', '06:00')).toEqual(['06:00:00']);
+    });
+  });
   it('the plate chooser lists each plate once and preselects the note car', () => {
     expect(platesOf(trips)).toEqual(['B-XX 1234', 'K-YY 9']);
     expect(preselectedPlate('k-yy9', ['B-XX 1234', 'K-YY 9'])).toBe('K-YY 9');
