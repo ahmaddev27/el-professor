@@ -50,6 +50,8 @@ import {
 
 interface IncomeManagementProps {
   drivers: Driver[];
+  /** More actions for the page header, before "add". */
+  headerActions?: React.ReactNode;
 }
 
 type DatePreset = 'thisWeek' | 'lastWeek' | 'thisMonth' | 'lastMonth' | 'thisYear' | 'custom';
@@ -83,7 +85,7 @@ const INCOME_TYPE_LABELS: Record<IncomeType, TranslationKey> = {
 
 const INCOME_TYPE_ORDER: IncomeType[] = ['bargeld', 'umsatz', 'aktionen', 'trinkgeld'];
 
-const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers }) => {
+const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers, headerActions }) => {
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [filteredIncomes, setFilteredIncomes] = useState<Income[]>([]);
   const [loading, setLoading] = useState(true);
@@ -934,6 +936,7 @@ const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers }) => {
               {t('inc.uber.button')}
             </Button>
           )}
+          {headerActions}
           {addButton()}
         </>,
       )}
