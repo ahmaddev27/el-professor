@@ -182,6 +182,7 @@ DECLARE
   m date := _ii_monday();
   latest date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '6 hours')::date - 8;
   req1 uuid := '1e000000-0000-4000-8000-000000000001';
+  req2 uuid := '1e000000-0000-4000-8000-000000000002';
   v jsonb;
   seg jsonb;
   expected jsonb;
@@ -288,11 +289,20 @@ BEGIN
   PERFORM _ii_eq('6 the first reason stays',
     (SELECT cancel_reason FROM income_invoices WHERE id = inv), 'Falscher Zeitraum');
   PERFORM _ii_eq('6 the period is free again, with a new number',
-    _ii_call(editor_a, _ii_issue_sql(gen_random_uuid(), m, m + 6, 'weekly',
+    _ii_call(editor_a, _ii_issue_sql(req2, m, m + 6, 'weekly',
       _ii_expected(m, m + 6, 'weekly'))), 'ok');
   PERFORM _ii_eq('6 the cancelled number is not reused',
     (SELECT string_agg(number || ':' || status, ',' ORDER BY number) FROM income_invoices WHERE company_id = co_a),
     '100:cancelled,101:issued,102:issued');
+  PERFORM _ii_eq('6 a document with one live row still replays',
+    _ii_json(editor_a, _ii_issue_sql(req1, m, m + 13, 'weekly', expected)) ->> 'replay', 'true');
+  SELECT id INTO inv FROM income_invoices WHERE company_id = co_a AND number = 102;
+  expected := _ii_expected(m, m + 6, 'weekly');
+  PERFORM _ii_eq('6 the administrator cancels the new document',
+    _ii_call(admin_a, format('SELECT public.income_invoice_cancel(ARRAY[%L::uuid], ''x'')', inv)), 'ok');
+  PERFORM _ii_eq('6 a wholly cancelled document never replays',
+    _ii_call(editor_a, _ii_issue_sql(req2, m, m + 6, 'weekly', expected)), 'request_cancelled');
+  PERFORM _ii_eq('6 and draws no number', _ii_next(), 103::bigint);
 END $$;
 
 -- ─── 7. immutability, as the owner ──────────────────────────────────────────
@@ -379,6 +389,31 @@ BEGIN
   DELETE FROM app_private.uber_history_plans WHERE company_id = co_a;
   PERFORM _ii_eq('9 control: without the plan it is not',
     _ii_json(editor_a, _ii_preview_sql(m + 7, m + 13, 'single')) ->> 'history', 'none');
+
+  -- Week two is passed over for its re-ask while week three is applied, so
+  -- `applied_through` lies past a week that will still change.
+  INSERT INTO app_private.uber_history_plans
+    (company_id, had_uber_rows, measured_at, oldest_day, stage_end, applied_through)
+  VALUES (co_a, false, now(), m, m + 20, m + 14);
+  INSERT INTO app_private.uber_history_weeks (company_id, monday, examined_at, applied_at)
+  VALUES (co_a, m, now(), now()), (co_a, m + 14, now(), now());
+  INSERT INTO app_private.uber_history_days (company_id, day, rows, reported, complete)
+  VALUES (co_a, m + 8, '[]', '[]', false);
+  PERFORM _ii_eq('9 a week awaiting its re-ask behind applied_through is open',
+    _ii_json(editor_a, _ii_preview_sql(m + 7, m + 13, 'single')) ->> 'history', 'open');
+  PERFORM _ii_eq('9 a period before that week is not',
+    _ii_json(editor_a, _ii_preview_sql(m, m + 6, 'single')) ->> 'history', 'none');
+  -- Examined, nothing moved, nothing staged since: done without `applied_at`.
+  UPDATE app_private.uber_history_days SET complete = true WHERE company_id = co_a;
+  INSERT INTO app_private.uber_history_weeks (company_id, monday, examined_at)
+  VALUES (co_a, m + 7, now());
+  PERFORM _ii_eq('9 control: a week that moved nothing is done',
+    _ii_json(editor_a, _ii_preview_sql(m + 7, m + 13, 'single')) ->> 'history', 'none');
+  UPDATE app_private.uber_history_weeks SET held_reason = 'changed_since_approval'
+   WHERE company_id = co_a AND monday = m + 7;
+  PERFORM _ii_eq('9 a held week behind applied_through is waiting',
+    _ii_json(editor_a, _ii_preview_sql(m + 7, m + 13, 'single')) ->> 'history', 'waiting');
+  DELETE FROM app_private.uber_history_plans WHERE company_id = co_a;
 
   -- Without the overlap trigger the owner can write an overlapping row.
   ALTER TABLE income_invoices DISABLE TRIGGER income_invoices_guard;

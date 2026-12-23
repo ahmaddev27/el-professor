@@ -8319,4 +8319,7 @@ export const de = {
   'inc.invoice.warn.logoMissing':          'Das Logo konnte nicht geladen werden; die PDF wurde ohne Logo erstellt.',
   'inc.invoice.warn.negativeTransfer':     'In mindestens einer Zeile ist der überwiesene Betrag negativ.',
   'inc.invoice.warn.unmatched':            '{count} Uber-Einträge ohne zugeordneten Fahrer sind enthalten.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.invoice.error.requestCancelled': 'Die frühere Rechnung zu dieser Anfrage ist storniert. Bitte erneut ausstellen.',
 } as const;

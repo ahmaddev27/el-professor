@@ -8245,4 +8245,7 @@ export const en: PartialDictionary = {
   'inc.invoice.warn.logoMissing':          'The logo could not be loaded; the PDF was made without it.',
   'inc.invoice.warn.negativeTransfer':     'The transferred amount is negative in at least one line.',
   'inc.invoice.warn.unmatched':            '{count} Uber entries without an assigned driver are included.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.invoice.error.requestCancelled': 'The earlier invoice for this request was cancelled. Please issue it again.',
 };
