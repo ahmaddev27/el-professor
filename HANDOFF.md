@@ -2,7 +2,11 @@
 
 Last updated: **24.12.2026**
 
-- **24.12.2026 (latest): Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
+- **24.12.2026 (latest): opening an imported month on Fahrtenbuch showed another month, ending on the 22nd** (branch `fix/fahrtenbuch-month-view`, PR into `staging`; browser only, no migration).
+  - **Cause.** The screen mounts on all imports and the current month, and that read paged through every trip of the company before filtering. "View" answered first; the older read then landed and replaced it (December, which ends 22.12). The data and the paging were correct.
+  - **Fix.** `useFahrtenbuch.fetchTrips` shows only the newest read and swallows a superseded failure; a month without an import is bounded on `trip_date` in the query.
+  - **Open, not in this PR.** Two unpaged trip reads: the driver-match read in `HistoricalReconciliationWizard` and `AbnahmeDiagnosticPage`.
+- **24.12.2026: Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
   - **What.** On Umsätze: create (week, month or free period; one row per week or one row), preview, issue, list, download, cancel. Numbers are gapless from a start number an administrator sets once.
   - **Waiting on the owner before any real invoice on production.** His answers to design decisions 1 (title "Rechnung"), 4 (issuable eight days after the period) and 5 (plain continuous number), and the Steuerberater's confirmation of the wording. The document shows no VAT amount, and "(Versteuert)" is over Uber's figure net of its commission.
   - **Not built.** The Excel file (waits for the Excel house style branch).

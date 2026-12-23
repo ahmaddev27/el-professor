@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { inGroups, sourceRowKeyChunks } from '../utils/postgrestLookup';
 import { useAuth } from '../contexts/AuthContext';
@@ -197,6 +197,13 @@ async function fetchAllRows<T>(
   return all;
 }
 
+/** First day of the month (1-12) and of the month after it, as stored dates. */
+function monthBounds(month: number, year: number): [string, string] {
+  const firstOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}-01`;
+  const next = month === 12 ? firstOf(year + 1, 1) : firstOf(year, month + 1);
+  return [firstOf(year, month), next];
+}
+
 // ── Duplicate refusal (20260922100000) ───────────────────────────────────────
 
 /** The unique constraint that refuses the same file twice in one company. */
@@ -260,6 +267,9 @@ export function useFahrtenbuch() {
   const [protectedTrips, setProtectedTrips] = useState<ProtectedTripIndex>(new Map());
   const [loadingImports, setLoadingImports] = useState(false);
   const [loadingTrips, setLoadingTrips] = useState(false);
+  // Reading every import of a company takes far longer than reading one, so an
+  // older read can answer after a newer one. Only the newest may be shown.
+  const latestTripsRead = useRef(0);
 
   const fetchImports = useCallback(async () => {
     if (!companyId) return;
@@ -293,6 +303,8 @@ export function useFahrtenbuch() {
 
   const fetchTrips = useCallback(async (importId?: string, month?: number, year?: number) => {
     if (!companyId) return;
+    const read = ++latestTripsRead.current;
+    const superseded = () => read !== latestTripsRead.current;
     setLoadingTrips(true);
     try {
       const result = await fetchAllRows<FahrtenbuchTrip>((from, to) => {
@@ -305,6 +317,11 @@ export function useFahrtenbuch() {
           .order('id', { ascending: true })
           .range(from, to);
         if (importId) q = q.eq('import_id', importId);
+        else if (month !== undefined && year !== undefined) {
+          // Without the bound the month view reads the company's whole history.
+          const [first, next] = monthBounds(month, year);
+          q = q.gte('trip_date', first).lt('trip_date', next);
+        }
         return q;
       });
 
@@ -320,10 +337,14 @@ export function useFahrtenbuch() {
         });
       }
 
+      if (superseded()) return;
       setTrips(filtered);
       setProtectedTrips(protectedIndex);
+    } catch (err) {
+      // The screen's failure flag belongs to the read it is showing.
+      if (!superseded()) throw err;
     } finally {
-      setLoadingTrips(false);
+      if (!superseded()) setLoadingTrips(false);
     }
   }, [companyId]);
 
