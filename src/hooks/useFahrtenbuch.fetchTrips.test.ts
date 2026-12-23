@@ -23,12 +23,14 @@ vi.mock('../lib/supabase', async () => {
     call.table === 'fahrtenbuch_trips' ? world.trips(call) as FakeAnswer : { data: [], error: null }
   ));
   // The shared fake records a filter's column only; the month needs its values.
-  const recording = (builder: any): any => new Proxy(() => undefined, {
+  type Method = (...args: unknown[]) => unknown;
+  const recording = (builder: unknown): unknown => new Proxy(() => undefined, {
     get(_target, prop: string) {
-      if (prop === 'then') return builder.then;
+      const own = (builder as Record<string, Method>)[prop];
+      if (prop === 'then') return own;
       return (...args: unknown[]) => {
         if (prop === 'gte' || prop === 'lt') world.bounds.push(`${prop}:${args.join('=')}`);
-        return recording(builder[prop](...args));
+        return recording(own(...args));
       };
     },
   });
