@@ -53,6 +53,12 @@ export interface ImportResult {
    * to stand in for it: a count nobody sent is not shown as zero.
    */
   pending: number | null;
+  /**
+   * Cars whose empty Fahrzeugtyp the vehicle import filled from the partner's
+   * make and model. Null for drivers, and for an answer from before the field
+   * existed: a count nobody sent is not shown as zero.
+   */
+  typed: number | null;
   skipped: SkippedRow[];
 }
 
@@ -126,7 +132,12 @@ export function parseImportResult(data: unknown, scope: ImportScope): ImportResu
       reason,
     };
   });
-  return { created, linked, pending: scope === 'drivers' ? pendingCount(row) : null, skipped };
+  return {
+    created, linked,
+    pending: scope === 'drivers' ? pendingCount(row) : null,
+    typed: scope === 'vehicles' ? count(row.typed) : null,
+    skipped,
+  };
 }
 
 /**
