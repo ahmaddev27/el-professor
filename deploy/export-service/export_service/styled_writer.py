@@ -34,6 +34,7 @@ MIN_WIDTH = 8
 LABEL_CAP = 50
 PORTRAIT_UNITS = 100  # A4 portrait less 0.5 in margins holds about 100 units of 7 px
 LINE_PT = 12.75  # one line of 10 pt Calibri
+MAX_ROW_PT = 409  # Excel's maximum row height
 EMU_PER_PX = 9525
 LOGO_MAX_WIDTH = 260  # px; a wide wordmark is scaled down, never stretched
 LOGO_MIN_WIDTH = 48  # px; a mark that would draw narrower is left out
@@ -261,6 +262,9 @@ class _SheetWriter:
             ) from error
         return cell
 
+    def _set_height(self, row: int, points: float) -> None:
+        self.ws.row_dimensions[row].height = min(MAX_ROW_PT, points)
+
     def _write_letterhead(self, logo_size: tuple[float, float] | None) -> None:
         lines = [(self.letterhead.name, F_NAME, 18.0)]
         lines += [(line, F_LETTERHEAD, 13.0) for line in self.letterhead.lines]
@@ -268,7 +272,7 @@ class _SheetWriter:
             cell = self._put_text(self.row, 1, text)
             cell.font = font
             cell.alignment = Alignment(horizontal="left", vertical="center")
-            self.ws.row_dimensions[self.row].height = height
+            self._set_height(self.row, height)
             self.row += 1
         for column in range(1, len(self.sheet_widths) + 1):
             self.ws.cell(row=self.row - 1, column=column).border = B_LETTERHEAD
@@ -290,7 +294,7 @@ class _SheetWriter:
         self.ws.add_image(image)
 
     def _spacer(self, height: float) -> None:
-        self.ws.row_dimensions[self.row].height = height
+        self._set_height(self.row, height)
         self.row += 1
 
     def _merged_line(self, text: str, font: Font, first: float, following: float, chars_per_unit: float) -> None:
@@ -301,7 +305,7 @@ class _SheetWriter:
         if columns > 1:
             self.ws.merge_cells(start_row=self.row, start_column=1, end_row=self.row, end_column=columns)
         lines = _wrapped_lines(text, (self.units - 1) * chars_per_unit)
-        self.ws.row_dimensions[self.row].height = first + (lines - 1) * following
+        self._set_height(self.row, first + (lines - 1) * following)
         self.row += 1
 
     def _write_titles(self) -> None:
@@ -321,7 +325,7 @@ class _SheetWriter:
             cell.border = B_HEADER
             cell.alignment = Alignment(horizontal=KINDS[column.kind]["align"], vertical="center", wrap_text=True)
             lines = max(lines, _wrapped_lines(column.header, (self.widths[index - 1] - 1.5) / 1.08))
-        self.ws.row_dimensions[row].height = lines * LINE_PT + 6
+        self._set_height(row, lines * LINE_PT + 6)
         self.row += 1
         return row
 
@@ -347,7 +351,7 @@ class _SheetWriter:
                 if column.kind == "text" and value:
                     lines = max(lines, _wrapped_lines(value, self.widths[index] - 1.5))
             if lines > 1:
-                self.ws.row_dimensions[self.row].height = lines * LINE_PT + 3
+                self._set_height(self.row, lines * LINE_PT + 3)
             self.row += 1
 
     def _style_body_cell(self, index: int, kind: str, templates: list[StyleArray | None]) -> None:
@@ -388,7 +392,7 @@ class _SheetWriter:
             kind = self.sheet.columns[index].kind
             self._total_cell(index + 1, KINDS[kind]["align"], KINDS[kind]["format"])
             self._write_value(self.row, index + 1, kind, totals.cells[index])
-        self.ws.row_dimensions[self.row].height = 18.0
+        self._set_height(self.row, 18.0)
         self.row += 1
 
     def _write_notes(self) -> None:

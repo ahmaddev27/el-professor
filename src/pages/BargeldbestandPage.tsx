@@ -323,18 +323,6 @@ export default function BargeldbestandPage() {
     setEndDate('');
   }
 
-  /**
-   * Cents to the euro text the older parts of this screen have always shown —
-   * a decimal point, against the German comma rule. The two cards this slice
-   * adds use formatCentsDe instead, so a figure introduced here is written the
-   * German way from the start; rounding is identical either way, since cents
-   * are integers. Converting the older cards, the table and the Excel export
-   * is a visual change that belongs with the Phase 5 pass over this page.
-   */
-  function euro(cents: number): string {
-    return (cents / 100).toFixed(2);
-  }
-
   function handleExport() {
     const filters: string[] = [t('bargeld.filterMonth', { value: selectedMonth })];
     if (selectedDriver !== 'all') filters.push(t('bargeld.filterDriver', { value: selectedDriver }));
@@ -346,6 +334,11 @@ export default function BargeldbestandPage() {
     if (!ledgerInScope) filters.push(t('bargeld.ledgerUnavailable'));
 
     const filteredTotals = summarizeCashLedger(filteredEntries);
+
+    filters.push(
+      `${t('common.income')}: ${formatEuroCents(filteredTotals.cashInCents)}`,
+      `${t('common.expenses')}: ${formatEuroCents(filteredTotals.cashOutCents)}`,
+    );
 
     exportPicker.table('cashBalance', {
       filename: `bargeldbestand_${selectedMonth}`,
@@ -369,7 +362,7 @@ export default function BargeldbestandPage() {
         amount: entry.amountCents / 100,
       })),
       totals: {
-        amount: `+${euro(filteredTotals.cashInCents)} / -${euro(filteredTotals.cashOutCents)}`,
+        amount: (filteredTotals.cashInCents - filteredTotals.cashOutCents) / 100,
       },
     });
   }
@@ -379,7 +372,6 @@ export default function BargeldbestandPage() {
   // `loadFailed` lines; everything below only draws it. The cards and the table
   // show the integer cents summarizeCashLedger and the ledger entries carry,
   // formatted once through utils/money.ts (formatEuroCents): no arithmetic here.
-  // euro() above still writes the Excel export exactly as it always did.
 
   // Booking is the company's own act: the database refuses a platform context
   // outright (platform_session_not_allowed), so the buttons are not offered

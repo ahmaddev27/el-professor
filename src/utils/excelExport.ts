@@ -753,6 +753,18 @@ function styledValue(col: ExportColumn, raw: unknown): unknown {
   return raw == null ? '' : String(raw);
 }
 
+/**
+ * A blank total is deliberate. Anything else that is not a number would leave the
+ * cell empty without a word, so development and the tests refuse it.
+ */
+function totalFigure(key: string, figure: string | number): number | null {
+  const value = asFiniteNumber(figure);
+  if (value === null && String(figure).trim() !== '' && import.meta.env.DEV) {
+    throw new Error(`export total "${key}" is not a number: ${figure}`);
+  }
+  return value;
+}
+
 function totalsInput(opts: ExportOptions, label: string): StyledSheetInput['totals'] {
   const { columns, rows, totals } = opts;
   if (!totals || columns.length === 0) return undefined;
@@ -761,7 +773,7 @@ function totalsInput(opts: ExportOptions, label: string): StyledSheetInput['tota
     cells: columns.map((col, c) => {
       const figure = c === 0 ? undefined : totals[col.key];
       if (figure === undefined) return null;
-      return isNumericType(col.type ?? 'text') ? asFiniteNumber(figure) : String(figure);
+      return isNumericType(col.type ?? 'text') ? totalFigure(col.key, figure) : String(figure);
     }),
   };
 }

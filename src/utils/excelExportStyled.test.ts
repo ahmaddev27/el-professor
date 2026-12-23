@@ -67,6 +67,14 @@ describe('the styled export payload', () => {
     expect(JSON.stringify(await buildStyledExport([OPTIONS]))).not.toMatch(/professor/i);
   });
 
+  it('refuses a numeric total it would otherwise drop', async () => {
+    await expect(buildStyledExport([{ ...OPTIONS, totals: { betrag: '+2.00 / -1.00' } }])).rejects.toThrow(/"betrag" is not a number/);
+  });
+
+  it('leaves a blank numeric total empty', async () => {
+    expect((await first({ ...OPTIONS, totals: { betrag: '' } })).totals?.cells[2]).toBeNull();
+  });
+
   it('refuses a totals entry on the first column', async () => {
     await expect(buildStyledExport([{ ...OPTIONS, totals: { nr: 'x' } }])).rejects.toThrow(/can never be rendered/);
   });

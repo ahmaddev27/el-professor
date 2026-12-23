@@ -15,7 +15,9 @@ GOLDEN = Path(__file__).parent / "fixtures" / "v1-golden"
 
 def _parts(data):
     archive = zipfile.ZipFile(io.BytesIO(data))
-    mask = lambda text: re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", "TIME", text)
+    # openpyxl writes a newline inside a cell as the platform's own (CRLF on
+    # Windows), so both sides are compared with LF.
+    mask = lambda text: re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", "TIME", text).replace("\r\n", "\n")
     return [[info.filename, mask(archive.read(info).decode("utf-8"))] for info in archive.infolist()]
 
 

@@ -166,3 +166,11 @@ def test_every_sheet_gets_its_own_bands():
     workbook = load_workbook(io.BytesIO(data))
     assert workbook.sheetnames == ["Umsätze", "Nach Typ"]
     assert all(ws["A1"].value == "Muster Mietwagen GmbH" and ws.freeze_panes for ws in workbook)
+
+
+def test_a_computed_row_height_never_passes_excels_maximum():
+    tall = "\n".join(["Zeile"] * 100)
+    columns = [{"header": "Notiz", "kind": "text"}]
+    ws = book(payload([sheet(columns=columns, rows=[[tall]], totals=None)])).active
+    heights = [d.height for d in ws.row_dimensions.values() if d.height is not None]
+    assert max(heights) == 409
