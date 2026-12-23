@@ -8160,4 +8160,10 @@ export const en: PartialDictionary = {
   'import.typedNote.one':   '{count} vehicle type filled in from Reidey.',
   'import.typedNote.other': '{count} vehicle types filled in from Reidey.',
   'import.update.typed':    'Vehicle type filled in',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.filteredHint':  'The filters are pre-filled from the note. Check the time and the plate, or show all rides.',
+  'noteTrips.empty.filteredTitle': 'No ride matches the filter',
+  'noteTrips.filter.hidden':       'The filter hides {hidden} of {total} rides.',
+  'noteTrips.filter.showAll':      'Show all rides',
 };

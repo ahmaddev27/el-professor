@@ -120,6 +120,9 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       : loaded;
   }, [trips, note?.plate]);
   const shown = useMemo(() => filterNoteTrips(trips, filter), [trips, filter]);
+  // The filters open pre-filled from the note, so hidden rides have to be said out loud.
+  const hidden = trips.length - shown.length;
+  const allHidden = hidden > 0 && shown.length === 0;
   const stateOf = (trip: NoteTripListFields) => tripRowState(trip, {
     noteDriverId: note?.driver_id ?? '', noteId: note?.id ?? '', links: index.get(trip.id) ?? [],
   });
@@ -275,6 +278,15 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           </Field>
         </div>
 
+        {!loadFailed && hidden > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-fg-muted">{t('noteTrips.filter.hidden', { hidden, total: trips.length })}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setFilter(EMPTY_NOTE_TRIP_FILTER)}>
+              {t('noteTrips.filter.showAll')}
+            </Button>
+          </div>
+        )}
+
         {loadFailed ? (
           <Alert tone="critical">{t('noteTrips.loadFailed')}</Alert>
         ) : (
@@ -291,8 +303,8 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
             emptyState={
               <EmptyState
                 size="sm"
-                title={t('noteTrips.empty.title')}
-                description={tripWindow
+                title={t(allHidden ? 'noteTrips.empty.filteredTitle' : 'noteTrips.empty.title')}
+                description={allHidden ? t('noteTrips.empty.filteredHint') : tripWindow
                   ? t('noteTrips.empty.hint', {
                       driver: note?.driverName ?? '',
                       from: germanDate(tripWindow.from),

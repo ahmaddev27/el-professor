@@ -2,7 +2,14 @@
 
 Last updated: **24.12.2026**
 
-- **24.12.2026 (latest): the Fahrzeugtyp fill happens in the administrator's import only, and both cards state it** (branch `fix/fahrzeugtyp-fill-import-only`, into `staging`; migration `20261224100000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
+- **24.12.2026 (latest): the note-trips dialog says when its filter hides rides** (branch `fix/note-trip-early-morning`, into `staging`; UI and three dictionaries, no migration).
+  - **Report.** A ride around 04:00 was not offered in the dialog.
+  - **Cause (production, read-only).** The rides exist, linked to the right driver and car. The note's stored times are 06:00 to 03:00; the dialog pre-fills its time filter from them, so rides starting 03:01-05:59 are hidden (all rides before #558 was deployed).
+  - **Defect.** Nothing said rides were hidden, and with everything hidden the dialog claimed the Fahrtenbuch had no rides.
+  - **Now.** A "filter hides n of m rides" line with "show all", and its own empty state. The filter is still seeded from the note; nothing is preselected or linked by time.
+  - **Owner's step.** Correct the note's times, or press "show all".
+
+- **24.12.2026: the Fahrzeugtyp fill happens in the administrator's import only, and both cards state it** (branch `fix/fahrzeugtyp-fill-import-only`, into `staging`; migration `20261224100000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
   - **Why.** The roster apply (service role, from `partner-pull`) filled types before the import ran, so the import's `typed` missed those cars; in a support session it changed `cars` with no `support_write.cars.update` row; the Fahrzeuge update card never showed the count.
   - **Now.** `partner_vehicle_roster_apply` only stores `proposed_fahrzeugtyp`. `partner_vehicles_import` is unchanged and fills and counts. Make and model are trimmed of all whitespace, the no-break space included. The helper is revoked from `service_role` too.
   - **Note.** A type an administrator clears is filled again on the next update. A rollback leaves filled types in place (and restores nothing).

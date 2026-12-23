@@ -8234,4 +8234,10 @@ export const de = {
   'import.typedNote.one':   '{count} Fahrzeugtyp aus Reidey ergänzt.',
   'import.typedNote.other': '{count} Fahrzeugtypen aus Reidey ergänzt.',
   'import.update.typed':    'Fahrzeugtyp ergänzt',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.filteredHint':  'Die Filter sind aus der Notiz vorbelegt. Uhrzeit und Kennzeichen prüfen oder alle Fahrten anzeigen.',
+  'noteTrips.empty.filteredTitle': 'Keine Fahrt passt zum Filter',
+  'noteTrips.filter.hidden':       'Der Filter blendet {hidden} von {total} Fahrten aus.',
+  'noteTrips.filter.showAll':      'Alle Fahrten anzeigen',
 } as const;

@@ -7747,4 +7747,8 @@ export const ar: PartialDictionary = {
   'import.typedNote.one': 'أُضيف نوع مركبة (Fahrzeugtyp) من Reidey: {count}.',
   'import.typedNote.other': 'أنواع المركبات (Fahrzeugtyp) المضافة من Reidey: {count}.',
   'import.update.typed': 'أُضيف نوع المركبة (Fahrzeugtyp)',
+  'noteTrips.empty.filteredHint': 'الفلاتر معبّأة مسبقًا من الملاحظة. تحقّق من الوقت ولوحة السيارة، أو اعرض كل الرحلات.',
+  'noteTrips.empty.filteredTitle': 'لا توجد رحلة تطابق الفلتر',
+  'noteTrips.filter.hidden': 'الفلتر يخفي {hidden} من أصل {total} من الرحلات.',
+  'noteTrips.filter.showAll': 'عرض كل الرحلات',
 };
