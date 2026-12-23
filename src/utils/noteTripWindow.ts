@@ -125,6 +125,8 @@ function matchesTime(startTime: string | null, from: string, to: string): boolea
   if (!from && !to) return true;
   if (!startTime) return false;
   const hhmm = startTime.slice(0, 5);
+  // A note's shift can run over midnight (06:00 to 03:00): then the window is the evening plus the early morning.
+  if (from && to && from > to) return hhmm >= from || hhmm <= to;
   return (!from || hhmm >= from) && (!to || hhmm <= to);
 }
 
