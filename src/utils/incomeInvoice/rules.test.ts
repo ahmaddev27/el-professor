@@ -1,0 +1,21 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { CORRECTION_DAYS, INVOICE_REASONS, MAX_PERIOD_DAYS } from './rules';
+
+const sql = readFileSync('supabase/migrations/20261224130000_income_invoices.sql', 'utf8');
+
+describe('Umsatzrechnung rules agree with the migration', () => {
+  it('uses the same morning cut and correction window', () => {
+    expect(sql).toContain(`interval '6 hours')::date - ${CORRECTION_DAYS}`);
+  });
+
+  it('caps the period at the same length', () => {
+    expect(sql).toContain(`p_to - p_from > ${MAX_PERIOD_DAYS - 1}`);
+  });
+
+  it('lists every reason the database answers with', () => {
+    const answered = [...sql.matchAll(/'reason', '([a-z_]+)'/g)].map(match => match[1]);
+    expect(answered.length).toBeGreaterThan(10);
+    for (const reason of answered) expect(INVOICE_REASONS).toContain(reason);
+  });
+});

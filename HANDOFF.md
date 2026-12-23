@@ -9,6 +9,12 @@ Last updated: **24.12.2026**
   - **Now.** A "filter hides n of m rides" line with "show all", and its own empty state. The filter is still seeded from the note; nothing is preselected or linked by time.
   - **Owner's step.** Correct the note's times, or press "show all".
 
+- **24.12.2026: Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
+  - **What.** On Umsätze: create (week, month or free period; one row per week or one row), preview, issue, list, download, cancel. Numbers are gapless from a start number an administrator sets once.
+  - **Waiting on the owner before any real invoice on production.** His answers to design decisions 1 (title "Rechnung"), 4 (issuable eight days after the period) and 5 (plain continuous number), and the Steuerberater's confirmation of the wording. The document shows no VAT amount, and "(Versteuert)" is over Uber's figure net of its commission.
+  - **Not built.** The Excel file (waits for the Excel house style branch).
+  - **Known limits.** A re-print shows today's logo (the stored path is overwritten on upload); the letterhead text is frozen. The screen was not looked at in a real browser.
+  - **Checks.** Unit and render tests; `tests/rls/income-invoices.sql` and `income-invoicing-two-sessions.sql` run in CI only.
 - **24.12.2026: the Fahrzeugtyp fill happens in the administrator's import only, and both cards state it** (branch `fix/fahrzeugtyp-fill-import-only`, into `staging`; migration `20261224100000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
   - **Why.** The roster apply (service role, from `partner-pull`) filled types before the import ran, so the import's `typed` missed those cars; in a support session it changed `cars` with no `support_write.cars.update` row; the Fahrzeuge update card never showed the count.
   - **Now.** `partner_vehicle_roster_apply` only stores `proposed_fahrzeugtyp`. `partner_vehicles_import` is unchanged and fills and counts. Make and model are trimmed of all whitespace, the no-break space included. The helper is revoked from `service_role` too.

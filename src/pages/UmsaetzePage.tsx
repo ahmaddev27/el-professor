@@ -3,6 +3,7 @@ import { RotateCw } from 'lucide-react';
 import { useDatabase } from '../hooks/useDatabase';
 import { Driver } from '../types/receipt';
 import IncomeManagement from '../components/IncomeManagement';
+import { useIncomeInvoiceSection } from '../components/incomeInvoice/IncomeInvoiceSection';
 import { useTranslation } from '../contexts/LanguageContext';
 import { Alert, Button, DataTable, KpiCard, PageHeader } from '../components/ui';
 
@@ -11,6 +12,7 @@ const UmsaetzePage: React.FC = () => {
   const { drivers: driverActions, isLoading: dbLoading, isConnected: dbConnected } = useDatabase();
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(false);
+  const { createButton, section } = useIncomeInvoiceSection();
 
   useEffect(() => {
     if (!dbLoading) {
@@ -78,7 +80,12 @@ const UmsaetzePage: React.FC = () => {
     );
   }
 
-  return <IncomeManagement drivers={drivers} />;
+  return (
+    <div className="grid grid-cols-1 gap-4">
+      <IncomeManagement drivers={drivers} headerActions={createButton} />
+      {section}
+    </div>
+  );
 };
 
 export default UmsaetzePage;

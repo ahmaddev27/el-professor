@@ -94,6 +94,9 @@ const TABLE_PAGE: Readonly<Record<string, string>> = {
   car_driver_assignments:  'cars',
   receipts:                'receipts',
   income:                  'income',
+  income_invoices:         'income',
+  income_invoice_documents: 'income',
+  income_invoice_series:   'income',
   fixed_costs:             'fixed-costs',
   cash_transactions:       'cash-balance',
   werkstatt_checks:        'werkstatt',
@@ -168,6 +171,7 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   'src/components/DriverModal.tsx':                        'fahrer',
   'src/components/FixedCostsManagement.tsx':               'fixkosten',
   'src/components/IncomeManagement.tsx':                   'umsaetze',
+  'src/lib/incomeInvoiceClient.ts':                        'umsaetze',
   'src/components/UberEarningsImportModal.tsx':            'umsaetze',
   'src/components/SalariesManagement.tsx':                 'salaries',
   'src/components/SalaryDetailsModal.tsx':                 'salaries',
@@ -771,7 +775,7 @@ describe('every variable-table reader is accounted for', () => {
       iterates, so this cannot drift from the thing it describes.
     */
     const carried = [...BACKUP_TABLES, ...BACKUP_CHILD_TABLES.map(c => c.table)];
-    expect(carried.length).toBe(52);
+    expect(carried.length).toBe(55);
     expect(Object.keys(TABLE_PAGE).filter(table => !carried.includes(table))).toEqual([]);
   });
 

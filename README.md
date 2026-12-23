@@ -25,6 +25,7 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 - Switching on the simulator cache pre-warmer on staging: copy the script to the host, set the flag, install the one-line cron (the steps are in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).
 - Rotating the secrets that were exposed in chat (listed in [HANDOFF.md](HANDOFF.md)).
+- Umsatzrechnungen: the title, the correction window and the number format, and the Steuerberater's confirmation of the wording, before any real invoice on production.
 - Whether a view-only support context may keep editing a subscription row.
 - The other open decisions and questions in [HANDOFF.md](HANDOFF.md), including how overlapping salary rows are merged.
 
