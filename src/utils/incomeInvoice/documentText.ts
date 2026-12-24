@@ -24,4 +24,6 @@ export const issuedLine = (date: string): string => `Erstellt am ${date}`;
 export const vatLine = (vatId: string): string => `USt-IdNr.: ${vatId}`;
 export const emailLine = (email: string): string => `E-Mail: ${email}`;
 export const pageLine = (page: number, pages: number): string => `Seite ${page} / ${pages}`;
+/** The service fills both placeholders with the workbook's own page fields. */
+export const INVOICE_PAGE_LABEL = 'Seite {page} / {pages}';
 export const cancelledNumber = (number: number): string => `${number} (storniert)`;

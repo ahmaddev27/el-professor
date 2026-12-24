@@ -7846,4 +7846,6 @@ export const ar: PartialDictionary = {
   'simrides.cal.fullSalary.noRate': '{name}: تم اختيار الراتب الكامل، لكن أجر الساعة غير مُدخل. فضلًا أدخله في صفحة السائقين (Fahrer). لم تتم جدولة السائق.',
   'simrides.cal.error.noDriverPlannable': 'لم يمكن جدولة أي سائق. أسباب الراتب الكامل معروضة أعلاه؛ وللسائقين الآخرين فضلًا تحقق من أجر الساعة ونطاق الراتب. لم يُنشأ شيء.',
   'inc.invoice.error.requestCancelled': 'أُلغيت الفاتورة السابقة لهذا الطلب. أصدرها مرة أخرى.',
+  'inc.invoice.download.excel': 'Excel',
+  'inc.invoice.warn.logoMissingExcel': 'تعذر تحميل الشعار؛ أُنشئ ملف Excel بدونه.',
 };
