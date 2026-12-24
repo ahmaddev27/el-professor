@@ -8161,6 +8161,10 @@ export const en: PartialDictionary = {
   'import.update.typed':    'Vehicle type filled in',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.filteredHint':  'The filters are pre-filled from the note. Check the time and the plate, or show all rides.',
+  'noteTrips.empty.filteredTitle': 'No ride matches the filter',
+  'noteTrips.filter.hidden':       'The filter hides {hidden} of {total} rides.',
+  'noteTrips.filter.showAll':      'Show all rides',
   'fleet.bankSalaryFullHint':  'Everything earned goes to the bank: planning targets the full computed monthly salary (Uber month).',
   'fleet.bankSalaryRange':     'Salary range (min–max)',
   'fleet.bankSalaryRangeHint': 'The bank salary stays between the minimum and maximum, even when more was earned.',

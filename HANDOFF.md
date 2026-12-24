@@ -2,6 +2,13 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): the note-trips dialog says when its filter hides rides** (branch `fix/note-trip-early-morning`, into `staging`; UI and three dictionaries, no migration).
+  - **Report.** A ride around 04:00 was not offered in the dialog.
+  - **Cause (production, read-only).** The rides exist, linked to the right driver and car. The note's stored times are 06:00 to 03:00; the dialog pre-fills its time filter from them, so rides starting 03:01-05:59 are hidden (all rides before #558 was deployed).
+  - **Defect.** Nothing said rides were hidden, and with everything hidden the dialog claimed the Fahrtenbuch had no rides.
+  - **Now.** A "filter hides n of m rides" line with "show all", and its own empty state. The filter is still seeded from the note; nothing is preselected or linked by time.
+  - **Owner's step.** Correct the note's times, or press "show all".
+
 - **24.12.2026 (latest): the driver form offers the bank salary as one choice of two, apart from the hourly rate** (branch `feat/driver-salary-choice`, into `staging`; no migration, no engine change, no host step).
   - Order in the planning settings: "Gehalt auf die Bank" (two radios on `planning_full_salary`: range with Min/Max, or full salary), then the hourly rate in its own block, enabled in both modes.
   - What is saved is unchanged. `DriverModal.salaryChoice.test.ts` pins the payload.
