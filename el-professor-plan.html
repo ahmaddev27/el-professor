@@ -490,6 +490,7 @@
             <tr><th>الخطوة</th><th>الاسم</th><th>الحالة</th><th>شو انفحص</th><th>PR</th></tr>
           </thead>
           <tbody>
+            <tr><td class="num">24.12</td><td>«Umsatzrechnungen»: إيقاف سحب أوبر (أو فقدان الربط) ما عاد يفتح إصدار فاتورة فوق إعادة بناء تاريخ لسا ما خلصت، وقائمة الفواتير بتعرض أحدث قراءة بس. الترحيل <code>20261224150000</code></td><td><span class="pill warn">على فرع</span></td><td>vitest، وطقم RLS على السيرفر</td><td>PR على <code>staging</code></td></tr>
             <tr><td class="num">24.12</td><td>المحاكي: اختيار أيام محددة من الشهر (من – إلى). الشهر كله بيضل متل ما هو، وبالأيام المختارة الساعات من دخل هاي الأيام فقط.</td><td><span class="pill info">PR على staging</span></td><td>اختبارات <code>dayRange.test.ts</code></td><td><code>feat/sim-day-range</code></td></tr>
             <tr><td class="num">24.12</td><td>محاكي الرحلات صار يحترم «Volles Gehalt»: Min = Max = الراتب الكامل المحسوب، ورسالة خاصة لو ما انحسب. بلا ترحيل.</td><td><span class="pill warn">على فرع</span></td><td>vitest مستهدف + ratchets + build؛ ولا golden تحرّك</td><td>PR على staging</td></tr>
             <tr><td class="num">24.12</td><td>قراءتين للرحلات (معالج Brutto-Gehälter و Abnahme-Diagnose) كانوا يوقفوا عند 1000 سطر بلا خطأ. صاروا يقروا كل الصفحات، وتعليم السائقين بالخطوة 2 صار يتبنى بعد وصول الرحلات. بلا migration.</td><td><span class="pill warn">على فرع</span> PR على <code>staging</code></td><td>اختبار لكل شاشة بيفشل على الكود القديم</td></tr>

@@ -2,6 +2,9 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): a paused Uber pull no longer opens invoice issuing over an unfinished history rebuild** (branch `fix/invoice-history-paused`, PR into `staging`; migration `20261224150000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
+  - `income_invoice_history_state` answered `none` for a company whose pull is paused or has no live credential, so `history_open` fell away while approved weeks were unapplied. The plan's own state decides now.
+  - Also: the invoice register installs only its newest read (`IncomeInvoiceList`).
 - **24.12.2026 (latest): the simulator can generate chosen days of a month** (branch `feat/sim-day-range`, PR into `staging`, on top of #573; no migration, no host step). Whole month unchanged. In a range every driver's hours come from the Uber income of those days, not from the stored Min/Max; the owner should confirm that.
 - **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
   - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
