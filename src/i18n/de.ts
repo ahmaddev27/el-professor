@@ -8334,4 +8334,8 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.invoice.error.requestCancelled': 'Die frühere Rechnung zu dieser Anfrage ist storniert. Bitte erneut ausstellen.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.invoice.download.excel':        'Excel',
+  'inc.invoice.warn.logoMissingExcel': 'Das Logo konnte nicht geladen werden; die Excel-Datei wurde ohne Logo erstellt.',
 } as const;

@@ -7843,4 +7843,6 @@ export const ar: PartialDictionary = {
   'inc.invoice.warn.negativeTransfer': 'المبلغ المحوَّل سالب في سطر واحد على الأقل.',
   'inc.invoice.warn.unmatched': 'تشمل {count} من إدخالات Uber بدون سائق مرتبط.',
   'inc.invoice.error.requestCancelled': 'أُلغيت الفاتورة السابقة لهذا الطلب. أصدرها مرة أخرى.',
+  'inc.invoice.download.excel': 'Excel',
+  'inc.invoice.warn.logoMissingExcel': 'تعذر تحميل الشعار؛ أُنشئ ملف Excel بدونه.',
 };

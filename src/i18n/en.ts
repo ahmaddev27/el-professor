@@ -8260,4 +8260,8 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.invoice.error.requestCancelled': 'The earlier invoice for this request was cancelled. Please issue it again.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.invoice.download.excel':        'Excel',
+  'inc.invoice.warn.logoMissingExcel': 'The logo could not be loaded; the Excel file was made without it.',
 };
