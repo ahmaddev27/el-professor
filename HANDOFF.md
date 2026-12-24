@@ -2,6 +2,7 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): a full-salary or chosen-days driver no longer fails the simulated month by a rounding minute** (branch `fix/sim-salary-point-range`, PR into `staging`; no migration, no host step). Min = Max planned the middle's nearest minute, one over the maximum (1.296,29 € at 14 €/h: 5556 of 5555,53), so every download was disabled. A range under one whole minute wide now plans `floor(max × 60)` and counts it as meeting its minimum; the maximum check is unchanged, a wider range plans as before, no golden moved. The computed full salary is rounded once to whole cents.
 - **24.12.2026 (latest): the simulator can generate chosen days of a month** (branch `feat/sim-day-range`, PR into `staging`, on top of #573; no migration, no host step). Whole month unchanged. In a range every driver's hours come from the Uber income of those days, not from the stored Min/Max; the owner should confirm that.
 - **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
   - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
