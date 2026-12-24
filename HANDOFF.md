@@ -5,7 +5,6 @@ Last updated: **24.12.2026**
 - **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
   - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
   - Unflagged drivers are unchanged: no golden moved, `FULL_MONTH_GENERATOR_VERSION` not bumped.
-- **24.12.2026: the driver form offers the bank salary as one choice of two, apart from the hourly rate** (branch `feat/driver-salary-choice`, into `staging`; no migration, no engine change, no host step).
 - **24.12.2026 (latest): two trip reads stopped silently at 1000 rows** (branch `fix/trip-reads-paged`, PR into `staging`; browser only, no migration).
   - **Cause.** PostgREST caps a response at 1000 rows without an error. The Brutto wizard's driver match lost drivers of a larger import; Abnahme-Diagnose judged a truncated run.
   - **Fix.** Both reads go through `fetchAllPaginated`, with `id` as the final order key. In the wizard a superseded read no longer writes, and a failed read preselects nobody, as before.
@@ -27,7 +26,7 @@ Last updated: **24.12.2026**
 - **24.12.2026 (latest): the driver form offers the bank salary as one choice of two, apart from the hourly rate** (branch `feat/driver-salary-choice`, into `staging`; no migration, no engine change, no host step).
   - Order in the planning settings: "Gehalt auf die Bank" (two radios on `planning_full_salary`: range with Min/Max, or full salary), then the hourly rate in its own block, enabled in both modes.
   - What is saved is unchanged. `DriverModal.salaryChoice.test.ts` pins the payload.
-- **24.12.2026: opening an imported month on Fahrtenbuch showed another month, ending on the 22nd** (branch `fix/fahrtenbuch-month-view`, PR into `staging`; browser only, no migration).
+- **24.12.2026 (latest): opening an imported month on Fahrtenbuch showed another month, ending on the 22nd** (branch `fix/fahrtenbuch-month-view`, PR into `staging`; browser only, no migration).
   - **Cause.** The screen mounts on all imports and the current month, and that read paged through every trip of the company before filtering. "View" answered first; the older read then landed and replaced it (December, which ends 22.12). The data and the paging were correct.
   - **Fix.** `useFahrtenbuch.fetchTrips` shows only the newest read and swallows a superseded failure; a month without an import is bounded on `trip_date` in the query.
   - **Open, not in this PR.** Two unpaged trip reads: the driver-match read in `HistoricalReconciliationWizard` and `AbnahmeDiagnosticPage`.
