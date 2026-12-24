@@ -578,9 +578,10 @@ const MINUTE_EPSILON = 1e-6;
  * The whole minutes a month is planned on. A range at least one whole minute
  * wide is planned, as it always was, on the minute nearest its middle, which
  * lies inside it (the owner, or a range without a ceiling, on its minimum
- * rounded up). A range narrower than one whole minute holds no whole minute at
- * all: Min = Max, from the full salary or from the income of chosen days
- * (24.12.2026), is one point such as 1.296,29 € / 14 €/h = 5555,53 minutes.
+ * rounded up). A range that holds no whole minute is usually Min = Max, from
+ * the full salary or from the income of chosen days (24.12.2026): one point
+ * such as 1.296,29 € / 14 €/h = 5555,53 minutes. (A narrow range that does
+ * hold a whole minute keeps the old rule: its middle rounds to that minute.)
  * Its middle rounded up to 5556, over the maximum, and `checkDriverShifts`
  * refused the month for a minute. Such a range is planned on the largest whole
  * minute not above its maximum, and that minute is its minimum too: less than

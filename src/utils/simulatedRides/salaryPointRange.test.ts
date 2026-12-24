@@ -163,12 +163,14 @@ describe('wholeMinuteBounds: the whole minutes a range is planned on', () => {
     .flatMap(minCents => [0, 1, 7, 13, 100, 2_500, 40_000].map(width => ({ min: minCents / 100 / rate, max: (minCents + width) / 100 / rate }))));
 
   it('a range at least one whole minute wide is planned exactly as before', () => {
-    const wide = ranges.filter(r => Math.ceil(r.min * 60) <= Math.floor(r.max * 60 + 1e-6));
+    // Selected by width, not by the implementation's own narrow test, so the comparison is not circular.
+    const wide = ranges.filter(r => (r.max - r.min) * 60 >= 1);
     expect(wide.length).toBeGreaterThan(1000);
     expect(wide.filter(r => {
       const b = wholeMinuteBounds(r.min, r.max);
       const old = before(r.min, r.max);
-      return b.narrow || b.minMinutes !== old.minMinutes || b.targetMinutes !== old.targetMinutes;
+      return b.narrow || b.minMinutes !== old.minMinutes || b.targetMinutes !== old.targetMinutes
+        || b.targetMinutes > r.max * 60 + 1e-6 || b.targetMinutes < b.minMinutes;
     })).toEqual([]);
   });
 
