@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS public.partner_trip_exports (
   outcome        text,
   trip_day       date,
   trip_id        uuid        REFERENCES public.fahrtenbuch_trips(id) ON DELETE SET NULL,
+  -- Whether the feed itself inserted that trip; a trip that was there before is
+  -- never withdrawn.
+  trip_inserted  boolean     NOT NULL DEFAULT false,
   exported_at    timestamptz,
   fetched_at     timestamptz NOT NULL DEFAULT now(),
   processed_at   timestamptz,
@@ -184,13 +187,22 @@ DECLARE
   v_uuid     uuid    := (p_entry ->> 'uber_trip_uuid')::uuid;
   v_exported boolean := (p_entry ->> 'state') = 'exported';
   v_trip     jsonb   := p_entry -> 'trip';
+  v_at       timestamptz;
 BEGIN
+  -- A date that does not exist passes the shape check. It must not fail the page:
+  -- without a snapshot the entry ends not_storable.
+  BEGIN
+    v_at := (p_entry ->> 'exported_at')::timestamptz;
+  EXCEPTION WHEN data_exception THEN
+    v_trip := NULL;
+  END;
+
   INSERT INTO public.partner_trip_exports AS r
     (company_id, uber_trip_uuid, seq, state, trip_day, exported_at)
   VALUES
     (p_company_id, v_uuid, (p_entry ->> 'seq')::bigint, p_entry ->> 'state',
      app_private.uber_trip_day(v_trip ->> 'dispatched_at', v_trip ->> 'ordered_at'),
-     (p_entry ->> 'exported_at')::timestamptz)
+     v_at)
   ON CONFLICT ON CONSTRAINT partner_trip_exports_once DO UPDATE
      SET seq = excluded.seq, state = excluded.state,
          outcome = CASE WHEN excluded.state = 'exported' THEN NULL ELSE r.outcome END,
@@ -221,6 +233,7 @@ DECLARE
   v_trips   jsonb;
   v_answer  jsonb;
   v_outcome text := 'failed';
+  v_before  uuid[];
 BEGIN
   SELECT array_agg(r.id), jsonb_agg(s.trip ORDER BY r.seq)
     INTO v_ids, v_trips
@@ -230,6 +243,13 @@ BEGIN
    WHERE r.company_id = p_company_id AND r.trip_day = p_day AND r.state = 'exported'
      AND (r.outcome IS NULL OR r.outcome = 'failed');
   IF v_ids IS NULL THEN RETURN; END IF;
+
+  -- The writer skips a trip that is already there and does not say which.
+  SELECT coalesce(array_agg(t.uber_trip_uuid), '{}') INTO v_before
+    FROM public.fahrtenbuch_trips t
+    JOIN public.partner_trip_exports r
+      ON r.company_id = t.company_id AND r.uber_trip_uuid = t.uber_trip_uuid
+   WHERE r.id = ANY (v_ids);
 
   BEGIN
     v_answer := public.fahrtenbuch_uber_trips_apply(p_company_id, p_day, p_day, ARRAY[p_day], v_trips);
@@ -244,6 +264,12 @@ BEGIN
 
   UPDATE public.partner_trip_exports r
      SET trip_id = t.id,
+         trip_inserted = CASE
+           WHEN t.id IS NULL THEN false
+           WHEN t.uber_trip_uuid = ANY (v_before)
+             THEN r.trip_inserted AND r.trip_id IS NOT DISTINCT FROM t.id
+           ELSE true
+         END,
          outcome = CASE WHEN t.id IS NOT NULL THEN 'written' ELSE v_outcome END,
          processed_at = clock_timestamp()
     FROM public.partner_trip_exports same
@@ -277,7 +303,7 @@ $fn$;
 -- One withdrawn trip. The row lock comes first and the link check is a new
 -- statement, so a note linked at the same moment cannot be cascaded away.
 CREATE OR REPLACE FUNCTION app_private.partner_trip_export_withdraw(
-  p_company_id uuid, p_uuid uuid, p_outcome text, p_trip_id uuid
+  p_company_id uuid, p_uuid uuid, p_inserted boolean, p_trip_id uuid
 )
 RETURNS text
 LANGUAGE plpgsql
@@ -286,11 +312,9 @@ AS $fn$
 DECLARE
   v_trip public.fahrtenbuch_trips;
 BEGIN
-  -- Only a trip this export once wrote is ever removed.
-  IF p_trip_id IS NULL
-     AND coalesce(p_outcome NOT IN ('written', 'kept_linked', 'kept_in_use', 'removed'), true) THEN
-    RETURN 'never_written';
-  END IF;
+  -- Only a trip the feed itself inserted is ever removed.
+  IF p_inserted IS NOT TRUE THEN RETURN 'never_written'; END IF;
+  IF p_trip_id IS NULL THEN RETURN 'removed'; END IF;
 
   SELECT * INTO v_trip FROM public.fahrtenbuch_trips t
    WHERE t.company_id = p_company_id AND t.uber_trip_uuid = p_uuid
@@ -396,14 +420,14 @@ BEGIN
   END LOOP;
 
   FOR v_row IN
-    SELECT r.id, r.uber_trip_uuid, r.outcome, r.trip_id FROM public.partner_trip_exports r
+    SELECT r.id, r.uber_trip_uuid, r.trip_inserted, r.trip_id FROM public.partner_trip_exports r
      WHERE r.company_id = p_company_id AND r.state = 'withdrawn' AND r.processed_at IS NULL
      ORDER BY r.seq
   LOOP
     -- Called before the UPDATE, never inside it: deleting the trip sets this
     -- row's trip_id to NULL, which PostgreSQL refuses on a row being updated.
     v_outcome := app_private.partner_trip_export_withdraw(
-      p_company_id, v_row.uber_trip_uuid, v_row.outcome, v_row.trip_id);
+      p_company_id, v_row.uber_trip_uuid, v_row.trip_inserted, v_row.trip_id);
     UPDATE public.partner_trip_exports
        SET outcome = v_outcome, processed_at = clock_timestamp()
      WHERE id = v_row.id;
@@ -455,7 +479,7 @@ BEGIN
     'app_private.partner_trip_export_record(uuid, jsonb)',
     'app_private.partner_trip_export_write_day(uuid, date)',
     'app_private.partner_trip_export_in_use(public.fahrtenbuch_trips)',
-    'app_private.partner_trip_export_withdraw(uuid, uuid, text, uuid)',
+    'app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)',
     'public.partner_trip_exports_apply(uuid, uuid, bigint, jsonb)',
     'public.partner_trip_exports_fetch_failed(uuid, text)'
   ] LOOP

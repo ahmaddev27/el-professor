@@ -189,7 +189,7 @@ SELECT _ptx.ok('a withdrawal made first refuses the link',
 -- ─── mutation control: without FOR UPDATE ────────────────────────────────────
 
 CREATE TABLE _ptx.original AS
-  SELECT pg_get_functiondef('app_private.partner_trip_export_withdraw(uuid, uuid, text, uuid)'::regprocedure) AS def;
+  SELECT pg_get_functiondef('app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'::regprocedure) AS def;
 
 DO $$
 DECLARE v_def text := (SELECT def FROM _ptx.original);

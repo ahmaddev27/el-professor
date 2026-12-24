@@ -299,6 +299,100 @@ BEGIN
   RETURN _pte_outcome(_pte_co(), u) = 'kept_in_use' AND _pte_trips(_pte_co(), u) = 1;
 END $$;
 
+-- A trip that was there before the feed named it (the old pull wrote it).
+CREATE OR REPLACE FUNCTION _pte_p_preexisting() RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE u constant uuid := gen_random_uuid(); d constant date := '2026-10-19'; v_ok boolean;
+BEGIN
+  PERFORM public.fahrtenbuch_uber_trips_apply(_pte_co(), d, d, ARRAY[d], jsonb_build_array(_pte_trip(u, d)));
+  PERFORM _pte_send(_pte_co(), _pte_exported(u, d));
+  v_ok := _pte_outcome(_pte_co(), u) = 'written' AND _pte_trips(_pte_co(), u) = 1;
+  PERFORM _pte_send(_pte_co(), _pte_withdrawn(u));
+  RETURN v_ok AND _pte_outcome(_pte_co(), u) = 'never_written' AND _pte_trips(_pte_co(), u) = 1;
+END $$;
+
+-- A trip the feed inserted stays its own after a second export of it.
+CREATE OR REPLACE FUNCTION _pte_p_reexported() RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE u constant uuid := gen_random_uuid();
+BEGIN
+  PERFORM _pte_send(_pte_co(), _pte_exported(u, '2026-10-20'));
+  PERFORM _pte_send(_pte_co(), _pte_exported(u, '2026-10-20'));
+  PERFORM _pte_send(_pte_co(), _pte_withdrawn(u));
+  RETURN _pte_outcome(_pte_co(), u) = 'removed' AND _pte_trips(_pte_co(), u) = 0;
+END $$;
+
+-- An export date that does not exist costs its own entry, never the page.
+CREATE OR REPLACE FUNCTION _pte_p_bad_date() RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE u constant uuid := gen_random_uuid(); u_ok constant uuid := gen_random_uuid(); v_after bigint; r jsonb;
+BEGIN
+  v_after := _pte_after(_pte_co());
+  r := _pte_send(_pte_co(),
+         _pte_exported(u, '2026-10-21') || '{"exported_at": "2026-13-01T00:00:00Z"}'::jsonb,
+         _pte_exported(u_ok, '2026-10-21'));
+  RETURN (r ->> 'ok')::boolean AND _pte_after(_pte_co()) = v_after + 2
+    AND _pte_outcome(_pte_co(), u) = 'not_storable' AND _pte_trips(_pte_co(), u) = 0
+    AND _pte_outcome(_pte_co(), u_ok) = 'written';
+END $$;
+
+-- One branch of the in-use test. A sibling withdrawn before the reference
+-- exists proves the branch, not the month, is what keeps the other one.
+CREATE OR REPLACE FUNCTION _pte_p_ref(p_kind text, p_day date) RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE
+  u constant uuid := gen_random_uuid(); u_free constant uuid := gen_random_uuid();
+  t fahrtenbuch_trips; v_plan uuid; v_block uuid; v_free boolean;
+  m int := extract(month FROM p_day); y int := extract(year FROM p_day);
+BEGIN
+  PERFORM _pte_send(_pte_co(),
+    jsonb_set(_pte_exported(u, p_day), '{trip,driver_first_name}', '"Nina"'),
+    jsonb_set(_pte_exported(u_free, p_day), '{trip,driver_first_name}', '"Nina"'));
+  PERFORM _pte_send(_pte_co(), _pte_withdrawn(u_free));
+  v_free := _pte_outcome(_pte_co(), u_free) = 'removed';
+  SELECT * INTO t FROM fahrtenbuch_trips WHERE company_id = _pte_co() AND uber_trip_uuid = u;
+  IF t.original_driver_id IS NOT NULL THEN RAISE EXCEPTION 'pte ref: the trip has a driver id'; END IF;
+
+  IF p_kind = 'name' THEN
+    UPDATE fahrtenbuch_trips SET assigned_driver_name = 'Otto Anders' WHERE id = t.id;
+  ELSIF p_kind = 'audit' THEN
+    INSERT INTO fahrtenbuch_assignment_audit (company_id, trip_id, trip_date, start_time, end_time,
+      price_amount, original_driver_name, new_assigned_driver_name, changed_by)
+    VALUES (_pte_co(), t.id, p_day, '10:25', '10:45', 0, 'x', 'x', 'a0000000-0000-4000-8000-000000000001');
+  ELSIF p_kind = 'plan' THEN
+    INSERT INTO monthly_plans (company_id, year, month, switch_minutes) VALUES (_pte_co(), y, m, 30)
+    RETURNING id INTO v_plan;
+    INSERT INTO monthly_plan_blocks (company_id, plan_id, block_key, car_identifier, starts_at, ends_at,
+      span_minutes, ride_minutes)
+    VALUES (_pte_co(), v_plan, 'pte', 'XX-AB 123', p_day, p_day, 0, 0) RETURNING id INTO v_block;
+    INSERT INTO monthly_plan_block_trips (company_id, plan_id, block_id, trip_id, starts_at, ends_at,
+      minutes, time_source)
+    VALUES (_pte_co(), v_plan, v_block, t.id, p_day, p_day, 0, 'instants');
+  ELSIF p_kind = 'reconciliation' THEN
+    INSERT INTO historical_reconciliations (company_id, month, year, import_id)
+    VALUES (_pte_co(), m, y, t.import_id);
+  ELSIF p_kind = 'saved_plan' THEN
+    INSERT INTO historical_wh_saved_plans (company_id, month, year, import_id)
+    VALUES (_pte_co(), m, y, t.import_id);
+  ELSE
+    RAISE EXCEPTION 'pte ref: unknown kind';
+  END IF;
+
+  PERFORM _pte_send(_pte_co(), _pte_withdrawn(u));
+  RETURN v_free AND _pte_outcome(_pte_co(), u) = 'kept_in_use' AND _pte_trips(_pte_co(), u) = 1;
+END $$;
+
+CREATE OR REPLACE FUNCTION _pte_p_name() RETURNS boolean
+LANGUAGE sql AS $$ SELECT _pte_p_ref('name', '2026-10-22') $$;
+CREATE OR REPLACE FUNCTION _pte_p_audit() RETURNS boolean
+LANGUAGE sql AS $$ SELECT _pte_p_ref('audit', '2026-10-23') $$;
+CREATE OR REPLACE FUNCTION _pte_p_block_trip() RETURNS boolean
+LANGUAGE sql AS $$ SELECT _pte_p_ref('plan', '2026-10-26') $$;
+CREATE OR REPLACE FUNCTION _pte_p_reconciliation() RETURNS boolean
+LANGUAGE sql AS $$ SELECT _pte_p_ref('reconciliation', '2026-07-06') $$;
+CREATE OR REPLACE FUNCTION _pte_p_saved_plan() RETURNS boolean
+LANGUAGE sql AS $$ SELECT _pte_p_ref('saved_plan', '2026-06-08') $$;
+
 -- ─── the probes, as written ──────────────────────────────────────────────────
 
 DO $$
@@ -308,6 +402,14 @@ BEGIN
   PERFORM _pte_ok('rule company: a withdrawal removes its own company''s trip only', _pte_p_company());
   PERFORM _pte_ok('rule linked: a trip with a live note link is kept', _pte_p_linked());
   PERFORM _pte_ok('rule in use: a reassigned trip is kept', _pte_p_in_use());
+  PERFORM _pte_ok('rule pre-existing: a trip the feed did not insert survives a withdrawal', _pte_p_preexisting());
+  PERFORM _pte_ok('rule re-export: a trip the feed inserted is still withdrawn', _pte_p_reexported());
+  PERFORM _pte_ok('rule bad date: an impossible export date is not storable', _pte_p_bad_date());
+  PERFORM _pte_ok('rule in use: differing names without driver ids', _pte_p_name());
+  PERFORM _pte_ok('rule in use: an assignment audit row', _pte_p_audit());
+  PERFORM _pte_ok('rule in use: a monthly plan block trip', _pte_p_block_trip());
+  PERFORM _pte_ok('rule in use: a historical reconciliation', _pte_p_reconciliation());
+  PERFORM _pte_ok('rule in use: a saved working hours plan', _pte_p_saved_plan());
 END $$;
 
 DO $$
@@ -382,10 +484,11 @@ END $$;
 -- ─── mutation controls ───────────────────────────────────────────────────────
 /*
   Each removes one rule from the function bodies, runs the rule's probe and
-  throws everything away. The control passes when the probe answers false or
-  raises.
+  throws everything away. The control passes only on the expected result: the
+  probe answering false, or raising the named SQLSTATE.
 */
-CREATE OR REPLACE FUNCTION _pte_control(p_what text, p_fns text[], p_old text, p_new text, p_probe text) RETURNS void
+CREATE OR REPLACE FUNCTION _pte_control(p_what text, p_fns text[], p_old text, p_new text, p_probe text,
+  p_expect text DEFAULT 'probe answered false') RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
   v_fn text; v_def text; v_held boolean; v_note text;
@@ -413,21 +516,38 @@ BEGIN
       v_note := 'the text to remove is not in ' || v_fn;
     END IF;
   END;
-  PERFORM _pte_ok('control ' || p_what, v_held IS FALSE, v_note);
+  PERFORM _pte_ok('control ' || p_what, v_held IS FALSE AND v_note = p_expect, v_note);
 END $$;
 
 SELECT _pte_control('cursor comparison', ARRAY['public.partner_trip_exports_apply(uuid, uuid, bigint, jsonb)'],
   'IF p_after IS DISTINCT FROM', 'IF false AND p_after IS DISTINCT FROM', '_pte_p_cursor');
-SELECT _pte_control('company term of the delete', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, text, uuid)'],
+SELECT _pte_control('company term of the delete', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
   'WHERE company_id = p_company_id AND uber_trip_uuid = p_uuid;', 'WHERE uber_trip_uuid = p_uuid;', '_pte_p_company');
-SELECT _pte_control('live link check', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, text, uuid)'],
+SELECT _pte_control('live link check', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
   'AND l.removed_at IS NULL) THEN', 'AND false) THEN', '_pte_p_linked');
-SELECT _pte_control('in use check', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, text, uuid)'],
+SELECT _pte_control('in use check', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
   'IF app_private.partner_trip_export_in_use(v_trip) THEN', 'IF false THEN', '_pte_p_in_use');
 SELECT _pte_control('day_uploaded is not retried', ARRAY[
     'public.partner_trip_exports_apply(uuid, uuid, bigint, jsonb)',
     'app_private.partner_trip_export_write_day(uuid, date)'],
   'r.outcome = ''failed''', 'r.outcome IN (''failed'', ''day_uploaded'')', '_pte_p_retry');
+
+SELECT _pte_control('the feed removes only what it inserted', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
+  'IF p_inserted IS NOT TRUE THEN', 'IF false THEN', '_pte_p_preexisting');
+SELECT _pte_control('a second export keeps the flag', ARRAY['app_private.partner_trip_export_write_day(uuid, date)'],
+  'THEN r.trip_inserted AND r.trip_id IS NOT DISTINCT FROM t.id', 'THEN false', '_pte_p_reexported');
+SELECT _pte_control('the guarded export date', ARRAY['app_private.partner_trip_export_record(uuid, jsonb)'],
+  'WHEN data_exception THEN', 'WHEN division_by_zero THEN', '_pte_p_bad_date', 'probe raised 22008');
+SELECT _pte_control('in use by names', ARRAY['app_private.partner_trip_export_in_use(public.fahrtenbuch_trips)'],
+  'AND p_trip.assigned_driver_name IS DISTINCT FROM p_trip.original_driver_name)', 'AND false)', '_pte_p_name');
+SELECT _pte_control('in use by the audit', ARRAY['app_private.partner_trip_export_in_use(public.fahrtenbuch_trips)'],
+  'WHERE a.trip_id = p_trip.id)', 'WHERE false)', '_pte_p_audit');
+SELECT _pte_control('in use by a plan block trip', ARRAY['app_private.partner_trip_export_in_use(public.fahrtenbuch_trips)'],
+  'AND m.trip_id = p_trip.id)', 'AND false)', '_pte_p_block_trip');
+SELECT _pte_control('in use by a reconciliation', ARRAY['app_private.partner_trip_export_in_use(public.fahrtenbuch_trips)'],
+  'WHERE h.import_id = p_trip.import_id)', 'WHERE false)', '_pte_p_reconciliation');
+SELECT _pte_control('in use by a saved plan', ARRAY['app_private.partner_trip_export_in_use(public.fahrtenbuch_trips)'],
+  'WHERE w.import_id = p_trip.import_id)', 'WHERE false)', '_pte_p_saved_plan');
 
 -- ─── verdict ─────────────────────────────────────────────────────────────────
 
