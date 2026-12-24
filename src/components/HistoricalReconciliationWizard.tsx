@@ -48,6 +48,7 @@ import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
 import { stampProtectedTrips } from '../utils/protectedTrips';
 import { isProtectedRide } from '../utils/historicalProtectedTrips';
 import { Badge, formatDate } from './ui';
+import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -598,6 +599,10 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
   const [loadingDrivers, setLoadingDrivers] = useState(false);
   const [fbDriverIds, setFbDriverIds] = useState<Set<string>>(new Set());
   const [fbDriverNames, setFbDriverNames] = useState<string[]>([]);
+  // Which import's rides the two values above describe. Step 2 builds its ticks
+  // from them, so it waits until this names the selected import.
+  const [ridesReadFor, setRidesReadFor] = useState('');
+  const loadingRides = selectedImportId !== '' && ridesReadFor !== selectedImportId;
   const [driverConfigs, setDriverConfigs] = useState<DriverConfig[]>([]);
 
   // Draft input strings for Step 1 numeric fields (keyed by driverId)
@@ -711,16 +716,26 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
       setFbDriverNames([]);
       return;
     }
-    supabase
-      .from('fahrtenbuch_trips')
-      .select('original_driver_id, original_driver_name')
-      .eq('company_id', companyId)
-      .eq('import_id', selectedImportId)
-      .eq('is_canceled', false)
-      .then(({ data }) => {
+    // A paged read takes several round trips, so a slower read of the import
+    // selected before must not overwrite the answer for the current one.
+    let superseded = false;
+    fetchAllPaginated<{ original_driver_id: string | null; original_driver_name: string | null }>((from, to) =>
+      supabase
+        .from('fahrtenbuch_trips')
+        .select('original_driver_id, original_driver_name')
+        .eq('company_id', companyId)
+        .eq('import_id', selectedImportId)
+        .eq('is_canceled', false)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+      // A failed read preselects nobody rather than an arbitrary part of the list.
+      .catch(() => [])
+      .then(trips => {
+        if (superseded) return;
         const ids = new Set<string>();
         const names: string[] = [];
-        for (const trip of data ?? []) {
+        for (const trip of trips) {
           if (trip.original_driver_id) ids.add(trip.original_driver_id);
           if (trip.original_driver_name && !names.includes(trip.original_driver_name)) {
             names.push(trip.original_driver_name);
@@ -728,7 +743,9 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
         }
         setFbDriverIds(ids);
         setFbDriverNames(names);
+        setRidesReadFor(selectedImportId);
       });
+    return () => { superseded = true; };
   }, [companyId, selectedImportId]);
 
   // ── Build default driver configs (profile hourly rate as fallback) ─────────
@@ -756,55 +773,6 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
   }, [allDrivers, regularDrivers, fbDriverIds, fbDriverNames]);
 
   // ── Upsert reconciliation record and load saved Step 2 configs ─────────────
-
-  const initOrLoadReconciliation = useCallback(async () => {
-    if (!companyId || !selectedImportId) return;
-
-    // 1. Upsert the reconciliation record for this company/month/year
-    const { data: reconData, error: reconError } = await supabase
-      .from('historical_reconciliations')
-      .upsert(
-        {
-          company_id: companyId,
-          month,
-          year,
-          import_id: selectedImportId,
-          use_inhaber: useInhaber,
-          inhaber_driver_id: inhaberId || null,
-          inhaber_generate_pdf: inhaberGeneratePdf,
-        },
-        { onConflict: 'company_id,month,year', ignoreDuplicates: false }
-      )
-      .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
-      .single();
-
-    if (reconError || !reconData) {
-      // Try to fetch the existing record if upsert failed
-      const { data: existing } = await supabase
-        .from('historical_reconciliations')
-        .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
-        .eq('company_id', companyId)
-        .eq('month', month)
-        .eq('year', year)
-        .maybeSingle();
-      if (existing) {
-        setReconciliationId(existing.id);
-        if (existing.inhaber_driver_id) setInhaberId(existing.inhaber_driver_id);
-        if (typeof existing.use_inhaber === 'boolean') setUseInhaber(existing.use_inhaber);
-        if (typeof existing.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(existing.inhaber_generate_pdf);
-        await loadDriverConfigs(existing.id);
-      }
-      return;
-    }
-
-    setReconciliationId(reconData.id);
-    // Restore Inhaber settings from DB (only if they were previously saved)
-    if (reconData.inhaber_driver_id) setInhaberId(reconData.inhaber_driver_id);
-    if (typeof reconData.use_inhaber === 'boolean') setUseInhaber(reconData.use_inhaber);
-    if (typeof reconData.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(reconData.inhaber_generate_pdf);
-
-    await loadDriverConfigs(reconData.id);
-  }, [companyId, selectedImportId, month, year, useInhaber, inhaberId, inhaberGeneratePdf]);
 
   const loadDriverConfigs = useCallback(async (reconId: string) => {
     // Load saved driver configs for this reconciliation
@@ -859,6 +827,55 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
     setDriverConfigs(merged);
     setSaveStatus('saved');
   }, [buildDefaultConfigs, allDrivers]);
+
+  const initOrLoadReconciliation = useCallback(async () => {
+    if (!companyId || !selectedImportId) return;
+
+    // 1. Upsert the reconciliation record for this company/month/year
+    const { data: reconData, error: reconError } = await supabase
+      .from('historical_reconciliations')
+      .upsert(
+        {
+          company_id: companyId,
+          month,
+          year,
+          import_id: selectedImportId,
+          use_inhaber: useInhaber,
+          inhaber_driver_id: inhaberId || null,
+          inhaber_generate_pdf: inhaberGeneratePdf,
+        },
+        { onConflict: 'company_id,month,year', ignoreDuplicates: false }
+      )
+      .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
+      .single();
+
+    if (reconError || !reconData) {
+      // Try to fetch the existing record if upsert failed
+      const { data: existing } = await supabase
+        .from('historical_reconciliations')
+        .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
+        .eq('company_id', companyId)
+        .eq('month', month)
+        .eq('year', year)
+        .maybeSingle();
+      if (existing) {
+        setReconciliationId(existing.id);
+        if (existing.inhaber_driver_id) setInhaberId(existing.inhaber_driver_id);
+        if (typeof existing.use_inhaber === 'boolean') setUseInhaber(existing.use_inhaber);
+        if (typeof existing.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(existing.inhaber_generate_pdf);
+        await loadDriverConfigs(existing.id);
+      }
+      return;
+    }
+
+    setReconciliationId(reconData.id);
+    // Restore Inhaber settings from DB (only if they were previously saved)
+    if (reconData.inhaber_driver_id) setInhaberId(reconData.inhaber_driver_id);
+    if (typeof reconData.use_inhaber === 'boolean') setUseInhaber(reconData.use_inhaber);
+    if (typeof reconData.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(reconData.inhaber_generate_pdf);
+
+    await loadDriverConfigs(reconData.id);
+  }, [companyId, selectedImportId, month, year, useInhaber, inhaberId, inhaberGeneratePdf, loadDriverConfigs]);
 
   // ── Autosave driverConfigs to DB ───────────────────────────────────────────
 
@@ -1640,7 +1657,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
           <div className="flex justify-end">
             <button
               onClick={handleAdvanceToStep1}
-              disabled={!selectedImportId || loadingImports || loadingDrivers}
+              disabled={!selectedImportId || loadingImports || loadingDrivers || loadingRides}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
             >
