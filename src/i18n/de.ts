@@ -8073,53 +8073,15 @@ export const de = {
   'imp.error.dayPulled':                  'Für diesen Tag liegen bereits per Uber-Abruf geladene Fahrten vor. Eine hochgeladene Datei darf sie nicht überschreiben; lade nur Tage hoch, die der Abruf nicht geladen hat.',
   'imp.pull.badge':                       'Uber-Abruf',
   'imp.pull.badge.title':                 'Von Reidey automatisch geladen, nicht hochgeladen',
-  'imp.pull.card.body':                   'Jeden Morgen werden die Fahrten der letzten sieben Tage über Reidey geladen. Tage mit hochgeladenem Fahrtenbuch bleiben unberührt.',
-  'imp.pull.card.heldTitle':              'Nicht geladene Tage',
-  'imp.pull.card.lastRun':                'Letzter Abruf',
-  'imp.pull.card.loadFailed':             'Der Stand des Abrufs konnte nicht gelesen werden.',
-  'imp.pull.card.none':                   'Es ist noch kein Abruf gelaufen.',
-  'imp.pull.card.running':                'läuft',
-  'imp.pull.card.title':                  'Uber-Abruf der Fahrten',
-  'imp.pull.outcome.company_blocked':     'Unternehmen gesperrt',
-  'imp.pull.outcome.day_uploaded':        'Hochgeladener Tag, nicht überschrieben',
-  'imp.pull.outcome.failed':              'Fehlgeschlagen',
-  'imp.pull.outcome.imported':            'Geladen',
-  'imp.pull.outcome.not_connected':       'Nicht verbunden',
-  'imp.pull.outcome.nothing_to_import':   'Keine Fahrten',
-  'imp.pull.outcome.partner_malformed':   'Antwort nicht lesbar',
-  'imp.pull.outcome.partner_not_ready':   'Bericht noch nicht bereit',
-  'imp.pull.outcome.partner_refused':     'Von Reidey abgelehnt',
-  'imp.pull.outcome.partner_unavailable': 'Reidey nicht erreichbar',
-  'imp.pull.outcome.refused':             'Abgelehnt',
-  'imp.pull.outcome.seal_unreadable':     'Zugang nicht lesbar',
-  'imp.pull.outcome.token_rejected':      'Zugang abgelehnt',
-  'imp.pull.outcome.unchanged':           'Unverändert',
-  'imp.pull.reason.day_uploaded':         'Für diesen Tag liegt ein hochgeladenes Fahrtenbuch vor.',
-  'imp.pull.reason.partner_not_ready':    'Uber hat den Bericht für diesen Tag noch nicht erzeugt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.interrupted':      'abgebrochen',
-  'imp.pull.reason.simulated_week': 'In dieser Fahrerwoche liegen simulierte Fahrten. Die Fahrten dieses Tages wurden nicht geladen.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.sharedPause': 'Der Abruf der Fahrten und der Abruf der Umsätze teilen sich eine Pause: Pausiert die Plattform den Uber-Abruf für Ihr Unternehmen, ruhen beide.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.reviewCount.one':   'Fahrt zur Prüfung',
-  'imp.pull.card.reviewCount.other': 'Fahrten zur Prüfung',
-  'imp.pull.card.reviewHint':        'Fahrten mit Prüfhinweis, z. B. Status laut Quelle unbekannt oder widersprüchlich oder Fahrer fehlt. Alle sind gespeichert, nichts wurde verworfen.',
   'imp.reason.statusSuspect':        'Storniert, aber mit Zeichen einer durchgeführten Fahrt',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.reviewHintRuled':     'Fahrten mit Prüfhinweis, z. B. eine Stornierung mit Fahrtspuren oder ein fehlender Fahrer. Alle sind gespeichert, nichts wurde verworfen.',
-  'imp.pull.card.unknownDocumented':   'Uber nennt diesen Status in seiner Dokumentation, für uns gibt es dazu noch keine Regel. Nichts wurde gespeichert; der Tag wird weiter abgerufen, bis eine Regel da ist, höchstens sieben Tage lang.',
-  'imp.pull.card.unknownTitle':        'Tage mit einem Status ohne Regel',
-  'imp.pull.card.unknownTrips.one':    'Fahrt mit diesem Status',
-  'imp.pull.card.unknownTrips.other':  'Fahrten mit diesem Status',
-  'imp.pull.card.unknownUndocumented': 'Dieser Status steht nicht in Ubers Dokumentation. Nichts wurde gespeichert; der Tag wird weiter abgerufen, bis eine Regel da ist, höchstens sieben Tage lang.',
-  'imp.pull.outcome.unknown_status':   'Status ohne Regel, Tag zurückgehalten',
-  'imp.trips.status.canceledByDriver': 'Storniert (Fahrer)',
-  'imp.trips.status.canceledByRider':  'Storniert (Fahrgast)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'mplan.docs.hoursSummary':               'Eine Seite für die Lohnabrechnung: alle Fahrer, Gesamtstunden und Zuschlagsstunden aus den Stundennachweisen.',
