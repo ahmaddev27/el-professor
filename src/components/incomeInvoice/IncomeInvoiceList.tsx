@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { loadInvoicePage, previewInvoice } from '../../lib/incomeInvoiceClient';
 import { berlinDate } from '../../utils/incomeInvoice/documentModel';
@@ -27,19 +27,36 @@ function useInvoices(companyId: string, reloadKey: number) {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  // Two reads can overlap (a reload or another company while "Mehr laden" is on
+  // its way, or a second click). Only the newest installs its answer or its
+  // failure, and only the newest ends the loading state.
+  const latest = useRef(0);
+  // A further page extends the list on screen, so none is asked for while a
+  // first page is on its way: its offset would belong to the list being replaced.
+  const replacing = useRef(false);
 
   const load = useCallback(async (offset: number) => {
+    if (offset > 0 && replacing.current) return;
+    const ticket = ++latest.current;
     setLoadFailed(false);
-    if (offset === 0) setLoading(true);
+    if (offset === 0) {
+      replacing.current = true;
+      setLoading(true);
+    }
     try {
       const page = await loadInvoicePage(companyId, offset);
+      if (ticket !== latest.current) return;
       setDocuments(current => (offset === 0 ? page.documents : [...current, ...page.documents]));
       setHasMore(page.hasMore);
     } catch (error) {
+      if (ticket !== latest.current) return;
       console.error('Could not load the invoices:', error);
       setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (ticket === latest.current) {
+        replacing.current = false;
+        setLoading(false);
+      }
     }
   }, [companyId]);
 
@@ -108,7 +125,10 @@ export default function IncomeInvoiceList({ companyId, canWrite, isAdmin, reload
           />
         )}
         {!loadFailed && hasMore ? (
-          <Button variant="secondary" size="sm" className="justify-self-start" onClick={() => void load(documents.length)}>
+          <Button
+            variant="secondary" size="sm" className="justify-self-start" disabled={loading}
+            onClick={() => void load(documents.length)}
+          >
             {t('inc.invoice.list.more')}
           </Button>
         ) : null}
