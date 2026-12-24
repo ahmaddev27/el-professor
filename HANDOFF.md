@@ -2,6 +2,9 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): a paused Uber pull no longer opens invoice issuing over an unfinished history rebuild** (branch `fix/invoice-history-paused`, PR into `staging`; migration `20261224150000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
+  - `income_invoice_history_state` answered `none` for a company whose pull is paused or has no live credential, so `history_open` fell away while approved weeks were unapplied. The plan's own state decides now.
+  - Also: the invoice register installs only its newest read (`IncomeInvoiceList`).
 - **24.12.2026 (latest): the scheduled Uber trips pull is cancelled and removed** (owner's instruction; branch `chore/remove-uber-trips-pull`, PR into `staging`; migration `20261224170000`, **`SCHEMA_EPOCH` 3 → 4** because it drops a table, so a rollback does not cross it). He replaces it with a list of the trips Reidey exports, shown beside the driver notes for linking; another session builds that.
   - **Done on the production host by hand, 24.12.2026:** the cron file `/etc/cron.d/el-professor-uber-trips` is removed (copies in `/root/cron-disabled/`); 61.488 pulled trips and 29 pull imports of nine companies (01.09–23.12.2026) are deleted; the 1.476 rows of `uber_trip_pull_runs` are deleted. Everything was exported first to `/root/uber-pull-wipe-20261224T…Z/` (three gzipped CSVs: imports, trips, runs). Uploaded trips (13.959 in 8 imports) were not touched. No planning run, Stundennachweis or audit row referred to a deleted trip.
   - **Left on purpose:** one pulled trip of 06.12.2026 with its import, because a driver note protects it and deleting it means going past the protection guard. His decision.
