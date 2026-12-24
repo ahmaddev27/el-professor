@@ -26,6 +26,7 @@ vi.setConfig({ testTimeout: 120_000 });
 
 const world = vi.hoisted(() => ({
   noteError: false,
+  incomeRows: [] as unknown[],
   /** Round 8 S6: the month's real (imported) trips, and whether reading them fails. */
   realTrips: [] as unknown[],
   tripsError: false,
@@ -101,10 +102,11 @@ const fake = createFakeSupabase(call => {
     ],
     // Round 8: the month is planned from each driver's hours range.
     drivers: [1, 2, 3].map(n => ({
-      id: `drv-${n}`, status: 'active', allowed_weekdays: null, planning_enabled: true,
+      id: `drv-${n}`, name: `Fahrer ${n}`, status: 'active', allowed_weekdays: null, planning_enabled: true,
       planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13,
     })),
     driver_notes: [],
+    income: world.incomeRows,
     werkstatt_checks: [],
     fahrtenbuch_trips: world.realTrips,
     company_simulation_settings: world.simulationRow ? [world.simulationRow] : [],
@@ -413,6 +415,23 @@ describe('SimulatedRidesPage, calendar mode', () => {
 
     expect(collect(renderer.root)).toContain(rangeWording);
     expect(collect(renderer.root)).not.toContain('Volles Gehalt ist gewählt');
+  });
+
+  it('a range run names a typed week cut by the days as typed, never as an Uber week', async () => {
+    world.incomeRows = [{ id: 1, type: 'umsatz', amount: 30, date: '2026-02-25', driver_name: 'Fahrer 1', source: null, source_driver_key: null, source_period_start: null, source_period_end: null, trip_count: null }];
+    try {
+      const renderer = await mount();
+      await chooseFebruary(renderer);
+      const from = renderer.root.findAll(node => node.type === 'select'
+        && node.findAll(o => o.type === 'option' && o.props.value === '2026-02-28').length > 0)[0];
+      await act(async () => { from.props.onChange({ target: { value: '2026-02-02' } }); });
+      await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+      await settle(() => collect(renderer.root).includes('Von Hand erfasste Wochen'));
+      expect(collect(renderer.root)).toContain('werden nicht mitgerechnet: Fahrer 1.');
+      expect(collect(renderer.root)).not.toContain('Uber-Wochenwerte');
+    } finally {
+      world.incomeRows = [];
+    }
   });
 
   it('the ZIP button downloads the zip, and a failed export service gives the failure report and no file', async () => {

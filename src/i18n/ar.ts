@@ -7820,6 +7820,8 @@ export const ar: PartialDictionary = {
   'simrides.field.rangeHint': 'الشهر كله، أو بعض أيامه فقط.',
   'simrides.field.to': 'إلى',
   'export.reason.unreadableRequest': 'لا تستطيع خدمة التصدير قراءة الطلب المرسل من هذه الصفحة، وقد تكون الصفحة قديمة؛ يُرجى إعادة تحميل الصفحة والمحاولة مجدداً',
+  'simrides.cal.range.handCrossing': 'الأسابيع المُدخلة يدوياً التي تتجاوز الأيام المختارة لا تُحتسب: {names}.',
+  'simrides.cal.range.notComputable': '{name}: يوجد دخل للأيام المختارة، لكن لا يمكن حساب راتب منه (أسبوع يتجاوز حدود الأيام فقط، أو مبلغ 0 أو أقل، أو اسم سائق مختلف). لم يُجدول السائق.',
   'tripExport.badge.exported': 'من Reidey',
   'tripExport.badge.withdrawn': 'سحبتها Reidey',
   'tripExport.notWritten.dayUploaded': 'لهذا اليوم سجل رحلات (Fahrtenbuch) مرفوع مسبقا',

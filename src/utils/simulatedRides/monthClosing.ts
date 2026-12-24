@@ -319,6 +319,13 @@ const POSITION_WORD: Record<string, string> = {
   no_hours: 'keine Stunden', in_range: '', owner: '',
 };
 
+function salaryUnavailableText(result: FullMonthResult, plan: FullMonthResult['driverPlans'][number]): string {
+  if (!result.provenance.range) return 'volles Gehalt nicht berechenbar (keine Uber-Zahlen)';
+  return plan.noRangeIncome
+    ? 'keine Uber-Einnahmen an den gewaehlten Tagen: kein Gehalt, nicht eingeplant'
+    : 'volles Gehalt der gewaehlten Tage nicht berechenbar: Einnahmen vorhanden, aber nicht auswertbar (Woche ueber den Rand, Summe 0 oder weniger, oder abweichender Fahrername)';
+}
+
 export function paySheetRows(result: FullMonthResult): Row[] {
   const outcomes = new Map(result.driverOutcomes.map(o => [o.driverId, o]));
   const uberRows = monthUberRows(result);
@@ -342,9 +349,7 @@ export function paySheetRows(result: FullMonthResult): Row[] {
       if (rate === null) open.push('kein Stundenlohn');
       if (plan.fullSalary === 'computed') open.push(`volles Gehalt: Gehaltsrahmen = berechnetes Gehalt ${result.provenance.range ? 'der gewaehlten Tage' : 'des Abrechnungsmonats'}`);
       if (plan.fullSalary === 'unavailable') {
-        open.push(result.provenance.range
-          ? 'keine Uber-Einnahmen an den gewaehlten Tagen: kein Gehalt, nicht eingeplant'
-          : 'volles Gehalt nicht berechenbar (keine Uber-Zahlen)');
+        open.push(salaryUnavailableText(result, plan));
       }
       for (const problem of plan.range.problems) open.push(`Stundenrahmen: ${problem}`);
       const position = outcome ? POSITION_WORD[outcome.assessment.position] ?? outcome.assessment.position : '';
@@ -550,7 +555,23 @@ export function uberSheetRows(result: FullMonthResult): Row[] {
     euro(t.importedCents), euro(t.allocatedCents), euro(t.importedCents - t.allocatedCents), '', t.completedRides, '', '', '', '',
     TIP_OUTCOME_TEXT[t.outcome] ?? t.outcome, 'INCOMPLETE',
   ]);
-  return [uberHeadersOf(result), ...days, ...periods, ...unallocated];
+  return [uberHeadersOf(result), ...days, ...periods, ...handWeekRows(result), ...unallocated];
+}
+
+export const HAND_WEEK_ROW_LABEL = 'Von Hand erfasste Woche ueber die Zeitraumgrenze (nicht gezaehlt)';
+
+/** A typed week is listed with its amounts in words: the money columns hold Uber's figures alone. */
+function handWeekRows(result: FullMonthResult): Row[] {
+  return (result.financial.handWeeks ?? []).map((w): Row => {
+    const f = w.figures;
+    const typed = ([['Umsatz', f.umsatzCents], ['Aktionen', f.aktionenCents], ['Trinkgeld', f.trinkgeldCents], ['Bargeld', f.bargeldCents]] as const)
+      .filter(([, c]) => c !== 0).map(([label, c]) => `${label} ${euro(c).toFixed(2).replace('.', ',')} EUR`);
+    const note = ['Von Hand erfasst, keine Uber-Zahl', typed.join(', ')].filter(Boolean).join(': ');
+    return [
+      LABEL.derived, HAND_WEEK_ROW_LABEL, w.periodStart, w.periodEnd, w.driverId, w.driverName,
+      '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', note, 'INCOMPLETE',
+    ];
+  });
 }
 
 // ── Sheet 5: Fahrzeuge und Leerfahrten ─────────────────────────────────────

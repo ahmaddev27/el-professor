@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { noRealTrips, readRealTrips, type RealTripRow } from './realTrips';
-import { buildMonthClosing, RANGE_WEEKS_ROW_LABEL, WEEKS_ROW_LABEL } from './monthClosing';
+import { buildMonthClosing, HAND_WEEK_ROW_LABEL, RANGE_WEEKS_ROW_LABEL, WEEKS_ROW_LABEL } from './monthClosing';
 import { verifyMonth } from './monthVerification';
 import { sourceSheetRows } from './monthWorkbook';
 import { buildSimulatedStundennachweise } from './stundennachweisFromSim';
-import { readUberMonth, type UberIncomeRow } from './uberImport';
+import { fullSalaryBlocked } from './calendarRun';
+import { hasRangeIncome, readUberMonth, type UberDriverDay, type UberIncomeRow, type UberMonthImport } from './uberImport';
 import { salaryIncomeInRange } from './uberImportLoader';
 import { isoWeekStart, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
 import { weekOfDay, type DayRange } from './period';
@@ -86,9 +87,10 @@ describe('2: a hand-typed row stands for its Monday-to-Sunday week', () => {
     expect(salaryIncomeInRange(HALF, rows, [ALPHA_REF])).toEqual({ [ALPHA]: { revenue: 80, tips: 0 } });
   });
 
-  it('lists a week reaching outside as a period crossing the days, counted nowhere', () => {
+  it('lists a week reaching outside as a hand-typed week, never as an Uber period', () => {
     const read = readUberMonth(2026, 9, rows, [ALPHA_REF], [], EDGES);
-    expect(read.periods.map(p => [p.periodStart, p.periodEnd, p.placement, p.figures.umsatzCents])).toEqual([
+    expect(read.periods).toEqual([]);
+    expect(read.handWeeks?.map(p => [p.periodStart, p.periodEnd, p.placement, p.figures.umsatzCents])).toEqual([
       ['2026-09-07', '2026-09-13', 'crosses_month_boundary', 3_000],
       ['2026-09-21', '2026-09-27', 'crosses_month_boundary', 7_000],
     ]);
@@ -99,7 +101,30 @@ describe('2: a hand-typed row stands for its Monday-to-Sunday week', () => {
   it('control: a whole month keeps them as hand rows', () => {
     const read = readUberMonth(2026, 9, rows, [ALPHA_REF], []);
     expect(read.periods).toEqual([]);
+    expect(read.handWeeks).toBeUndefined();
     expect(read.handRows).toHaveLength(3);
+  });
+
+  it('is no Uber figure anywhere when the chosen days hold no real Uber row', () => {
+    const typed = [handRow(1, '2026-09-10', 30), { ...handRow(2, '2026-09-21', 4), type: 'trinkgeld' }];
+    const uber = readUberMonth(2026, 9, typed, [ALPHA_REF], [], EDGES);
+    const r = run({ range: EDGES, drivers: [DRIVERS[0]], uber });
+    expect(r.financial.reasons).toContain('no_uber_figures');
+    expect(r.financial.reasons).toContain('hand_rows');
+    expect(r.financial.reasons).not.toContain('simulated_without_uber');
+    expect(r.financial.periods).toEqual([]);
+    expect(r.financial.totals.tipsImportedCents).toBe(0);
+    expect(r.month.rides.reduce((n, ride) => n + ride.tip, 0)).toBe(0);
+    expect(r.provenance.inputs.uberPeriods).toBe(0);
+
+    const sheet = buildMonthClosing(r).payload.sheets.flatMap(s => s.rows);
+    const listed = sheet.filter(row => row[1] === HAND_WEEK_ROW_LABEL);
+    expect(listed.map(row => [row[2], row[row.length - 2]])).toEqual([
+      ['2026-09-07', 'Von Hand erfasst, keine Uber-Zahl: Umsatz 30,00 EUR'],
+      ['2026-09-21', 'Von Hand erfasst, keine Uber-Zahl: Trinkgeld 4,00 EUR'],
+    ]);
+    // The money columns are Uber's: a typed week fills none of them.
+    for (const row of listed) expect(row.slice(6, -2).every(cell => cell === '')).toBe(true);
   });
 
   it('is no sign of Uber activity: the driver is planned on the days Uber shows alone', () => {
@@ -175,5 +200,42 @@ describe('8: the controls of the first range tests', () => {
     // Five days of at most eight hours: the whole week would reach the 48-hour cap instead.
     expect(minutesOf(range)).toBe(5 * 480);
     expect(minutesOf(month)).toBe(MAX_WEEK_WORK_MINUTES);
+  });
+});
+
+describe('9: only a driver with no income at all has "no income" on the chosen days', () => {
+  const drivers: FullMonthDriver[] = [DRIVERS[0], onFullSalary(null)];
+  const BETA_REF = { id: BETA, name: 'Fahrer Beta' };
+  const figures = { umsatzCents: 4_000, aktionenCents: 0, trinkgeldCents: 0, bargeldCents: 0, tripCount: null };
+  const activeDay: UberDriverDay = {
+    driverId: BETA, driverName: 'Fahrer Beta', date: '2026-09-14', figures, identity: 'partner_link', rowIds: ['x'], negativeTypes: [], overlapsPeriod: false,
+  };
+  const reading = (over: Partial<UberMonthImport>): UberMonthImport => ({ ...readUberMonth(2026, 9, [], [ALPHA_REF, BETA_REF], [], HALF), ...over });
+  const cases: [string, UberMonthImport, DayRange?][] = [
+    ['Uber days but no salary basis (renamed driver)', reading({ days: [activeDay] })],
+    ['only a week crossing the edge', reading({ periods: [{
+      driverId: BETA, driverName: 'Fahrer Beta', periodStart: '2026-09-01', periodEnd: '2026-09-08', days: 8, placement: 'crosses_month_boundary',
+      figures, identity: 'partner_link', rowIds: ['w'], negativeTypes: [], overlappingDailyDates: [],
+    }] })],
+    ['a net of zero', reading({ salaryIncome: { [BETA]: { revenue: 0, tips: 0 } } })],
+    ['only a typed week crossing the edge', readUberMonth(2026, 9, [{ ...handRow(1, '2026-09-10', 70), driver_name: 'Fahrer Beta' }], [BETA_REF], [], EDGES), EDGES],
+  ];
+
+  it.each(cases)('%s stays a configuration problem, worded so', (_name, uber, range = HALF) => {
+    const r = run({ range, drivers, uber });
+    const plan = r.driverPlans.find(p => p.driverId === BETA);
+    expect(plan).toMatchObject({ planned: false, notPlannedReason: 'configuration_required' });
+    expect(verifyMonth(r).checks.find(c => c.code === 'drivers_planned')?.outcome).toBe('not_verified');
+    const closing = JSON.stringify(buildMonthClosing(r).payload.sheets);
+    expect(closing).toContain('Einnahmen vorhanden, aber nicht auswertbar');
+    expect(closing).not.toContain('keine Uber-Einnahmen an den gewaehlten Tagen');
+    expect(fullSalaryBlocked(input({ range, drivers, uber }))).toEqual([{ id: BETA, name: 'Fahrer Beta', reason: 'not_computable' }]);
+  });
+
+  it('control: another driver\'s income does not count as this one\'s', () => {
+    const uber = reading({ days: [{ ...activeDay, driverId: ALPHA, driverName: 'Fahrer Alpha' }] });
+    expect(hasRangeIncome(uber, BETA_REF)).toBe(false);
+    expect(run({ range: HALF, drivers, uber }).driverPlans.find(p => p.driverId === BETA)?.notPlannedReason).toBe('no_eligible_day');
+    expect(fullSalaryBlocked(input({ range: HALF, drivers, uber }))).toEqual([{ id: BETA, name: 'Fahrer Beta', reason: 'no_figures' }]);
   });
 });

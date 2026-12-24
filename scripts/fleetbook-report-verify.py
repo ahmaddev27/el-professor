@@ -94,6 +94,8 @@ BOOK_HEADER = [
     "Zahlungsart", "Abholort", "Zielort", "Vorreservierte Fahrt", "Kennzeichnung",
 ]
 BOOK_NOTICE_START = "SIMULIERT"
+# The second notice row of a month whose fares were calibrated (marker.ts, STUDY_MODE_NOTICE): this text and no other.
+STUDY_MODE_NOTICE = "STUDIENMODUS – Fahrpreise auf Ziel-Umsatz kalibriert. Nicht für den Betrieb, nur fuer die Studie."
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
 HANDLING = 45
 RETURN_PURPOSE = "letzter Zielort zurueck zum Betriebssitz"
@@ -165,10 +167,12 @@ def check_book(check, report, rides):
     check(list(rows[0]) == BOOK_HEADER, "report: row 1 is Uber's 18 headers and Kennzeichnung")
     data = rows[1:1 + len(rides)]
     tail = rows[1 + len(rides):]
+    if len(tail) == 3 and tail[2][0] == STUDY_MODE_NOTICE and all(c is None for c in tail[2][1:]):
+        tail = tail[:2]
     check(len(data) == len(rides) and all(r[0] is not None for r in data), "report: one row per ride of A", f"{len(data)} rows")
     check(all(r[18] == "SIMULIERT" for r in data), "report: SIMULIERT in column S of every data row")
     check(len(tail) == 2 and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
-          and all(c is None for c in tail[1][1:]), "report: one empty row, then the notice in column A and nothing after")
+          and all(c is None for c in tail[1][1:]), "report: one empty row, then the notice in column A and nothing after but the study-mode notice")
     mismatched = []
     for ride, row in zip(rides, data):
         want = ride["Fahrpreis (EUR)"] if ride["Status"] == "abgeschlossen" else ride["Stornogebuehr (EUR)"]

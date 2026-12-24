@@ -105,6 +105,13 @@ describe('the verifier grosses up the Umsatz as the workbook does', () => {
  */
 const SERVICE = path.resolve(import.meta.dirname, '..', 'deploy', 'export-service');
 const HAS_OPENPYXL = spawnSync('python3', ['-I', '-c', 'import openpyxl'], { encoding: 'utf8' }).status === 0;
+/** Python writes CRLF on Windows. */
+const lines = (out: string) => out.trim().split(/\r?\n/);
+
+// CI installs openpyxl and says so: without this a broken install would skip every case below in silence.
+describe.runIf(process.env.REQUIRE_OPENPYXL === '1')('the verifier cases run where CI promises them', () => {
+  it('has openpyxl', () => expect(HAS_OPENPYXL).toBe(true));
+});
 
 const BASE = { lat: 51.1657, lon: 7.0671 };
 const POOL = syntheticPool(2500, { center: BASE });
@@ -142,7 +149,7 @@ function verifyTypedMonth(tamper: boolean): { status: number | null; out: string
     ].join('\n');
     const made = spawnSync('python3', ['-I', '-c', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     expect(made.status, made.stderr).toBe(0);
-    const [report, ops] = made.stdout.trim().split('\n');
+    const [report, ops] = lines(made.stdout);
     const run = spawnSync('python3', ['-I', VERIFIER, report, ops], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     return { status: run.status, out: run.stdout };
   } finally {
@@ -155,15 +162,15 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a month with a ride typed on 
     const run = verifyTypedMonth(false);
     expect(run.out).toContain('F: the line \'Fahrten laut Notiz\' is there exactly when a ride was typed on a note');
     expect(run.out).toContain('2, davon nicht platziert: 1');
-    expect(run.out.split('\n').filter(l => l.startsWith('FAIL'))).toEqual([]);
+    expect(fails(run.out)).toEqual([]);
     expect(run.status).toBe(0);
-  });
+  }, 300_000);
 
   it('fails when a placed ride in sheet A differs from the one sheet H shows (mutation control: one kilometre more)', () => {
     const run = verifyTypedMonth(true);
     expect(run.status).toBe(1);
     expect(run.out).toContain("FAIL A: every placed ride typed on a note carries its sheet H row's addresses");
-  });
+  }, 300_000);
 });
 
 /**
@@ -228,7 +235,7 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a grossed-up month', () => {
     // One recorded exemption, older than the gross-up (base 1df2909c has both rows): a month generated without a routing
     // record, which the screen never makes, prints a second `Routing` row in its settings, and the verifier's facts keep the
     // later one, so it misreads the estimate. Exact, so that the day it is fixed this line fails and is removed.
-    expect(run.out.split('\n').filter(l => l.startsWith('FAIL'))).toEqual(['FAIL 7 = file name: an estimate says so in the name']);
+    expect(fails(run.out)).toEqual(['FAIL 7 = file name: an estimate says so in the name']);
   }, 300_000);
 
   it('fails when one day\'s gap is a cent off (mutation control)', () => {
@@ -341,7 +348,7 @@ function verifyTipMonth(tamper: TipTamper): { ops: { status: number | null; out:
   }
 }
 
-const fails = (out: string) => out.split('\n').filter(l => l.startsWith('FAIL'));
+const fails = (out: string) => lines(out).filter(l => l.startsWith('FAIL'));
 
 describe.skipIf(!HAS_OPENPYXL)('the verifier reads the owner\'s tip rule', () => {
   it('passes a month whose Uber tips are spread in whole euros, with the cents shown as a remainder', () => {
@@ -472,5 +479,69 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a report of chosen days', () 
   it('counts the week inside the range under its range label: a cent more fails 4 = 6 (mutation control)', () => {
     const { closing } = verifyRangeMonth('week_cent');
     expect(closing.out).toContain('FAIL 4 = 6: Uber turnover inside the month');
+  }, 300_000);
+});
+
+/**
+ * The screen calibrates every month to the Uber earnings, so its report carries a second notice row under the SIMULIERT one.
+ * The verifier accepts that exact text and nothing else there, and the SIMULIERT row stays required. Mutation controls: the
+ * second row reworded, and the SIMULIERT row removed with the study-mode row left.
+ */
+type NoticeTamper = 'none' | 'other_text' | 'no_simuliert_row';
+const BOOK_CHECK = 'report: one empty row, then the notice in column A and nothing after but the study-mode notice';
+
+function verifyStudyMonth(tamper: NoticeTamper): { status: number | null; out: string; rows: string } {
+  const out = generateFullMonth({
+    year: 2026, month: 9, base: BASE, pool: POOL, drivers: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...FULL_TIME }],
+    vehicles: [{ id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' }],
+    driverNotesMap: new Map(), seed: 4245, shiftsPerVehicleDay: 3, realTrips: noRealTrips(), studyMode: { enabled: true, targetUmsatzCents: 400_000 },
+  });
+  if (!out.ok) throw new Error('generation refused');
+  const verification = verifyMonth(out.result);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'verify-study-'));
+  try {
+    const report = path.join(dir, `Monatsbericht-${verification.verdict}.xlsx`);
+    const ops = path.join(dir, `Betriebsbericht-${verification.verdict}.xlsx`);
+    writeFileSync(path.join(dir, 'report.json'), JSON.stringify(buildMonthReport(out.result, verification).payload));
+    writeFileSync(path.join(dir, 'ops.json'), JSON.stringify(buildOperationalReport(out.result, verification).payload));
+    const edit = tamper === 'other_text'
+      ? 'ws.cell(ws.max_row, 1).value = ws.cell(ws.max_row, 1).value + " x"'
+      : tamper === 'no_simuliert_row' ? 'ws.delete_rows(ws.max_row - 1)' : '';
+    const script = [
+      'import sys', `sys.path.insert(0, ${JSON.stringify(SERVICE)})`, 'import openpyxl',
+      'from export_service.contract import parse_payload', 'from export_service.writer import build_xlsx',
+      `d = ${JSON.stringify(dir)}`,
+      `for n, f in (("report", ${JSON.stringify(report)}), ("ops", ${JSON.stringify(ops)})):`,
+      '    open(f, "wb").write(build_xlsx(parse_payload(open(f"{d}/{n}.json", "rb").read())))',
+      `wb = openpyxl.load_workbook(${JSON.stringify(report)}); ws = wb["Sheet1"]`,
+      edit,
+      edit ? `wb.save(${JSON.stringify(report)})` : '',
+      'print(ascii([ws.cell(r, 1).value for r in (ws.max_row - 1, ws.max_row)]))',
+    ].join('\n');
+    const made = spawnSync('python3', ['-I', '-c', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    expect(made.status, made.stderr).toBe(0);
+    const run = spawnSync('python3', ['-I', VERIFIER, report, ops], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return { status: run.status, out: run.stdout, rows: made.stdout };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe.skipIf(!HAS_OPENPYXL)('the verifier reads a study-mode report', () => {
+  it('passes the book with the study-mode notice under the SIMULIERT notice', () => {
+    const run = verifyStudyMonth('none');
+    expect(run.rows).toContain('SIMULIERT');
+    expect(run.rows).toContain('STUDIENMODUS');
+    expect(run.out).toContain(BOOK_CHECK);
+    // The recorded exemption of a month generated without a routing record (see the grossed-up month above).
+    expect(fails(run.out).filter(l => l !== 'FAIL 7 = file name: an estimate says so in the name')).toEqual([]);
+  }, 300_000);
+
+  it('fails any other second row (mutation control)', () => {
+    expect(fails(verifyStudyMonth('other_text').out)).toContainEqual(expect.stringContaining(BOOK_CHECK));
+  }, 300_000);
+
+  it('fails a book whose SIMULIERT notice row is gone (mutation control)', () => {
+    expect(fails(verifyStudyMonth('no_simuliert_row').out)).toContainEqual(expect.stringContaining(BOOK_CHECK));
   }, 300_000);
 });
