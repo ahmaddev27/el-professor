@@ -106,19 +106,27 @@ BEGIN
     co, 'c0000000-0000-4000-8000-00000000000e', v_after, jsonb_build_array(v_entry));
 END $$;
 
--- A trip written and committed, with a note that is not linked to it yet.
-CREATE FUNCTION _ptx.arrange(p_uuid uuid, p_note uuid) RETURNS text
+-- A trip written and committed, with a note that is not linked to it yet. Both
+-- go through the second connection: the caller's statement is one transaction,
+-- and a row it inserted itself would be invisible to the linking session.
+CREATE FUNCTION _ptx.arrange(p_uuid uuid, p_note uuid) RETURNS void
 LANGUAGE plpgsql AS $$
-DECLARE v_answer jsonb;
+DECLARE v_answer text;
 BEGIN
   PERFORM _ptx.open('arrange', 'service_role');
-  SELECT r::jsonb INTO v_answer FROM dblink('arrange', _ptx.page(p_uuid, 'exported')) AS t(r text);
+  SELECT r INTO v_answer FROM dblink('arrange', _ptx.page(p_uuid, 'exported')) AS t(r text);
   PERFORM dblink_exec('arrange', 'COMMIT');
   PERFORM dblink_disconnect('arrange');
-  INSERT INTO driver_notes (id, created_by, driver_id, note_text, company_id)
-  VALUES (p_note, 'a0000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-0000000000f1', 'PTX',
-          'c0000000-0000-4000-8000-0000000000f1');
-  RETURN v_answer ->> 'ok';
+  IF NOT EXISTS (SELECT 1 FROM public.fahrtenbuch_trips WHERE uber_trip_uuid = p_uuid) THEN
+    RAISE EXCEPTION 'partner-trip-exports two sessions: no trip was written, the apply answered %', v_answer;
+  END IF;
+  PERFORM _ptx.open('arrange', NULL);
+  PERFORM dblink_exec('arrange', format(
+    'INSERT INTO public.driver_notes (id, created_by, driver_id, note_text, company_id) VALUES (%L, %L, %L, %L, %L)',
+    p_note, 'a0000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-0000000000f1', 'PTX',
+    'c0000000-0000-4000-8000-0000000000f1'));
+  PERFORM dblink_exec('arrange', 'COMMIT');
+  PERFORM dblink_disconnect('arrange');
 END $$;
 
 CREATE FUNCTION _ptx.link_sql(p_uuid uuid, p_note uuid) RETURNS text
