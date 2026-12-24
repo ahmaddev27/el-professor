@@ -215,7 +215,7 @@ export default function WerkstattPage() {
       moduleName: t('nav.werkstatt'),
       filterSummary: filters,
       columns: [
-        { key: 'check_date',  label: t('common.date'),         width: 14, format: v => new Date(v as string).toLocaleDateString('de-DE') },
+        { key: 'check_date',  label: t('common.date'),         width: 14, type: 'date' },
         { key: 'kennzeichen', label: t('werkstatt.plate'),    width: 16 },
         { key: 'status',      label: t('common.status'),         width: 14, format: v => ({ positive: t('werkstatt.positive'), negative: t('werkstatt.negative'), repaired: t('werkstatt.repaired') }[v as string] ?? String(v)) },
         // An odometer reading is the column an operator sorts and compares, so it

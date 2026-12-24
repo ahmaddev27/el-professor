@@ -13,15 +13,14 @@
  */
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildPlainWorkbook } from '../utils/excelExport';
-import { workbookToPayload } from '../utils/workbookPayload';
+import { buildStyledExport } from '../utils/excelExport';
 import { ExportServiceError, fetchWorkbook } from './exportService';
 
 const url = process.env.EXPORT_LIVE_URL;
 const token = process.env.EXPORT_LIVE_TOKEN;
 const out = process.env.EXPORT_LIVE_OUT;
 
-const payload = workbookToPayload(buildPlainWorkbook([{
+const payload = await buildStyledExport([{
   filename: 'live', sheetTitle: 'Belege', moduleName: 'Belege',
   columns: [
     { key: 'nr', label: 'Belegnummer' },
@@ -34,7 +33,7 @@ const payload = workbookToPayload(buildPlainWorkbook([{
     { nr: 'BEL-2', preis: 1.989, betrag: 1234.5, text: '+SUM(A1) Müller € 🚕' },
   ],
   totals: { betrag: 1275.97 },
-}]), { headerRow: true });
+}]);
 
 describe.skipIf(!url || !token)('the live export service', () => {
   it('writes the workbook for a signed-in user', { timeout: 30_000 }, async () => {

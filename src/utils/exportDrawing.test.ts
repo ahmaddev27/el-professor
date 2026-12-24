@@ -25,45 +25,31 @@
  * The bytes the service writes are asserted in deploy/export-service/tests.
  */
 import { describe, it, expect } from 'vitest';
-import type * as XLSX from 'xlsx';
 
-import { buildPlainWorkbook, type ExportOptions } from './excelExport';
+import { buildStyledExport, type ExportOptions } from './excelExport';
 import { buildIncomeSheets, buildSalarySheets } from './listExportSheets';
-import { workbookToPayload } from './workbookPayload';
-import { isNumberFormat, type PayloadCell } from '../lib/workbookContract';
+import type { StyledCell } from '../lib/workbookContract';
 import type { Income, SalaryCalculation } from '../types/receipt';
 
-const ALLOWED_KEYS = new Set(['version', 'sheets', 'name', 'rows', 't', 'v', 'fmt']);
+const NUMERIC = new Set(['number', 'number3', 'integer', 'money', 'percent', 'kilometres']);
 
 interface PayloadReport {
-  keys: Set<string>;
   numbers: number;
-  formattedNumbers: number;
-  strings: string[];
-  badFormats: unknown[];
+  textFigures: StyledCell[];
+  signed: boolean;
 }
 
-function report(source: XLSX.WorkBook): PayloadReport {
-  const payload = workbookToPayload(source);
-  const out: PayloadReport = { keys: new Set(), numbers: 0, formattedNumbers: 0, strings: [], badFormats: [] };
-  const visit = (cell: PayloadCell) => {
-    if (cell === null) return;
-    if (typeof cell === 'string') { out.strings.push(cell); return; }
-    if (typeof cell === 'number') { out.numbers++; return; }
-    Object.keys(cell).forEach(k => out.keys.add(k));
-    if (cell.t === 'n') {
-      out.numbers++;
-      if (cell.fmt !== undefined) {
-        out.formattedNumbers++;
-        if (!isNumberFormat(cell.fmt)) out.badFormats.push(cell.fmt);
-      }
-    }
-  };
-  Object.keys(payload).forEach(k => out.keys.add(k));
+async function report(sheets: ExportOptions[]): Promise<PayloadReport> {
+  const payload = await buildStyledExport(sheets);
+  const out: PayloadReport = { numbers: 0, textFigures: [], signed: /professor/i.test(JSON.stringify(payload)) };
   for (const sheet of payload.sheets) {
-    Object.keys(sheet).forEach(k => out.keys.add(k));
-    out.strings.push(sheet.name);
-    sheet.rows.forEach(row => row.forEach(visit));
+    for (const row of [...sheet.rows, ...(sheet.totals ? [sheet.totals.cells] : [])]) {
+      row.forEach((cell, i) => {
+        if (cell === null || !NUMERIC.has(sheet.columns[i].kind)) return;
+        if (typeof cell === 'number') out.numbers++;
+        else out.textFigures.push(cell);
+      });
+    }
   }
   return out;
 }
@@ -106,38 +92,26 @@ const LIST_WITH_NOTE: ExportOptions = {
   labels: { footer: 'Zuschlagsarten sind Zuschläge derselben Stunden und dürfen nicht addiert werden.' },
 };
 
-const EXPORTS: [name: string, build: () => XLSX.WorkBook][] = [
-  ['a generic list',            () => buildPlainWorkbook([GENERIC_LIST])],
-  ['a list with a footer note', () => buildPlainWorkbook([LIST_WITH_NOTE])],
-  ['Umsätze (3 sheets)', () => buildPlainWorkbook(buildIncomeSheets(
+const EXPORTS: [name: string, build: () => ExportOptions[]][] = [
+  ['a generic list',            () => [GENERIC_LIST]],
+  ['a list with a footer note', () => [LIST_WITH_NOTE]],
+  ['Umsätze (3 sheets)', () => buildIncomeSheets(
     [income({ trip_count: 12 }), income({ type: 'trinkgeld', amount: 20, driver_name: 'Berta', trip_count: null })],
     '2026-10-01', '2026-10-31',
-  ))],
-  ['Gehälter (2 sheets)', () => buildPlainWorkbook(buildSalarySheets(
+  )],
+  ['Gehälter (2 sheets)', () => buildSalarySheets(
     [salary({}), salary({ driver_name: 'Berta', total_paid: 890 })],
     '2026-10-01', '2026-10-31',
-  ))],
+  )],
 ];
 
-describe('the payload: plain, numeric and unsigned', () => {
+describe('the payload: numeric and unsigned', () => {
   for (const [name, build] of EXPORTS) {
-    it(`${name} carries values and number formats only, and no signature`, () => {
-      const r = report(build());
-      expect([...r.keys].filter(k => !ALLOWED_KEYS.has(k)), `${name}: a key the contract does not have`).toEqual([]);
-      expect(r.badFormats, `${name}: a number format the contract does not list`).toEqual([]);
-      expect(r.strings.filter(s => /professor/i.test(s)), `${name}: the file is signed`).toEqual([]);
-      // At least one figure is a number under a real format. Writing money as
-      // text is what made these files unusable: a column to add up by hand.
-      expect(r.numbers > 0, `${name}: every figure in the workbook is text`).toBe(true);
-      // Uber's data cells carry no number format, so neither do ours.
-      expect(r.formattedNumbers, `${name}: a number carries a format`).toBe(0);
+    it(`${name} sends every figure as a number, and no signature`, async () => {
+      const r = await report(build());
+      expect(r.signed, `${name}: the file is signed`).toBe(false);
+      expect(r.textFigures, `${name}: a figure sent as text`).toEqual([]);
+      expect(r.numbers > 0, `${name}: no figure at all`).toBe(true);
     });
   }
-
-  it('the Umsätze money columns are numbers, not strings', () => {
-    const r = report(buildPlainWorkbook(buildIncomeSheets([income({ amount: 1234.56 })], '2026-10-01', '2026-10-31')));
-    // The amount cells are numeric, and bare.
-    expect(r.numbers).toBeGreaterThanOrEqual(2);
-    expect(r.formattedNumbers).toBe(0);
-  });
 });

@@ -83,7 +83,7 @@ export interface ExportChromeText {
  */
 type ExportRow = Record<string, unknown>;
 
-function chromeLabels(text: ExportChromeText): ExportChromeLabels {
+function chromeLabels(text: ExportChromeText): Partial<ExportChromeLabels> {
   return {
     emptyState: text.empty,
     activeFilters: text.filters,
