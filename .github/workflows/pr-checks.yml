@@ -30,15 +30,28 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The last five green runs took 10-16 min (16m10 on 24.12) before the
+    # Python step was added; 20 left under 25 % headroom.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
+      # scripts/fleetbook-report-verify.test.ts reads workbooks the export
+      # service writes, so the tests need its pinned openpyxl. REQUIRE_OPENPYXL
+      # makes a missing one fail instead of skipping those cases.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the pinned workbook library
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: --no-deps -r deploy/export-service/requirements.txt
       - run: npm ci
       - name: Typecheck ratchet, tests, build, mail templates
+        env:
+          REQUIRE_OPENPYXL: '1'
         run: npm run build
       - name: Nothing environment-specific or secret in the bundle
         shell: bash

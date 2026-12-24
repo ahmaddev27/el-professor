@@ -8247,6 +8247,8 @@ export const en: PartialDictionary = {
   'export.reason.unreadableRequest': 'the export service cannot read the request from this page, which may be out of date; please reload the page and try again',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.range.handCrossing':  'Weeks typed in by hand that reach beyond the chosen days are not counted: {names}.',
+  'simrides.cal.range.notComputable': '{name}: there is income for the chosen days, but no salary can be computed from it (only a week reaching beyond the days, an amount of 0 or less, or a different driver name). The driver was not planned.',
   'tripExport.badge.exported':           'From Reidey',
   'tripExport.badge.withdrawn':          'Withdrawn by Reidey',
   'tripExport.notWritten.dayUploaded':   'This day already has an uploaded Fahrtenbuch',

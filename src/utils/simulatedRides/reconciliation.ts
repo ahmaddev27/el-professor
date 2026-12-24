@@ -54,7 +54,7 @@ import type { UberMonthImport } from './uberImport';
  */
 
 /** The imported figures the reconciliation reads. Hand rows and reader issues are optional for old callers. */
-export type ReconcileUber = Pick<UberMonthImport, 'days' | 'periods'> & Partial<Pick<UberMonthImport, 'handRows' | 'issues'>>;
+export type ReconcileUber = Pick<UberMonthImport, 'days' | 'periods'> & Partial<Pick<UberMonthImport, 'handRows' | 'handWeeks' | 'salaryIncome' | 'issues'>>;
 
 export type TipScope = 'day' | 'period';
 
@@ -187,6 +187,8 @@ export interface FinancialReconciliation {
   tips: TipAllocation[];
   days: DriverDayReconciliation[];
   periods: PeriodReconciliation[];
+  /** Chosen days only: hand-typed weeks reaching outside them. Listed, never an Uber figure, in no total. */
+  handWeeks?: NonNullable<UberMonthImport['handWeeks']>;
   totals: {
     umsatzCents: number;
     tipsImportedCents: number;
@@ -433,7 +435,8 @@ export function reconcileMonth(args: {
   if (!uber) reasons.add('uber_not_read');
   else if (uber.days.length === 0 && uber.periods.length === 0) reasons.add('no_uber_figures');
   if ((uber?.issues ?? []).length > 0) reasons.add('uber_row_issues');
-  if ((uber?.handRows ?? []).length > 0) reasons.add('hand_rows');
+  const handWeeks = uber?.handWeeks ?? [];
+  if ((uber?.handRows ?? []).length > 0 || handWeeks.length > 0) reasons.add('hand_rows');
   for (const a of allocations) if (a.outcome !== 'allocated') reasons.add(TIP_REASON[a.outcome]);
 
   const violations = checkTips(rides, shifts, allocations);
@@ -455,6 +458,7 @@ export function reconcileMonth(args: {
     tips: [...allocations],
     days,
     periods,
+    ...(handWeeks.length > 0 ? { handWeeks } : {}),
     totals: {
       umsatzCents: days.reduce((n, d) => n + d.umsatzCents, 0) + periods.filter(p => p.placement === 'inside_month').reduce((n, p) => n + p.umsatzCents, 0),
       tipsImportedCents,

@@ -15,7 +15,7 @@ import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realT
 import { resolveSettings } from './tenantSettings';
 import type { TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
-import type { UberMonthImport } from './uberImport';
+import { hasRangeIncome, type UberMonthImport } from './uberImport';
 import { readUnavailability, type VehicleUnavailabilityRow } from './vehicleAvailability';
 
 /**
@@ -135,13 +135,17 @@ function fullSalaryFields(a: CalendarRunArgs, driverId: string) {
     : {};
 }
 
-export type FullSalaryBlockReason = 'no_figures' | 'no_hourly_rate';
+export type FullSalaryBlockReason = 'no_figures' | 'not_computable' | 'no_hourly_rate';
 
 /** The drivers planned on their full salary who cannot be planned, and why; the screen says it in the UI language. */
 export function fullSalaryBlocked(input: FullMonthInput): { id: string; name: string; reason: FullSalaryBlockReason }[] {
   return input.drivers.flatMap((d): { id: string; name: string; reason: FullSalaryBlockReason }[] => {
     if (!d.planning_full_salary || d.planning_enabled === false || (d.status ?? 'active') !== 'active') return [];
-    if (d.planning_full_salary_amount == null) return [{ id: d.id, name: d.name, reason: 'no_figures' }];
+    if (d.planning_full_salary_amount == null) {
+      // On chosen days a driver may have income that no salary can be computed from.
+      const reason = input.range && hasRangeIncome(input.uber, d) ? 'not_computable' as const : 'no_figures' as const;
+      return [{ id: d.id, name: d.name, reason }];
+    }
     const rate = d.planning_hourly_rate;
     return rate != null && rate > 0 ? [] : [{ id: d.id, name: d.name, reason: 'no_hourly_rate' }];
   });

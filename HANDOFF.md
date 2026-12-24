@@ -2,6 +2,7 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026: simulator day range, second review fixes** (branch `fix/sim-day-range-followup`, PR into `staging`; no migration, no host step). A hand-typed week cut by the chosen days is no longer an Uber period (`UberMonthImport.handWeeks`): listed as hand-typed, in no Uber count, total or tip allocation. "No income" is only for a driver with no money at all on those days; income that gives no salary stays a configuration problem. The verifier accepts the study-mode notice, and its openpyxl cases run in `build-and-test`. Whole-month output is unchanged.
 - **24.12.2026: screens for trips exported from Reidey** (branch `feat/reidey-export-screens`, PR into `staging`; browser only, no migration).
   - The note's trip dialog badges an exported trip and a withdrawn one; a withdrawn trip is not offered for a new link (manual list and proposals), an existing link stays. The Fahrtenbuch page counts exports that were not written, by reason. `imp.error.dayPulled` and the related strings now name Reidey.
   - **Open:** the database still accepts a link to a withdrawn trip (direct insert, `app_private.note_trip_autolink`). A guard must change the INSERT trigger and the autolink query together.

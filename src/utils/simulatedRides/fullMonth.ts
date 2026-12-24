@@ -39,6 +39,7 @@ import {
 import { resolveShareRate, shareSettingProblem, type ShareSetting } from './monthlyRate';
 import { grossUpCents } from './grossUp';
 import { allocateImportedTips, reconcileMonth, type FinancialReconciliation, type ReconcileUber } from './reconciliation';
+import { hasRangeIncome } from './uberImport';
 import { resolveSettings, type SettingsProblem, type SimulationTenantSettings } from './tenantSettings';
 import { routeChecks, summariseRouteChecks, type RouteCheck, type RouteCheckSummary } from './routeCheck';
 import {
@@ -909,11 +910,12 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const uber = input.uber
     ? uberActivity(input.uber)
     : { activeDays: new Map<string, Set<string>>(), weeklyOnly: new Set<string>() };
+  const rangeIncome = new Set(range ? input.drivers.filter(d => hasRangeIncome(input.uber, d)).map(d => d.id) : []);
   const driverPlans = input.drivers.map(d => planDriverMonth(planConfigOf(d), {
     seed: input.seed,
     year: input.year,
     month: input.month,
-    ...(range ? { range } : {}),
+    ...(range ? { range, rangeIncome } : {}),
     settings,
     notes: notesInPeriod,
     uberActiveDays: uber.activeDays,
