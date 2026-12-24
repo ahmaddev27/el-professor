@@ -23,6 +23,9 @@ vi.mock('../../../contexts/LanguageContext', async () => {
   return { useTranslation: () => value };
 });
 
+// The export picker reads the company's letterhead, whose context imports the client.
+vi.mock('../../../lib/supabase', () => ({ supabase: {} }));
+
 const { ReturnCheckPanel } = await import('./ReturnCheckPanel');
 const { EMPTY_BASE_FORM, baseFormFromSaved } = await import('../../../utils/returnCheckScreens');
 type BaseForm = typeof EMPTY_BASE_FORM;

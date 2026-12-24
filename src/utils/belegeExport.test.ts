@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
   The write is mocked at the module boundary, because the real one is a DOM
   download and this suite runs in node. Since the ExcelJS swap that write is
-  `deliverWorkbook`, which posts the rows to the export service (openpyxl), not
+  `deliverStyledWorkbook`, which posts the rows to the export service (openpyxl), not
   `XLSX.writeFile`. The assertion is that the exporter reaches its write with
   real rows, and `XLSX.writeFile` stays mocked as the negative control: a
   regression back onto a browser-side writer fails here rather than silently
@@ -31,10 +31,10 @@ vi.mock('xlsx', async (importOriginal) => {
 
 // A bare factory rather than one spreading the real module: that module reaches
 // the network, and nothing here needs it loaded.
-const { deliverWorkbook } = vi.hoisted(() => ({
-  deliverWorkbook: vi.fn(),
+const { deliverStyledWorkbook } = vi.hoisted(() => ({
+  deliverStyledWorkbook: vi.fn(),
 }))
-vi.mock('./serviceWorkbookDownload', () => ({ deliverWorkbook }))
+vi.mock('./serviceWorkbookDownload', () => ({ deliverStyledWorkbook }))
 
 import * as excelExport from './excelExport'
 import { exportTableToExcel } from './excelExport'
@@ -49,11 +49,11 @@ const ONE: Receipt[] = [{
 
 beforeEach(() => {
   writeFile.mockClear()
-  deliverWorkbook.mockClear()
+  deliverStyledWorkbook.mockClear()
 })
 
 describe('the Belege Excel export', () => {
-  it('the generic exporter reaches the write for a real Receipt, where the old one threw', () => {
+  it('the generic exporter reaches the write for a real Receipt, where the old one threw', async () => {
     expect(() => exportTableToExcel({
       filename: 'belege_test', sheetTitle: 'Belege', moduleName: 'Belege',
       columns: [
@@ -63,20 +63,16 @@ describe('the Belege Excel export', () => {
       rows: ONE.map(r => ({ receiptNumber: r.receiptNumber, expense: r.expense })),
       totals: { expense: '42,50 EUR' },
     })).not.toThrow()
-    expect(deliverWorkbook).toHaveBeenCalledTimes(1)
-    // The workbook that reached the write is a real one with the row in it, in
-    // the plain shape: headers in row 1, the first data row is A2, nothing above.
-    const [workbook, filename, options] = deliverWorkbook.mock.calls[0] as unknown as [
-      { Sheets: Record<string, Record<string, { v?: unknown } | undefined>> },
+    expect(deliverStyledWorkbook).toHaveBeenCalledTimes(1)
+    // What reached the writer builds a real payload with the row in it.
+    const [build, filename] = deliverStyledWorkbook.mock.calls[0] as unknown as [
+      () => Promise<{ sheets: { columns: { header: string }[]; rows: unknown[][] }[] }>,
       string,
-      unknown,
     ]
     expect(filename).toBe('belege_test.xlsx')
-    expect(workbook.Sheets.Belege.A1?.v).toBe('Belegnummer')
-    expect(workbook.Sheets.Belege.A2?.v).toBe('BEL-1')
-    expect(options).toEqual({ headerRow: true })
-    // Negative control: not through the writer that would have dropped every
-    // fill, font and border on the way out.
+    const [sheet] = (await build()).sheets
+    expect(sheet.columns[0].header).toBe('Belegnummer')
+    expect(sheet.rows[0][0]).toBe('BEL-1')
     expect(writeFile).not.toHaveBeenCalled()
   })
 

@@ -71,3 +71,89 @@ const KNOWN_FORMATS: ReadonlySet<string> = new Set(NUMBER_FORMATS);
 export function isNumberFormat(value: unknown): value is NumberFormat {
   return typeof value === 'string' && KNOWN_FORMATS.has(value);
 }
+
+/**
+ * Version 2, the company's house style, beside version 1.
+ *
+ * Version 1 stays for the workbooks that must stay plain (the simulator's, the
+ * Fahrtenanalyse report) and for tabs opened before a release. Version 2 still
+ * carries no font, colour or width: it says what a column HOLDS (its kind), and
+ * the service draws the style from the `styled` block of its contract.json.
+ */
+export const STYLED_CONTRACT_VERSION = 2;
+
+export const COLUMN_KINDS = {
+  text: { format: '@', align: 'left', maxWidth: 50 },
+  number: { format: '#,##0.00', align: 'right', maxWidth: 22 },
+  number3: { format: '#,##0.000', align: 'right', maxWidth: 22 },
+  integer: { format: '#,##0', align: 'right', maxWidth: 22 },
+  money: { format: '#,##0.00\\ "€"', align: 'right', maxWidth: 22 },
+  percent: { format: '0.0\\ %', align: 'right', maxWidth: 14 },
+  kilometres: { format: '#,##0\\ "km"', align: 'right', maxWidth: 22 },
+  date: { format: 'dd.mm.yyyy', align: 'center', maxWidth: 14 },
+  datetime: { format: 'dd.mm.yyyy\\ hh:mm', align: 'center', maxWidth: 18 },
+  time: { format: 'hh:mm', align: 'center', maxWidth: 10 },
+} as const;
+
+export type ColumnKind = keyof typeof COLUMN_KINDS;
+
+export const STYLED_LIMITS = {
+  maxLetterheadLines: 6,
+  maxLetterheadLineLength: 200,
+  maxTitleLength: 255,
+  maxMetaLines: 4,
+  maxMetaLength: 300,
+  maxNotes: 10,
+  maxNoteLength: 1000,
+  maxPageLabelLength: 100,
+  maxLogoBase64Length: 700000,
+  maxLogoBytes: 524288,
+  maxLogoSide: 1000,
+} as const;
+
+/**
+ * A date, a datetime (Berlin wall time) and a time travel tagged; everything
+ * else is the bare value. A percent is the stored fraction, money is euros.
+ */
+export type StyledCell = null | string | number | { t: 'd'; v: string } | { t: 'tm'; v: string };
+
+export interface LetterheadLine {
+  text: string;
+  role: 'name' | 'line';
+}
+
+export interface Letterhead {
+  lines: LetterheadLine[];
+  logo?: { png: string };
+}
+
+export interface StyledColumn {
+  header: string;
+  kind: ColumnKind;
+}
+
+export interface StyledTotals {
+  label: string;
+  /** One cell per column; the first holds the label, so it is null. */
+  cells: StyledCell[];
+}
+
+export interface StyledSheet {
+  name: string;
+  layout: 'table';
+  title: string;
+  subtitle?: string;
+  meta?: string[];
+  columns: StyledColumn[];
+  rows: StyledCell[][];
+  totals?: StyledTotals;
+  notes?: string[];
+}
+
+export interface StyledWorkbookPayload {
+  version: typeof STYLED_CONTRACT_VERSION;
+  letterhead?: Letterhead;
+  /** "Seite {page} von {pages}"; the service turns the two into page fields. */
+  pageLabel?: string;
+  sheets: StyledSheet[];
+}

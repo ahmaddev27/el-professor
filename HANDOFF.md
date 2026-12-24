@@ -2,6 +2,7 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): operational Excel exports have a house style again (contract version 2; branch `feat/excel-house-style`, into `staging`).** No migration, no new dependency. `exportTableToExcel` / `exportSheetsToExcel` now send typed tables and the export service draws them, with the customer company's own letterhead and no El-Professor mark. Version 1 is unchanged (old tabs, Fahrtenanalyse report). A rollback makes a new tab say "reload" and write no file. Not switched: Fahrtenanalyse report, the two Monatsplanung previews, Fahrerübersicht. **Open after deploy:** open one file in Excel by eye, and measure a large styled export's memory and time on staging.
 - **24.12.2026 (latest): the note-trips dialog says when its filter hides rides** (branch `fix/note-trip-early-morning`, into `staging`; UI and three dictionaries, no migration).
   - **Report.** A ride around 04:00 was not offered in the dialog.
   - **Cause (production, read-only).** The rides exist, linked to the right driver and car. The note's stored times are 06:00 to 03:00; the dialog pre-fills its time filter from them, so rides starting 03:01-05:59 are hidden (all rides before #558 was deployed).

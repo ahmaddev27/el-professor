@@ -31,6 +31,19 @@ describe('exportFailureMessage', () => {
     expect(message).toContain('Steuerzeichen');
   });
 
+  it('tells a tab that is ahead of the service to reload', () => {
+    const message = exportFailureMessage(
+      new ExportServiceError('rejected', { code: 'unsupported_version' }),
+      key => key,
+    );
+    expect(message).toContain('export.error.rejected');
+    const spoken = exportFailureMessage(
+      new ExportServiceError('rejected', { code: 'unsupported_version' }),
+      (key, vars) => (vars?.reason ? String(vars.reason) : key),
+    );
+    expect(spoken).toBe('export.reason.unsupported_version');
+  });
+
   it('falls back to a general reason for a code it does not know', () => {
     const error = new ExportServiceError('rejected', { code: 'something_new' });
     expect(exportFailureMessage(error, german)).toContain('ungültiger Inhalt');
@@ -51,7 +64,7 @@ describe('exportFailureMessage', () => {
   });
 
   it('every dynamic rejection reason exists in both dictionaries', () => {
-    for (const code of ['illegal_character', 'cell_too_long', 'invalid_sheet_name', 'too_many_cells', 'too_many_rows', 'too_many_columns', 'other']) {
+    for (const code of ['illegal_character', 'cell_too_long', 'invalid_sheet_name', 'too_many_cells', 'too_many_rows', 'too_many_columns', 'unsupported_version', 'other']) {
       expect(de, code).toHaveProperty(`export.reason.${code}`);
       expect(en, code).toHaveProperty(`export.reason.${code}`);
     }

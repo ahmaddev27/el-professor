@@ -254,10 +254,10 @@ export default function CarsManagement({ headerActions, headerNotice }: CarsMana
         { key: 'kennzeichen',      label: t('werkstatt.plate'),         width: 18 },
         { key: 'fahrzeugtyp',      label: t('cars.fahrzeugtyp'),        width: 28 },
         { key: 'drivers',          label: t('fleet.assignedDrivers'),   width: 36, format: v => (v as { name: string; status?: string | null }[] ?? []).map(d => driverNameWithStatus(d, t)).join(', ') || '—' },
-        { key: 'tuev_gueltig_bis', label: t('fleet.tuevValidUntil'),    width: 16, format: v => v ? new Date(v as string).toLocaleDateString('de-DE') : '—' },
+        { key: 'tuev_gueltig_bis', label: t('fleet.tuevValidUntil'),    width: 16, type: 'date' },
         { key: 'tuev_status',      label: t('fleet.tuevStatusColumn'),  width: 18 },
-        { key: 'letzte_hu',        label: t('fleet.lastHu'),            width: 16, format: v => v ? new Date(v as string).toLocaleDateString('de-DE') : '—' },
-        { key: 'created_at',       label: t('fleet.createdAt'),         width: 16, format: v => v ? new Date(v as string).toLocaleDateString('de-DE') : '' },
+        { key: 'letzte_hu',        label: t('fleet.lastHu'),            width: 16, type: 'date' },
+        { key: 'created_at',       label: t('fleet.createdAt'),         width: 16, type: 'date' },
       ],
       rows: filteredCars.map(c => {
         const { status, daysLeft } = getTuevStatus(c.tuev_gueltig_bis);
