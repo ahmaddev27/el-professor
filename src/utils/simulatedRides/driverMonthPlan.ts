@@ -9,7 +9,7 @@ import {
   type HoursRangeProblem,
   type RangeAssessment,
 } from '../monthlyPlan/hoursRange';
-import { calendarDaysOfMonth, isoWeekdayOf, operatingDayIn, operatingDayStartIn } from './period';
+import { calendarDaysOfMonth, dayInRange, isoWeekdayOf, operatingDayIn, operatingDayStartIn, type DayRange } from './period';
 import { createRng, type Rng } from './rng';
 import { fnv1a32 } from './hash';
 import type { SimulationTenantSettings } from './tenantSettings';
@@ -167,6 +167,8 @@ export type UberDriverDetail = 'daily' | 'weekly_only' | 'none';
 export interface DriverMonthInputs {
   year: number;
   month: number;
+  /** The chosen days of that month; absent for the whole month (24.12.2026). */
+  range?: DayRange;
   settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
   /** Non-neutral notes by driver UUID (`loadDriverNotes`). */
   notes: ReadonlyMap<string, readonly StructuredNote[]>;
@@ -583,8 +585,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const ref = (n: StructuredNote): PlanNoteRef => ({ id: n.id, type: n.note_type });
   const exclusionsOf = (n: StructuredNote) => noteExclusions(n, inputs.settings);
 
-  const calendar = calendarDaysOfMonth(inputs.year, inputs.month);
-  const windows = window ? windowsOfMonth(window, inputs) : calendar.map(date => ({ date, startMs: null, endMs: null }));
+  // Cut to the chosen days: the hours range is spread, and the week cap counted, over them alone.
+  const calendar = calendarDaysOfMonth(inputs.year, inputs.month).filter(day => dayInRange(day, inputs.range));
+  const windows = window
+    ? windowsOfMonth(window, inputs).filter(w => dayInRange(w.date, inputs.range))
+    : calendar.map(date => ({ date, startMs: null, endMs: null }));
 
   const discrepancies: DriverDiscrepancy[] = noteConflicts(confirmed, notes.filter(n => n.note_planning_behavior === 'must_include_in_plan'), calendar, inputs.settings);
   const days: DriverDayPlan[] = windows.map(w => {

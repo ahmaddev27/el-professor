@@ -1,3 +1,4 @@
+import { rangeLabelDe } from './period';
 import { CONTRACT_VERSION, type WorkbookPayload } from '../../lib/workbookContract';
 import { CALENDAR_MAX_WAIT_SECONDS, type FullMonthResult, type SettingsSource } from './fullMonth';
 import { REPORT_LABEL_VALUES, SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME } from './marker';
@@ -339,7 +340,7 @@ export function paySheetRows(result: FullMonthResult): Row[] {
       if (!result.financial.uberRead) open.push('Uber-Zahlen nicht gelesen');
       if (ratioBp === null) open.push('kein Provisionssatz');
       if (rate === null) open.push('kein Stundenlohn');
-      if (plan.fullSalary === 'computed') open.push('volles Gehalt: Gehaltsrahmen = berechnetes Gehalt des Abrechnungsmonats');
+      if (plan.fullSalary === 'computed') open.push(`volles Gehalt: Gehaltsrahmen = berechnetes Gehalt ${result.provenance.range ? 'der gewaehlten Tage' : 'des Abrechnungsmonats'}`);
       if (plan.fullSalary === 'unavailable') open.push('volles Gehalt nicht berechenbar (keine Uber-Zahlen)');
       for (const problem of plan.range.problems) open.push(`Stundenrahmen: ${problem}`);
       const position = outcome ? POSITION_WORD[outcome.assessment.position] ?? outcome.assessment.position : '';
@@ -410,6 +411,10 @@ const TIP_OUTCOME_TEXT: Record<TipOutcome, string> = {
   conflict: 'Tageswert und Wochenwert zugleich',
   not_attributable: 'Woche ueber die Monatsgrenze',
 };
+
+/** The edge a week crossed is the chosen days' when days were chosen, else the month's. */
+const tipOutcomeText = (result: FullMonthResult, tip: TipOutcome): string =>
+  tip === 'not_attributable' && result.provenance.range ? 'Woche ueber die Zeitraumgrenze' : TIP_OUTCOME_TEXT[tip] ?? tip;
 
 const rateCell = (bp: number | null): Cell => (bp === null ? '' : bp / 100);
 
@@ -508,7 +513,7 @@ export function uberSheetRows(result: FullMonthResult): Row[] {
     const real = realFares.get(`${d.driverId}|${d.day}`);
     const gap = gaps[i];
     const tip = tips.get(`${d.driverId}|${d.day}`);
-    const notes = [...d.notes.map(n => NOTE_TEXT[n] ?? n), ...(tip && tip !== 'allocated' ? [`Trinkgeld: ${TIP_OUTCOME_TEXT[tip] ?? tip}`] : [])];
+    const notes = [...d.notes.map(n => NOTE_TEXT[n] ?? n), ...(tip && tip !== 'allocated' ? [`Trinkgeld: ${tipOutcomeText(result, tip)}`] : [])];
     // A figure Uber never gave is not a zero: not read at all, or no row for this driver-day.
     const imported = (c: number): Cell => (!result.financial.uberRead ? UBER_NOT_READ
       : d.notes.includes('no_uber_row') ? NO_UBER_ROW : euro(c));
@@ -525,9 +530,11 @@ export function uberSheetRows(result: FullMonthResult): Row[] {
   const periods = result.financial.periods.map((p): Row => {
     const tip = periodTips.get(`${p.driverId}|${p.periodStart}|${p.periodEnd}`);
     const notes = ['Wochenwert: nicht auf Tage aufgeteilt', ...p.notes.map(n => PERIOD_NOTE_TEXT[n] ?? n),
-      ...(tip && tip !== 'allocated' ? [`Trinkgeld: ${TIP_OUTCOME_TEXT[tip] ?? tip}`] : [])];
+      ...(tip && tip !== 'allocated' ? [`Trinkgeld: ${tipOutcomeText(result, tip)}`] : [])];
     return [
-      LABEL.derived, p.placement === 'inside_month' ? 'Woche im Monat' : 'Woche ueber die Monatsgrenze (nicht im Monat gezaehlt)',
+      LABEL.derived, result.provenance.range
+        ? (p.placement === 'inside_month' ? 'Woche im Zeitraum' : 'Woche ueber die Zeitraumgrenze (nicht im Zeitraum gezaehlt)')
+        : (p.placement === 'inside_month' ? 'Woche im Monat' : 'Woche ueber die Monatsgrenze (nicht im Monat gezaehlt)'),
       p.periodStart, p.periodEnd, p.driverId, p.driverName, euro(p.umsatzCents), euro(p.aktionenCents), '', euro(p.umsatzCents),
       rateCell(p.rateBasisPoints), euroOrEmpty(p.shareCents), euro(p.tipsImportedCents), euro(p.tipsAllocatedCents),
       euro(p.tipsImportedCents - p.tipsAllocatedCents), euro(p.tipRemainderCents), '', '', '', '', euroOrEmpty(p.shareCents),
@@ -771,6 +778,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
     ...section('Herkunft', [
       ['Lauf-ID', p.runId],
       ['Berichtsmonat', `${p.year}-${mm}`],
+      ...(p.range ? [['Zeitraum', rangeLabelDe(p.range)] as Row] : []),
       ['Firma (Mandant)', p.tenantId ?? ''],
       ['Zeitzone', p.settings.timeZone],
       ['Betriebstag beginnt um (Stunde)', p.settings.operatingDayStartHour],
@@ -801,7 +809,7 @@ export function checksSheetRows(result: FullMonthResult, verification: MonthVeri
       ['Anteil: Bedeutung', `${SHARE_MEANING_TEXT[f.share.meaning]} (D1, Entscheidung des Inhabers vom 27.11.2026); ein Prozentsatz des Umsatzes, kein Faktor auf die Fahrpreise`],
       grossRateOf(result) === null ? FARE_GAP_RULE : FARE_GAP_GROSS_RULE,
       [TARIFF_RULE_LABEL, TARIFF_RULE_TEXT],
-      ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein simulierter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die simulierten Dienste dieses Monats: eine Woche ueber die Monatsgrenze nur mit ihren Tagen im Monat, Stunden aus importierten Fahrten nicht eingerechnet`],
+      ['Arbeitszeit', `hoechstens ${MAX_DAY_WORK_MINUTES / 60} Std. am Tag (§ 3 ArbZG); die Verlaengerung auf 10 Std. wird nicht genutzt, weil sie einen Durchschnitt von 8 Std. ueber 6 Monate voraussetzt, den ein simulierter Monat nicht zeigen kann; ueber 6 Std. als zwei Teile mit ${BREAK_MINUTES} Minuten Ruhepause am Betriebssitz (§ 4 ArbZG), die Pause ist keine Arbeitszeit; hoechstens ${MAX_WEEK_WORK_MINUTES / 60} Std. je Woche (§ 3 ArbZG), gezaehlt ueber die simulierten Dienste dieses Monats: eine Woche ueber die ${p.range ? 'Zeitraumgrenze nur mit ihren Tagen im Zeitraum' : 'Monatsgrenze nur mit ihren Tagen im Monat'}, Stunden aus importierten Fahrten nicht eingerechnet`],
       ['Stundenrahmen', `Mindest- und Hoechstgehalt / Stundenlohn (D5), ohne Zuschlaege: ${NO_PREMIUM}`],
       ['Lohnberechnung nach Regel', '(Umsatz + Aktionen) x Provisionssatz + Trinkgeld, je Uber-Zeile auf Cent gerundet; keine Gehaltsbuchung'],
       ['Trinkgeld', `nur aus Uber-Zahlen, nie erzeugt: die ganzen Euro des Tageswerts (abgerundet) zufaellig auf die Fahrten des Fahrers an diesem Tag verteilt, je Fahrt ${MAX_TIP_EUROS} EUR oder weniger in ganzen Euro, kein Wert ueber 0 zweimal am Tag, ausser der Tag hat mehr als ${DISTINCT_TIP_CEILING_EUROS} EUR, und dann nur so oft wie noetig (Entscheidung des Inhabers vom 18.12.2026); die Cent und was die Fahrten so nicht tragen koennen, sind der Trinkgeld-Rest, angezeigt und nie auf eine Fahrt gelegt`],

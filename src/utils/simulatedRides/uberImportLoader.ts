@@ -2,6 +2,7 @@ import type { supabase } from '../../lib/supabase';
 import { fetchAllPaginated } from '../fetchAllPaginated';
 import { sumIncomeAmount } from '../salaryDue';
 import { getBusinessMonthRange } from '../weekCalculations';
+import { dayInRange, type DayRange } from './period';
 import {
   readUberMonth,
   type SalaryIncomeBasis,
@@ -59,9 +60,33 @@ export function salaryIncomeByDriver(
 ): Record<string, SalaryIncomeBasis> {
   const { start, end } = getBusinessMonthRange(month - 1, year);
   const [from, to] = [localIso(start), localIso(end)];
-  const inMonth = rows.filter(r => r.date >= from && r.date <= to && SALARY_TYPES.includes(r.type));
+  return incomeBasisByDriver(rows.filter(r => r.date >= from && r.date <= to), drivers);
+}
+
+/**
+ * The same figures for a chosen run of days (24.12.2026): those days' rows
+ * alone. A period row counts only when it lies wholly inside them, because a
+ * week reaching outside cannot say which part of it was earned inside.
+ */
+export function salaryIncomeInRange(
+  range: DayRange,
+  rows: readonly UberIncomeRow[],
+  drivers: readonly UberDriverRef[],
+): Record<string, SalaryIncomeBasis> {
+  const inside = rows.filter(r => r.source == null
+    ? dayInRange(r.date, range)
+    : !!r.source_period_start && !!r.source_period_end
+      && r.source_period_start >= range.from && r.source_period_end <= range.to);
+  return incomeBasisByDriver(inside, drivers);
+}
+
+function incomeBasisByDriver(
+  rows: readonly UberIncomeRow[],
+  drivers: readonly UberDriverRef[],
+): Record<string, SalaryIncomeBasis> {
+  const salary = rows.filter(r => SALARY_TYPES.includes(r.type));
   const entries = drivers.flatMap(d => {
-    const mine = inMonth.filter(r => r.driver_name === d.name);
+    const mine = salary.filter(r => r.driver_name === d.name);
     if (mine.length === 0) return [];
     return [[d.id, { revenue: sumIncomeAmount(mine, ['umsatz', 'aktionen']), tips: sumIncomeAmount(mine, ['trinkgeld']) }] as const];
   });
@@ -75,6 +100,7 @@ export async function loadUberMonth(
   year: number,
   month: number,
   client: UberLoaderClient,
+  range?: DayRange,
 ): Promise<UberMonthImport> {
   const span = uberReadWindow(year, month);
   const [rows, drivers, links] = await Promise.all([
@@ -90,5 +116,8 @@ export async function loadUberMonth(
         .eq('company_id', companyId).eq('partner', UBER_PARTNER)
         .order('external_driver_id').range(from, to) as unknown as PromiseLike<{ data: UberPartnerLink[] | null; error: { message: string } | null }>),
   ]);
-  return { ...readUberMonth(year, month, rows, drivers, links), salaryIncome: salaryIncomeByDriver(year, month, rows, drivers) };
+  return {
+    ...readUberMonth(year, month, rows, drivers, links, range),
+    salaryIncome: range ? salaryIncomeInRange(range, rows, drivers) : salaryIncomeByDriver(year, month, rows, drivers),
+  };
 }

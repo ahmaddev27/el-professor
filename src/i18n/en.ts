@@ -8269,4 +8269,16 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.invoice.download.excel':        'Excel',
   'inc.invoice.warn.logoMissingExcel': 'The logo could not be loaded; the Excel file was made without it.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noDriverPlannableRange': 'No driver could be planned for the chosen days. The reasons are shown above. Nothing was generated.',
+  'simrides.cal.error.noOpenDayRange':     'The chosen days hold no day to simulate: real trips are never written over, and days without Uber income are not simulated. Driver-days with real trips (import or Uber pull): {realTrips} · without Uber income: {noUber} · closed for other reasons (weekday, absence, working-time window): {other}. The real trips are in the Fahrtenbuch under Documents. Nothing was generated.',
+  'simrides.cal.error.range':              'The chosen days are not in this month. Nothing was generated.',
+  'simrides.cal.range.crossing':           'Uber weekly figures reaching beyond the chosen days are not counted: {names}.',
+  'simrides.cal.range.hoursNote':          'Only {from} to {to}: each driver\'s hours come from their Uber income of these days alone (salary divided by hourly rate). The minimum and maximum salary on the Drivers page are not used here.',
+  'simrides.cal.range.noFigures':          '{name}: there is no Uber income for the chosen days. No salary can be computed, so the driver was not planned.',
+  'simrides.cal.range.noRate':             '{name}: the hourly rate is missing. Please enter it on the Drivers page; the driver was not planned.',
+  'simrides.field.from':                   'From',
+  'simrides.field.rangeHint':              'The whole month, or only some of its days.',
+  'simrides.field.to':                     'To',
 };

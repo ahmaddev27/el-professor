@@ -155,3 +155,34 @@ export function buildPeriod(year: number, month: number, settings: SimulationTen
     };
   });
 }
+
+/**
+ * A chosen run of calendar days inside one month (owner, 24.12.2026), both ends
+ * included. The whole month is never a range: `dayRangeOfMonth` answers
+ * `undefined` for it, so a whole month is exactly the input it always was.
+ */
+export interface DayRange {
+  /** `YYYY-MM-DD`. */
+  from: string;
+  to: string;
+}
+
+export const dayInRange = (day: string, range: DayRange | undefined): boolean =>
+  !range || (day >= range.from && day <= range.to);
+
+/** Null when the range is not a run of days of this month; `undefined` for the whole month. */
+export function dayRangeOfMonth(year: number, month: number, range: DayRange | undefined): DayRange | undefined | null {
+  if (!range) return undefined;
+  const days = calendarDaysOfMonth(year, month);
+  if (!days.includes(range.from) || !days.includes(range.to) || range.to < range.from) return null;
+  return range.from === days[0] && range.to === days[days.length - 1] ? undefined : { from: range.from, to: range.to };
+}
+
+const germanDay = (day: string): string => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
+
+/** `DD.MM.YYYY bis DD.MM.YYYY`, as the reports print the chosen days. */
+export const rangeLabelDe = (range: DayRange): string => `${germanDay(range.from)} bis ${germanDay(range.to)}`;
+
+/** The period part of a simulated file's name: `YYYY-MM`, or the two days of a chosen range. */
+export const periodFileTag = (year: number, month: number, range: DayRange | undefined): string =>
+  range ? `${range.from}_${range.to}` : `${year}-${pad2(month)}`;

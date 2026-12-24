@@ -23,6 +23,7 @@
  * vitest (TZ pinned); elsewhere the clock labels and the night/Sunday/holiday
  * buckets shift. `browserZoneIsBerlin` reports it so the screen can say so.
  */
+import { dayInRange, rangeLabelDe, type DayRange } from './period';
 import type { FullMonthResult } from './fullMonth';
 import type { SimShift } from './types';
 import {
@@ -123,10 +124,14 @@ export function simMonthToStoredPlan(result: FullMonthResult): StoredMonthlyPlan
   };
 }
 
-/** `SIMULIERT_Stundennachweis_<Fahrer>_<MM>_<YYYY>`, without the extension. */
-export function simulatedSheetBaseName(driverName: string, month: number, year: number): string {
+/**
+ * `SIMULIERT_Stundennachweis_<Fahrer>_<MM>_<YYYY>`, without the extension;
+ * `_<from>_<to>` in place of the month when chosen days were generated.
+ */
+export function simulatedSheetBaseName(driverName: string, month: number, year: number, range?: DayRange): string {
   const safe = (driverName || 'Fahrer').replace(/[/\\:*?"<>|\s]+/g, '_');
-  return `${SIMULATED_SHEET_FILE_PREFIX}${safe}_${String(month).padStart(2, '0')}_${year}`;
+  const tag = range ? `${range.from}_${range.to}` : `${String(month).padStart(2, '0')}_${year}`;
+  return `${SIMULATED_SHEET_FILE_PREFIX}${safe}_${tag}`;
 }
 
 function uniqueFileName(base: string, taken: Set<string>): string {
@@ -144,17 +149,26 @@ function toSheet(
   doc: MonthlyPlanStundennachweis,
   placedMinutes: number,
   fileName: string,
+  range: DayRange | undefined,
 ): SimulatedSheet {
+  // A duty of the last chosen evening may end after midnight: its row carries hours and stays.
+  const rows = range
+    ? doc.exportData.rows.filter(r => dayInRange(isoOfRow(r.date), range) || r.von1 !== '')
+    : doc.exportData.rows;
+  const planningNotice = range ? `${SIMULATED_SHEET_NOTICE} · ${rangeLabelDe(range)}` : SIMULATED_SHEET_NOTICE;
   return {
     driverId: doc.driverId,
     driverName: doc.driverName,
     fileName,
-    exportData: { ...doc.exportData, simulated: true, planningNotice: SIMULATED_SHEET_NOTICE },
+    exportData: { ...doc.exportData, rows, simulated: true, planningNotice },
     sheet: doc,
     placedMinutes,
     carryOverMinutes: doc.carryOver.reduce((sum, c) => sum + c.minutes, 0),
   };
 }
+
+const isoOfRow = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function placedMinutesByDriver(plan: StoredMonthlyPlan): Map<string, number> {
   const out = new Map<string, number>();
@@ -184,8 +198,9 @@ export function buildSimulatedStundennachweise(result: FullMonthResult, generate
       });
       continue;
     }
-    const base = simulatedSheetBaseName(doc.driverName, plan.month, plan.year);
-    sheets.push(toSheet(doc, placed.get(doc.driverId) ?? 0, uniqueFileName(base, taken)));
+    const { range } = result.provenance;
+    const base = simulatedSheetBaseName(doc.driverName, plan.month, plan.year, range);
+    sheets.push(toSheet(doc, placed.get(doc.driverId) ?? 0, uniqueFileName(base, taken), range));
   }
   return { year: plan.year, month: plan.month, sheets, withheld, browserZoneIsBerlin: browserZoneIsBerlin() };
 }

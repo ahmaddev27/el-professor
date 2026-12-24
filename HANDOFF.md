@@ -2,6 +2,7 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): the simulator can generate chosen days of a month** (branch `feat/sim-day-range`, PR into `staging`, on top of #573; no migration, no host step). Whole month unchanged. In a range every driver's hours come from the Uber income of those days, not from the stored Min/Max; the owner should confirm that.
 - **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
   - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
   - Unflagged drivers are unchanged: no golden moved, `FULL_MONTH_GENERATOR_VERSION` not bumped.

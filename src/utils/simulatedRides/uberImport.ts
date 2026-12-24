@@ -1,3 +1,4 @@
+import type { DayRange } from './period';
 import { toCents } from '../money';
 
 /**
@@ -245,9 +246,15 @@ export function readUberMonth(
   rows: readonly UberIncomeRow[],
   drivers: readonly UberDriverRef[],
   links: readonly UberPartnerLink[],
+  /**
+   * The chosen days (24.12.2026). Everything below reads them as it reads the
+   * month: a period reaching outside them is `crosses_month_boundary` and is
+   * counted in no total.
+   */
+  range?: DayRange,
 ): UberMonthImport {
-  const monthStart = `${year}-${pad2(month)}-01`;
-  const monthEnd = `${year}-${pad2(month)}-${pad2(new Date(Date.UTC(year, month, 0)).getUTCDate())}`;
+  const monthStart = range?.from ?? `${year}-${pad2(month)}-01`;
+  const monthEnd = range?.to ?? `${year}-${pad2(month)}-${pad2(new Date(Date.UTC(year, month, 0)).getUTCDate())}`;
   const resolve = resolverFor(drivers, links);
   const issues: UberIssue[] = [];
   const handRows: UberHandRow[] = [];
