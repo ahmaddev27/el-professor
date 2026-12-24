@@ -10,3 +10,6 @@ export function invoiceFileName(
   const range = first === last ? `${first}` : `${first}-${last}`;
   return ['Rechnung', fileNamePart(company), from, to, 'Nr', range].filter(Boolean).join('_') + '.pdf';
 }
+
+/** The Excel of the same document carries the same name. */
+export const excelFileName = (pdfName: string): string => pdfName.replace(/\.pdf$/, '.xlsx');
