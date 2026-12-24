@@ -1,13 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ExportServiceError, fetchWorkbook, type ExportFailureKind } from './exportService';
-import type { WorkbookPayload } from './workbookContract';
+import { beyondVersion1, ExportServiceError, fetchWorkbook, type ExportFailureKind } from './exportService';
+import type { StyledWorkbookPayload, WorkbookPayload } from './workbookContract';
 
 const PAYLOAD: WorkbookPayload = { version: 1, sheets: [{ name: 'A', rows: [['x']] }] };
+const STYLED: StyledWorkbookPayload = {
+  version: 2,
+  pageLabel: 'Seite {page} von {pages}',
+  sheets: [{ name: 'A', layout: 'table', title: 'Liste', columns: [{ header: 'Spalte', kind: 'text' }], rows: [['x']] }],
+};
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const BASE = 'https://api.example.test';
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+}
+
+/**
+ * What the version 1 service on `main` answers a payload it cannot read (its
+ * contract.py and main.py): it checks its keys before its version, so a version 2
+ * payload is 422 `invalid_payload` with a request id and no sheet, row or column.
+ */
+function version1Refusal(): Response {
+  return json(422, { error: { code: 'invalid_payload', request_id: '0f3a9c' } }, { 'X-Request-Id': '0f3a9c', 'Cache-Control': 'no-store' });
 }
 
 function deps(fetchImpl: typeof fetch, extra: Record<string, unknown> = {}) {
@@ -73,6 +87,19 @@ describe('fetchWorkbook', () => {
     expect(error.detail).toMatchObject({ code: 'illegal_character', sheet: 'Belege', row: 3, column: 2, requestId: 'r1' });
   });
 
+  it('marks the refusal of a request a version 1 service cannot read, and only that one', async () => {
+    const styled = await failure(fetchWorkbook(STYLED, deps((async () => version1Refusal()) as unknown as typeof fetch)));
+    expect(styled.kind).toBe('rejected');
+    expect(styled.retryable).toBe(false);
+    expect(styled.detail).toMatchObject({ code: 'invalid_payload', requestId: '0f3a9c', requestBeyondVersion1: true });
+
+    const plain = await failure(fetchWorkbook(PAYLOAD, deps((async () => version1Refusal()) as unknown as typeof fetch)));
+    expect(plain.kind).toBe('rejected');
+    expect(plain.retryable).toBe(false);
+    expect(plain.detail).toMatchObject({ code: 'invalid_payload', requestId: '0f3a9c' });
+    expect(plain.detail).not.toHaveProperty('requestBeyondVersion1');
+  });
+
   it('takes the request id from the header when the body has none', async () => {
     const error = await failure(fetchWorkbook(PAYLOAD, deps((async () =>
       new Response('x', { status: 500, headers: { 'X-Request-Id': 'hdr9' } })) as unknown as typeof fetch)));
@@ -128,5 +155,25 @@ describe('fetchWorkbook', () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 502 }));
     await failure(fetchWorkbook(PAYLOAD, deps(fetchImpl as unknown as typeof fetch)));
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('beyondVersion1', () => {
+  it('a version 1 payload holding only version and sheets is one a version 1 service reads', () => {
+    expect(beyondVersion1(PAYLOAD)).toBe(false);
+  });
+
+  it('a key whose value is undefined is never sent, so it does not count', () => {
+    expect(beyondVersion1({ ...PAYLOAD, pageLabel: undefined } as unknown as WorkbookPayload)).toBe(false);
+  });
+
+  it('a version above 1 is beyond it, even with no other key', () => {
+    expect(beyondVersion1({ version: 2, sheets: [] })).toBe(true);
+  });
+
+  it('a page label or a letterhead is beyond it, whatever the version says', () => {
+    expect(beyondVersion1(STYLED)).toBe(true);
+    expect(beyondVersion1({ version: 2, letterhead: { lines: [{ text: 'Muster GmbH', role: 'name' }] }, sheets: STYLED.sheets })).toBe(true);
+    expect(beyondVersion1({ ...PAYLOAD, pageLabel: 'Seite {page} von {pages}' } as unknown as WorkbookPayload)).toBe(true);
   });
 });

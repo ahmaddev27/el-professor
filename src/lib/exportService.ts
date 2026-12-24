@@ -15,7 +15,7 @@
  * was unreachable. They no longer do: the rows are still in the page, but the
  * service is a separate round trip.
  */
-import type { StyledWorkbookPayload, WorkbookPayload } from './workbookContract';
+import { CONTRACT_VERSION, type StyledWorkbookPayload, type WorkbookPayload } from './workbookContract';
 
 export type ExportFailureKind =
   | 'unreachable' // fetch failed, or the gateway/service answered 502/503/504
@@ -36,6 +36,13 @@ export interface ExportFailureDetail {
   column?: number;
   requestId?: string;
   retryAfterSeconds?: number;
+  /**
+   * Set on an answer from the service when the request carried a key or a
+   * version a version 1 service does not read (`beyondVersion1`). That is what
+   * tells a stale tab after a rollback from a broken version 1 payload, because
+   * both are answered `invalid_payload`.
+   */
+  requestBeyondVersion1?: true;
 }
 
 export class ExportServiceError extends Error {
@@ -87,6 +94,21 @@ function endpoint(baseUrl?: string): string {
   return `${base}/export/v1/workbook`;
 }
 
+const VERSION_1_KEYS: ReadonlySet<string> = new Set(['version', 'sheets']);
+
+/**
+ * Whether a version 1 service could not read this request: a version above 1,
+ * or a key beyond `version` and `sheets`. That service checks its keys before
+ * its version, so after a rollback a version 2 payload, which always carries
+ * `pageLabel` (the invoice a letterhead too), is answered `invalid_payload` and
+ * never `unsupported_version`.
+ */
+export function beyondVersion1(payload: WorkbookPayload | StyledWorkbookPayload): boolean {
+  if (payload.version > CONTRACT_VERSION) return true;
+  // JSON.stringify leaves out a key whose value is undefined, so the service never sees it.
+  return Object.entries(payload).some(([key, value]) => value !== undefined && !VERSION_1_KEYS.has(key));
+}
+
 /** Posts the payload and answers the workbook, or throws an ExportServiceError. */
 export async function fetchWorkbook(
   payload: WorkbookPayload | StyledWorkbookPayload,
@@ -103,7 +125,7 @@ export async function fetchWorkbook(
     token = await getToken();
     if (token) response = await send(body, token, deps);
   }
-  return interpret(response);
+  return interpret(response, beyondVersion1(payload));
 }
 
 async function send(body: string, token: string, deps: ExportServiceDeps): Promise<Response> {
@@ -151,7 +173,7 @@ function retryAfter(response: Response, body: ErrorBody): number | undefined {
   return typeof body.retry_after === 'number' ? body.retry_after : undefined;
 }
 
-async function interpret(response: Response): Promise<Blob> {
+async function interpret(response: Response, requestBeyondVersion1: boolean): Promise<Blob> {
   if (response.ok) return acceptedWorkbook(response);
   const body = await errorBody(response);
   const detail: ExportFailureDetail = {
@@ -161,6 +183,7 @@ async function interpret(response: Response): Promise<Blob> {
     column: body.column,
     requestId: body.request_id ?? response.headers.get('X-Request-Id') ?? undefined,
     retryAfterSeconds: retryAfter(response, body),
+    ...(requestBeyondVersion1 ? { requestBeyondVersion1: true as const } : {}),
   };
   throw new ExportServiceError(failureKind(response.status, body.code), detail);
 }
