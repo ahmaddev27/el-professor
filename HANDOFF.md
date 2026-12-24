@@ -2,6 +2,10 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): after a rollback a stale tab is told to reload, not "ungültiger Inhalt"** (branch `fix/export-rollback-message`, PR into `staging`; browser only, no migration, nothing under `deploy/`).
+  - **Cause.** The version 1 service checks its keys before its version, so a version 2 payload (it always carries `pageLabel`) is answered 422 `invalid_payload`, not `unsupported_version`, and the browser showed "ungültiger Inhalt" with no hint to reload. CLAUDE.md said otherwise and is corrected.
+  - **Fix.** `fetchWorkbook` marks a request a version 1 service cannot read (`beyondVersion1()`). `invalid_payload` on such a request, and every `unsupported_version`, now read `export.reason.unreadableRequest` (the request could not be read, the page may be out of date, reload). A version 1 payload refused `invalid_payload` keeps "ungültiger Inhalt". No file either way.
+  - **Checks.** Tests on the version 1 service's real answer to a version 2 and to a version 1 payload, with mutation controls. On staging `buildPlainWorkbook` is gone and the plain exports send version 2; only the Fahrtenanalyse report and the simulator still send version 1.
 - **24.12.2026 (latest): the simulator can generate chosen days of a month** (branch `feat/sim-day-range`, PR into `staging`, on top of #573; no migration, no host step). Whole month unchanged. In a range every driver's hours come from the Uber income of those days, not from the stored Min/Max; the owner should confirm that.
 - **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
   - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
