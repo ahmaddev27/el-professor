@@ -7999,53 +7999,15 @@ export const en: PartialDictionary = {
   'imp.error.dayPulled':                  'Trips loaded by the Uber pull already exist for this day. An uploaded file may not overwrite them; upload only days the pull has not loaded.',
   'imp.pull.badge':                       'Uber pull',
   'imp.pull.badge.title':                 'Loaded automatically through Reidey, not uploaded',
-  'imp.pull.card.body':                   'Every morning the trips of the last seven days are loaded through Reidey. Days with an uploaded Fahrtenbuch are left alone.',
-  'imp.pull.card.heldTitle':              'Days not loaded',
-  'imp.pull.card.lastRun':                'Latest pull',
-  'imp.pull.card.loadFailed':             'The state of the pull could not be read.',
-  'imp.pull.card.none':                   'No pull has run yet.',
-  'imp.pull.card.running':                'running',
-  'imp.pull.card.title':                  'Uber trips pull',
-  'imp.pull.outcome.company_blocked':     'Company blocked',
-  'imp.pull.outcome.day_uploaded':        'Uploaded day, not overwritten',
-  'imp.pull.outcome.failed':              'Failed',
-  'imp.pull.outcome.imported':            'Loaded',
-  'imp.pull.outcome.not_connected':       'Not connected',
-  'imp.pull.outcome.nothing_to_import':   'No trips',
-  'imp.pull.outcome.partner_malformed':   'Answer not readable',
-  'imp.pull.outcome.partner_not_ready':   'Report not ready yet',
-  'imp.pull.outcome.partner_refused':     'Refused by Reidey',
-  'imp.pull.outcome.partner_unavailable': 'Reidey unreachable',
-  'imp.pull.outcome.refused':             'Refused',
-  'imp.pull.outcome.seal_unreadable':     'Access not readable',
-  'imp.pull.outcome.token_rejected':      'Access rejected',
-  'imp.pull.outcome.unchanged':           'Unchanged',
-  'imp.pull.reason.day_uploaded':         'An uploaded Fahrtenbuch exists for this day.',
-  'imp.pull.reason.partner_not_ready':    'Uber has not produced the report for this day yet.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.interrupted':      'interrupted',
-  'imp.pull.reason.simulated_week': 'Simulated rides exist in this driver\'s week. The rides of this day were not loaded.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.sharedPause': 'The trips pull and the earnings pull share one pause: when the platform pauses the Uber pull for your company, both stop.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.reviewCount.one':   'trip to review',
-  'imp.pull.card.reviewCount.other': 'trips to review',
-  'imp.pull.card.reviewHint':        'Trips with a review note, for example a status the source gave that we do not know, a contradictory one, or a missing driver. All of them are stored; nothing was discarded.',
   'imp.reason.statusSuspect':        'Cancelled, but with signs of a completed ride',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.pull.card.reviewHintRuled':     'Trips with a review note, for example a cancellation with signs of a ride, or a missing driver. All of them are stored; nothing was discarded.',
-  'imp.pull.card.unknownDocumented':   'Uber lists this status in its documentation, but we have no rule for it yet. Nothing was stored; the day is asked for again until a rule exists, for seven days at most.',
-  'imp.pull.card.unknownTitle':        'Days with a status that has no rule',
-  'imp.pull.card.unknownTrips.one':    'trip with this status',
-  'imp.pull.card.unknownTrips.other':  'trips with this status',
-  'imp.pull.card.unknownUndocumented': 'This status is not in Uber\'s documentation. Nothing was stored; the day is asked for again until a rule exists, for seven days at most.',
-  'imp.pull.outcome.unknown_status':   'Status without a rule, day held',
-  'imp.trips.status.canceledByDriver': 'Cancelled (driver)',
-  'imp.trips.status.canceledByRider':  'Cancelled (rider)',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'mplan.docs.hoursSummary':               'One page for the payroll: every driver, total hours and surcharge hours, taken from the Stundennachweise.',
@@ -8156,7 +8118,6 @@ export const en: PartialDictionary = {
   'simrides.cal.error.noOpenDay': 'No day to simulate: real rides are never overwritten, and days without Uber earnings are not simulated. Driver-days with real rides (import or Uber pull): {realTrips} · without Uber earnings: {noUber} · blocked for other reasons (weekday, absence, working-time window): {other}. The real rides are in the Fahrtenbuch under Dokumente. Nothing was generated.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'export.reason.unsupported_version': 'this page is out of date, please reload it',
   'ui.export.letterhead.vatId':        'VAT ID {id}',
   'ui.export.meta.createdOn':          'Created on {date}',
   'ui.export.pageLabel':               'Page {page} of {pages}',
@@ -8281,4 +8242,7 @@ export const en: PartialDictionary = {
   'simrides.field.from':                   'From',
   'simrides.field.rangeHint':              'The whole month, or only some of its days.',
   'simrides.field.to':                     'To',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'export.reason.unreadableRequest': 'the export service cannot read the request from this page, which may be out of date; please reload the page and try again',
 };

@@ -8,8 +8,9 @@ import {
   type WerkstattCheckRow,
 } from '../constraintDecisionLog';
 import { DEFAULT_OPTIONS, SHIFT_LIMITS, newAddressUse, runShift, validateRides, type Context, type PlannedShift, type ShiftEnd } from './generator';
-import { assessAgainstRange, type RangeAssessment } from '../monthlyPlan/hoursRange';
+import type { RangeAssessment } from '../monthlyPlan/hoursRange';
 import {
+  assessPlanMinutes,
   BREAK_MINUTES,
   isoWeekStart,
   MAX_DAY_WORK_MINUTES,
@@ -2001,7 +2002,7 @@ function outcomeOf(plan: DriverMonthPlan, shifts: readonly SimShift[], missed: {
     placedMinutes,
     placedShifts: new Set(own.map(s => s.dutyId ?? s.id)).size,
     missedDays: missed,
-    assessment: assessAgainstRange(placedMinutes, plan.range, plan.isOwner),
+    assessment: assessPlanMinutes(placedMinutes, plan.range, plan.isOwner),
   };
 }
 
