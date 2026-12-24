@@ -47,6 +47,10 @@ const INVENTORY: Record<string, Disposition> = {
   'lib/noteTripsClient.ts': 'counts',
   'lib/platformCompanyDeletion.ts': 'counts',
   'lib/tripAnalysisClient.ts': 'marks',
+  // 25.12.2026: the "Fahrten zuordnen" dialog's export marks. It reads `id`
+  // and `uber_trip_uuid` of trips the dialog already holds, to say which came
+  // from Reidey and which Reidey withdrew; it produces no document and no figure.
+  'lib/tripExports.ts': 'counts',
   'pages/AbnahmeDiagnosticPage.tsx': 'counts',
   'pages/CompanyPlannerPage.tsx': 'counts', // lists runs; the documents come from Preview and Finalize (marks)
   'pages/MonthlyPlanPage.tsx': 'marks',
