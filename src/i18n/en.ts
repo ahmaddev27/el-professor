@@ -8156,11 +8156,19 @@ export const en: PartialDictionary = {
   'simrides.cal.error.noOpenDay': 'No day to simulate: real rides are never overwritten, and days without Uber earnings are not simulated. Driver-days with real rides (import or Uber pull): {realTrips} · without Uber earnings: {noUber} · blocked for other reasons (weekday, absence, working-time window): {other}. The real rides are in the Fahrtenbuch under Dokumente. Nothing was generated.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'export.reason.unsupported_version': 'this page is out of date, please reload it',
+  'ui.export.letterhead.vatId':        'VAT ID {id}',
+  'ui.export.meta.createdOn':          'Created on {date}',
+  'ui.export.pageLabel':               'Page {page} of {pages}',
   'import.typedNote.one':   '{count} vehicle type filled in from Reidey.',
   'import.typedNote.other': '{count} vehicle types filled in from Reidey.',
   'import.update.typed':    'Vehicle type filled in',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.filteredHint':  'The filters are pre-filled from the note. Check the time and the plate, or show all rides.',
+  'noteTrips.empty.filteredTitle': 'No ride matches the filter',
+  'noteTrips.filter.hidden':       'The filter hides {hidden} of {total} rides.',
+  'noteTrips.filter.showAll':      'Show all rides',
   'fleet.bankSalaryFullHint':  'Everything earned goes to the bank: planning targets the full computed monthly salary (Uber month).',
   'fleet.bankSalaryRange':     'Salary range (min–max)',
   'fleet.bankSalaryRangeHint': 'The bank salary stays between the minimum and maximum, even when more was earned.',
@@ -8256,4 +8264,5 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverPlannable': 'No driver could be planned. The reasons for full salary are shown above; for other drivers please check the hourly wage and salary range. Nothing was generated.',
+  'inc.invoice.error.requestCancelled': 'The earlier invoice for this request was cancelled. Please issue it again.',
 };

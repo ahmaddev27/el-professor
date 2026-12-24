@@ -146,7 +146,7 @@ export function receiptExportColumns(t: Translate): ExportColumn[] {
     // formatDate reads the stored YYYY-MM-DD text directly. `new Date(iso)` is
     // UTC midnight, and toLocaleDateString('de-DE') does not pad — the column
     // used to write "1.9.2026" where the screen writes "01.09.2026".
-    { key: 'date', label: t('common.date'), width: 14, format: v => (typeof v === 'string' ? formatDate(v) : '') },
+    { key: 'date', label: t('common.date'), width: 14, type: 'date' },
     { key: 'driverName', label: t('common.driver'), width: 22 },
     { key: 'description', label: t('common.description'), width: 40 },
     // The Beleg's own details, one column each as on the screen. A figure the

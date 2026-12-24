@@ -1,7 +1,8 @@
 /** The period a dialog is on, the preview of it, and the one issue that follows. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  forgetRequestId, issueInvoice, loadInvoicePage, previewInvoice, requestIdFor, type FailureReason,
+  forgetRequestId, hasRequestId, issueInvoice, loadInvoicePage, previewInvoice, requestIdFor,
+  type FailureReason,
 } from '../../lib/incomeInvoiceClient';
 import { latestIssuableDay, latestPreset, rangeProblem } from '../../utils/incomeInvoice/periods';
 import { previewBlocks } from '../../utils/incomeInvoice/previewState';
@@ -42,9 +43,12 @@ export function useInvoiceDraft(companyId: string, onIssued: () => void) {
   const [refusal, setRefusal] = useState<FailureReason | null>(null);
   const [issued, setIssued] = useState<Issued | null>(null);
   const newest = useRef(0);
+  const registerChanged = useRef(onIssued);
+  useEffect(() => { registerChanged.current = onIssued; });
   const { start, end } = period.range;
   const problem = rangeProblem(period.range, latest);
   const previewable = problem === null || problem === 'not_final';
+  const attempt = `${companyId}|${start}|${end}|${period.split}`;
 
   const reload = useCallback(async () => {
     const ticket = ++newest.current;
@@ -53,7 +57,12 @@ export function useInvoiceDraft(companyId: string, onIssued: () => void) {
     const result = await previewInvoice(start, end, period.split);
     if (ticket !== newest.current) return;
     setState(result.ok ? { step: 'ready', preview: result.value } : { step: 'failed', reason: result.reason });
-  }, [start, end, period.split, previewable]);
+    // A lost answer whose issue had committed: the invoice exists, the id is spent.
+    if (result.ok && result.value.overlapping.length > 0 && hasRequestId(attempt)) {
+      forgetRequestId(attempt);
+      registerChanged.current();
+    }
+  }, [start, end, period.split, previewable, attempt]);
 
   useEffect(() => { void reload(); }, [reload]);
 
@@ -66,12 +75,18 @@ export function useInvoiceDraft(companyId: string, onIssued: () => void) {
 
   const issue = async () => {
     if (state.step !== 'ready' || !canIssue) return;
-    const attempt = `${companyId}|${start}|${end}|${period.split}`;
     setBusy(true);
     setRefusal(null);
-    const result = await issueInvoice({
-      requestId: requestIdFor(attempt), from: start, to: end, split: period.split, segments: state.preview.segments,
+    const { segments } = state.preview;
+    const send = () => issueInvoice({
+      requestId: requestIdFor(attempt), from: start, to: end, split: period.split, segments,
     });
+    let result = await send();
+    // The kept id names a document since cancelled: ask again under a new one.
+    if (!result.ok && result.reason === 'request_cancelled') {
+      forgetRequestId(attempt);
+      result = await send();
+    }
     // An id is kept only while the database has not answered.
     if (result.ok || (result.reason !== 'no_response' && result.reason !== 'unexpected')) forgetRequestId(attempt);
     if (!result.ok) {

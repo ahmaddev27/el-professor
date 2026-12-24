@@ -50,6 +50,25 @@ fails when the two differ. The same file holds the limits.
 
 A sheet may carry `"header": true` (the only optional sheet key, and only `true`): row 1 then gets the one style the header cells of Uber's own files have, bold with a thin border on all four sides, centred horizontally and top-aligned. It is the only styling the contract can ask for.
 
+### Version 2, the house style
+
+`{"version": 2, "letterhead"?, "pageLabel"?, "sheets": [...]}`. A sheet is
+`{"name", "layout": "table", "title", "subtitle"?, "meta"?, "columns":
+[{"header", "kind"}], "rows", "totals"?: {"label", "cells"}, "notes"?}`. The
+kinds, their number formats and widths, the palette and the limits are the
+`styled` block of `export_service/contract.json`. A date is
+`{"t":"d","v":"YYYY-MM-DD[THH:MM[:SS]]"}`, a time `{"t":"tm","v":"HH:MM"}`, a
+percent the stored fraction. `totals.cells[0]` is `null` (the label goes there).
+
+The letterhead is `{"lines": [{"text", "role": "name"|"line"}], "logo"?:
+{"png": base64}}`. The logo is not passed through: `png_sanitiser.py` checks it
+against the limits and rewrites only the chunks a picture needs, so no metadata
+of the source file reaches the workbook. The service still fetches nothing: the
+browser sends the bytes, and the service holds no credential, volume or
+database.
+
+Version 1 is unchanged and writes the same bytes (`tests/` pins it).
+
 `GET /healthz` answers `{"status":"ok"}` with no token.
 
 The anon key is a token this stack signed and ships in the browser bundle, so

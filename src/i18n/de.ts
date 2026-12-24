@@ -8230,11 +8230,19 @@ export const de = {
   'simrides.cal.error.noOpenDay': 'Kein Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'export.reason.unsupported_version': 'diese Seite ist veraltet, bitte die Seite neu laden',
+  'ui.export.letterhead.vatId':        'USt-IdNr. {id}',
+  'ui.export.meta.createdOn':          'Erstellt am {date}',
+  'ui.export.pageLabel':               'Seite {page} von {pages}',
   'import.typedNote.one':   '{count} Fahrzeugtyp aus Reidey ergänzt.',
   'import.typedNote.other': '{count} Fahrzeugtypen aus Reidey ergänzt.',
   'import.update.typed':    'Fahrzeugtyp ergänzt',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.filteredHint':  'Die Filter sind aus der Notiz vorbelegt. Uhrzeit und Kennzeichen prüfen oder alle Fahrten anzeigen.',
+  'noteTrips.empty.filteredTitle': 'Keine Fahrt passt zum Filter',
+  'noteTrips.filter.hidden':       'Der Filter blendet {hidden} von {total} Fahrten aus.',
+  'noteTrips.filter.showAll':      'Alle Fahrten anzeigen',
   'fleet.bankSalaryFullHint':  'Alles, was verdient wurde, geht auf die Bank: Die Planung zielt auf das volle berechnete Monatsgehalt (Uber-Monat).',
   'fleet.bankSalaryRange':     'Gehaltsspanne (Min–Max)',
   'fleet.bankSalaryRangeHint': 'Das Bankgehalt bleibt zwischen Mindest- und Höchstgehalt, auch wenn mehr verdient wurde.',
@@ -8330,4 +8338,5 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverPlannable': 'Kein Fahrer konnte eingeplant werden. Die Gründe zum vollen Gehalt stehen darüber; bei anderen Fahrern bitte Stundenlohn und Gehaltsspanne prüfen. Es wurde nichts erzeugt.',
+  'inc.invoice.error.requestCancelled': 'Die frühere Rechnung zu dieser Anfrage ist storniert. Bitte erneut ausstellen.',
 } as const;
