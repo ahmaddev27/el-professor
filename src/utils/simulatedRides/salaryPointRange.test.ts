@@ -163,7 +163,7 @@ describe('wholeMinuteBounds: the whole minutes a range is planned on', () => {
     .flatMap(minCents => [0, 1, 7, 13, 100, 2_500, 40_000].map(width => ({ min: minCents / 100 / rate, max: (minCents + width) / 100 / rate }))));
 
   it('a range at least one whole minute wide is planned exactly as before', () => {
-    const wide = ranges.filter(r => Math.ceil(r.min * 60) <= Math.floor(r.max * 60));
+    const wide = ranges.filter(r => Math.ceil(r.min * 60) <= Math.floor(r.max * 60 + 1e-6));
     expect(wide.length).toBeGreaterThan(1000);
     expect(wide.filter(r => {
       const b = wholeMinuteBounds(r.min, r.max);
@@ -173,13 +173,24 @@ describe('wholeMinuteBounds: the whole minutes a range is planned on', () => {
   });
 
   it('a range narrower than one whole minute is planned on its largest whole minute, never over its maximum', () => {
-    const narrow = ranges.filter(r => Math.ceil(r.min * 60) > Math.floor(r.max * 60));
+    const narrow = ranges.filter(r => Math.ceil(r.min * 60) > Math.floor(r.max * 60 + 1e-6));
     expect(narrow.length).toBeGreaterThan(100);
     expect(narrow.filter(r => {
       const b = wholeMinuteBounds(r.min, r.max);
-      return !b.narrow || b.targetMinutes !== Math.floor(r.max * 60) || b.minMinutes !== b.targetMinutes || b.targetMinutes > r.max * 60;
+      return !b.narrow || b.targetMinutes !== Math.floor(r.max * 60 + 1e-6) || b.minMinutes !== b.targetMinutes || b.targetMinutes > r.max * 60 + 1e-6;
     })).toEqual([]);
     expect(wholeMinuteBounds(1296.29 / 14, 1296.29 / 14)).toEqual({ minMinutes: 5555, targetMinutes: 5555, narrow: true });
+  });
+
+  it('a point that is a whole minute only up to floating-point noise keeps that minute', () => {
+    // 900,90 € and 1.024,10 € at 14 €/h are 3861 and 4389 minutes; floating point lands just under each.
+    expect((900.9 / 14) * 60).toBeLessThan(3861);
+    expect(wholeMinuteBounds(900.9 / 14, 900.9 / 14)).toMatchObject({ minMinutes: 3861, targetMinutes: 3861 });
+    expect(wholeMinuteBounds(1024.1 / 14, 1024.1 / 14)).toMatchObject({ minMinutes: 4389, targetMinutes: 4389 });
+    for (const [salary, minutes] of [[900.9, 3861], [1024.1, 4389]]) {
+      const range = computeHoursRange({ minSalary: salary, maxSalary: salary, hourlyRate: 14, isOwner: false });
+      expect(assessPlanMinutes(minutes, range, false)).toEqual({ position: 'in_range', deviationHours: 0 });
+    }
   });
 
   it('a point that is a whole minute, and a range without a ceiling, keep their minute', () => {

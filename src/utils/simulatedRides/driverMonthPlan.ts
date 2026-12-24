@@ -571,6 +571,9 @@ function planningRange(config: DriverPlanConfig, isOwner: boolean): { range: Hou
   return { range: { ...range, problems }, unavailable };
 }
 
+/** Floating-point noise on salary / rate × 60; the tolerance `checkDriverShifts` gives its maximum. */
+const MINUTE_EPSILON = 1e-6;
+
 /**
  * The whole minutes a month is planned on. A range at least one whole minute
  * wide is planned, as it always was, on the minute nearest its middle, which
@@ -586,7 +589,8 @@ function planningRange(config: DriverPlanConfig, isOwner: boolean): { range: Hou
 export function wholeMinuteBounds(minHours: number, maxHours: number | null): { minMinutes: number; targetMinutes: number; narrow: boolean } {
   const minMinutes = Math.ceil(minHours * 60);
   if (maxHours == null) return { minMinutes, targetMinutes: minMinutes, narrow: false };
-  const largest = Math.floor(maxHours * 60);
+  // 900,90 € / 14 €/h is 3861 minutes, but 3860,9999999999995 in floating point.
+  const largest = Math.floor(maxHours * 60 + MINUTE_EPSILON);
   if (minMinutes > largest) return { minMinutes: largest, targetMinutes: largest, narrow: true };
   return { minMinutes, targetMinutes: Math.round(((minHours + maxHours) / 2) * 60), narrow: false };
 }
@@ -599,9 +603,11 @@ export function wholeMinuteBounds(minHours: number, maxHours: number | null): { 
  */
 export function assessPlanMinutes(minutes: number, range: HoursRange, isOwner: boolean): RangeAssessment {
   const assessment = assessAgainstRange(minutes, range, isOwner);
-  if (assessment.position !== 'below' || range.minHours == null) return assessment;
-  const bounds = wholeMinuteBounds(range.minHours, range.effectiveMaxHours);
-  return bounds.narrow && minutes >= bounds.minMinutes ? { position: 'in_range', deviationHours: 0 } : assessment;
+  if (assessment.position !== 'below' && assessment.position !== 'above_cap') return assessment;
+  const { minHours, effectiveMaxHours: maxHours } = range;
+  if (minHours == null || maxHours == null || (maxHours - minHours) * 60 >= 1) return assessment;
+  const meets = minutes >= wholeMinuteBounds(minHours, maxHours).minMinutes && minutes <= maxHours * 60 + MINUTE_EPSILON;
+  return meets ? { position: 'in_range', deviationHours: 0 } : assessment;
 }
 
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
