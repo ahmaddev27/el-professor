@@ -330,6 +330,13 @@ const DriverModal: React.FC<DriverModalProps> = ({
   /** A checkbox row: the whole row is the label, so the touch target is the row. */
   const checkboxClass = 'size-4 shrink-0 cursor-pointer accent-brand';
 
+  const radioClass = `${checkboxClass} mt-0.5`;
+  const salaryModeClass = 'flex min-h-11 cursor-pointer items-start gap-3 text-sm text-fg';
+  const chooseFullSalary = (full: boolean) => {
+    setPlanning(p => ({ ...p, planning_full_salary: full }));
+    setSalaryRangeError('');
+  };
+
   return (
     <Sheet
       open
@@ -487,38 +494,90 @@ const DriverModal: React.FC<DriverModalProps> = ({
                     </NativeSelect>
                   </Field>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label={t('fleet.minSalary')}>
-                      <Input
-                        type="number"
-                        value={planning.planning_min_salary}
-                        disabled={planning.planning_full_salary}
-                        onChange={e => { setPlanning(p => ({ ...p, planning_min_salary: e.target.value })); setSalaryRangeError(''); }}
-                        invalid={Boolean(salaryRangeError)}
-                        placeholder={t('fleet.minSalaryPlaceholder')}
-                        min="0"
-                        step="0.01"
+                  {/* What goes to the bank is one of two alternatives: a Min–Max
+                      range, or "everything" — the plan targets the driver's full
+                      computed salary for the Uber business month and Min/Max are
+                      ignored (owner, 13.12.2026). The hourly rate belongs to
+                      neither (owner, 24.12.2026). planning_priority keeps its DB
+                      column and the engine tie-break; only its input is removed. */}
+                  <div role="radiogroup" aria-labelledby="driver-bank-salary-label" className="grid grid-cols-1 gap-3">
+                    <p id="driver-bank-salary-label" className="text-sm font-semibold text-fg">
+                      {t('fleet.bankSalaryTitle')}
+                    </p>
+
+                    <label className={salaryModeClass}>
+                      <input
+                        type="radio"
+                        name="planning-salary-mode"
+                        checked={!planning.planning_full_salary}
+                        onChange={() => chooseFullSalary(false)}
+                        className={radioClass}
                       />
-                    </Field>
-                    <Field label={t('fleet.maxSalary')}>
-                      <Input
-                        type="number"
-                        value={planning.planning_max_salary}
-                        disabled={planning.planning_full_salary}
-                        onChange={e => { setPlanning(p => ({ ...p, planning_max_salary: e.target.value })); setSalaryRangeError(''); }}
-                        invalid={Boolean(salaryRangeError)}
-                        placeholder={t('fleet.maxSalaryPlaceholder')}
-                        min="0"
-                        step="0.01"
+                      <span>
+                        <span className="font-medium">{t('fleet.bankSalaryRange')}</span>
+                        <span className="block text-fg-muted">{t('fleet.bankSalaryRangeHint')}</span>
+                      </span>
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-3 ps-7">
+                      <Field label={t('fleet.minSalary')}>
+                        <Input
+                          type="number"
+                          value={planning.planning_min_salary}
+                          disabled={planning.planning_full_salary}
+                          onChange={e => { setPlanning(p => ({ ...p, planning_min_salary: e.target.value })); setSalaryRangeError(''); }}
+                          invalid={Boolean(salaryRangeError)}
+                          placeholder={t('fleet.minSalaryPlaceholder')}
+                          min="0"
+                          step="0.01"
+                        />
+                      </Field>
+                      <Field label={t('fleet.maxSalary')}>
+                        <Input
+                          type="number"
+                          value={planning.planning_max_salary}
+                          disabled={planning.planning_full_salary}
+                          onChange={e => { setPlanning(p => ({ ...p, planning_max_salary: e.target.value })); setSalaryRangeError(''); }}
+                          invalid={Boolean(salaryRangeError)}
+                          placeholder={t('fleet.maxSalaryPlaceholder')}
+                          min="0"
+                          step="0.01"
+                        />
+                      </Field>
+                      {salaryRangeError && (
+                        <p role="alert" className="col-span-2 text-xs font-medium text-critical">{salaryRangeError}</p>
+                      )}
+                    </div>
+
+                    <label className={salaryModeClass}>
+                      <input
+                        type="radio"
+                        name="planning-salary-mode"
+                        checked={planning.planning_full_salary}
+                        onChange={() => chooseFullSalary(true)}
+                        className={radioClass}
                       />
-                    </Field>
-                    {salaryRangeError && (
-                      <p role="alert" className="col-span-2 text-xs font-medium text-critical">{salaryRangeError}</p>
-                    )}
+                      <span>
+                        <span className="font-medium">{t('fleet.planningFullSalary')}</span>
+                        <span className="block text-fg-muted">{t('fleet.bankSalaryFullHint')}</span>
+                        {fullSalaryText && (
+                          <span className="mt-1 block text-fg-muted">
+                            {t('fleet.planningFullSalaryComputed')}{' '}
+                            <LtrFigure className="font-medium tabular-nums text-fg">{fullSalaryText}</LtrFigure>
+                            {fullSalaryMonth && (
+                              <>
+                                {' '}
+                                <LtrFigure className="tabular-nums">({fullSalaryMonth})</LtrFigure>
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    </label>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label={t('fleet.hourlyRate')}>
+                  <div className="border-t border-line pt-4">
+                    <Field label={t('fleet.hourlyRate')} hint={t('fleet.hourlyRateBothHint')}>
                       <Input
                         type="number"
                         value={planning.planning_hourly_rate}
@@ -529,35 +588,6 @@ const DriverModal: React.FC<DriverModalProps> = ({
                       />
                     </Field>
                   </div>
-
-                  {/* "Everything on the bank": the plan targets the driver's full
-                      computed salary for the Uber business month, so Min/Max are
-                      ignored (owner, 13.12.2026). planning_priority keeps its DB
-                      column and the engine tie-break; only its input is removed. */}
-                  <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-fg">
-                    <input
-                      type="checkbox"
-                      checked={planning.planning_full_salary}
-                      onChange={e => { setPlanning(p => ({ ...p, planning_full_salary: e.target.checked })); setSalaryRangeError(''); }}
-                      className={checkboxClass}
-                    />
-                    <span>
-                      <span className="font-medium">{t('fleet.planningFullSalary')}</span>
-                      <span className="block text-fg-muted">{t('fleet.planningFullSalaryHint')}</span>
-                      {fullSalaryText && (
-                        <span className="mt-1 block text-fg-muted">
-                          {t('fleet.planningFullSalaryComputed')}{' '}
-                          <LtrFigure className="font-medium tabular-nums text-fg">{fullSalaryText}</LtrFigure>
-                          {fullSalaryMonth && (
-                            <>
-                              {' '}
-                              <LtrFigure className="tabular-nums">({fullSalaryMonth})</LtrFigure>
-                            </>
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  </label>
 
                   <fieldset className="grid gap-3">
                     <legend className="sr-only">{t('fleet.planningSettings')}</legend>
