@@ -8329,4 +8329,13 @@ export const de = {
   'tripExport.notWritten.simulatedWeek': 'In dieser Woche liegen simulierte Fahrten',
   'tripExport.notice.loadFailed':        'Ob alle aus Reidey exportierten Fahrten übernommen wurden, konnte nicht geladen werden.',
   'tripExport.notice.title':             'Aus Reidey exportierte Fahrten, die nicht übernommen wurden',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.withheldTitle':         'Keine Fahrt kann zugeordnet werden',
+  'noteTrips.withheld.one':                '{count} Fahrt hat Reidey zurückgezogen. Sie kann nicht neu zugeordnet werden.',
+  'noteTrips.withheld.other':              '{count} Fahrten hat Reidey zurückgezogen. Sie können nicht neu zugeordnet werden.',
+  'tripExport.notice.reason.dayUploaded':  'Fahrten an Tagen mit hochgeladenem Fahrtenbuch',
+  'tripExport.notice.reason.failed':       'Speichern fehlgeschlagen, wird erneut versucht',
+  'tripExport.notice.reason.notStorable':  'Fahrten mit unvollständigen oder unlesbaren Angaben',
+  'tripExport.notice.reason.simulatedWeek': 'Fahrten in Wochen mit simulierten Fahrten',
 } as const;

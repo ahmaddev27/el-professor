@@ -2,6 +2,12 @@
 
 Last updated: **24.12.2026**
 
+- **25.12.2026: review fixes for the Reidey export screens** (branch `fix/reidey-export-screens-review`, PR into `staging`, follow-up of #582; browser only, no migration, no SQL).
+  - `NoteTripsDialog` saves only the ids still offered when Save is pressed (`chosen`), so a tick on a trip that a refresh or late marks show withdrawn is never written; the list, the proposals and Save wait for the marks (`busy`), the marks are also asked for proposals outside the note's window, a failed read offers nothing, and only this note's own live link keeps a withdrawn trip listed.
+  - A line counts the trips withheld as withdrawn, and an all-withdrawn window says so instead of "no trips". The notice's reasons are noun phrases (`tripExport.notice.reason.*`; the old `tripExport.notWritten.*` keys stay unused, because the merge script refuses changed text). The badge no longer wraps.
+  - New tests, each with its mutation control: four dialog cases (save filter, proposal guard, own-note exemption, fail closed), the withheld line, the notice's filter values, and the notice's mount on `FahrtenbuchPage`.
+  - **Still open:** the database guard against a link to a withdrawn trip (#582's open item); F3 (the notice's counts carry no day or month) is left for the owner.
+
 - **24.12.2026: screens for trips exported from Reidey** (branch `feat/reidey-export-screens`, PR into `staging`; browser only, no migration).
   - The note's trip dialog badges an exported trip and a withdrawn one; a withdrawn trip is not offered for a new link (manual list and proposals), an existing link stays. The Fahrtenbuch page counts exports that were not written, by reason. `imp.error.dayPulled` and the related strings now name Reidey.
   - **Open:** the database still accepts a link to a withdrawn trip (direct insert, `app_private.note_trip_autolink`). A guard must change the INSERT trigger and the autolink query together.

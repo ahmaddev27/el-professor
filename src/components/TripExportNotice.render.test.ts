@@ -31,9 +31,9 @@ describe('TripExportNotice', () => {
   it('counts the exports that were not written, by reason', async () => {
     const tree = await render([{ outcome: 'day_uploaded' }, { outcome: 'day_uploaded' }, { outcome: 'not_storable' }]);
     const text = textOf(tree);
-    expect(text).toContain('Dieser Tag hat bereits ein hochgeladenes Fahrtenbuch: 2');
-    expect(text).toContain('Die Angaben der Fahrt sind unvollständig oder unlesbar und können nicht gespeichert werden: 1');
-    expect(text).not.toContain('simulierte Fahrten');
+    expect(text).toContain('Fahrten an Tagen mit hochgeladenem Fahrtenbuch: 2');
+    expect(text).toContain('Fahrten mit unvollständigen oder unlesbaren Angaben: 1');
+    expect(text).not.toContain('simulierten Fahrten');
   });
 
   it('draws nothing when every export arrived', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeSupabase } from '../test-utils/fakeSupabase';
-import { countNotWritten } from '../utils/tripExports';
+import { countNotWritten, NOT_WRITTEN_OUTCOMES } from '../utils/tripExports';
 import { fetchOfferedProposals, loadNotWrittenExports, loadTripExportMarks } from './tripExports';
 
 const COMPANY = 'c0ffee00-0000-4000-8000-000000000001';
@@ -75,5 +75,21 @@ describe('not-written exports', () => {
     const { supabase, calls } = client({ partner_trip_exports: [{ outcome: 'failed' }] });
     expect(await loadNotWrittenExports(supabase, COMPANY)).toEqual([{ outcome: 'failed', count: 1 }]);
     expect(calls[0].filters).toEqual(expect.arrayContaining(['eq:company_id', 'eq:state', 'in:outcome']));
+  });
+
+  // The fake records a filter's column only; a wrong state or outcome list would silence the notice, which then
+  // reads as "everything arrived". Control: `.eq('state', 'withdrawn')` or `.in('outcome', ['written'])` turns it red.
+  it('filters on state exported and on exactly the not-written outcomes', async () => {
+    const asked: unknown[][] = [];
+    const builder: Record<string, unknown> = {};
+    for (const method of ['select', 'eq', 'in', 'order']) {
+      builder[method] = (...args: unknown[]) => { asked.push([method, ...args]); return builder; };
+    }
+    builder.range = () => Promise.resolve({ data: [{ outcome: 'failed' }], error: null });
+    await loadNotWrittenExports({ from: () => builder } as never, COMPANY);
+    expect(asked).toContainEqual(['eq', 'company_id', COMPANY]);
+    expect(asked).toContainEqual(['eq', 'state', 'exported']);
+    expect(asked).toContainEqual(['in', 'outcome', [...NOT_WRITTEN_OUTCOMES]]);
+    expect([...NOT_WRITTEN_OUTCOMES].sort()).toEqual(['day_uploaded', 'failed', 'not_storable', 'refused_simulated_week']);
   });
 });

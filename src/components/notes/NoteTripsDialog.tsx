@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { useToast } from '../../contexts/ToastContext';
 import { supabase } from '../../lib/supabase';
@@ -78,9 +78,13 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   const [reasonProblem, setReasonProblem] = useState('');
 
   const tripWindow = useMemo(() => (note ? noteTripWindow(note) : null), [note]);
+  // The proposals' trip ids the last load asked the export state of.
+  const askedProposalIds = useRef<ReadonlySet<string>>(new Set());
+  const proposalKey = proposals.map(proposal => proposal.trip_id).join(',');
 
-  const load = useCallback(async (isCurrent: () => boolean) => {
+  const load = useCallback(async (isCurrent: () => boolean, proposalTripIds: readonly string[]) => {
     if (!note) return;
+    askedProposalIds.current = new Set(proposalTripIds);
     setLoading(true);
     setLoadFailed(false);
     try {
@@ -90,7 +94,8 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       const rows = await loadNoteTrips(supabase, {
         companyId, driver: { id: note.driver_id, name: note.driverName }, window: tripWindow, linkedTripIds, label,
       });
-      const exportMarks = await loadTripExportMarks(supabase, companyId, rows.map(row => row.id));
+      // Every trip the dialog can show, the proposals included: a withdrawn proposal must not be offered either.
+      const exportMarks = await loadTripExportMarks(supabase, companyId, [...rows.map(row => row.id), ...proposalTripIds]);
       if (!isCurrent()) return;
       setMarks(exportMarks);
       setLinks(live);
@@ -112,20 +117,35 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
     setMarks(new Map());
     if (!note) return;
     let current = true;
-    void load(() => current);
+    void load(() => current, proposals.map(proposal => proposal.trip_id));
     return () => { current = false; };
     // Reload only when another note is opened; `load` changes with the language.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.id]);
 
+  // Proposals that arrive while the dialog is open are read again; ones already asked about, or gone, are not.
+  useEffect(() => {
+    if (!note) return;
+    const ids = proposalKey ? proposalKey.split(',') : [];
+    if (ids.every(id => askedProposalIds.current.has(id))) return;
+    let current = true;
+    void load(() => current, ids);
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposalKey]);
+
   const index = useMemo(() => indexProtectedTripLinks(links), [links]);
-  // A withdrawn export is not offered for a new link; this note's links stay.
+  // A withdrawn export is not offered for a new link; this note's links stay. A failed read offers nothing.
   const offered = useMemo(
-    () => offeredForLinking(trips, trip => trip.id, marks,
-      id => (index.get(id) ?? []).some(link => link.noteId === note?.id)),
-    [trips, marks, index, note?.id],
+    () => (loadFailed ? [] : offeredForLinking(trips, trip => trip.id, marks,
+      id => (index.get(id) ?? []).some(link => link.noteId === note?.id))),
+    [loadFailed, trips, marks, index, note?.id],
   );
-  const offeredProposals = offeredForLinking(proposals, proposal => proposal.trip_id, marks);
+  const offeredProposals = useMemo(
+    () => (loadFailed ? [] : offeredForLinking(proposals, proposal => proposal.trip_id, marks)),
+    [loadFailed, proposals, marks],
+  );
+
   const plates = useMemo(() => {
     const loaded = platesOf(offered);
     const noteKey = normalizePlate(note?.plate);
@@ -137,9 +157,21 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   // The filters open pre-filled from the note, so hidden rides have to be said out loud.
   const hidden = offered.length - shown.length;
   const allHidden = hidden > 0 && shown.length === 0;
+  // Withdrawn exports are left out of the list, so an empty list must not read as "no trips".
+  const withheld = loadFailed ? 0 : trips.length - offered.length;
+  const allWithheld = withheld > 0 && offered.length === 0;
+  const withheldLine = tPlural({ one: 'noteTrips.withheld.one', other: 'noteTrips.withheld.other' }, withheld);
   const stateOf = (trip: NoteTripListFields) => tripRowState(trip, {
     noteDriverId: note?.driver_id ?? '', noteId: note?.id ?? '', links: index.get(trip.id) ?? [],
   });
+  // What is counted and saved: the ticks on trips still offered and still selectable. A tick stays in `selected`,
+  // but a trip whose export was withdrawn after it was ticked counts for nothing, in the footer and in the insert.
+  const offeredIds = new Set([
+    ...offered.filter(trip => stateOf(trip).selectable).map(trip => trip.id),
+    ...offeredProposals.filter(p => proposalDisabledReason(p, note?.driver_id ?? '') === null).map(p => p.trip_id),
+  ]);
+  const chosen = [...selected].filter(id => offeredIds.has(id));
+  const busy = saving || loading || loadFailed;
 
   const toggle = (id: string) => setSelected(prev => {
     const next = new Set(prev);
@@ -149,13 +181,13 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
   const refresh = async () => {
     let current = true;
-    await load(() => current);
+    await load(() => current, proposals.map(proposal => proposal.trip_id));
     current = false;
     onChanged();
   };
 
   const save = async () => {
-    if (!note) return;
+    if (!note || chosen.length === 0) return;
     setSaving(true);
     setProblem('');
     try {
@@ -163,7 +195,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error(t('common.error'));
       const userId = user.id;
-      await insertNoteTripLinks(supabase, newLinkRows(companyId, note.id, userId, [...selected]));
+      await insertNoteTripLinks(supabase, newLinkRows(companyId, note.id, userId, chosen));
       showToast('success', t('noteTrips.saved'));
       setSelected(new Set());
       await refresh();
@@ -203,7 +235,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           <Checkbox
             label={<span className="sr-only">{t('noteTrips.col.select')}</span>}
             checked={state.linked || selected.has(trip.id)}
-            disabled={!state.selectable || !mayEdit || saving}
+            disabled={!state.selectable || !mayEdit || busy}
             onChange={() => toggle(trip.id)}
           />
         );
@@ -273,7 +305,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
         {offeredProposals.length > 0 && (
           <ProposalList
             marks={marks} proposals={offeredProposals} noteDriverId={note?.driver_id ?? ''} driverName={note?.driverName ?? ''}
-            selected={selected} disabled={!mayEdit || saving} onToggle={toggle} t={t}
+            selected={selected} disabled={!mayEdit || busy} onToggle={toggle} t={t}
           />
         )}
 
@@ -291,6 +323,8 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
             <Input type="time" value={filter.timeTo} onChange={e => setFilter(f => ({ ...f, timeTo: e.target.value }))} />
           </Field>
         </div>
+
+        {withheld > 0 && !allWithheld && <p className="text-sm text-fg-muted">{withheldLine}</p>}
 
         {!loadFailed && hidden > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -317,8 +351,9 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
             emptyState={
               <EmptyState
                 size="sm"
-                title={t(allHidden ? 'noteTrips.empty.filteredTitle' : 'noteTrips.empty.title')}
-                description={allHidden ? t('noteTrips.empty.filteredHint') : tripWindow
+                title={t(allWithheld ? 'noteTrips.empty.withheldTitle'
+                  : allHidden ? 'noteTrips.empty.filteredTitle' : 'noteTrips.empty.title')}
+                description={allWithheld ? withheldLine : allHidden ? t('noteTrips.empty.filteredHint') : tripWindow
                   ? t('noteTrips.empty.hint', {
                       driver: note?.driverName ?? '',
                       from: germanDate(tripWindow.from),
@@ -353,11 +388,11 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
         <DialogFooter>
           <span className="me-auto self-center text-sm text-fg-muted">
-            {tPlural({ one: 'noteTrips.selected.one', other: 'noteTrips.selected.other' }, selected.size)}
+            {tPlural({ one: 'noteTrips.selected.one', other: 'noteTrips.selected.other' }, chosen.length)}
           </span>
           <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>{t('common.close')}</Button>
           {mayEdit && (
-            <Button type="button" disabled={saving || selected.size === 0}
+            <Button type="button" disabled={busy || chosen.length === 0}
               onClick={() => { void save(); }}>
               {t('common.save')}
             </Button>

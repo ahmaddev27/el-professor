@@ -6,7 +6,7 @@ import { TRIP_EXPORT_BADGE_KEYS, type TripExportState } from '../utils/tripExpor
 export function TripExportBadge({ state }: { state: TripExportState }) {
   const { t } = useTranslation();
   return (
-    <Badge tone={state === 'withdrawn' ? 'caution' : 'neutral'} className="whitespace-normal">
+    <Badge tone={state === 'withdrawn' ? 'caution' : 'neutral'}>
       {t(TRIP_EXPORT_BADGE_KEYS[state])}
     </Badge>
   );

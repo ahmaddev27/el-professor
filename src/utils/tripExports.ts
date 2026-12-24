@@ -24,10 +24,10 @@ export const TRIP_EXPORT_BADGE_KEYS = {
  */
 export const TRIP_EXPORT_NOTICE_KEYS = {
   written: null,
-  day_uploaded: 'tripExport.notWritten.dayUploaded',
-  refused_simulated_week: 'tripExport.notWritten.simulatedWeek',
-  not_storable: 'tripExport.notWritten.notStorable',
-  failed: 'tripExport.notWritten.failed',
+  day_uploaded: 'tripExport.notice.reason.dayUploaded',
+  refused_simulated_week: 'tripExport.notice.reason.simulatedWeek',
+  not_storable: 'tripExport.notice.reason.notStorable',
+  failed: 'tripExport.notice.reason.failed',
   never_written: null,
   removed: null,
   kept_linked: null,
