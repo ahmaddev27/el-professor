@@ -341,7 +341,11 @@ export function paySheetRows(result: FullMonthResult): Row[] {
       if (ratioBp === null) open.push('kein Provisionssatz');
       if (rate === null) open.push('kein Stundenlohn');
       if (plan.fullSalary === 'computed') open.push(`volles Gehalt: Gehaltsrahmen = berechnetes Gehalt ${result.provenance.range ? 'der gewaehlten Tage' : 'des Abrechnungsmonats'}`);
-      if (plan.fullSalary === 'unavailable') open.push('volles Gehalt nicht berechenbar (keine Uber-Zahlen)');
+      if (plan.fullSalary === 'unavailable') {
+        open.push(result.provenance.range
+          ? 'keine Uber-Einnahmen an den gewaehlten Tagen: kein Gehalt, nicht eingeplant'
+          : 'volles Gehalt nicht berechenbar (keine Uber-Zahlen)');
+      }
       for (const problem of plan.range.problems) open.push(`Stundenrahmen: ${problem}`);
       const position = outcome ? POSITION_WORD[outcome.assessment.position] ?? outcome.assessment.position : '';
       if (position) open.push(position);
@@ -608,6 +612,7 @@ export const CALENDAR_HEADERS: readonly string[] = [
 ];
 
 export const WEEKS_ROW_LABEL = 'Wochenwerte im Monat (nicht tagesgenau)';
+export const RANGE_WEEKS_ROW_LABEL = 'Wochenwerte im Zeitraum (nicht tagesgenau)';
 
 interface CalendarFigures {
   simFare: number; realFare: number; realFareUnreadable: boolean; simTip: number; importedTip: number;
@@ -702,7 +707,7 @@ export function calendarSheetRows(result: FullMonthResult): Row[] {
     const active = f.shifts > 0 || f.realTrips > 0 || f.umsatz !== 0;
     return calendarRow(d.day, WEEKDAYS[d.isoWeekday - 1] ?? '', f, active, read);
   });
-  return [[...CALENDAR_HEADERS], ...body, calendarRow(WEEKS_ROW_LABEL, '', weeks, null, read), calendarRow(TOTAL_LABEL, '', total, null, read)];
+  return [[...CALENDAR_HEADERS], ...body, calendarRow(result.provenance.range ? RANGE_WEEKS_ROW_LABEL : WEEKS_ROW_LABEL, '', weeks, null, read), calendarRow(TOTAL_LABEL, '', total, null, read)];
 }
 
 // ── Sheet 7: Pruefung und Herkunft ─────────────────────────────────────────

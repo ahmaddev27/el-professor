@@ -396,6 +396,25 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(world.addressQueries).toEqual([]);
   });
 
+  it('a range run keeps its own wording for who was left out after Von and Bis move back to the month', async () => {
+    const renderer = await mount();
+    await chooseFebruary(renderer);
+    const pick = async (nth: 0 | 1, day: string) => {
+      const selects = renderer.root.findAll(node => node.type === 'select'
+        && node.findAll(o => o.type === 'option' && o.props.value === '2026-02-28').length > 0);
+      await act(async () => { selects[nth].props.onChange({ target: { value: day } }); });
+    };
+    await pick(0, '2026-02-02');
+    await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
+    const rangeWording = 'Für die gewählten Tage liegen keine Uber-Einnahmen vor';
+    await settle(() => collect(renderer.root).includes(rangeWording) && !button(renderer.root, 'Fahrten erzeugen').props.disabled);
+
+    await pick(0, '2026-02-01');
+
+    expect(collect(renderer.root)).toContain(rangeWording);
+    expect(collect(renderer.root)).not.toContain('Volles Gehalt ist gewählt');
+  });
+
   it('the ZIP button downloads the zip, and a failed export service gives the failure report and no file', async () => {
     const renderer = await mount();
     await chooseFebruary(renderer);

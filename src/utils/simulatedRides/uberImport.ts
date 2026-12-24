@@ -1,4 +1,4 @@
-import type { DayRange } from './period';
+import { weekOfDay, type DayRange } from './period';
 import { toCents } from '../money';
 
 /**
@@ -99,6 +99,8 @@ export interface UberPeriodTotal {
   negativeTypes: UberFigureType[];
   /** Days of this period on which the same driver also has a daily row. */
   overlappingDailyDates: string[];
+  /** A hand-typed week reaching outside the chosen days: listed, and no sign of Uber activity. */
+  handTyped?: true;
 }
 
 export interface UberHandRow {
@@ -235,6 +237,37 @@ function resolverFor(drivers: readonly UberDriverRef[], links: readonly UberPart
 }
 
 /**
+ * A hand-typed row stands for its whole week. When that week reaches outside the
+ * chosen days it is kept here as a period crossing them, so it is listed and
+ * counted nowhere. False for every other row, which stays a hand row.
+ */
+function addCutHandWeek(
+  weeks: Map<string, UberPeriodTotal>,
+  row: UberIncomeRow,
+  range: DayRange,
+  resolve: (row: UberIncomeRow) => Resolved | 'unresolved' | 'ambiguous',
+): boolean {
+  const week = weekOfDay(row.date);
+  const cut = week.from <= range.to && week.to >= range.from && (week.from < range.from || week.to > range.to);
+  const cents = amountCents(row.amount);
+  const who = resolve(row);
+  if (!cut || cents == null || who === 'unresolved' || who === 'ambiguous') return false;
+  if (!(UBER_FIGURE_TYPES as readonly string[]).includes(row.type)) return false;
+  const type = row.type as UberFigureType;
+  const mapKey = `${who.driver.id}|${week.from}`;
+  const period = weeks.get(mapKey) ?? {
+    driverId: who.driver.id, driverName: who.driver.name, periodStart: week.from, periodEnd: week.to,
+    days: 7, placement: 'crosses_month_boundary' as const, figures: emptyFigures(), identity: who.identity,
+    rowIds: [], negativeTypes: [], overlappingDailyDates: [], handTyped: true as const,
+  };
+  period.figures[FIELD[type]] += cents;
+  period.rowIds.push(String(row.id));
+  if (cents < 0 && !period.negativeTypes.includes(type)) period.negativeTypes.push(type);
+  weeks.set(mapKey, period);
+  return true;
+}
+
+/**
  * Read one calendar month's Uber figures out of the rows the loader returned.
  * Rows outside the month (the loader reads the weeks around it) are ignored;
  * every row inside it ends up in exactly one of `days`, `periods`,
@@ -260,6 +293,7 @@ export function readUberMonth(
   const handRows: UberHandRow[] = [];
   const dayMap = new Map<string, UberDriverDay>();
   const periodMap = new Map<string, UberPeriodTotal>();
+  const cutHandWeeks = new Map<string, UberPeriodTotal>();
   const seenKeys = new Set<string>();
 
   const ordered = [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id), 'en', { numeric: true }));
@@ -267,6 +301,7 @@ export function readUberMonth(
     const rowId = String(row.id);
 
     if (row.source == null) {
+      if (range && addCutHandWeek(cutHandWeeks, row, range, resolve)) continue;
       if (row.date >= monthStart && row.date <= monthEnd) {
         const cents = amountCents(row.amount);
         if (cents == null) issues.push({ rowId, issue: 'amount_invalid', detail: String(row.amount) });
@@ -357,6 +392,8 @@ export function readUberMonth(
     }
     p.overlappingDailyDates.sort();
   }
+  // After the overlap marking: a typed week is not Uber counting a day twice.
+  periods.push(...cutHandWeeks.values());
   days.sort((a, b) => (a.date === b.date ? a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId) : a.date.localeCompare(b.date)));
   periods.sort((a, b) => a.periodStart.localeCompare(b.periodStart) || a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId));
 

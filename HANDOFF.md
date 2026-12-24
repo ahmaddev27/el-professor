@@ -2,6 +2,10 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): eight review fixes to the simulator's day range** (branch `fix/sim-day-range-review`, PR into `staging`; browser and verifier script only, no migration, no host step). Whole month unchanged, no golden moved.
+  - A driver with no income on the chosen days is listed as not planned (no configuration problem). A hand-typed row counts only when its Monday-to-Sunday week is inside the days.
+  - `scripts/fleetbook-report-verify.py` reads the chosen days from the files. Labels say "im Zeitraum"; the salary alert follows the run.
+  - **Open, older than this change:** the verifier rejects the second notice row of a study-mode report (the app forces study mode for a month with Uber earnings).
 - **24.12.2026 (latest): a full-salary or chosen-days driver no longer fails the simulated month by a rounding minute** (branch `fix/sim-salary-point-range`, PR into `staging`; no migration, no host step). Min = Max planned the middle's nearest minute, one over the maximum (1.296,29 € at 14 €/h: 5556 of 5555,53), so every download was disabled. A range under one whole minute wide now plans `floor(max × 60)` and counts it as meeting its minimum; the maximum check is unchanged, a wider range plans as before, no golden moved. The computed full salary is rounded once to whole cents.
 - **24.12.2026 (latest): a paused Uber pull no longer opens invoice issuing over an unfinished history rebuild** (branch `fix/invoice-history-paused`, PR into `staging`; migration `20261224150000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
   - `income_invoice_history_state` answered `none` for a company whose pull is paused or has no live credential, so `history_open` fell away while approved weeks were unapplied. The plan's own state decides now.

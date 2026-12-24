@@ -194,6 +194,8 @@ export default function SimulatedRidesPage() {
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
   const [salaryBlocked, setSalaryBlocked] = useState<ReturnType<typeof fullSalaryBlocked>>([]);
+  // Whether the run that named them was a range: the live Von/Bis may have moved since.
+  const [runWasRange, setRunWasRange] = useState(false);
   // null while the read is under way: no note about the id is drawn until it has answered.
   const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
   const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
@@ -391,6 +393,7 @@ export default function SimulatedRidesPage() {
   const generateCalendar = async () => {
     if (!period || !companyId) return;
     begin();
+    setRunWasRange(range !== undefined);
     const parsed = parseCalendarForm(form);
     if (!parsed.ok) { setFormError(parsed.field); return; }
     setPhase('events');
@@ -585,7 +588,7 @@ export default function SimulatedRidesPage() {
             {busy ? <p role="status" className="text-sm text-fg-muted">{t(PROGRESS_KEYS[phase], progress)}</p> : null}
           </div>
           {salaryBlocked.map(d => (
-            <Alert key={d.id} tone="caution" role="note">{t((range ? RANGE_SALARY_KEYS : FULL_SALARY_KEYS)[d.reason], { name: d.name })}</Alert>
+            <Alert key={d.id} tone="caution" role="note">{t((runWasRange ? RANGE_SALARY_KEYS : FULL_SALARY_KEYS)[d.reason], { name: d.name })}</Alert>
           ))}
           {crossing.length > 0 ? (
             <Alert tone="caution" role="note">{t('simrides.cal.range.crossing', { names: crossing.join(', ') })}</Alert>

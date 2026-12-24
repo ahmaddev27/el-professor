@@ -193,6 +193,7 @@ export const REASON_TEXT: Record<CapacityReason, string> = {
   driver_window_too_short: 'Arbeitsfenster des Fahrers zu kurz',
   driver_window_unreadable: 'Arbeitsfenster in der Zeitumstellung nicht eindeutig',
   driver_no_uber_activity: 'Uber meldet keine Fahrt des Fahrers',
+  driver_no_range_income: 'keine Uber-Einnahmen des Fahrers an den gewaehlten Tagen (kein Gehalt)',
   driver_has_real_trips: 'echte Fahrten des Fahrers - nicht simuliert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster fehlt (CONFIGURATION_REQUIRED)',
   shift_produced_no_ride: 'Schicht ohne Fahrt',
@@ -629,7 +630,7 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     // The real trips are records; this file holds the simulation only and names how many it left alone.
     // Cars with no Fahrzeugtyp: the column Fahrzeugtyp reads the word Mietwagen there (07.12.2026).
     ...(p.vehiclesWithoutType.length > 0 ? [['Fahrzeuge ohne Fahrzeugtyp (Spalte schreibt Mietwagen)', p.vehiclesWithoutType.join(', ')] as Row] : []),
-    ['Echte Fahrten im Monat (IMPORTIERT, unveraendert, nicht in dieser Datei)', p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
+    [`Echte Fahrten im ${p.range ? 'Zeitraum' : 'Monat'} (IMPORTIERT, unveraendert, nicht in dieser Datei)`, p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
     ['Fahrertage mit echten Fahrten (nicht simuliert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
     ['Echte Fahrten ohne eindeutigen Fahrer', p.realTrips ? p.realTrips.unattributed : 'nicht gelesen'],
     ['Echte Fahrten mit unlesbarem Betrag', p.realTrips ? p.realTrips.unreadableAmounts : 'nicht gelesen'],
