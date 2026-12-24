@@ -238,7 +238,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION _pte_p_retry() RETURNS boolean
 LANGUAGE plpgsql AS $$
-DECLARE u constant uuid := gen_random_uuid(); v_up uuid; v_ok boolean;
+DECLARE u constant uuid := gen_random_uuid(); v_up uuid; v_ok boolean; r jsonb;
 BEGIN
   INSERT INTO fahrtenbuch_imports (company_id, month, year, file_name, imported_by, status)
   VALUES (_pte_co(), 9, 2026, 'upload-' || u || '.xlsx', 'a0000000-0000-4000-8000-000000000001', 'confirmed') RETURNING id INTO v_up;
@@ -247,7 +247,10 @@ BEGIN
   PERFORM _pte_send(_pte_co(), _pte_exported(u, '2026-09-07'));
   v_ok := _pte_outcome(_pte_co(), u) = 'day_uploaded';
   DELETE FROM fahrtenbuch_trips WHERE import_id = v_up;
-  PERFORM _pte_call(_pte_co(), _pte_co('e'), _pte_after(_pte_co()), '[]'::jsonb);
+  -- The ledger of the moment: a refused call would leave the outcome unchanged
+  -- and the probe would answer true without having run the retry at all.
+  r := _pte_call(_pte_co(), _pte_ledger(_pte_co()), _pte_after(_pte_co()), '[]'::jsonb);
+  IF NOT (r ->> 'ok')::boolean THEN RAISE EXCEPTION 'pte retry: the next run was refused %', r; END IF;
   RETURN v_ok AND _pte_outcome(_pte_co(), u) = 'day_uploaded' AND _pte_trips(_pte_co(), u) = 0;
 END $$;
 
