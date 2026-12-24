@@ -258,6 +258,7 @@ describe('income_import_uber keeps its rules', () => {
 describe('the migration is backward compatible', () => {
   it('does not bump the schema epoch', () => {
     const epoch = readFileSync(path.resolve(__dirname, '../../deploy/SCHEMA_EPOCH'), 'utf8').trim();
-    expect(epoch).toBe('3');
+    // 3 when this migration shipped; 20261224170000 (the Uber trips pull's run ledger dropped) moved it to 4.
+    expect(epoch).toBe('4');
   });
 });
