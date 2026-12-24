@@ -7,6 +7,8 @@ Last updated: **24.12.2026**
   - **Withdrawal:** not yet written, never arrives; written and unused, the trip is deleted (its removed note links archived first); linked to a note, reassigned, in a planning run, a saved plan or a finalized month, it is kept and marked.
   - **Records:** `partner_trip_exports` and `partner_trip_export_cursors` (members read, only the two RPCs write). Unlinked exports are kept for ever.
   - **Later PR:** the note dialog badge and notices, and the `imp.error.dayPulled` wording, which still speaks of the Uber pull.
+  - **If Reidey's database is restored** it mints a new `ledger_uuid` and EP reads again from seq 0, so nothing is lost. On a new ledger the first request acknowledges entries EP had not received yet; that is harmless because EP reads again from 0.
+  - **Before the cron line:** time a full 200-entry page on staging. The cron line is NOT installed.
   - **Host steps, all waiting for the owner, in this order:**
     1. Merge the Reidey branch (that deploys Reidey), and confirm `FLEET_TRIP_ACTIVITY_SYNC` and `UBER_SERVER_SYNC` are on; backfill the older days to be offered.
     2. Deploy EP to staging, then a dry run (writes nothing): `curl -fsS -m 300 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' -d '{"job":"trip_exports"}' https://api-staging.elprofessor.eu/functions/v1/notify-expiries`, then the same once with `"mode":"send"`.
@@ -17,7 +19,7 @@ Last updated: **24.12.2026**
        ```
 
        Read the runs with `journalctl -t el-professor-trip-exports`; remove it with `rm /etc/cron.d/el-professor-trip-exports`.
-- **24.12.2026 (latest): a full-salary or chosen-days driver no longer fails the simulated month by a rounding minute** (branch `fix/sim-salary-point-range`, PR into `staging`; no migration, no host step). Min = Max planned the middle's nearest minute, one over the maximum (1.296,29 € at 14 €/h: 5556 of 5555,53), so every download was disabled. A range under one whole minute wide now plans `floor(max × 60)` and counts it as meeting its minimum; the maximum check is unchanged, a wider range plans as before, no golden moved. The computed full salary is rounded once to whole cents.
+- **24.12.2026: a full-salary or chosen-days driver no longer fails the simulated month by a rounding minute** (branch `fix/sim-salary-point-range`, PR into `staging`; no migration, no host step). Min = Max planned the middle's nearest minute, one over the maximum (1.296,29 € at 14 €/h: 5556 of 5555,53), so every download was disabled. A range under one whole minute wide now plans `floor(max × 60)` and counts it as meeting its minimum; the maximum check is unchanged, a wider range plans as before, no golden moved. The computed full salary is rounded once to whole cents.
 - **24.12.2026 (latest): a paused Uber pull no longer opens invoice issuing over an unfinished history rebuild** (branch `fix/invoice-history-paused`, PR into `staging`; migration `20261224150000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
   - `income_invoice_history_state` answered `none` for a company whose pull is paused or has no live credential, so `history_open` fell away while approved weeks were unapplied. The plan's own state decides now.
   - Also: the invoice register installs only its newest read (`IncomeInvoiceList`).
