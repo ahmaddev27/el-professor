@@ -16,6 +16,8 @@ import type { FakeCall } from '../test-utils/fakeSupabase';
 const world = vi.hoisted(() => ({
   notes: [] as Record<string, unknown>[],
   links: [] as Record<string, unknown>[],
+  /** Extra answers by table or `rpc:<name>`. */
+  extra: {} as Record<string, unknown[]>,
   mayEdit: true,
   showToast: vi.fn(),
   /** What an UPDATE answers: rows touched, or an error. */
@@ -53,7 +55,7 @@ vi.mock('../lib/supabase', async () => {
       driver_note_trips: world.links,
       user_profiles: [{ user_id: 'u1', full_name: 'Berta Beispiel', email: 'b@example.com' }],
     };
-    return { data: rows[call.table] ?? [], error: null };
+    return { data: world.extra[call.table] ?? rows[call.table] ?? [], error: null };
   });
   const storage = {
     from: (bucket: string) => ({
@@ -124,7 +126,7 @@ async function show(note: Record<string, unknown>, links: Record<string, unknown
 }
 
 describe('Notizen: ride reference and automatic link', () => {
-  beforeEach(() => { world.notes = []; world.links = []; world.mayEdit = true; });
+  beforeEach(() => { world.notes = []; world.links = []; world.extra = {}; world.mayEdit = true; });
 
   it('shows the ride a note came with: Berlin time and the route', async () => {
     const text = await show(baseNote(RIDE));
@@ -132,6 +134,20 @@ describe('Notizen: ride reference and automatic link', () => {
     expect(text).toContain('13.10.2026, 10:00');
     expect(text).toContain('Musterweg 1');
     expect(text).toContain('Beispielplatz 2');
+  });
+
+  const proposalWithExport = (state: string) => {
+    world.extra = {
+      'rpc:note_trip_proposals': [{ note_id: 'n1', trip_id: 't1', proposal_rank: 1 }],
+      fahrtenbuch_trips: [{ id: 't1', uber_trip_uuid: 'u1' }],
+      partner_trip_exports: [{ uber_trip_uuid: 'u1', state }],
+    };
+    return show(baseNote({ ...RIDE, ride_start_at: '2026-10-13T08:00:00.000Z' }));
+  };
+
+  it('counts a proposed export and not a withdrawn one', async () => {
+    expect(await proposalWithExport('exported')).toContain('notes.trips.proposals.one');
+    expect(await proposalWithExport('withdrawn')).not.toContain('notes.trips.proposals');
   });
 
   it('shows no such line for a note without a ride', async () => {

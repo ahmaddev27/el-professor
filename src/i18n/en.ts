@@ -7996,9 +7996,9 @@ export const en: PartialDictionary = {
   'fleet.activeCarsCount': '{count} active vehicles',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.error.dayPulled':                  'Trips loaded by the Uber pull already exist for this day. An uploaded file may not overwrite them; upload only days the pull has not loaded.',
-  'imp.pull.badge':                       'Uber pull',
-  'imp.pull.badge.title':                 'Loaded automatically through Reidey, not uploaded',
+  'imp.error.dayPulled':                  'Trips exported from Reidey already exist for this day. An uploaded file is refused for this day; upload only days with no exported trips.',
+  'imp.pull.badge':                       'From Reidey',
+  'imp.pull.badge.title':                 'Taken over from Reidey, not uploaded',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
 
@@ -8115,7 +8115,7 @@ export const en: PartialDictionary = {
   'simrides.cal.error.noRides':       'No rides could be generated for this month. Please check driver planning, vehicles and notes. Nothing was generated.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.error.noOpenDay': 'No day to simulate: real rides are never overwritten, and days without Uber earnings are not simulated. Driver-days with real rides (import or Uber pull): {realTrips} · without Uber earnings: {noUber} · blocked for other reasons (weekday, absence, working-time window): {other}. The real rides are in the Fahrtenbuch under Dokumente. Nothing was generated.',
+  'simrides.cal.error.noOpenDay': 'No day to simulate: real rides are never overwritten, and days without Uber earnings are not simulated. Driver-days with real rides (import or Reidey): {realTrips} · without Uber earnings: {noUber} · blocked for other reasons (weekday, absence, working-time window): {other}. The real rides are in the Fahrtenbuch under Dokumente. Nothing was generated.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'ui.export.letterhead.vatId':        'VAT ID {id}',
@@ -8233,7 +8233,7 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverPlannableRange': 'No driver could be planned for the chosen days. The reasons are shown above. Nothing was generated.',
-  'simrides.cal.error.noOpenDayRange':     'The chosen days hold no day to simulate: real trips are never written over, and days without Uber income are not simulated. Driver-days with real trips (import or Uber pull): {realTrips} · without Uber income: {noUber} · closed for other reasons (weekday, absence, working-time window): {other}. The real trips are in the Fahrtenbuch under Documents. Nothing was generated.',
+  'simrides.cal.error.noOpenDayRange':     'The chosen days hold no day to simulate: real trips are never written over, and days without Uber income are not simulated. Driver-days with real trips (import or Reidey): {realTrips} · without Uber income: {noUber} · closed for other reasons (weekday, absence, working-time window): {other}. The real trips are in the Fahrtenbuch under Documents. Nothing was generated.',
   'simrides.cal.error.range':              'The chosen days are not in this month. Nothing was generated.',
   'simrides.cal.range.crossing':           'Uber weekly figures reaching beyond the chosen days are not counted: {names}.',
   'simrides.cal.range.hoursNote':          'Only {from} to {to}: each driver\'s hours come from their Uber income of these days alone (salary divided by hourly rate). The minimum and maximum salary on the Drivers page are not used here.',
@@ -8245,4 +8245,14 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'export.reason.unreadableRequest': 'the export service cannot read the request from this page, which may be out of date; please reload the page and try again',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'tripExport.badge.exported':           'From Reidey',
+  'tripExport.badge.withdrawn':          'Withdrawn by Reidey',
+  'tripExport.notWritten.dayUploaded':   'This day already has an uploaded Fahrtenbuch',
+  'tripExport.notWritten.failed':        'Saving failed; it will be tried again',
+  'tripExport.notWritten.notStorable':   'The trip\'s data is incomplete or unreadable and cannot be stored',
+  'tripExport.notWritten.simulatedWeek': 'This week holds simulated trips',
+  'tripExport.notice.loadFailed':        'Whether all trips exported from Reidey were taken over could not be loaded.',
+  'tripExport.notice.title':             'Trips exported from Reidey that were not taken over',
 };
