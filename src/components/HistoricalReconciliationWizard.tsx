@@ -599,6 +599,10 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
   const [loadingDrivers, setLoadingDrivers] = useState(false);
   const [fbDriverIds, setFbDriverIds] = useState<Set<string>>(new Set());
   const [fbDriverNames, setFbDriverNames] = useState<string[]>([]);
+  // Which import's rides the two values above describe. Step 2 builds its ticks
+  // from them, so it waits until this names the selected import.
+  const [ridesReadFor, setRidesReadFor] = useState('');
+  const loadingRides = selectedImportId !== '' && ridesReadFor !== selectedImportId;
   const [driverConfigs, setDriverConfigs] = useState<DriverConfig[]>([]);
 
   // Draft input strings for Step 1 numeric fields (keyed by driverId)
@@ -739,6 +743,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
         }
         setFbDriverIds(ids);
         setFbDriverNames(names);
+        setRidesReadFor(selectedImportId);
       });
     return () => { superseded = true; };
   }, [companyId, selectedImportId]);
@@ -1652,7 +1657,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
           <div className="flex justify-end">
             <button
               onClick={handleAdvanceToStep1}
-              disabled={!selectedImportId || loadingImports || loadingDrivers}
+              disabled={!selectedImportId || loadingImports || loadingDrivers || loadingRides}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-tile text-sm font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40 bg-brand-gradient text-brand-gradient-fg shadow-brand hover:bg-brand-gradient-hover [@media(pointer:coarse)]:min-h-11"
 
             >

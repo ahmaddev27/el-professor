@@ -9,11 +9,14 @@
  */
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { de } from '../i18n/de';
 import type { FakeCall } from '../test-utils/fakeSupabase';
 
-const fake = vi.hoisted(() => ({ tripReads: [] as string[][], saved: [] as unknown[] }));
+const fake = vi.hoisted(() => ({ tripReads: [] as string[][], saved: [] as unknown[],
+  /** When set, the ride read waits for this before it answers. */
+  held: null as Promise<void> | null, failRides: false, reconciliationCalls: 0,
+}));
 
 vi.mock('../lib/supabase', async () => {
   const { createFakeSupabase: make } = await import('../test-utils/fakeSupabase');
@@ -38,6 +41,12 @@ function page(call: FakeCall) {
   return RIDES.slice(from, from + 1000);
 }
 
+function ridesAnswer(call: FakeCall): { data: unknown; error: unknown } {
+  const result = fake.failRides ? { data: null, error: { message: 'boom' } } : { data: page(call), error: null };
+  // The fake resolves whatever it is given, so a promise delays the answer.
+  return fake.held ? fake.held.then(() => result) as unknown as typeof result : result;
+}
+
 function answer(call: FakeCall): { data: unknown; error: unknown } {
   switch (call.table) {
     case 'fahrtenbuch_imports':
@@ -46,8 +55,9 @@ function answer(call: FakeCall): { data: unknown; error: unknown } {
       return { data: [driver('d1'), driver('d2'), driver('d3')], error: null };
     case 'fahrtenbuch_trips':
       fake.tripReads.push(call.filters);
-      return { data: page(call), error: null };
+      return ridesAnswer(call);
     case 'historical_reconciliations':
+      fake.reconciliationCalls += 1;
       return { data: [{ id: 'rec-1' }], error: null };
     case 'historical_reconciliation_drivers':
       return { data: call.op === 'select' ? fake.saved : null, error: null };
@@ -63,23 +73,61 @@ async function settle() {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 }
 
-/** Renders the wizard, goes to step 2 once, and reads each driver's tick. */
-async function ticksOnFirstVisit() {
+async function render(): Promise<ReactTestRenderer> {
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(createElement(HistoricalReconciliationWizard, { onBack: () => {} })); });
   await settle();
-  const next = tree.root.find(n => n.type === 'button' && textOf(n).trim() === de['rec2.next']);
-  await act(async () => { await next.props.onClick(); });
-  await settle();
-
-  return tree.root
-    .findAll(n => n.type === 'tr' && textOf(n).includes('Fahrer d'))
-    .map(row => [textOf(row).match(/Fahrer d\d/)?.[0], row.find(n => n.type === 'input' && n.props.type === 'checkbox').props.checked]);
+  return tree;
 }
+
+const nextButton = (tree: ReactTestRenderer) =>
+  tree.root.find(n => n.type === 'button' && textOf(n).trim() === de['rec2.next']);
+
+/** A click as a browser delivers it: a disabled button gets none. */
+async function clickNext(tree: ReactTestRenderer) {
+  const button = nextButton(tree);
+  if (!button.props.disabled) await act(async () => { await button.props.onClick(); });
+  await settle();
+}
+
+const ticks = (tree: ReactTestRenderer) => tree.root
+  .findAll(n => n.type === 'tr' && textOf(n).includes('Fahrer d'))
+  .map(row => [textOf(row).match(/Fahrer d\d/)?.[0], row.find(n => n.type === 'input' && n.props.type === 'checkbox').props.checked]);
+
+/** Renders the wizard, goes to step 2 once, and reads each driver's tick. */
+async function ticksOnFirstVisit() {
+  const tree = await render();
+  await clickNext(tree);
+  return ticks(tree);
+}
+
+beforeEach(() => {
+  Object.assign(fake, { saved: [], held: null, failRides: false, reconciliationCalls: 0 });
+});
+
+describe('the Brutto wizard waits for the rides before step 2', () => {
+  it('builds nothing from a click while the read is in flight, and ticks right after it', async () => {
+    let release!: () => void;
+    fake.held = new Promise<void>(resolve => { release = resolve; });
+    const tree = await render();
+    await clickNext(tree);
+    expect(fake.reconciliationCalls).toBe(0);
+    expect(ticks(tree)).toEqual([]);
+
+    await act(async () => { release(); });
+    await settle();
+    await clickNext(tree);
+    expect(ticks(tree)).toEqual([['Fahrer d1', true], ['Fahrer d2', true], ['Fahrer d3', false]]);
+  });
+
+  it('a failed read does not lock the operator on step 1', async () => {
+    fake.failRides = true;
+    expect(await ticksOnFirstVisit()).toEqual([['Fahrer d1', false], ['Fahrer d2', false], ['Fahrer d3', false]]);
+  });
+});
 
 describe('the Brutto wizard reads every ride of an import', () => {
   it('ticks a driver whose only ride is past row 1000, and no driver without a ride', async () => {
-    fake.saved = [];
     const ticked = await ticksOnFirstVisit();
     expect(ticked).toEqual([['Fahrer d1', true], ['Fahrer d2', true], ['Fahrer d3', false]]);
     // Pages only stay disjoint under a total order.
