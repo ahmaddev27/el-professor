@@ -22,6 +22,7 @@ export const INVOICE_ERROR_KEYS: Record<FailureReason, TranslationKey> = {
   range_too_long: 'inc.invoice.block.rangeTooLong',
   invalid_request: 'inc.invoice.error.invalidRequest',
   request_id_conflict: 'inc.invoice.error.requestConflict',
+  request_cancelled: 'inc.invoice.error.requestCancelled',
   period_not_over: 'inc.invoice.block.periodNotOver',
   period_in_correction_window: 'inc.invoice.error.correctionWindow',
   history_open: 'inc.invoice.block.historyOpen',
@@ -196,6 +197,17 @@ export function requestIdFor(attempt: string, store: AttemptStore | null = tabSt
     store?.setItem(key, id);
   } catch { /* as above */ }
   return id;
+}
+
+/** Whether an attempt has an id the database has not yet answered for. */
+export function hasRequestId(attempt: string, store: AttemptStore | null = tabStore()): boolean {
+  const key = attemptKey(attempt);
+  if (memory.has(key)) return true;
+  try {
+    return Boolean(store?.getItem(key));
+  } catch {
+    return false;
+  }
 }
 
 export function forgetRequestId(attempt: string, store: AttemptStore | null = tabStore()): void {

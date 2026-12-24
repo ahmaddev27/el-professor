@@ -20,5 +20,42 @@
     "maxCells": 400000,
     "maxStringLength": 32767,
     "maxSheetNameLength": 31
+  },
+  "styled": {
+    "version": 2,
+    "kinds": {
+      "text": { "format": "@", "align": "left", "maxWidth": 50 },
+      "number": { "format": "#,##0.00", "align": "right", "maxWidth": 22 },
+      "number3": { "format": "#,##0.000", "align": "right", "maxWidth": 22 },
+      "integer": { "format": "#,##0", "align": "right", "maxWidth": 22 },
+      "money": { "format": "#,##0.00\\ \"€\"", "align": "right", "maxWidth": 22 },
+      "percent": { "format": "0.0\\ %", "align": "right", "maxWidth": 14 },
+      "kilometres": { "format": "#,##0\\ \"km\"", "align": "right", "maxWidth": 22 },
+      "date": { "format": "dd.mm.yyyy", "align": "center", "maxWidth": 14 },
+      "datetime": { "format": "dd.mm.yyyy\\ hh:mm", "align": "center", "maxWidth": 18 },
+      "time": { "format": "hh:mm", "align": "center", "maxWidth": 10 }
+    },
+    "limits": {
+      "maxLetterheadLines": 6,
+      "maxLetterheadLineLength": 200,
+      "maxTitleLength": 255,
+      "maxMetaLines": 4,
+      "maxMetaLength": 300,
+      "maxNotes": 10,
+      "maxNoteLength": 1000,
+      "maxPageLabelLength": 100,
+      "maxLogoBase64Length": 700000,
+      "maxLogoBytes": 524288,
+      "maxLogoSide": 1000
+    },
+    "palette": {
+      "ink": "#14171D",
+      "inkMuted": "#535862",
+      "brand": "#0060FF",
+      "brandDeep": "#0041B4",
+      "brandSoft": "#E3EDFF",
+      "rule": "#9BA0A9",
+      "onBrand": "#FFFFFF"
+    }
   }
 }

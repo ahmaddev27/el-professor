@@ -1,0 +1,68 @@
+{
+ "version": 1,
+ "sheets": [
+  {
+   "name": "Belege",
+   "header": true,
+   "rows": [
+    [
+     "Datum",
+     "Fahrer",
+     "Betrag",
+     "Kilometer"
+    ],
+    [
+     {
+      "t": "d",
+      "v": "2026-10-19",
+      "fmt": "dd.mm.yyyy"
+     },
+     "Max Mustermann",
+     55.1,
+     25880
+    ],
+    [
+     {
+      "t": "d",
+      "v": "2026-10-19T08:30",
+      "fmt": "dd.mm.yyyy\\ hh:mm"
+     },
+     "=1+1",
+     {
+      "t": "n",
+      "v": 41.47,
+      "fmt": "#,##0.00\\ \"€\""
+     },
+     null
+    ],
+    [
+     "13.10.2026",
+     "Müller & <Söhne> – € 🚕",
+     {
+      "t": "s",
+      "v": "+49"
+     },
+     {
+      "t": "n",
+      "v": 2.049,
+      "fmt": "#,##0.000"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "Zwei",
+   "rows": [
+    [
+     "a\tb\nc",
+     0
+    ],
+    [],
+    [
+     null,
+     -3.5
+    ]
+   ]
+  }
+ ]
+}

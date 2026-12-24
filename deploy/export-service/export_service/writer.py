@@ -1,7 +1,8 @@
 """Turns a validated payload into the bytes of an .xlsx file, with openpyxl.
 
-Nothing here is styled. The only thing a cell can carry besides its value is a
-number format, and that is one of the strings in contract.json.
+Version 1 is drawn here and is not styled: the only thing a cell can carry
+besides its value is a number format, one of the strings in contract.json.
+Version 2, the house style, is drawn by styled_writer.py.
 """
 from __future__ import annotations
 
@@ -12,10 +13,22 @@ from openpyxl.cell.cell import Cell as OpenpyxlCell
 from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils.exceptions import IllegalCharacterError
 
-from .contract import CREATOR, ContractError, Moment, Number, Sheet, Text, Workbook
+from .contract import CREATOR, ContractError, Moment, Number, Sheet, StyledWorkbook, Text, Workbook
 
 
-def build_xlsx(workbook: Workbook) -> bytes:
+def build_xlsx(workbook: Workbook | StyledWorkbook) -> bytes:
+    if isinstance(workbook, StyledWorkbook):
+        return _build_styled(workbook)
+    return _build_plain(workbook)
+
+
+def _build_styled(workbook: StyledWorkbook) -> bytes:
+    from .styled_writer import build_styled  # it imports _write_text from this module
+
+    return build_styled(workbook)
+
+
+def _build_plain(workbook: Workbook) -> bytes:
     book = OpenpyxlWorkbook()
     # Set rather than left to the library's default so the signature is a line of
     # this file and a test, not an accident of a dependency's next release.

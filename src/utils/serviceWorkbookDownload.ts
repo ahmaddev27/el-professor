@@ -11,7 +11,7 @@ import type * as XLSX from 'xlsx';
 import { ExportServiceError, fetchWorkbook, type ExportServiceDeps } from '../lib/exportService';
 import { reportExportFailure } from '../lib/exportFeedback';
 import { triggerDownload } from './browserDownload';
-import type { WorkbookPayload } from '../lib/workbookContract';
+import type { StyledWorkbookPayload, WorkbookPayload } from '../lib/workbookContract';
 import { workbookToPayload, type PayloadOptions } from './workbookPayload';
 
 /** Rejects with an ExportServiceError when the service cannot deliver the file. */
@@ -57,6 +57,30 @@ export function deliverWorkbookPayload(payload: WorkbookPayload, filename: strin
         error: failure,
         filename,
         retry: retryable ? () => deliverWorkbookPayload(payload, filename) : undefined,
+      });
+    });
+}
+
+/**
+ * Version 2, the house style. The payload is built on demand because it can
+ * refuse its own rows and may first have to read the company's logo: either way
+ * a failure reaches the same sink as a failed request, and no file exists.
+ */
+export function deliverStyledWorkbook(
+  build: () => StyledWorkbookPayload | Promise<StyledWorkbookPayload>,
+  filename: string,
+): void {
+  void Promise.resolve()
+    .then(build)
+    .then(payload => fetchWorkbook(payload))
+    .then(blob => triggerDownload(blob, filename))
+    .catch((error: unknown) => {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      const retryable = failure instanceof ExportServiceError && failure.retryable;
+      reportExportFailure({
+        error: failure,
+        filename,
+        retry: retryable ? () => deliverStyledWorkbook(build, filename) : undefined,
       });
     });
 }

@@ -31,7 +31,7 @@ def test_a_minimal_workbook_parses():
         "x",
         {"version": 1},
         {"version": 1, "sheets": [], },
-        {"version": 2, "sheets": [{"name": "A", "rows": []}]},
+        {"version": 3, "sheets": [{"name": "A", "rows": []}]},
         {"version": True, "sheets": [{"name": "A", "rows": []}]},
         {"version": 1, "sheets": [{"name": "A", "rows": []}], "style": {}},
         {"version": 1, "sheets": [{"name": "A", "rows": [], "widths": [10]}]},

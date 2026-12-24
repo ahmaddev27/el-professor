@@ -10,9 +10,8 @@ import {
   type GehaltsquittungExportLabels,
   type RolesExportLabels,
 } from './tableExportRows';
-import * as XLSX from 'xlsx';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from './fahrtenbuchExport';
-import { buildPlainWorkbook, buildTableWorkbook, type ExportColumn, type ExportOptions } from './excelExport';
+import { buildStyledExport, buildTableWorkbook, type ExportColumn, type ExportOptions } from './excelExport';
 import { ROLE_PAGE_KEYS } from '../lib/companyRoles';
 import type { RolePermission } from '../types/role';
 
@@ -319,16 +318,13 @@ describe('buildFahrtenlisteExport', () => {
     expect(options.rows[2].Kennzeichen).toBe('');
   });
 
-  it('keeps fare, tip and kilometres numeric and bare', () => {
-    const sheet = buildPlainWorkbook([options]).Sheets[options.sheetTitle];
-    const col = (name: string) => FAHRTENBUCH_ORIGINAL_COLUMNS.indexOf(name);
-    const at = (name: string) => sheet[XLSX.utils.encode_cell({ r: 1, c: col(name) })];
-    expect(at('Fahrpreis')).toMatchObject({ t: 'n', v: 32.4 });
-    expect(at('Trinkgeld')).toMatchObject({ t: 'n', v: 2.5 });
-    expect(at('Kilometer')).toMatchObject({ t: 'n', v: 12.3 });
-    expect(at('Fahrpreis').z).toBeUndefined();
-    // Uber's shape: headers in A1, data from A2.
-    expect(sheet[XLSX.utils.encode_cell({ r: 0, c: 0 })].v).toBe(FAHRTENBUCH_ORIGINAL_COLUMNS[0]);
+  it('keeps fare, tip and kilometres numeric, under the original headers', async () => {
+    const [sheet] = (await buildStyledExport([options])).sheets;
+    const at = (name: string) => sheet.rows[0][FAHRTENBUCH_ORIGINAL_COLUMNS.indexOf(name)];
+    expect(at('Fahrpreis')).toBe(32.4);
+    expect(at('Trinkgeld')).toBe(2.5);
+    expect(at('Kilometer')).toBe(12.3);
+    expect(sheet.columns.map(c => c.header)).toEqual([...FAHRTENBUCH_ORIGINAL_COLUMNS]);
   });
 
   it('is named for the Fahrtenliste and never for the Fahrtenbuch', () => {

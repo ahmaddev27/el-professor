@@ -4,37 +4,30 @@
  * Every Excel file this module produces is WRITTEN BY THE EXPORT SERVICE
  * (deploy/export-service, Python's openpyxl), because the companies that receive
  * these files check the writer. `exportTableToExcel` and `exportSheetsToExcel`
- * build the sheet here, as they always did, and hand it to `deliverWorkbook`,
- * which posts the values to the service and downloads what comes back. If the
- * service cannot be reached the user is told so and NO file is written: there is
- * no fallback to a JavaScript writer, because that file would carry the wrong
- * signature and nobody would know.
+ * say what each column HOLDS and what surrounds the table (letterhead, title,
+ * filters, totals, notes), and the service draws the house style (contract
+ * version 2, `src/lib/workbookContract.ts`). If the service cannot be reached
+ * the user is told so and NO file is written: there is no fallback to a
+ * JavaScript writer, because that file would carry the wrong signature and
+ * nobody would know. A number stays a number so an accountant can sum a column.
  *
- * The file has the SHAPE of the files these customers already get from other
- * tools (Uber's): headers in row 1, data from row 2, nothing else. No title
- * band, filter line or totals row is built at all (`buildPlainWorkbook`; its
- * comment says what that removes). `buildTableWorkbook` and its seven-band
- * drawing (`buildTableSheet`) are UNCHANGED: the monthly plan documents still
- * use them and are not on the service yet. No fonts, fills, borders,
- * alignment, widths, freeze pane, filter or merges are sent; the contract has
- * nowhere to put them (`src/lib/workbookContract.ts`) apart from the one bold,
- * bordered header row Uber's own files have. A number stays a number so an
- * accountant can sum a column. This reverses the look the owner asked for on
- * 01.10.2026; `buildTableSheet`'s drawing is dead weight for the lists until a
- * follow-up removes it.
+ * `buildTableWorkbook` and its seven-band drawing (`buildTableSheet`) are
+ * unchanged: the monthly plan documents still use them.
  *
- * `xlsx@0.20.3` is used HERE only as a data structure (`XLSX.WorkBook` is what
- * `buildTableWorkbook` returns and the tests read cell by cell) and never as a
- * writer for these lists. What STAYS on `xlsx` and on `exceljs` is the other
- * exports, deliberately, until their own change moves them:
+ * `xlsx@0.20.3` is used HERE only for that older drawing, as a data structure
+ * the tests read cell by cell. What STAYS on `xlsx` and on `exceljs` is the
+ * other exports, deliberately, until their own change moves them:
  * `fahrtenbuchExport.ts` / `monatsplanungXlsxExport.ts` /
- * `monthlyPlanFahrtenbuchExport.ts`, whose
- * `'original'` mode must reproduce an imported sheet's headers byte for byte,
- * and the Fahrerübersicht and the monthly plan's documents. See
- * `styledWorkbookDownload.ts`.
+ * `monthlyPlanFahrtenbuchExport.ts`, whose `'original'` mode must reproduce an
+ * imported sheet's headers byte for byte, and the Fahrerübersicht and the
+ * monthly plan's documents. See `styledWorkbookDownload.ts`.
  */
 import * as XLSX from 'xlsx';
-import { deliverWorkbook } from './serviceWorkbookDownload';
+import { deliverStyledWorkbook } from './serviceWorkbookDownload';
+import { loadExportLogo } from './exportLogo';
+import { berlinWallTime, buildStyledWorkbook, type StyledSheetInput } from './styledWorkbookPayload';
+import type { ColumnKind, LetterheadLine, StyledWorkbookPayload } from '../lib/workbookContract';
+import { STYLED_LIMITS } from '../lib/workbookContract';
 import { Income, SalaryCalculation } from '../types/receipt';
 import {
   buildIncomeSheets,
@@ -80,7 +73,10 @@ export const exportSalariesToExcel = (
 
 // ─── Generic reusable table export ────────────────────────────────────────────
 
-export type ExportColumnType = 'text' | 'number' | 'number3' | 'integer' | 'money' | 'percent' | 'kilometres';
+export type ExportColumnType = ColumnKind;
+
+/** The kinds whose value is a number; the others are words or moments. */
+type NumericColumnType = Exclude<ColumnKind, 'text' | 'date' | 'datetime' | 'time'>;
 
 export interface ExportColumn {
   key: string;
@@ -130,12 +126,24 @@ export interface ExportChromeLabels {
    * to the hours. `{count}` is substituted if present.
    */
   footer?: string;
+  /** The last meta line; `{date}` is today in Europe/Berlin. */
+  createdOn: string;
+  /** The page footer; `{page}` and `{pages}` stay for the service to fill. */
+  pageLabel: string;
+}
+
+/** The company's own letterhead. No letterhead on a platform panel export. */
+export interface ExportLetterhead {
+  lines: LetterheadLine[];
+  logoUrl?: string;
 }
 
 export const DEFAULT_EXPORT_CHROME: ExportChromeLabels = {
   emptyState:    'Keine Daten vorhanden',
   activeFilters: 'Aktive Filter:',
   totalsRow:     'Gesamt  ({count} Einträge)',
+  createdOn:     'Erstellt am {date}',
+  pageLabel:     'Seite {page} von {pages}',
 };
 
 function chromeText(template: string, count: number): string {
@@ -160,6 +168,10 @@ export interface ExportOptions {
   totals?: Record<string, string | number>;
   /** Defaults to the German wording this export has always had. */
   labels?: Partial<ExportChromeLabels>;
+  /** A sentence under the title. */
+  subtitle?: string;
+  /** Added by `useColumnPickerExport`, the one carrier; absent means none. */
+  letterhead?: ExportLetterhead;
 }
 
 // ─── Design tokens ────────────────────────────────────────────────────────────
@@ -200,7 +212,7 @@ const T = {
 // the value, which is what keeps an odometer reading summable and sortable while
 // it still reads as "123.456 km". The unit symbol is the same word in German and
 // English, so it carries no language and stays out of the dictionaries.
-const NUMBER_FORMATS: Record<Exclude<ExportColumnType, 'text'>, string> = {
+const NUMBER_FORMATS: Record<NumericColumnType, string> = {
   number:     '#,##0.00',
   // A unit price at a pump has three decimals; 'number' would show 2,05 for 2,049.
   number3:    '#,##0.000',
@@ -255,13 +267,17 @@ function asFiniteNumber(raw: unknown): number | null {
   return null;
 }
 
+function isNumericType(type: ExportColumnType): type is NumericColumnType {
+  return Object.prototype.hasOwnProperty.call(NUMBER_FORMATS, type);
+}
+
 /**
  * The number cell a column asks for, or null to leave the value on the text path
  * — because the column did not opt in, or because its value cannot be read.
  * Returns an object rather than a number so that a legitimate 0 stays truthy.
  */
 function numericCell(col: ExportColumn, raw: unknown): { value: number; z: string } | null {
-  if (!col.type || col.type === 'text') return null;
+  if (!col.type || !isNumericType(col.type)) return null;
   const value = asFiniteNumber(raw);
   if (value === null) return null;
   return { value, z: NUMBER_FORMATS[col.type] };
@@ -723,95 +739,124 @@ export function buildSheetsWorkbook(sheets: ExportOptions[]): XLSX.WorkBook {
   return wb;
 }
 
-// ─── The plain shape: what is actually sent to the export service ─────────────
+// ─── The house style (contract version 2) ─────────────────────────────────────
 
 /**
- * One sheet in the shape of the files these customers already receive from other
- * tools: the column headers in row 1, the data from row 2, and NOTHING else.
- *
- * No title, no module name, no timestamp, no filter line, no totals row, no
- * empty-state sentence, no footer note. That is information removed, on the
- * owner's instruction ("literally the same as Uber's file"), not decoration:
- * the file no longer records which filter produced it, no longer carries a sum,
- * and an empty list is a header with no rows below it. `filterSummary`,
- * `totals` and the chrome labels are accepted and ignored, so no caller changes.
- *
- * What stays is what is data: a numeric column is a number, a value that cannot
- * be read as a number is never turned into 0 (it takes the text path, empty when
- * there is nothing), and header text is whatever the screen passed, in the UI
- * language.
- *
- * **A data cell carries no style at all, not even a number format**, because
- * Uber's data cells do not (uber.xlsx: zero `<numFmt>` entries, no `s` attribute
- * on any data cell). So a kilometre reading is the bare number, not "25,880 km";
- * money is the bare number, not "55.11 €"; the column's `width` and `align` are
- * not sent either, so there is no `<cols>`.
- *
- * **A percent column is the one whose VALUE changes, not only its look.** A
- * `'percent'` column holds the fraction (0.42), which Excel's `0.0%` format used
- * to display as 42,0 %. With no format that fraction would read as a different
- * quantity, so the plain sheet writes the number a reader expects, 42, scaled
- * HERE and not at the three call sites (Umsätze `Anteil`, Gehälter `Anteil`, the
- * Fahrer `Gehaltsanteil`), so a fourth caller cannot get it wrong. There is no %
- * sign: like Uber's money, the unit lives in the header, if anywhere.
- * The stored value is exact and still sums. What the file no longer shows is the
- * unit, the currency symbol, forced decimals (55.1 shows as 55.1, not 55,10) and
- * the % sign. That is the owner's decision, so do not "fix" it back by passing a
- * `z` below or drop the scaling. Dates are untouched: they stay the formatted text the screens pass.
+ * One data cell as the column's kind carries it. A figure that cannot be read
+ * stays EMPTY and is never a nought; a percent stays the stored fraction.
  */
+function styledValue(col: ExportColumn, raw: unknown): unknown {
+  const type = col.type ?? 'text';
+  if (isNumericType(type)) return asFiniteNumber(raw);
+  if (type !== 'text') return raw || null;
+  if (col.format) return col.format(raw);
+  return raw == null ? '' : String(raw);
+}
+
 /**
- * 0.42 -> 42. Multiplying a float by 100 leaves noise (0.29 * 100 is
- * 28.999999999999996), and the stored fractions have at most four decimals
- * (`drivers.salary_ratio` is numeric(5,4)), so twelve significant digits keep
- * every real digit and drop only the noise.
+ * A blank total is deliberate. Anything else that is not a number would leave the
+ * cell empty without a word, so development and the tests refuse it.
  */
-export function fractionToPercent(fraction: number): number {
-  return Number((fraction * 100).toPrecision(12));
-}
-
-function buildPlainSheet(opts: ExportOptions): BuiltSheet {
-  const { moduleName, columns, rows, totals } = opts;
-  assertTotalsContract(columns, totals);
-  const ws: XLSX.WorkSheet = {};
-  columns.forEach((col, c) => {
-    ws[XLSX.utils.encode_cell({ r: 0, c })] = { t: 's', v: col.label };
-  });
-  rows.forEach((dataRow, i) => {
-    columns.forEach((col, c) => {
-      const rawVal = dataRow[col.key];
-      const numeric = numericCell(col, rawVal);
-      const addr = XLSX.utils.encode_cell({ r: i + 1, c });
-      if (numeric) {
-        ws[addr] = { t: 'n', v: col.type === 'percent' ? fractionToPercent(numeric.value) : numeric.value };
-        return;
-      }
-      const text = col.format ? col.format(rawVal) : rawVal == null ? '' : String(rawVal);
-      ws[addr] = { t: 's', v: text };
-    });
-  });
-  const lastColumn = Math.max(columns.length - 1, 0);
-  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: lastColumn } });
-  return { name: moduleName.slice(0, 31), sheet: ws };
-}
-
-/** Several plain sheets in one workbook; a repeated sheet name gets a numeric suffix. */
-export function buildPlainWorkbook(sheets: ExportOptions[]): XLSX.WorkBook {
-  if (sheets.length === 0) {
-    throw new Error('buildPlainWorkbook: a workbook needs at least one sheet');
+function totalFigure(key: string, figure: string | number): number | null {
+  const value = asFiniteNumber(figure);
+  if (value === null && String(figure).trim() !== '' && import.meta.env.DEV) {
+    throw new Error(`export total "${key}" is not a number: ${figure}`);
   }
-  const wb = XLSX.utils.book_new();
-  const used = new Set<string>();
-  for (const opts of sheets) {
-    const built = buildPlainSheet(opts);
-    let name = built.name;
-    for (let n = 2; used.has(name); n++) {
-      const suffix = ` (${n})`;
-      name = `${built.name.slice(0, 31 - suffix.length)}${suffix}`;
+  return value;
+}
+
+function totalsInput(opts: ExportOptions, label: string): StyledSheetInput['totals'] {
+  const { columns, rows, totals } = opts;
+  if (!totals || columns.length === 0) return undefined;
+  return {
+    label: chromeText(label, rows.length),
+    cells: columns.map((col, c) => {
+      const figure = c === 0 ? undefined : totals[col.key];
+      if (figure === undefined) return null;
+      return isNumericType(col.type ?? 'text') ? totalFigure(col.key, figure) : String(figure);
+    }),
+  };
+}
+
+/** Every filter the screen named, on at most three lines of the meta block. */
+function filterLines(prefix: string, filters: readonly string[]): string[] {
+  if (filters.length === 0) return [];
+  const lines: string[] = [];
+  let line = `${prefix} ${filters[0]}`;
+  for (const part of filters.slice(1)) {
+    if (line.length + part.length + 3 <= STYLED_LIMITS.maxMetaLength) line = `${line} · ${part}`;
+    else {
+      lines.push(line);
+      line = part;
     }
-    used.add(name);
-    XLSX.utils.book_append_sheet(wb, built.sheet, name);
   }
-  return wb;
+  return [...lines, line].slice(0, STYLED_LIMITS.maxMetaLines - 1).map(clipMeta);
+}
+
+function clipMeta(line: string): string {
+  const max = STYLED_LIMITS.maxMetaLength;
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function germanToday(): string {
+  const [year, month, day] = (berlinWallTime(new Date()) as string).slice(0, 10).split('-');
+  return `${day}.${month}.${year}`;
+}
+
+function sheetNotes(opts: ExportOptions, labels: ExportChromeLabels): string[] {
+  const empty = opts.rows.length === 0 ? [labels.emptyState] : [];
+  const footer = labels.footer ? [chromeText(labels.footer, opts.rows.length)] : [];
+  return [...empty, ...footer];
+}
+
+function styledSheet(opts: ExportOptions, name: string): StyledSheetInput {
+  assertTotalsContract(opts.columns, opts.totals);
+  const labels: ExportChromeLabels = { ...DEFAULT_EXPORT_CHROME, ...(opts.labels ?? {}) };
+  const moduleLine = opts.moduleName !== opts.sheetTitle ? opts.moduleName : undefined;
+  return {
+    name,
+    title: opts.sheetTitle,
+    subtitle: opts.subtitle ?? moduleLine,
+    meta: [
+      ...filterLines(labels.activeFilters, opts.filterSummary ?? []),
+      labels.createdOn.replace('{date}', germanToday()),
+    ],
+    columns: opts.columns.map(col => ({ header: col.label, kind: col.type ?? 'text' })),
+    rows: opts.rows.map(row => opts.columns.map(col => styledValue(col, row[col.key]))),
+    totals: totalsInput(opts, labels.totalsRow),
+    notes: sheetNotes(opts, labels),
+  };
+}
+
+/** Sheet names are at most 31 characters; a repeated one gets a numeric suffix. */
+function uniqueSheetName(wanted: string, used: Set<string>): string {
+  const base = wanted.slice(0, 31).trim();
+  let name = base;
+  for (let n = 2; used.has(name); n++) {
+    const suffix = ` (${n})`;
+    name = `${base.slice(0, 31 - suffix.length)}${suffix}`;
+  }
+  used.add(name);
+  return name;
+}
+
+async function letterheadInput(letterhead: ExportLetterhead | undefined) {
+  if (!letterhead) return undefined;
+  const png = letterhead.logoUrl ? await loadExportLogo(letterhead.logoUrl) : null;
+  return { lines: letterhead.lines, ...(png ? { logo: { png } } : {}) };
+}
+
+/** The version 2 payload for a set of tables. The first one carries the letterhead. */
+export async function buildStyledExport(sheets: ExportOptions[]): Promise<StyledWorkbookPayload> {
+  if (sheets.length === 0) throw new Error('buildStyledExport: a workbook needs at least one sheet');
+  const used = new Set<string>();
+  const inputs = sheets.map(opts => styledSheet(opts, uniqueSheetName(opts.moduleName, used)));
+  const [first] = sheets;
+  return buildStyledWorkbook({
+    sheets: inputs,
+    letterhead: await letterheadInput(first.letterhead),
+    pageLabel: first.labels?.pageLabel ?? DEFAULT_EXPORT_CHROME.pageLabel,
+  });
 }
 
 /**
@@ -819,20 +864,20 @@ export function buildPlainWorkbook(sheets: ExportOptions[]): XLSX.WorkBook {
  *
  * Same contract as `exportTableToExcel`, including the `void` signature: the
  * service answers asynchronously, and a failure is reported to the user through
- * `deliverWorkbook` (a toast with a retry) rather than thrown at a caller that
- * has nowhere to show it.
+ * `deliverStyledWorkbook` (a toast with a retry) rather than thrown at a caller
+ * that has nowhere to show it. The totals contract alone still throws at once,
+ * because it names a wrong program.
  */
 export function exportSheetsToExcel(filename: string, sheets: ExportOptions[]): void {
-  const wb = buildPlainWorkbook(sheets);
+  if (sheets.length === 0) throw new Error('exportSheetsToExcel: a workbook needs at least one sheet');
+  sheets.forEach(opts => assertTotalsContract(opts.columns, opts.totals));
   const safeFilename = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
-  deliverWorkbook(wb, safeFilename, { headerRow: true });
+  deliverStyledWorkbook(() => buildStyledExport(sheets), safeFilename);
 }
 
 export function exportTableToExcel(opts: ExportOptions): void {
-  const wb = buildPlainWorkbook([opts]);
-  const safeFilename = opts.filename.endsWith('.xlsx') ? opts.filename : `${opts.filename}.xlsx`;
   // The guard against a file that claims nought after a failed read stays at the
   // call site either way: this still builds a workbook for whatever rows it is
   // handed.
-  deliverWorkbook(wb, safeFilename, { headerRow: true });
+  exportSheetsToExcel(opts.filename, [opts]);
 }

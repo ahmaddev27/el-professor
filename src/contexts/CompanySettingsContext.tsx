@@ -16,12 +16,24 @@ export function resolveLogoUrl(value: string | null | undefined): string | null 
 interface CompanySettingsContextType {
   settings: CompanySettings | null;
   loading: boolean;
+  /** `companies.name` of the company in session; null until read. */
+  companyName?: string | null;
   error: string | null;
   refreshSettings: () => Promise<void>;
   updateSettings: (settings: Partial<CompanySettings>) => Promise<void>;
 }
 
 const CompanySettingsContext = createContext<CompanySettingsContextType | undefined>(undefined);
+
+/** A failed read costs the export its fallback name, never the settings. */
+async function readCompanyName(companyId: string): Promise<string | null> {
+  try {
+    const { data } = await supabase.from('companies').select('name').eq('id', companyId).maybeSingle();
+    return data?.name ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export const CompanySettingsProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   /*
@@ -45,23 +57,25 @@ export const CompanySettingsProvider: React.FC<{ children: ReactNode }> = ({ chi
   const { effectiveCompanyId: companyId } = useSuperAdmin();
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [loading, setLoading] = useState(true);
+  const [companyName, setCompanyName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const fetchSettings = async () => {
     try {
       setLoading(true);
       setError(null);
+      setCompanyName(null);
 
       if (!companyId) {
         setSettings(null);
         return;
       }
 
-      const { data, error: fetchError } = await supabase
-        .from('company_settings')
-        .select('*')
-        .eq('company_id', companyId)
-        .maybeSingle();
+      const [{ data, error: fetchError }, name] = await Promise.all([
+        supabase.from('company_settings').select('*').eq('company_id', companyId).maybeSingle(),
+        readCompanyName(companyId),
+      ]);
+      setCompanyName(name);
 
       if (fetchError) throw fetchError;
 
@@ -119,6 +133,7 @@ export const CompanySettingsProvider: React.FC<{ children: ReactNode }> = ({ chi
       fetchSettings();
     } else {
       setSettings(null);
+      setCompanyName(null);
       setLoading(false);
     }
   }, [companyId]);
@@ -152,6 +167,7 @@ export const CompanySettingsProvider: React.FC<{ children: ReactNode }> = ({ chi
       value={{
         settings,
         loading,
+        companyName,
         error,
         refreshSettings,
         updateSettings,
@@ -161,6 +177,9 @@ export const CompanySettingsProvider: React.FC<{ children: ReactNode }> = ({ chi
     </CompanySettingsContext.Provider>
   );
 };
+
+/** For what works without the provider too (a screen test, the harness). */
+export const useOptionalCompanySettings = () => useContext(CompanySettingsContext);
 
 export const useCompanySettings = () => {
   const context = useContext(CompanySettingsContext);

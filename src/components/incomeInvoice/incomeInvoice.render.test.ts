@@ -17,6 +17,8 @@ const world = vi.hoisted(() => ({
   issues: [] as unknown[],
   previewCalls: 0,
   issueCalls: [] as string[],
+  pendingIds: new Map<string, string>(),
+  idsDrawn: 0,
   listFails: false,
   isAdmin: false,
   scope: { companyId: 'company-1', kind: 'own' as string, mayEdit: true },
@@ -42,8 +44,13 @@ vi.mock('../../lib/incomeInvoiceClient', async () => ({
   loadSeries: async () => ({ startNumber: 100, nextNumber: 102 }),
   setStartNumber: async () => ({ ok: true, value: 100 }),
   cancelInvoices: async () => ({ ok: true, value: 1 }),
-  requestIdFor: () => 'request-1',
-  forgetRequestId: () => {},
+  requestIdFor: (attempt: string) => {
+    const id = world.pendingIds.get(attempt) ?? `request-${++world.idsDrawn}`;
+    world.pendingIds.set(attempt, id);
+    return id;
+  },
+  hasRequestId: (attempt: string) => world.pendingIds.has(attempt),
+  forgetRequestId: (attempt: string) => { world.pendingIds.delete(attempt); },
 }));
 vi.mock('../../contexts/LanguageContext', () => ({ useTranslation: () => world.translation }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ isAdmin: world.isAdmin }) }));
@@ -101,6 +108,8 @@ beforeEach(() => {
   world.issues = [];
   world.previewCalls = 0;
   world.issueCalls = [];
+  world.pendingIds.clear();
+  world.idsDrawn = 0;
   world.listFails = false;
   world.isAdmin = false;
   world.scope = { companyId: 'company-1', kind: 'own', mayEdit: true };
@@ -137,6 +146,37 @@ describe('the dialog', () => {
     await press(issueButton(tree));
     expect(world.previewCalls).toBe(2);
     expect(textOf(tree)).toContain('error.figures_changed');
+  });
+
+  it('drops the id of a cancelled document and asks again with a new one', async () => {
+    world.issues = [
+      { ok: false, reason: 'request_cancelled' },
+      { ok: true, value: { documentId: 'document-1', numbers: [103] } },
+    ];
+    const tree = await render(dialog());
+    await press(issueButton(tree));
+    expect(world.issueCalls).toEqual(['request-1', 'request-2']);
+    expect(textOf(tree)).toContain('inc.invoice.issued({"first":103,"last":103})');
+    expect(world.pendingIds.size).toBe(0);
+  });
+
+  it('refreshes the register and drops the id when a lost response had committed', async () => {
+    const onIssued = vi.fn();
+    world.previews = [ready(), ready({ overlapping: [{ number: 100, start: '2026-01-05', end: '2026-01-11' }] })];
+    world.issues = [{ ok: false, reason: 'no_response' }];
+    const tree = await render(createElement(IncomeInvoiceDialog, {
+      companyId: 'company-1', isAdmin: false, onClose: () => {}, onIssued,
+    }));
+    await press(issueButton(tree));
+    expect(onIssued).toHaveBeenCalledTimes(1);
+    expect(world.pendingIds.size).toBe(0);
+  });
+
+  it('keeps the id while a lost response shows no invoice', async () => {
+    world.issues = [{ ok: false, reason: 'no_response' }];
+    const tree = await render(dialog());
+    await press(issueButton(tree));
+    expect(world.pendingIds.size).toBe(1);
   });
 
   it('shows no table when the preview failed', async () => {

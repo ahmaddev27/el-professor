@@ -17,6 +17,8 @@ const REJECTION_REASONS: ReadonlySet<string> = new Set([
   'too_many_cells',
   'too_many_rows',
   'too_many_columns',
+  // A rollback put a version 1 service behind a tab that still speaks version 2.
+  'unsupported_version',
 ]);
 
 const SIMPLE_MESSAGES: Partial<Record<ExportFailureKind, TranslationKey>> = {
