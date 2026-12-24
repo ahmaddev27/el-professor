@@ -8343,4 +8343,16 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'inc.invoice.download.excel':        'Excel',
   'inc.invoice.warn.logoMissingExcel': 'Das Logo konnte nicht geladen werden; die Excel-Datei wurde ohne Logo erstellt.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noDriverPlannableRange': 'Für die gewählten Tage konnte kein Fahrer eingeplant werden. Die Gründe stehen darüber. Es wurde nichts erzeugt.',
+  'simrides.cal.error.noOpenDayRange':     'In den gewählten Tagen gibt es keinen Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
+  'simrides.cal.error.range':              'Die gewählten Tage liegen nicht in diesem Monat. Es wurde nichts erzeugt.',
+  'simrides.cal.range.crossing':           'Uber-Wochenwerte, die über die gewählten Tage hinausreichen, werden nicht mitgerechnet: {names}.',
+  'simrides.cal.range.hoursNote':          'Nur {from} bis {to}: Die Stunden jedes Fahrers kommen allein aus seinen Uber-Einnahmen dieser Tage (Gehalt geteilt durch Stundenlohn). Min- und Max-Gehalt der Fahrerseite werden hier nicht verwendet.',
+  'simrides.cal.range.noFigures':          '{name}: Für die gewählten Tage liegen keine Uber-Einnahmen vor. Ein Gehalt ist nicht berechenbar, der Fahrer wurde nicht eingeplant.',
+  'simrides.cal.range.noRate':             '{name}: Der Stundenlohn fehlt. Bitte auf der Fahrer-Seite eintragen, der Fahrer wurde nicht eingeplant.',
+  'simrides.field.from':                   'Von',
+  'simrides.field.rangeHint':              'Ganzer Monat oder nur einige Tage davon.',
+  'simrides.field.to':                     'Bis',
 } as const;

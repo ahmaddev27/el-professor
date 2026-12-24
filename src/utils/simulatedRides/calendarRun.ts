@@ -4,6 +4,7 @@ import type { WerkstattCheckRow } from '../constraintDecisionLog';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { calcSalaryFromIncome } from '../salaryDue';
 import type { BaseSource } from './baseSelection';
+import type { DayRange } from './period';
 import type { CalendarFormResult } from './calendarForm';
 import { measureFareTariff, notReadFareTariff, type TariffTripRow } from './fareTariff';
 import type { FullMonthInput, RoutingProvenance, SettingsSource } from './fullMonth';
@@ -76,6 +77,8 @@ export interface CalendarSourcing {
 export interface CalendarRunArgs {
   year: number;
   month: number;
+  /** The chosen days of the month (24.12.2026); absent for the whole month. */
+  range?: DayRange;
   seed: number;
   tenantId: string;
   base: { point: GeoPoint; source: BaseSource; label: string };
@@ -114,9 +117,14 @@ function fullSalaryAmount(a: CalendarRunArgs, driverId: string): number | null {
   return amountDue > 0 ? amountDue : null;
 }
 
-/** Added only for a flagged driver, so every other driver's input is the one it always was. */
+/**
+ * Added only for a flagged driver, so every other driver's input is the one it
+ * always was. For chosen days (owner, 24.12.2026) every driver is planned this
+ * way: the hours come from the income of those days alone, never from the
+ * stored monthly Min/Max.
+ */
 function fullSalaryFields(a: CalendarRunArgs, driverId: string) {
-  return a.events.facts.get(driverId)?.planning_full_salary
+  return a.range || a.events.facts.get(driverId)?.planning_full_salary
     ? { planning_full_salary: true, planning_full_salary_amount: fullSalaryAmount(a, driverId) }
     : {};
 }
@@ -146,6 +154,7 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
   const monthEarningsCents = (a.events.uber?.dailyTotals.umsatzCents ?? 0)
     + (a.events.uber?.insidePeriodTotals.umsatzCents ?? 0);
   return {
+    ...(a.range ? { range: a.range } : {}),
     year: a.year, month: a.month, base: a.base.point, baseSource: a.base.source, baseLabel: a.base.label, pool: a.sourcing.points, seed: a.seed,
     vehicles: a.cars.filter(c => a.carIds.includes(c.id)).map(c => ({ id: c.id, plate: c.plate, type: carFahrzeugtyp(c), tuev_gueltig_bis: c.tuev })),
     vehiclesWithoutType: a.cars.filter(c => a.carIds.includes(c.id) && !c.fahrzeugtyp?.trim()).map(c => c.plate),

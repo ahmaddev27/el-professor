@@ -1,5 +1,5 @@
 import { toCents } from '../money';
-import { operatingDayIn } from './period';
+import { operatingDayIn, dayInRange, type DayRange } from './period';
 
 /**
  * The month's real trips (FleetBook round 8, §4 and §12 classes 16 and 17).
@@ -239,4 +239,23 @@ export function realVehicleWindows(trips: readonly RealTrip[]): Map<string, { st
 /** The month's real trips were read and there were none: not the same as never having looked. */
 export function noRealTrips(): RealTripsRead {
   return { trips: [], days: new Map(), unattributed: [], unreadableAmounts: [], simulatedSkipped: 0, outsideMonth: 0 };
+}
+
+/** The same read cut to the chosen days (24.12.2026). The whole month passes through unchanged. */
+export function realTripsInRange(read: RealTripsRead, range: DayRange | undefined): RealTripsRead {
+  if (!range) return read;
+  const trips = read.trips.filter(t => dayInRange(t.operatingDay, range));
+  const kept = new Set(trips.map(t => t.tripId));
+  const days = new Map<string, Set<string>>();
+  for (const [driverId, held] of read.days) {
+    const inside = [...held].filter(day => dayInRange(day, range));
+    if (inside.length > 0) days.set(driverId, new Set(inside));
+  }
+  return {
+    ...read,
+    trips,
+    days,
+    unattributed: read.unattributed.filter(t => kept.has(t.tripId)),
+    unreadableAmounts: read.unreadableAmounts.filter(u => kept.has(u.tripId)),
+  };
 }

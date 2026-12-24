@@ -1,7 +1,7 @@
 import type { supabase } from '../../lib/supabase';
 import { fetchAllPaginated } from '../fetchAllPaginated';
 import type { NoteRide } from './noteRides';
-import { calendarDaysOfMonth, operatingDayStartIn } from './period';
+import { calendarDaysOfMonth, operatingDayStartIn, type DayRange } from './period';
 import { resolveSettings, type SimulationTenantSettings } from './tenantSettings';
 
 /**
@@ -44,20 +44,24 @@ export interface NoteRidesRead {
 const problem = (key: string, text: string, vars: Record<string, string | number> = {}): NoteRideReadProblem => ({ key: `engine.noteRides.problem.${key}`, text, vars });
 
 /**
- * Exactly the month's operating-day span, as instants: the first day at the
+ * Exactly the operating-day span of the month, or of the chosen days of it
+ * (24.12.2026), as instants: the first day at the
  * operating-day start hour (read from the settings, as the generator reads it)
  * up to, and not including, the day after the last day at that hour. A ride
  * typed for 1 March at 03:59 belongs to February's last operating day and a
  * ride at 04:00 to March's first, so neither month reads the other's rides.
  */
-export function noteRideReadWindow(year: number, month: number, overrides?: Partial<SimulationTenantSettings>): { from: string; to: string } | null {
+export function noteRideReadWindow(
+  year: number, month: number, overrides?: Partial<SimulationTenantSettings>, range?: DayRange,
+): { from: string; to: string } | null {
   const resolved = resolveSettings(overrides);
   if (!resolved.ok) return null;
   const { timeZone, operatingDayStartHour } = resolved.settings;
   const days = calendarDaysOfMonth(year, month);
-  const firstOfNext = calendarDaysOfMonth(month === 12 ? year + 1 : year, month === 12 ? 1 : month + 1)[0];
-  const from = operatingDayStartIn(days[0], timeZone, operatingDayStartHour);
-  const to = operatingDayStartIn(firstOfNext, timeZone, operatingDayStartHour);
+  const lastDay = range?.to ?? days[days.length - 1];
+  const afterLast = new Date(Date.parse(`${lastDay}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const from = operatingDayStartIn(range?.from ?? days[0], timeZone, operatingDayStartHour);
+  const to = operatingDayStartIn(afterLast, timeZone, operatingDayStartHour);
   if (from.kind !== 'ok' || to.kind !== 'ok') return null;
   return { from: new Date(from.ms).toISOString(), to: new Date(to.ms).toISOString() };
 }
@@ -83,8 +87,9 @@ function toRide(row: NoteRideRow): NoteRide | NoteRideReadProblem {
 
 export async function loadNoteRides(
   companyId: string, year: number, month: number, client: NoteRidesLoaderClient, settings?: Partial<SimulationTenantSettings>,
+  range?: DayRange,
 ): Promise<NoteRidesRead> {
-  const span = noteRideReadWindow(year, month, settings);
+  const span = noteRideReadWindow(year, month, settings, range);
   if (!span) return { rides: [], problems: [problem('window', 'Fahrten laut Notiz konnten nicht gelesen werden: der Betriebstag hat keine lesbare Startzeit')] };
   try {
     const rows = await fetchAllPaginated<NoteRideRow>((from, to) =>
