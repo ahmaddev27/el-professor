@@ -2,7 +2,12 @@
 
 Last updated: **24.12.2026**
 
-- **24.12.2026 (latest): opening an imported month on Fahrtenbuch showed another month, ending on the 22nd** (branch `fix/fahrtenbuch-month-view`, PR into `staging`; browser only, no migration).
+- **24.12.2026 (latest): two trip reads stopped silently at 1000 rows** (branch `fix/trip-reads-paged`, PR into `staging`; browser only, no migration).
+  - **Cause.** PostgREST caps a response at 1000 rows without an error. The Brutto wizard's driver match lost drivers of a larger import; Abnahme-Diagnose judged a truncated run.
+  - **Fix.** Both reads go through `fetchAllPaginated`, with `id` as the final order key. In the wizard a superseded read no longer writes, and a failed read preselects nobody, as before.
+  - **Checks.** A `*.tripPaging.render.test.ts` per screen; both fail on the old code.
+  - **Seen, not changed.** The wizard builds its step-2 ticks in a memoized callback that does not depend on the ride read (`initOrLoadReconciliation` holds an older `loadDriverConfigs`), so the first visit can tick nobody who has no saved row.
+- **24.12.2026: opening an imported month on Fahrtenbuch showed another month, ending on the 22nd** (branch `fix/fahrtenbuch-month-view`, PR into `staging`; browser only, no migration).
   - **Cause.** The screen mounts on all imports and the current month, and that read paged through every trip of the company before filtering. "View" answered first; the older read then landed and replaced it (December, which ends 22.12). The data and the paging were correct.
   - **Fix.** `useFahrtenbuch.fetchTrips` shows only the newest read and swallows a superseded failure; a month without an import is bounded on `trip_date` in the query.
   - **Open, not in this PR.** Two unpaged trip reads: the driver-match read in `HistoricalReconciliationWizard` and `AbnahmeDiagnosticPage`.

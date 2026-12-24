@@ -48,6 +48,7 @@ import { loadProtectedTripIndex } from '../lib/protectedTripLinks';
 import { stampProtectedTrips } from '../utils/protectedTrips';
 import { isProtectedRide } from '../utils/historicalProtectedTrips';
 import { Badge, formatDate } from './ui';
+import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -711,16 +712,26 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
       setFbDriverNames([]);
       return;
     }
-    supabase
-      .from('fahrtenbuch_trips')
-      .select('original_driver_id, original_driver_name')
-      .eq('company_id', companyId)
-      .eq('import_id', selectedImportId)
-      .eq('is_canceled', false)
-      .then(({ data }) => {
+    // A paged read takes several round trips, so a slower read of the import
+    // selected before must not overwrite the answer for the current one.
+    let superseded = false;
+    fetchAllPaginated<{ original_driver_id: string | null; original_driver_name: string | null }>((from, to) =>
+      supabase
+        .from('fahrtenbuch_trips')
+        .select('original_driver_id, original_driver_name')
+        .eq('company_id', companyId)
+        .eq('import_id', selectedImportId)
+        .eq('is_canceled', false)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+      // A failed read preselects nobody rather than an arbitrary part of the list.
+      .catch(() => [])
+      .then(trips => {
+        if (superseded) return;
         const ids = new Set<string>();
         const names: string[] = [];
-        for (const trip of data ?? []) {
+        for (const trip of trips) {
           if (trip.original_driver_id) ids.add(trip.original_driver_id);
           if (trip.original_driver_name && !names.includes(trip.original_driver_name)) {
             names.push(trip.original_driver_name);
@@ -729,6 +740,7 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
         setFbDriverIds(ids);
         setFbDriverNames(names);
       });
+    return () => { superseded = true; };
   }, [companyId, selectedImportId]);
 
   // ── Build default driver configs (profile hourly rate as fallback) ─────────
