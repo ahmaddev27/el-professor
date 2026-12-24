@@ -145,6 +145,10 @@ export interface FullMonthDriver {
   planning_min_salary?: number | null;
   planning_max_salary?: number | null;
   planning_hourly_rate?: number | null;
+  /** Planned on the full computed salary: Min = Max = the amount below, the stored range is ignored. */
+  planning_full_salary?: boolean;
+  /** Set with the flag; null when the month's salary cannot be computed. */
+  planning_full_salary_amount?: number | null;
   salary_ratio?: number | null;
   planning_target_salary?: number | null;
   target_monthly_hours?: number | null;
@@ -1698,7 +1702,7 @@ function refusalDecision(vehicles: readonly FullMonthVehicle[]) {
 const isActiveDriver = (d: FullMonthDriver): boolean => d.status == null || d.status === 'active';
 
 /** A driver as `planDriverMonth` reads him. A null status is the column's default, `active`. */
-function planConfigOf(d: FullMonthDriver): DriverPlanConfig {
+export function planConfigOf(d: FullMonthDriver): DriverPlanConfig {
   return {
     id: d.id,
     name: d.name,
@@ -1716,6 +1720,7 @@ function planConfigOf(d: FullMonthDriver): DriverPlanConfig {
     targetSalary: d.planning_target_salary ?? null,
     targetMonthlyHours: d.target_monthly_hours ?? null,
     maxMonthlyHours: d.max_monthly_hours ?? null,
+    ...(d.planning_full_salary ? { fullSalary: { amount: d.planning_full_salary_amount ?? null } } : {}),
   };
 }
 

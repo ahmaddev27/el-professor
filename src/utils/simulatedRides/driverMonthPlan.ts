@@ -153,6 +153,12 @@ export interface DriverPlanConfig {
   targetSalary: number | null;
   targetMonthlyHours: number | null;
   maxMonthlyHours: number | null;
+  /**
+   * Present only for a driver planned on the full computed salary (owner,
+   * 24.12.2026): Min = Max = `amount`, `minSalary`/`maxSalary` are ignored.
+   * A null amount means the month's salary cannot be computed.
+   */
+  fullSalary?: { amount: number | null };
 }
 
 /** What Uber reported for the driver in the month, as `uberImport.ts` read it. */
@@ -220,7 +226,7 @@ export interface DriverDayPlan {
 export type NotPlannedReason = 'inactive' | 'planning_disabled' | 'configuration_required' | 'no_eligible_day';
 
 export type DriverDiscrepancy =
-  | { kind: 'configuration_required'; problems: (HoursRangeProblem | WindowProblem)[] }
+  | { kind: 'configuration_required'; problems: (HoursRangeProblem | WindowProblem | 'full_salary_unavailable')[] }
   | { kind: 'capacity_below_minimum'; minMinutes: number; capacityMinutes: number }
   | { kind: 'target_cut_to_capacity'; targetMinutes: number; capacityMinutes: number }
   | { kind: 'target_below_one_shift'; targetMinutes: number }
@@ -236,6 +242,8 @@ export interface DriverMonthPlan {
   driverName: string;
   employmentType: string | null;
   isOwner: boolean;
+  /** Set only for a driver planned on the full salary. */
+  fullSalary?: 'computed' | 'unavailable';
   planned: boolean;
   notPlannedReason: NotPlannedReason | null;
   range: HoursRange;
@@ -544,9 +552,24 @@ function notPlannedPlan(
   return { ...base, days, discrepancies, planned: false, notPlannedReason: reason, plannedMinutes: 0, assessment: assessAgainstRange(0, base.range, isOwner) };
 }
 
+/** The salary bounds the hours are planned from: the stored range, or the full salary twice. */
+function salaryBounds(config: DriverPlanConfig): { minSalary: number | null; maxSalary: number | null } {
+  if (!config.fullSalary) return { minSalary: config.minSalary, maxSalary: config.maxSalary };
+  return { minSalary: config.fullSalary.amount, maxSalary: config.fullSalary.amount };
+}
+
+/** A full salary that cannot be computed is its own problem, not two missing fields the Drivers page disables. */
+function planningRange(config: DriverPlanConfig, isOwner: boolean): { range: HoursRange; unavailable: boolean } {
+  const range = computeHoursRange({ ...salaryBounds(config), hourlyRate: config.hourlyRate, isOwner });
+  const unavailable = config.fullSalary !== undefined && config.fullSalary.amount == null;
+  if (!unavailable) return { range, unavailable };
+  const problems = range.problems.filter(p => p !== 'missing_min_salary' && p !== 'missing_max_salary');
+  return { range: { ...range, problems }, unavailable };
+}
+
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
   const isOwner = config.employmentType === 'company_owner';
-  const range = computeHoursRange({ minSalary: config.minSalary, maxSalary: config.maxSalary, hourlyRate: config.hourlyRate, isOwner });
+  const { range, unavailable } = planningRange(config, isOwner);
   const { window, problem: windowProblem } = resolveWindow(config);
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
@@ -608,15 +631,20 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const base = {
     driverId: config.id, driverName: config.name, employmentType: config.employmentType, isOwner, range, window, uberDetail,
     days, targetMinutes: null as number | null, capacityMinutes, discrepancies,
+    ...(config.fullSalary ? { fullSalary: unavailable ? 'unavailable' as const : 'computed' as const } : {}),
     printed: {
       salaryRatio: config.salaryRatio, targetSalary: config.targetSalary, targetMonthlyHours: config.targetMonthlyHours,
-      maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, minSalary: config.minSalary, maxSalary: config.maxSalary,
+      maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, ...salaryBounds(config),
     },
   };
 
   if (config.status !== 'active') return notPlannedPlan(base, 'inactive', isOwner);
   if (config.planningEnabled === false) return notPlannedPlan(base, 'planning_disabled', isOwner);
-  const problems = [...range.problems, ...(windowProblem ? [windowProblem] : [])];
+  const problems = [
+    ...(unavailable ? ['full_salary_unavailable' as const] : []),
+    ...range.problems,
+    ...(windowProblem ? [windowProblem] : []),
+  ];
   if (!range.usable || problems.length > 0 || range.minHours == null) {
     return notPlannedPlan({ ...base, discrepancies: [{ kind: 'configuration_required', problems }, ...discrepancies] }, 'configuration_required', isOwner);
   }

@@ -7830,4 +7830,7 @@ export const ar: PartialDictionary = {
   'inc.invoice.warn.logoMissing': 'تعذر تحميل الشعار؛ أُنشئ ملف PDF بدونه.',
   'inc.invoice.warn.negativeTransfer': 'المبلغ المحوَّل سالب في سطر واحد على الأقل.',
   'inc.invoice.warn.unmatched': 'تشمل {count} من إدخالات Uber بدون سائق مرتبط.',
+  'simrides.cal.fullSalary.noFigures': '{name}: تم اختيار الراتب الكامل، لكن لا توجد أرقام من Uber لهذا الشهر. لا يمكن حساب الراتب، لذلك لم تتم جدولة السائق.',
+  'simrides.cal.fullSalary.noRate': '{name}: تم اختيار الراتب الكامل، لكن أجر الساعة غير مُدخل. فضلًا أدخله في صفحة السائقين (Fahrer). لم تتم جدولة السائق.',
+  'simrides.cal.error.noDriverPlannable': 'لم يمكن جدولة أي سائق. أسباب الراتب الكامل معروضة أعلاه؛ وللسائقين الآخرين فضلًا تحقق من أجر الساعة ونطاق الراتب. لم يُنشأ شيء.',
 };

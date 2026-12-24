@@ -2,7 +2,10 @@
 
 Last updated: **24.12.2026**
 
-- **24.12.2026 (latest): Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
+- **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
+  - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
+  - Unflagged drivers are unchanged: no golden moved, `FULL_MONTH_GENERATOR_VERSION` not bumped.
+- **24.12.2026: Umsatzrechnungen, a company's own numbered summary of its Uber income, as a PDF** (branch `feat/uber-revenue-invoice`, PR into `staging`; migration `20261224130000`; no data written, no `SCHEMA_EPOCH` bump, no host step, no edge function).
   - **What.** On Umsätze: create (week, month or free period; one row per week or one row), preview, issue, list, download, cancel. Numbers are gapless from a start number an administrator sets once.
   - **Waiting on the owner before any real invoice on production.** His answers to design decisions 1 (title "Rechnung"), 4 (issuable eight days after the period) and 5 (plain continuous number), and the Steuerberater's confirmation of the wording. The document shows no VAT amount, and "(Versteuert)" is over Uber's figure net of its commission.
   - **Not built.** The Excel file (waits for the Excel house style branch).
