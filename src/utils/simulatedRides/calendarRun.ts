@@ -2,6 +2,7 @@ import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
 import type { CompanySimulationSettings } from '../../lib/simulationSettingsClient';
 import type { WerkstattCheckRow } from '../constraintDecisionLog';
 import type { StructuredNote } from '../monatsplanungPhase3';
+import { toCents } from '../money';
 import { calcSalaryFromIncome } from '../salaryDue';
 import type { BaseSource } from './baseSelection';
 import type { DayRange } from './period';
@@ -109,12 +110,17 @@ export function shareSettingForRun(setting: ShareSetting | null, runSeed: number
  * The full computed salary of a driver planned on it, by the same rule as
  * `MonthlyPlanPage`: (Umsatz + Aktionen) × salary_ratio + Trinkgeld of the
  * business month. Null when no figures say what it is, never a silent zero.
+ * Rounded once, here, to whole cents, half away from zero (`toCents`): the
+ * formula gives 1.296,285 € for 2.345,67 € at 0,5 plus 123,45 €, and the
+ * Monatsabschluss prints, and the hours are derived from, 1.296,29 €.
  */
 function fullSalaryAmount(a: CalendarRunArgs, driverId: string): number | null {
   const basis = a.events.uber?.salaryIncome?.[driverId];
   if (!basis) return null;
   const { amountDue } = calcSalaryFromIncome({ ...basis, salaryRatio: a.events.facts.get(driverId)?.salary_ratio });
-  return amountDue > 0 ? amountDue : null;
+  if (!Number.isFinite(amountDue)) return null;
+  const cents = toCents(amountDue);
+  return cents > 0 ? cents / 100 : null;
 }
 
 /**
