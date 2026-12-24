@@ -6,7 +6,7 @@
  * thing the person at the button needs to know and cannot see.
  */
 import type { TranslationKey, TranslationVars } from '../i18n';
-import { ExportServiceError, type ExportFailureKind } from './exportService';
+import { ExportServiceError, type ExportFailureDetail, type ExportFailureKind } from './exportService';
 
 type Translate = (key: TranslationKey, vars?: TranslationVars) => string;
 
@@ -17,9 +17,30 @@ const REJECTION_REASONS: ReadonlySet<string> = new Set([
   'too_many_cells',
   'too_many_rows',
   'too_many_columns',
-  // A rollback put a version 1 service behind a tab that still speaks version 2.
-  'unsupported_version',
 ]);
+
+/**
+ * The service could not read the request at all, and a reload is the way out
+ * when the page and the service speak different contract versions. After a
+ * rollback the version 1 service checks its keys before its version, so a tab
+ * still on the new bundle is answered `invalid_payload`, not
+ * `unsupported_version`; `fetchWorkbook` marks such a request. A current service
+ * refusing a broken version 2 payload answers `invalid_payload` too, so the
+ * sentence says the request could not be read and only that the page may be out
+ * of date. A version 1 payload refused as `invalid_payload` keeps the general
+ * reason.
+ */
+function unreadableRequest({ code, requestBeyondVersion1 }: ExportFailureDetail): boolean {
+  return code === 'unsupported_version' || (code === 'invalid_payload' && requestBeyondVersion1 === true);
+}
+
+function reasonKey(detail: ExportFailureDetail): TranslationKey {
+  if (unreadableRequest(detail)) return 'export.reason.unreadableRequest';
+  const { code } = detail;
+  // Every code in REJECTION_REASONS has a key of this shape in all three
+  // dictionaries; exportFailureMessage.test.ts asserts it for each one.
+  return `export.reason.${code && REJECTION_REASONS.has(code) ? code : 'other'}` as TranslationKey;
+}
 
 const SIMPLE_MESSAGES: Partial<Record<ExportFailureKind, TranslationKey>> = {
   unreachable: 'export.error.unreachable',
@@ -30,10 +51,8 @@ const SIMPLE_MESSAGES: Partial<Record<ExportFailureKind, TranslationKey>> = {
 };
 
 function rejectionMessage(error: ExportServiceError, t: Translate): string {
-  const { code, sheet, row, column } = error.detail;
-  // Every code in REJECTION_REASONS has a key of this shape in both dictionaries;
-  // exportFailureMessage.test.ts asserts it for each one.
-  const reason = t(`export.reason.${code && REJECTION_REASONS.has(code) ? code : 'other'}` as TranslationKey);
+  const { sheet, row, column } = error.detail;
+  const reason = t(reasonKey(error.detail));
   if (sheet === undefined || row === undefined || column === undefined) {
     return t('export.error.rejected', { reason });
   }

@@ -8192,7 +8192,6 @@ export const de = {
   'simrides.cal.error.noOpenDay': 'Kein Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'export.reason.unsupported_version': 'diese Seite ist veraltet, bitte die Seite neu laden',
   'ui.export.letterhead.vatId':        'USt-IdNr. {id}',
   'ui.export.meta.createdOn':          'Erstellt am {date}',
   'ui.export.pageLabel':               'Seite {page} von {pages}',
@@ -8317,4 +8316,7 @@ export const de = {
   'simrides.field.from':                   'Von',
   'simrides.field.rangeHint':              'Ganzer Monat oder nur einige Tage davon.',
   'simrides.field.to':                     'Bis',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'export.reason.unreadableRequest': 'der Export-Dienst kann die Anfrage dieser Seite nicht lesen, womöglich ist die Seite veraltet; bitte laden Sie die Seite neu und versuchen Sie es erneut',
 } as const;
