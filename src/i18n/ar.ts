@@ -7830,4 +7830,11 @@ export const ar: PartialDictionary = {
   'tripExport.notWritten.simulatedWeek': 'في هذا الأسبوع رحلات محاكاة',
   'tripExport.notice.loadFailed': 'تعذّر التحقق من تسجيل كل الرحلات المصدَّرة من Reidey.',
   'tripExport.notice.title': 'رحلات صُدّرت من Reidey ولم تُسجَّل',
+  'noteTrips.empty.withheldTitle': 'لا يمكن ربط أي رحلة',
+  'noteTrips.withheld.one': 'سحبت Reidey رحلات عددها {count}، ولا يمكن ربطها من جديد.',
+  'noteTrips.withheld.other': 'سحبت Reidey رحلات عددها {count}، ولا يمكن ربطها من جديد.',
+  'tripExport.notice.reason.dayUploaded': 'رحلات في أيام لها سجل رحلات (Fahrtenbuch) مرفوع',
+  'tripExport.notice.reason.failed': 'فشل الحفظ، وستُعاد المحاولة',
+  'tripExport.notice.reason.notStorable': 'رحلات ببيانات ناقصة أو غير مقروءة',
+  'tripExport.notice.reason.simulatedWeek': 'رحلات في أسابيع فيها رحلات محاكاة',
 };

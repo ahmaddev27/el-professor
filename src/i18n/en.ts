@@ -8257,4 +8257,13 @@ export const en: PartialDictionary = {
   'tripExport.notWritten.simulatedWeek': 'This week holds simulated trips',
   'tripExport.notice.loadFailed':        'Whether all trips exported from Reidey were taken over could not be loaded.',
   'tripExport.notice.title':             'Trips exported from Reidey that were not taken over',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.withheldTitle':         'No trip can be linked',
+  'noteTrips.withheld.one':                'Reidey withdrew {count} trip. It cannot be newly linked.',
+  'noteTrips.withheld.other':              'Reidey withdrew {count} trips. They cannot be newly linked.',
+  'tripExport.notice.reason.dayUploaded':  'Trips on days with an uploaded Fahrtenbuch',
+  'tripExport.notice.reason.failed':       'Saving failed, it will be tried again',
+  'tripExport.notice.reason.notStorable':  'Trips with incomplete or unreadable data',
+  'tripExport.notice.reason.simulatedWeek': 'Trips in weeks that hold simulated trips',
 };
