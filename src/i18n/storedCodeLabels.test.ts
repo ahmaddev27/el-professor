@@ -51,6 +51,7 @@ import { FEATURE_LABEL_KEY } from '../pages/PlatformPlansPage';
 import { BILLING_STATUS_BADGE, BILLING_STATUS_LABEL_KEYS } from '../pages/SubscriptionBillingPage';
 import { APPROVAL_LOOK, STATUS_CFG as PLATFORM_COMPANY_STATUS, SUBSCRIPTION_LOOK } from '../components/admin/platformCompanyLook';
 import { UBER_PULL_OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
+import { TRIP_EXPORT_BADGE_KEYS, TRIP_EXPORT_NOTICE_KEYS } from '../utils/tripExports';
 import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
 import { INCOME_INVOICE_SPLIT_LABEL_KEYS, INCOME_INVOICE_STATUS_LABEL_KEYS } from '../utils/incomeInvoiceLabelKeys';
 
@@ -289,6 +290,17 @@ describe('every stored code has a word', () => {
     const copy: Record<string, string> = { ...UBER_PULL_OUTCOME_KEYS };
     delete copy.imported_with_gap;
     expect(missingFrom(Object.keys(copy), domainOf('uber_pull_runs_outcome_check'))).toEqual(['imported_with_gap']);
+  });
+
+  it('Reidey trip exports: every outcome has a sentence or needs none, every state a badge', () => {
+    expect(missingFrom(Object.keys(TRIP_EXPORT_NOTICE_KEYS), domainOf('partner_trip_exports_outcome_check'))).toEqual([]);
+    expect(missingFrom(Object.keys(TRIP_EXPORT_BADGE_KEYS), domainOf('partner_trip_exports_state_check'))).toEqual([]);
+  });
+
+  it('control: the export notice map without not_storable is caught', () => {
+    const copy: Record<string, string | null> = { ...TRIP_EXPORT_NOTICE_KEYS };
+    delete copy.not_storable;
+    expect(missingFrom(Object.keys(copy), domainOf('partner_trip_exports_outcome_check'))).toEqual(['not_storable']);
   });
 
   // One map since 06.12.2026: the Notes page's type list and the Fahrtenbuch's

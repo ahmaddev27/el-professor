@@ -8070,9 +8070,9 @@ export const de = {
   'fleet.activeCarsCount': '{count} aktive Fahrzeuge',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'imp.error.dayPulled':                  'Für diesen Tag liegen bereits per Uber-Abruf geladene Fahrten vor. Eine hochgeladene Datei darf sie nicht überschreiben; lade nur Tage hoch, die der Abruf nicht geladen hat.',
-  'imp.pull.badge':                       'Uber-Abruf',
-  'imp.pull.badge.title':                 'Von Reidey automatisch geladen, nicht hochgeladen',
+  'imp.error.dayPulled':                  'Für diesen Tag liegen bereits aus Reidey exportierte Fahrten vor. Eine hochgeladene Datei wird für diesen Tag abgelehnt; lade nur Tage hoch, für die keine Fahrten exportiert wurden.',
+  'imp.pull.badge':                       'Aus Reidey',
+  'imp.pull.badge.title':                 'Aus Reidey übernommen, nicht hochgeladen',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
 
@@ -8189,7 +8189,7 @@ export const de = {
   'simrides.cal.error.noRides':       'Für diesen Monat konnten keine Fahrten erzeugt werden. Bitte Fahrerplanung, Fahrzeuge und Notizen prüfen. Es wurde nichts erzeugt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.error.noOpenDay': 'Kein Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
+  'simrides.cal.error.noOpenDay': 'Kein Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Reidey): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'ui.export.letterhead.vatId':        'USt-IdNr. {id}',
@@ -8307,7 +8307,7 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.error.noDriverPlannableRange': 'Für die gewählten Tage konnte kein Fahrer eingeplant werden. Die Gründe stehen darüber. Es wurde nichts erzeugt.',
-  'simrides.cal.error.noOpenDayRange':     'In den gewählten Tagen gibt es keinen Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Uber-Abruf): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
+  'simrides.cal.error.noOpenDayRange':     'In den gewählten Tagen gibt es keinen Tag zum Simulieren: Echte Fahrten werden nie überschrieben, und Tage ohne Uber-Einnahmen werden nicht simuliert. Fahrertage mit echten Fahrten (Import oder Reidey): {realTrips} · ohne Uber-Einnahmen: {noUber} · aus anderen Gründen gesperrt (Wochentag, Abwesenheit, Arbeitszeitfenster): {other}. Die echten Fahrten stehen im Fahrtenbuch unter Dokumente. Es wurde nichts erzeugt.',
   'simrides.cal.error.range':              'Die gewählten Tage liegen nicht in diesem Monat. Es wurde nichts erzeugt.',
   'simrides.cal.range.crossing':           'Uber-Wochenwerte, die über die gewählten Tage hinausreichen, werden nicht mitgerechnet: {names}.',
   'simrides.cal.range.hoursNote':          'Nur {from} bis {to}: Die Stunden jedes Fahrers kommen allein aus seinen Uber-Einnahmen dieser Tage (Gehalt geteilt durch Stundenlohn). Min- und Max-Gehalt der Fahrerseite werden hier nicht verwendet.',
@@ -8323,4 +8323,12 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.range.handCrossing':  'Von Hand erfasste Wochen, die über die gewählten Tage hinausreichen, werden nicht mitgerechnet: {names}.',
   'simrides.cal.range.notComputable': '{name}: Für die gewählten Tage liegen Einnahmen vor, aber daraus ist kein Gehalt berechenbar (nur eine Woche über den Rand der Tage, ein Betrag von 0 oder weniger, oder ein abweichender Fahrername). Der Fahrer wurde nicht eingeplant.',
+  'tripExport.badge.exported':           'Aus Reidey',
+  'tripExport.badge.withdrawn':          'Von Reidey zurückgezogen',
+  'tripExport.notWritten.dayUploaded':   'Dieser Tag hat bereits ein hochgeladenes Fahrtenbuch',
+  'tripExport.notWritten.failed':        'Beim Speichern ist ein Fehler aufgetreten; es wird erneut versucht',
+  'tripExport.notWritten.notStorable':   'Die Angaben der Fahrt sind unvollständig oder unlesbar und können nicht gespeichert werden',
+  'tripExport.notWritten.simulatedWeek': 'In dieser Woche liegen simulierte Fahrten',
+  'tripExport.notice.loadFailed':        'Ob alle aus Reidey exportierten Fahrten übernommen wurden, konnte nicht geladen werden.',
+  'tripExport.notice.title':             'Aus Reidey exportierte Fahrten, die nicht übernommen wurden',
 } as const;

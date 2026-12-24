@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileSearch } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import FahrtenbuchTripsView from '../components/FahrtenbuchTripsView';
+import { TripExportNotice } from '../components/TripExportNotice';
 import type { DriverOption, CarOption } from '../components/FahrtenbuchImportModal';
 import { supabase } from '../lib/supabase';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
@@ -62,6 +63,7 @@ const FahrtenbuchPage: React.FC = () => {
           ) : undefined
         }
       />
+      <TripExportNotice companyId={companyId} />
       <FahrtenbuchTripsView drivers={drivers} cars={cars} />
     </div>
   );
