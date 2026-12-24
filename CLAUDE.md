@@ -794,7 +794,8 @@ Rules that are easy to undo:
   - **The three writers refuse every platform context first** (42501, `platform_session_not_allowed`), as the Gehaltsquittung functions do. Issue asks `current_role_permits('income', true)`; cancel and start number ask `is_company_admin()`. Client roles hold SELECT only on the three tables, and they are in the backup.
   - **The letterhead is snapshotted at issue**: legal name, else the settings name unless it is the column default 'Y&A Mobility' (another customer's name), else `companies.name`. The logo is stored as a path, so a re-print shows the file that is there now.
   - **The PDF is German in every language and carries the company's brand only.** No El-Professor mark in text, metadata or file name (a test fails on it).
-  - **Open:** no Excel file yet; real invoices on production wait on the owner's decisions on title, correction window and number format, and on the Steuerberater.
+  - **The Excel is the same document** (`excelPayload.ts`, the export service's house style): figures, rows, number and letterhead come from `buildIncomeInvoiceDocument`, never a second reading. `deploy/export-service/tests/fixtures/income_invoice.json` pins the browser's payload for the pytest.
+  - **Open:** real invoices on production wait on the owner's decisions on title, correction window and number format, and on the Steuerberater.
 
 ## Known defects and sharp edges
 

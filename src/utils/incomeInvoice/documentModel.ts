@@ -1,16 +1,18 @@
 /**
- * What the PDF draws, built from a stored invoice document alone: every figure is
+ * What the PDF draws and the Excel carries, built from a stored invoice document alone: every figure is
  * the snapshot taken at issue, never a fresh read of `income`.
  */
 import { formatDate, formatEuroCents } from '../../components/ui/format';
 import { deriveColumns, sumFigures, type InvoiceColumns } from './columns';
 import * as text from './documentText';
 import { invoiceFileName } from './fileName';
-import type { InvoiceFigures, InvoiceLetterhead, IssuedInvoice } from './types';
+import type { InvoiceFigures, InvoiceLetterhead, InvoiceRow, IssuedInvoice } from './types';
 
 export interface DocumentLine {
   /** Date range, five money cells, invoice number. */
   cells: string[];
+  /** The five money cells as the integer cents they were written from. */
+  cents: number[];
   cancelled: boolean;
 }
 
@@ -24,17 +26,32 @@ export interface InvoiceDocumentModel {
   rows: DocumentLine[];
   /** Live rows only. */
   totals: string[];
+  totalsCents: number[];
   issuedLine: string;
   footnote: string;
   issuedAt: Date;
   fileName: string;
 }
 
-const moneyCells = (columns: InvoiceColumns): string[] => [
+const moneyColumns = (columns: InvoiceColumns): number[] => [
   columns.bar, columns.transferred, columns.tips, columns.transferTotal, columns.totalExclTips,
-].map(formatEuroCents);
+];
 
-const moneyOf = (figures: InvoiceFigures): string[] => moneyCells(deriveColumns(figures));
+const centsOf = (figures: InvoiceFigures): number[] => moneyColumns(deriveColumns(figures));
+
+function documentLine(row: InvoiceRow): DocumentLine {
+  const cents = centsOf(row);
+  const cancelled = row.status === 'cancelled';
+  return {
+    cancelled,
+    cents,
+    cells: [
+      text.periodText(formatDate(row.start), formatDate(row.end)),
+      ...cents.map(formatEuroCents),
+      cancelled ? text.cancelledNumber(row.number) : String(row.number),
+    ],
+  };
+}
 
 const letterheadLines = (head: InvoiceLetterhead): string[] => [
   head.streetLine,
@@ -51,6 +68,7 @@ export const berlinDate = (instant: string): string =>
 
 export function buildIncomeInvoiceDocument(invoice: IssuedInvoice): InvoiceDocumentModel {
   const rows = [...invoice.rows].sort((a, b) => a.number - b.number);
+  const totalsCents = centsOf(sumFigures(rows.filter(row => row.status !== 'cancelled')));
   return {
     companyName: invoice.letterhead.name,
     letterheadLines: letterheadLines(invoice.letterhead),
@@ -58,15 +76,9 @@ export function buildIncomeInvoiceDocument(invoice: IssuedInvoice): InvoiceDocum
     periodLine: text.periodLine(formatDate(invoice.periodFrom), formatDate(invoice.periodTo)),
     subtitle: text.INVOICE_SUBTITLE,
     headers: text.INVOICE_HEADERS,
-    rows: rows.map(row => ({
-      cancelled: row.status === 'cancelled',
-      cells: [
-        text.periodText(formatDate(row.start), formatDate(row.end)),
-        ...moneyOf(row),
-        row.status === 'cancelled' ? text.cancelledNumber(row.number) : String(row.number),
-      ],
-    })),
-    totals: moneyOf(sumFigures(rows.filter(row => row.status !== 'cancelled'))),
+    rows: rows.map(documentLine),
+    totals: totalsCents.map(formatEuroCents),
+    totalsCents,
     issuedLine: text.issuedLine(berlinDate(invoice.issuedAt)),
     footnote: text.INVOICE_FOOTNOTE,
     issuedAt: new Date(invoice.issuedAt),

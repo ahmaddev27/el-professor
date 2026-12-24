@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "letterhead": {
+    "lines": [
+      {
+        "role": "name",
+        "text": "Muster Fahrdienst GmbH"
+      },
+      {
+        "role": "line",
+        "text": "Musterweg 1"
+      },
+      {
+        "role": "line",
+        "text": "12345 Musterstadt"
+      },
+      {
+        "role": "line",
+        "text": "E-Mail: buero@example.com"
+      },
+      {
+        "role": "line",
+        "text": "USt-IdNr.: DE000000000"
+      }
+    ]
+  },
+  "pageLabel": "Seite {page} / {pages}",
+  "sheets": [
+    {
+      "name": "Rechnung",
+      "layout": "table",
+      "title": "Rechnung",
+      "subtitle": "( Die Rechnung wurde laut dem Dashboard erstellt )",
+      "meta": [
+        "Zeitraum: 05.01.2026 bis 25.01.2026",
+        "Erstellt am 03.02.2026"
+      ],
+      "columns": [
+        {
+          "header": "Datum (von ... bis ...)",
+          "kind": "text"
+        },
+        {
+          "header": "Vom Rechnungsbetrag Bar erhalten",
+          "kind": "money"
+        },
+        {
+          "header": "Vom Rechnungsbetrag überwiesen",
+          "kind": "money"
+        },
+        {
+          "header": "Überwiesene Trinkgelder (Unversteuert)",
+          "kind": "money"
+        },
+        {
+          "header": "Überweisungssumme",
+          "kind": "money"
+        },
+        {
+          "header": "Gesamtbetrag ohne Trinkgeld (Versteuert)",
+          "kind": "money"
+        },
+        {
+          "header": "Rechnungsnummer",
+          "kind": "text"
+        }
+      ],
+      "rows": [
+        [
+          "05.01.2026 bis 11.01.2026",
+          226.26,
+          437.93,
+          28,
+          465.93,
+          664.19,
+          "100"
+        ],
+        [
+          "12.01.2026 bis 18.01.2026",
+          226.26,
+          437.93,
+          28,
+          465.93,
+          664.19,
+          "101 (storniert)"
+        ],
+        [
+          "19.01.2026 bis 25.01.2026",
+          226.26,
+          437.93,
+          28,
+          465.93,
+          664.19,
+          "102"
+        ]
+      ],
+      "totals": {
+        "label": "Summe",
+        "cells": [
+          null,
+          452.52,
+          875.86,
+          56,
+          931.86,
+          1328.38,
+          null
+        ]
+      },
+      "notes": [
+        "Ein Tag umfasst den Zeitraum von 04:00 Uhr bis 04:00 Uhr des Folgetags."
+      ]
+    }
+  ]
+}
