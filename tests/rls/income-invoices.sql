@@ -1,6 +1,6 @@
 /*
-  Umsatzrechnungen (20261224130000, 20261224140000): the three tables, the preview and the
-  three writers.
+  Umsatzrechnungen (20261224130000, 20261224140000, 20261224150000): the three tables, the
+  preview and the three writers.
 
   What this file proves, in order:
     1. no client role writes any of the three tables, and another company
@@ -13,7 +13,10 @@
     7. an issued row is immutable for the owner too, and a company's hard
        delete still runs;
     8. a platform context, either mode, is refused before anything is read;
-    9. a mutation control for the refusals that a later edit is likely to lose.
+    9. a mutation control for the refusals that a later edit is likely to lose;
+   10. an unfinished rebuild still holds the period while the platform has
+       paused the pull or no live credential is left, with a control that
+       restates the old body, which let both open it.
 
   Runs inside BEGIN ... ROLLBACK. Every date is relative to today.
 */
@@ -133,6 +136,22 @@ CREATE OR REPLACE FUNCTION _ii_next() RETURNS bigint
 LANGUAGE sql AS $$
   SELECT next_number FROM income_invoice_series WHERE company_id = 'c0000000-0000-4000-8000-00000000000a'
 $$;
+
+/* Section 10: the history word the preview gives the second week, and what an
+   issue over the days after it answers. Leaves no claims behind. */
+CREATE OR REPLACE FUNCTION _ii_history_holds(p_desc text, p_history text, p_issue text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  editor_a uuid := 'a0000000-0000-4000-8000-000000000002';
+  m date := _ii_monday();
+BEGIN
+  PERFORM _ii_eq(p_desc || ': the preview',
+    _ii_json(editor_a, _ii_preview_sql(m + 7, m + 13, 'single')) ->> 'history', p_history);
+  PERFORM _ii_eq(p_desc || ': the issue',
+    _ii_call(editor_a, _ii_issue_sql(gen_random_uuid(), m + 14, m + 19, 'single',
+      _ii_expected(m + 14, m + 19, 'single'))), p_issue);
+  PERFORM _ii_nobody();
+END $$;
 
 -- ─── fixtures ───────────────────────────────────────────────────────────────
 
@@ -440,6 +459,94 @@ BEGIN
                    ((now() AT TIME ZONE 'Europe/Berlin') - interval '6 hours')::date - 7, 'single'))),
     'no_uber_rows');
   EXECUTE v_def;
+END $$;
+
+-- ─── 10. a paused pull or a lost credential, with a rebuild unfinished ──────
+--
+-- A pause stops the job, not the plan: the job takes the unapplied weeks up
+-- again once the company is listed again, so the period stays held throughout.
+-- Section 9's credential is still live here.
+
+DO $$
+DECLARE
+  co_a       uuid := 'c0000000-0000-4000-8000-00000000000a';
+  admin_a    uuid := 'a0000000-0000-4000-8000-000000000001';
+  m          date := _ii_monday();
+  v_approval bigint;
+  v_cred     uuid;
+  v_def      text;
+  c_new      CONSTANT text := 'IF NOT FOUND OR v_plan.finished_at IS NOT NULL THEN';
+  c_old      CONSTANT text := 'IF NOT FOUND OR v_plan.finished_at IS NOT NULL'
+                              || ' OR app_private.uber_history_eligible(v_company) IS NOT TRUE THEN';
+BEGIN
+  PERFORM _ii_nobody();
+  -- The row platform_uber_pull_set_paused writes for a pause.
+  INSERT INTO public.uber_pull_schedules (company_id, enabled) VALUES (co_a, false)
+  ON CONFLICT (company_id) DO UPDATE SET enabled = false;
+  PERFORM _ii_eq('10 the pause makes the company ineligible',
+    app_private.uber_history_eligible(co_a), false);
+
+  -- A rebuild that has not measured yet.
+  INSERT INTO app_private.uber_history_plans (company_id, had_uber_rows) VALUES (co_a, false);
+  PERFORM _ii_history_holds('10 paused, a rebuild not yet measured', 'open', 'history_open');
+  DELETE FROM app_private.uber_history_plans WHERE company_id = co_a;
+
+  -- The administrator approved three weeks, and none of them is applied yet.
+  INSERT INTO app_private.uber_history_approvals
+    (company_id, plan_created_at, approved_at, approved_by, approval_note, fingerprint, weeks)
+  VALUES (co_a, now(), now(), admin_a, 'Kit', md5('ii-report') || md5('ii-report'), 3)
+  RETURNING id INTO v_approval;
+  INSERT INTO app_private.uber_history_plans
+    (company_id, had_uber_rows, measured_at, oldest_day, stage_end,
+     approved_at, approval_note, approved_by, approval_id)
+  VALUES (co_a, true, now(), m, m + 20, now(), 'Kit', admin_a, v_approval);
+  INSERT INTO app_private.uber_history_weeks (company_id, monday, approval_id, approved_hash, approved_moves)
+  SELECT co_a, w, v_approval, md5('ii-week') || md5('ii-week'), true
+    FROM unnest(ARRAY[m, m + 7, m + 14]) AS w;
+  PERFORM _ii_history_holds('10 paused, approved weeks not yet applied', 'open', 'history_open');
+
+  -- The platform resumes the pull.
+  UPDATE public.uber_pull_schedules SET enabled = true WHERE company_id = co_a;
+  PERFORM _ii_eq('10 control: the resume makes the company eligible again',
+    app_private.uber_history_eligible(co_a), true);
+  PERFORM _ii_history_holds('10 resumed', 'open', 'history_open');
+
+  -- No live credential is left.
+  UPDATE app_private.partner_credentials SET disabled_at = now()
+   WHERE company_id = co_a AND partner = 'reidey' AND disabled_at IS NULL
+  RETURNING id INTO v_cred;
+  PERFORM _ii_eq('10 the lost credential makes the company ineligible',
+    app_private.uber_history_eligible(co_a), false);
+  PERFORM _ii_history_holds('10 no live credential', 'open', 'history_open');
+
+  -- Control: the plan's own state still frees the period.
+  UPDATE app_private.uber_history_plans SET finished_at = now() WHERE company_id = co_a;
+  PERFORM _ii_history_holds('10 control: a finished plan holds nothing', 'none', 'no_uber_rows');
+  UPDATE app_private.uber_history_plans SET finished_at = NULL WHERE company_id = co_a;
+
+  -- Control: the old body of 20261224140000 let both open the period.
+  v_def := pg_get_functiondef('public.income_invoice_history_state(date)'::regprocedure);
+  IF position(c_new IN v_def) = 0 THEN
+    RAISE EXCEPTION 'FAIL: the old-body control matches nothing';
+  END IF;
+  EXECUTE replace(v_def, c_new, c_old);
+  PERFORM _ii_history_holds('10 control: the old body frees the period without a credential',
+    'none', 'no_uber_rows');
+  UPDATE app_private.partner_credentials SET disabled_at = NULL WHERE id = v_cred;
+  UPDATE public.uber_pull_schedules SET enabled = false WHERE company_id = co_a;
+  PERFORM _ii_history_holds('10 control: the old body frees the period during a pause',
+    'none', 'no_uber_rows');
+  UPDATE public.uber_pull_schedules SET enabled = true WHERE company_id = co_a;
+  PERFORM _ii_history_holds('10 control: the old body held it only while pulled',
+    'open', 'history_open');
+  EXECUTE v_def;
+  UPDATE public.uber_pull_schedules SET enabled = false WHERE company_id = co_a;
+  PERFORM _ii_history_holds('10 the restored body holds it during the pause again',
+    'open', 'history_open');
+
+  DELETE FROM app_private.uber_history_plans WHERE company_id = co_a;
+  DELETE FROM app_private.uber_history_approvals WHERE company_id = co_a;
+  DELETE FROM public.uber_pull_schedules WHERE company_id = co_a;
 END $$;
 
 -- ─── the company's hard delete still runs ───────────────────────────────────
