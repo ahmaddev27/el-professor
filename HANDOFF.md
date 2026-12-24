@@ -2,6 +2,9 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): three review fixes to Umsatzrechnungen** (branch `feat/uber-revenue-invoice`, a second PR into `staging` after #566; migration `20261224140000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
+  - The history state is read per week; a wholly cancelled document answers `request_cancelled` instead of replaying; a lost answer whose issue committed refreshes the list.
+  - `tests/rls/income-invoices.sql` covers the first two and runs in CI only.
 - **24.12.2026 (latest): operational Excel exports have a house style again (contract version 2; branch `feat/excel-house-style`, into `staging`).** No migration, no new dependency. `exportTableToExcel` / `exportSheetsToExcel` now send typed tables and the export service draws them, with the customer company's own letterhead and no El-Professor mark. Version 1 is unchanged (old tabs, Fahrtenanalyse report). A rollback makes a new tab say "reload" and write no file. Not switched: Fahrtenanalyse report, the two Monatsplanung previews, Fahrerübersicht. **Open after deploy:** open one file in Excel by eye, and measure a large styled export's memory and time on staging.
 - **24.12.2026 (latest): the note-trips dialog says when its filter hides rides** (branch `fix/note-trip-early-morning`, into `staging`; UI and three dictionaries, no migration).
   - **Report.** A ride around 04:00 was not offered in the dialog.
