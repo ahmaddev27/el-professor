@@ -19,13 +19,14 @@ import {
 } from './uber-pull-delivery.ts';
 import { getWithinTimeout, mayReachNextCompany } from './uber-trips-core.ts';
 import {
-  feedUrl, readApplyAnswer, readFeedAnswer, syncCompany,
+  feedUrl, orderByStaleness, readApplyAnswer, readFeedAnswer, syncCompany,
   type CompanyResult, type FeedCursor, type FeedError, type FeedPorts,
 } from './trip-exports-core.ts';
 
 const FN = 'notify-expiries';
 const LOG_CONTEXT = { purpose: 'trip_exports' };
 const PARTNER = 'reidey';
+const ID_CHUNK = 100;
 
 export type TripExportsRunMode = 'dry_run' | 'send';
 
@@ -96,7 +97,19 @@ async function listCompanies(admin: SupabaseClient): Promise<string[]> {
     for (const row of rows) ids.push(row.company_id);
     if (rows.length < PAGE_SIZE) break;
   }
-  return ids;
+  return orderByStaleness(ids, await loadLastOk(admin, ids));
+}
+
+/** Read in chunks: one answer is capped at 1000 rows and the filter travels in the URL. */
+async function loadLastOk(admin: SupabaseClient, ids: string[]): Promise<Map<string, string | null>> {
+  const lastOk = new Map<string, string | null>();
+  for (let from = 0; from < ids.length; from += ID_CHUNK) {
+    const { data, error } = await admin.from('partner_trip_export_cursors')
+      .select('company_id, last_ok_at').in('company_id', ids.slice(from, from + ID_CHUNK));
+    if (error) throw error;
+    for (const row of data ?? []) lastOk.set(row.company_id, row.last_ok_at);
+  }
+  return lastOk;
 }
 
 async function runCompany(
@@ -105,8 +118,10 @@ async function runCompany(
   const token = await openToken(ctx, companyId);
   if (token.value === null) {
     const problem = token.problem ?? 'failed';
-    if (problem !== 'failed') await recordError(ctx.admin, companyId, problem);
-    return { pages: 0, entries: 0, outcomes: {}, stopped: problem === 'failed' ? 'apply_failed' : problem };
+    // Our own fault (no key, RPC or cipher error): thrown so the run counts and logs it.
+    if (problem === 'failed') throw new Error('the partner token could not be opened');
+    await recordError(ctx.admin, companyId, problem);
+    return { pages: 0, entries: 0, outcomes: {}, stopped: problem };
   }
   const cursor = await loadCursor(ctx.admin, companyId);
   return syncCompany(portsOf(ctx, companyId, token.value, mayContinue), cursor);

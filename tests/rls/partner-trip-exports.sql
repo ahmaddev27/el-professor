@@ -345,6 +345,10 @@ DECLARE
   t fahrtenbuch_trips; v_plan uuid; v_block uuid; v_free boolean;
   m int := extract(month FROM p_day); y int := extract(year FROM p_day);
 BEGIN
+  -- These two hang on the month's import, so a row an earlier run of the probe
+  -- left would keep the free trip too and the control would measure nothing.
+  DELETE FROM historical_reconciliations WHERE company_id = _pte_co() AND month = m AND year = y;
+  DELETE FROM historical_wh_saved_plans WHERE company_id = _pte_co() AND month = m AND year = y;
   PERFORM _pte_send(_pte_co(),
     jsonb_set(_pte_exported(u, p_day), '{trip,driver_first_name}', '"Nina"'),
     jsonb_set(_pte_exported(u_free, p_day), '{trip,driver_first_name}', '"Nina"'));
@@ -524,7 +528,8 @@ SELECT _pte_control('cursor comparison', ARRAY['public.partner_trip_exports_appl
 SELECT _pte_control('company term of the delete', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
   'WHERE company_id = p_company_id AND uber_trip_uuid = p_uuid;', 'WHERE uber_trip_uuid = p_uuid;', '_pte_p_company');
 SELECT _pte_control('live link check', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
-  'AND l.removed_at IS NULL) THEN', 'AND false) THEN', '_pte_p_linked');
+  'AND l.removed_at IS NULL) THEN', 'AND false) THEN', '_pte_p_linked',
+  'probe raised 23503');
 SELECT _pte_control('in use check', ARRAY['app_private.partner_trip_export_withdraw(uuid, uuid, boolean, uuid)'],
   'IF app_private.partner_trip_export_in_use(v_trip) THEN', 'IF false THEN', '_pte_p_in_use');
 SELECT _pte_control('day_uploaded is not retried', ARRAY[

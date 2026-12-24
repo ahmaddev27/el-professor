@@ -195,6 +195,18 @@ export async function syncCompany(ports: FeedPorts, start: FeedCursor): Promise<
   }
 }
 
+/**
+ * Never read first, then the longest since a good run: a run that stops at its
+ * budget must not leave the same companies out every tick.
+ */
+export function orderByStaleness(ids: string[], lastOk: ReadonlyMap<string, string | null>): string[] {
+  const age = (id: string): number => {
+    const at = lastOk.get(id);
+    return at ? Date.parse(at) : 0;
+  };
+  return [...ids].sort((a, b) => age(a) - age(b) || a.localeCompare(b));
+}
+
 /** The RPC's jsonb answer. Anything unexpected is a failed apply. */
 export function readApplyAnswer(data: unknown): ApplyAnswer {
   if (!isObject(data)) return { kind: 'failed' };

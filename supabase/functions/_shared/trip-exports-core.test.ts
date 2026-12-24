@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FEED_LIMIT, feedUrl, parseFeedBody, readApplyAnswer, readFeedAnswer, syncCompany,
+  FEED_LIMIT, feedUrl, orderByStaleness, parseFeedBody, readApplyAnswer, readFeedAnswer, syncCompany,
   type ApplyAnswer, type FeedAnswer, type FeedCursor, type FeedEntry, type FeedPorts,
 } from './trip-exports-core.ts';
 
@@ -69,6 +69,20 @@ describe('parseFeedBody', () => {
     ['a trip that is another trip', [exported(5, { trip: trip(7) })]],
   ])('refuses the whole page for %s', (_name, entries) => {
     expect(parseFeedBody(body(entries), 4)).toBeNull();
+  });
+
+  it('refuses one trip twice in two spellings', () => {
+    const id = 'abcdef00-0000-4000-8000-000000000001';
+    const twice = [
+      { seq: 5, state: 'withdrawn', uber_trip_uuid: id },
+      { seq: 6, state: 'withdrawn', uber_trip_uuid: id.toUpperCase() },
+    ];
+    expect(parseFeedBody(body(twice), 4)).toBeNull();
+  });
+
+  it('reads the ledger in lower case, so its spelling never makes it new', () => {
+    const ledger = 'abcdef00-0000-4000-8000-000000000002';
+    expect(parseFeedBody(body([], { ledger_uuid: ledger.toUpperCase() }), 4)?.ledgerUuid).toBe(ledger);
   });
 
   it('refuses more entries than were asked for', () => {
@@ -153,6 +167,42 @@ describe('syncCompany', () => {
     expect(result).toEqual({ pages: 2, entries: FEED_LIMIT + 1, outcomes: { written: FEED_LIMIT + 1 }, stopped: null });
   });
 
+  it('takes the next page from the sequence the database answered, not the page', async () => {
+    const committed: ApplyAnswer = { kind: 'applied', lastSeq: 900, outcomes: {} };
+    const { fake, log } = ports([page(LEDGER, full(10)), page(LEDGER, [])], committed);
+    await syncCompany(fake, at(10));
+    expect(log.asked).toEqual([10, 900]);
+  });
+
+  it('takes any ledger on the first read, without asking twice', async () => {
+    const { fake, log } = ports([page(OTHER_LEDGER, [1])]);
+    await syncCompany(fake, at(0, null));
+    expect(log.asked).toEqual([0]);
+    expect(log.applied).toEqual([0]);
+  });
+
+  it('takes a new ledger at sequence zero without asking twice', async () => {
+    const { fake, log } = ports([page(OTHER_LEDGER, [1])]);
+    await syncCompany(fake, at(0, LEDGER));
+    expect(log.asked).toEqual([0]);
+  });
+
+  it('a cursor-ahead refusal carries no ledger and applies nothing when the retry fails', async () => {
+    const refused = readFeedAnswer({
+      kind: 'answer', status: 422, ok: false, bodyReadable: true,
+      body: { message: 'The cursor is ahead of the ledger.', reason: 'cursor_ahead' },
+    }, 10);
+    const { fake, log } = ports([refused, { ok: false, error: 'partner_unavailable' }]);
+    expect((await syncCompany(fake, at(10))).stopped).toBe('partner_unavailable');
+    expect(log).toEqual({ asked: [10, 0], applied: [], errors: ['partner_unavailable'] });
+  });
+
+  it('a cursor refused at sequence zero is not asked again', async () => {
+    const { fake, log } = ports([{ ok: false, error: 'cursor_ahead' }, page(OTHER_LEDGER, [1])]);
+    expect((await syncCompany(fake, at(0, LEDGER))).stopped).toBe('cursor_ahead');
+    expect(log.asked).toEqual([0]);
+  });
+
   it('applies an empty page, where the database retries failed days', async () => {
     const { fake, log } = ports([page(LEDGER, [])]);
     await syncCompany(fake, at(10));
@@ -199,5 +249,14 @@ describe('syncCompany', () => {
     expect((await syncCompany(fake, at(0))).stopped).toBe(stopped);
     expect(log.errors).toEqual(errors);
     expect(log.asked).toEqual([0]);
+  });
+});
+
+describe('orderByStaleness', () => {
+  it('puts never-read companies first, then the longest without a good run', () => {
+    const lastOk = new Map<string, string | null>([
+      ['a', '2026-12-24T10:00:00+00:00'], ['b', null], ['c', '2026-12-23T10:00:00+00:00'],
+    ]);
+    expect(orderByStaleness(['a', 'b', 'c', 'd'], lastOk)).toEqual(['b', 'd', 'c', 'a']);
   });
 });
