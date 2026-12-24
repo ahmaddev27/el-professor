@@ -12,6 +12,7 @@ import { CheckCircle, AlertTriangle, XCircle, RefreshCw, ShieldAlert } from 'luc
 import { Alert, Badge, Button, Card, EmptyState, LtrFigure, PageHeader, cn } from '../components/ui';
 import { useTranslation } from '../contexts/LanguageContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
+import { fetchAllPaginated, type PaginatedFetchError } from '../utils/fetchAllPaginated';
 import type { TranslationKey } from '../i18n';
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -260,18 +261,24 @@ export default function AbnahmeDiagnosticPage() {
       }
 
       // ── 2. Load all trips for this planning run ────────────────────────────
-      const { data: tripsRaw, error: tripsErr } = await supabase
-        .from('fahrtenbuch_trips')
-        .select('id, trip_date, start_time, end_time, actual_work_minutes, assigned_driver_id, assigned_driver_name, assignment_block_id, assignment_planning_run_id, is_canceled, plausibility_status, original_driver_name')
-        .eq('assignment_planning_run_id', STABLE_RUN_ID)
-        .order('trip_date', { ascending: true })
-        .order('start_time', { ascending: true });
-
-      if (tripsErr) {
-        criticalErrors.push(t('diag.errTripQueryFailed', { message: tripsErr.message }));
+      let trips: RawTrip[] = [];
+      try {
+        trips = await fetchAllPaginated<RawTrip>((from, to) =>
+          supabase
+            .from('fahrtenbuch_trips')
+            .select('id, trip_date, start_time, end_time, actual_work_minutes, assigned_driver_id, assigned_driver_name, assignment_block_id, assignment_planning_run_id, is_canceled, plausibility_status, original_driver_name')
+            .eq('assignment_planning_run_id', STABLE_RUN_ID)
+            .order('trip_date', { ascending: true })
+            .order('start_time', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to),
+        );
+      } catch (e) {
+        // The database's own words, as before paging; only the row ceiling has none.
+        const { message, messageVars } = e as PaginatedFetchError;
+        criticalErrors.push(t('diag.errTripQueryFailed', { message: String(messageVars?.cause ?? message) }));
       }
 
-      const trips: RawTrip[] = (tripsRaw ?? []) as RawTrip[];
       const nonCanceled = trips.filter(trip => !trip.is_canceled);
       const totalTrips = trips.length;
 
