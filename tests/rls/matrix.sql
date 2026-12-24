@@ -4507,6 +4507,14 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('fahrtenbuch_uber_trips_apply(no trips)',
      $q$SELECT fahrtenbuch_uber_trips_apply({co}, DATE '2026-12-01', DATE '2026-12-01', ARRAY[]::date[], '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
+    -- The exported-trips job's two doors (20261225100000): service_role alone.
+    -- Behaviour: tests/rls/partner-trip-exports.sql.
+    ('partner_trip_exports_apply(empty page)',
+     $q$SELECT partner_trip_exports_apply({co}, gen_random_uuid(), 0, '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    ('partner_trip_exports_fetch_failed(refused)',
+     $q$SELECT partner_trip_exports_fetch_failed({co}, 'partner_refused')::text$q$,
+     'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
     -- active drivers with no person looking. Behaviour: tests/rls/driver-defaults.sql.

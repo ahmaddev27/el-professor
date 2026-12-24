@@ -12,8 +12,17 @@
 \set ON_ERROR_STOP on
 
 CREATE SCHEMA _ptx;
-CREATE EXTENSION dblink WITH SCHEMA _ptx;
-SET search_path = public, _ptx;
+-- An earlier file may already have installed dblink, in a schema of its own.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'dblink') THEN
+    CREATE SCHEMA IF NOT EXISTS _ptx_dblink;
+    CREATE EXTENSION dblink WITH SCHEMA _ptx_dblink;
+  END IF;
+  PERFORM set_config('search_path', 'public, _ptx, ' ||
+    (SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+      WHERE e.extname = 'dblink'), false);
+END $$;
 
 CREATE TABLE _ptx.results (ord serial, what text, ok boolean, note text);
 
@@ -21,7 +30,7 @@ CREATE FUNCTION _ptx.ok(p_what text, p_ok boolean, p_note text DEFAULT NULL) RET
 LANGUAGE sql AS $$ INSERT INTO _ptx.results (what, ok, note) VALUES (p_what, p_ok IS TRUE, p_note) $$;
 
 CREATE FUNCTION _ptx.open(p_name text, p_role text) RETURNS int
-LANGUAGE plpgsql SET search_path = public, _ptx AS $$
+LANGUAGE plpgsql AS $$
 DECLARE v_pid int;
 BEGIN
   -- A server with no Unix socket is reached over TCP, as vehicle-day-two-sessions does.
@@ -52,7 +61,7 @@ END $$;
 
 -- What the sent statement answered: its first column, or the error.
 CREATE FUNCTION _ptx.result(p_name text) RETURNS text
-LANGUAGE plpgsql SET search_path = public, _ptx AS $$
+LANGUAGE plpgsql AS $$
 DECLARE v_out text;
 BEGIN
   FOR i IN 1..200 LOOP
@@ -99,7 +108,7 @@ END $$;
 
 -- A trip written and committed, with a note that is not linked to it yet.
 CREATE FUNCTION _ptx.arrange(p_uuid uuid, p_note uuid) RETURNS text
-LANGUAGE plpgsql SET search_path = public, _ptx AS $$
+LANGUAGE plpgsql AS $$
 DECLARE v_answer jsonb;
 BEGIN
   PERFORM _ptx.open('arrange', 'service_role');
@@ -121,7 +130,7 @@ $$;
 
 -- The link is inserted first and not committed; the withdrawal arrives.
 CREATE FUNCTION _ptx.link_first(p_uuid uuid, p_note uuid) RETURNS boolean
-LANGUAGE plpgsql SET search_path = public, _ptx AS $$
+LANGUAGE plpgsql AS $$
 DECLARE v_pid int; v_waited boolean; v_answer text;
 BEGIN
   PERFORM _ptx.arrange(p_uuid, p_note);
@@ -143,7 +152,7 @@ END $$;
 
 -- The withdrawal deletes first and has not committed; the link arrives.
 CREATE FUNCTION _ptx.withdrawal_first(p_uuid uuid, p_note uuid) RETURNS boolean
-LANGUAGE plpgsql SET search_path = public, _ptx AS $$
+LANGUAGE plpgsql AS $$
 DECLARE v_pid int; v_waited boolean; v_answer text; v_link text;
 BEGIN
   PERFORM _ptx.arrange(p_uuid, p_note);
