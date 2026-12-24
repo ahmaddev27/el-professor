@@ -99,8 +99,6 @@ export interface UberPeriodTotal {
   negativeTypes: UberFigureType[];
   /** Days of this period on which the same driver also has a daily row. */
   overlappingDailyDates: string[];
-  /** A hand-typed week reaching outside the chosen days: listed, and no sign of Uber activity. */
-  handTyped?: true;
 }
 
 export interface UberHandRow {
@@ -150,6 +148,11 @@ export interface UberMonthImport {
   days: UberDriverDay[];
   periods: UberPeriodTotal[];
   handRows: UberHandRow[];
+  /**
+   * Chosen days only: hand-typed weeks reaching outside them. Kept apart from
+   * `periods` because no reader may take one for an Uber figure.
+   */
+  handWeeks?: UberPeriodTotal[];
   issues: UberIssue[];
   dailyDetail: UberDailyDetail;
   /** Sums over `days` only: the figures that can be attributed to a calendar day of the month. */
@@ -238,8 +241,8 @@ function resolverFor(drivers: readonly UberDriverRef[], links: readonly UberPart
 
 /**
  * A hand-typed row stands for its whole week. When that week reaches outside the
- * chosen days it is kept here as a period crossing them, so it is listed and
- * counted nowhere. False for every other row, which stays a hand row.
+ * chosen days it is kept here as a hand-typed week, so it is listed and counted
+ * nowhere. False for every other row, which stays a hand row.
  */
 function addCutHandWeek(
   weeks: Map<string, UberPeriodTotal>,
@@ -258,13 +261,32 @@ function addCutHandWeek(
   const period = weeks.get(mapKey) ?? {
     driverId: who.driver.id, driverName: who.driver.name, periodStart: week.from, periodEnd: week.to,
     days: 7, placement: 'crosses_month_boundary' as const, figures: emptyFigures(), identity: who.identity,
-    rowIds: [], negativeTypes: [], overlappingDailyDates: [], handTyped: true as const,
+    rowIds: [], negativeTypes: [], overlappingDailyDates: [],
   };
   period.figures[FIELD[type]] += cents;
   period.rowIds.push(String(row.id));
   if (cents < 0 && !period.negativeTypes.includes(type)) period.negativeTypes.push(type);
   weeks.set(mapKey, period);
   return true;
+}
+
+const byWeek = (a: UberPeriodTotal, b: UberPeriodTotal): number =>
+  a.periodStart.localeCompare(b.periodStart) || a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId);
+
+/**
+ * Whether the chosen days show any money for this driver, computable as a salary
+ * or not: a day or week Uber reported for him, a typed row or week, or a salary
+ * basis (which may net to zero or less). Only a driver with none of these has
+ * "no income" on those days.
+ */
+export function hasRangeIncome(uber: Partial<UberMonthImport> | undefined, driver: UberDriverRef): boolean {
+  if (!uber) return false;
+  const mine = (x: { driverId: string }) => x.driverId === driver.id;
+  return !!uber.salaryIncome?.[driver.id]
+    || !!uber.days?.some(mine)
+    || !!uber.periods?.some(mine)
+    || !!uber.handWeeks?.some(mine)
+    || !!uber.handRows?.some(r => r.driverName === driver.name);
 }
 
 /**
@@ -392,10 +414,9 @@ export function readUberMonth(
     }
     p.overlappingDailyDates.sort();
   }
-  // After the overlap marking: a typed week is not Uber counting a day twice.
-  periods.push(...cutHandWeeks.values());
   days.sort((a, b) => (a.date === b.date ? a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId) : a.date.localeCompare(b.date)));
-  periods.sort((a, b) => a.periodStart.localeCompare(b.periodStart) || a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId));
+  periods.sort(byWeek);
+  const handWeeks = [...cutHandWeeks.values()].sort(byWeek);
 
   const dailyTotals = emptyFigures();
   for (const d of days) addFigures(dailyTotals, d.figures);
@@ -407,5 +428,8 @@ export function readUberMonth(
   const onlyPeriods = [...reported].some(id => !withDaily.has(id)) || periods.length > 0;
   const dailyDetail: UberDailyDetail = withDaily.size === 0 ? 'unavailable' : onlyPeriods ? 'partial' : 'available';
 
-  return { year, month, days, periods, handRows, issues, dailyDetail, dailyTotals, insidePeriodTotals };
+  return {
+    year, month, days, periods, handRows, issues, dailyDetail, dailyTotals, insidePeriodTotals,
+    ...(handWeeks.length > 0 ? { handWeeks } : {}),
+  };
 }

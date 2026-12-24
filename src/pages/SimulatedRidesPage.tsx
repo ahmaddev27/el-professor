@@ -92,6 +92,7 @@ const BASE_REFUSAL_KEYS: Record<BaseRefusal, TranslationKey> = {
 // The same reasons for chosen days, where the sentence must not speak of the month.
 const RANGE_SALARY_KEYS: Record<FullSalaryBlockReason, TranslationKey> = {
   no_figures: 'simrides.cal.range.noFigures',
+  not_computable: 'simrides.cal.range.notComputable',
   no_hourly_rate: 'simrides.cal.range.noRate',
 };
 
@@ -123,6 +124,8 @@ const FULL_MONTH_FAILURE_VARS = (failure: FullMonthFailure): TranslationVars | u
 
 const FULL_SALARY_KEYS: Record<FullSalaryBlockReason, TranslationKey> = {
   no_figures: 'simrides.cal.fullSalary.noFigures',
+  // Only a run over chosen days reports this reason.
+  not_computable: 'simrides.cal.fullSalary.noFigures',
   no_hourly_rate: 'simrides.cal.fullSalary.noRate',
 };
 
@@ -181,6 +184,7 @@ export default function SimulatedRidesPage() {
   const [toDay, setToDay] = useState('');
   // Drivers whose Uber week reaches outside the chosen days of the last run.
   const [crossing, setCrossing] = useState<string[]>([]);
+  const [handCrossing, setHandCrossing] = useState<string[]>([]);
   const [city, setCity] = useState('');
   // Offered to the settings panel when a company first switches to a random share; a run draws its own.
   const [suggestedSeed] = useState(() => drawRunSeed());
@@ -385,6 +389,7 @@ export default function SimulatedRidesPage() {
     setCalendarResult(null);
     setSalaryBlocked([]);
     setCrossing([]);
+    setHandCrossing([]);
     setZipNotice(null);
     setFormError(null);
     setRoutingFailed(false);
@@ -410,6 +415,7 @@ export default function SimulatedRidesPage() {
       const events = await readEvents(period.year, period.month, true, parsed.settings, range);
       if (range) {
         setCrossing([...new Set((events.uber?.periods ?? []).filter(p => p.placement === 'crosses_month_boundary').map(p => p.driverName))]);
+        setHandCrossing([...new Set((events.uber?.handWeeks ?? []).map(p => p.driverName))]);
       }
       if (events.simulation) setSimulationSettings(events.simulation);
       setPhase('pool');
@@ -592,6 +598,9 @@ export default function SimulatedRidesPage() {
           ))}
           {crossing.length > 0 ? (
             <Alert tone="caution" role="note">{t('simrides.cal.range.crossing', { names: crossing.join(', ') })}</Alert>
+          ) : null}
+          {handCrossing.length > 0 ? (
+            <Alert tone="caution" role="note">{t('simrides.cal.range.handCrossing', { names: handCrossing.join(', ') })}</Alert>
           ) : null}
           {error ? <Alert tone="critical">{error}</Alert> : null}
         </CardContent>

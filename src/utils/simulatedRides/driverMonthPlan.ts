@@ -178,6 +178,8 @@ export interface DriverMonthInputs {
   uberActiveDays: ReadonlyMap<string, ReadonlySet<string>>;
   /** Drivers Uber reported for the month only as a period total. */
   uberWeeklyOnly: ReadonlySet<string>;
+  /** Chosen days only: drivers with any income on them, whether or not it gives a salary. */
+  rangeIncome?: ReadonlySet<string>;
   /** Operating days that already hold real trips, by driver UUID (section 4). */
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
   /**
@@ -250,6 +252,8 @@ export interface DriverMonthPlan {
   isOwner: boolean;
   /** Set only for a driver planned on the full salary. */
   fullSalary?: 'computed' | 'unavailable';
+  /** Chosen days only: no income at all on them. */
+  noRangeIncome?: true;
   planned: boolean;
   notPlannedReason: NotPlannedReason | null;
   range: HoursRange;
@@ -617,9 +621,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const isOwner = config.employmentType === 'company_owner';
   const { range, unavailable } = planningRange(config, isOwner);
   // On chosen days the salary of those days is the only salary (24.12.2026). A driver
-  // they give none has no day to plan, like a driver whose every day is closed; that
-  // is no fault on the Drivers page, so it must not block the month's validation.
-  const idle = inputs.range !== undefined && unavailable;
+  // with no income on them has no day to plan, like a driver whose every day is closed;
+  // that is no fault on the Drivers page, so it must not block the month's validation.
+  // Income that gives no salary (a crossing week, a net of zero or less, another name
+  // on the rows) is not "no income": it stays a configuration problem.
+  const idle = inputs.range !== undefined && unavailable && !inputs.rangeIncome?.has(config.id);
   const { window, problem: windowProblem } = resolveWindow(config);
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
@@ -686,6 +692,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     driverId: config.id, driverName: config.name, employmentType: config.employmentType, isOwner, range, window, uberDetail,
     days, targetMinutes: null as number | null, capacityMinutes, discrepancies,
     ...(config.fullSalary ? { fullSalary: unavailable ? 'unavailable' as const : 'computed' as const } : {}),
+    ...(idle ? { noRangeIncome: true as const } : {}),
     printed: {
       salaryRatio: config.salaryRatio, targetSalary: config.targetSalary, targetMonthlyHours: config.targetMonthlyHours,
       maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, ...salaryBounds(config),
@@ -781,7 +788,6 @@ export function uberActivity(uber: Pick<UberMonthImport, 'days' | 'periods'>): {
   }
   const weeklyOnly = new Set<string>();
   for (const period of uber.periods) {
-    if (period.handTyped) continue;
     const set = activeDays.get(period.driverId);
     if (!set) {
       weeklyOnly.add(period.driverId);

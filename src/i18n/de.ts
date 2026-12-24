@@ -8319,4 +8319,8 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'export.reason.unreadableRequest': 'der Export-Dienst kann die Anfrage dieser Seite nicht lesen, womöglich ist die Seite veraltet; bitte laden Sie die Seite neu und versuchen Sie es erneut',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.range.handCrossing':  'Von Hand erfasste Wochen, die über die gewählten Tage hinausreichen, werden nicht mitgerechnet: {names}.',
+  'simrides.cal.range.notComputable': '{name}: Für die gewählten Tage liegen Einnahmen vor, aber daraus ist kein Gehalt berechenbar (nur eine Woche über den Rand der Tage, ein Betrag von 0 oder weniger, oder ein abweichender Fahrername). Der Fahrer wurde nicht eingeplant.',
 } as const;
