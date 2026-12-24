@@ -4,6 +4,9 @@ import { useToast } from '../../contexts/ToastContext';
 import { supabase } from '../../lib/supabase';
 import { loadProtectedTripLinks } from '../../lib/protectedTripLinks';
 import { insertNoteTripLinks, loadNoteTrips, removeNoteTripLink } from '../../lib/noteTripsClient';
+import { loadTripExportMarks } from '../../lib/tripExports';
+import { offeredForLinking, type TripExportMarks, type TripExportState } from '../../utils/tripExports';
+import { TripExportBadge } from '../TripExportBadge';
 import {
   indexProtectedTripLinks, protectedTripErrorText, type ProtectedTripLink,
 } from '../../utils/protectedTrips';
@@ -63,6 +66,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   const { showToast } = useToast();
   const [trips, setTrips] = useState<NoteTripListFields[]>([]);
   const [links, setLinks] = useState<ProtectedTripLink[]>([]);
+  const [marks, setMarks] = useState<TripExportMarks>(new Map());
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<NoteTripFilter>(EMPTY_NOTE_TRIP_FILTER);
@@ -86,7 +90,9 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       const rows = await loadNoteTrips(supabase, {
         companyId, driver: { id: note.driver_id, name: note.driverName }, window: tripWindow, linkedTripIds, label,
       });
+      const exportMarks = await loadTripExportMarks(supabase, companyId, rows.map(row => row.id));
       if (!isCurrent()) return;
+      setMarks(exportMarks);
       setLinks(live);
       setTrips(rows);
       setFilter(prev => (prev.plate ? prev : { ...prev, plate: preselectedPlate(note.plate, platesOf(rows)) }));
@@ -103,6 +109,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
     setRemoving(null);
     setFilter(noteFilterSeed(note));
     setTrips([]);
+    setMarks(new Map());
     if (!note) return;
     let current = true;
     void load(() => current);
@@ -112,16 +119,23 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   }, [note?.id]);
 
   const index = useMemo(() => indexProtectedTripLinks(links), [links]);
+  // A withdrawn export is not offered for a new link; this note's links stay.
+  const offered = useMemo(
+    () => offeredForLinking(trips, trip => trip.id, marks,
+      id => (index.get(id) ?? []).some(link => link.noteId === note?.id)),
+    [trips, marks, index, note?.id],
+  );
+  const offeredProposals = offeredForLinking(proposals, proposal => proposal.trip_id, marks);
   const plates = useMemo(() => {
-    const loaded = platesOf(trips);
+    const loaded = platesOf(offered);
     const noteKey = normalizePlate(note?.plate);
     return note?.plate && !loaded.some(p => normalizePlate(p) === noteKey)
       ? [...loaded, note.plate].sort()
       : loaded;
-  }, [trips, note?.plate]);
-  const shown = useMemo(() => filterNoteTrips(trips, filter), [trips, filter]);
+  }, [offered, note?.plate]);
+  const shown = useMemo(() => filterNoteTrips(offered, filter), [offered, filter]);
   // The filters open pre-filled from the note, so hidden rides have to be said out loud.
-  const hidden = trips.length - shown.length;
+  const hidden = offered.length - shown.length;
   const allHidden = hidden > 0 && shown.length === 0;
   const stateOf = (trip: NoteTripListFields) => tripRowState(trip, {
     noteDriverId: note?.driver_id ?? '', noteId: note?.id ?? '', links: index.get(trip.id) ?? [],
@@ -228,7 +242,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
         </span>
       ),
     },
-    { id: 'state', header: t('noteTrips.col.state'), cell: trip => <TripState state={stateOf(trip)} t={t} /> },
+    { id: 'state', header: t('noteTrips.col.state'), cell: trip => <TripState state={stateOf(trip)} exported={marks.get(trip.id)} t={t} /> },
   ];
 
   const removeAction = (trip: NoteTripListFields) => {
@@ -256,9 +270,9 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           </DialogDescription>
         </DialogHeader>
 
-        {proposals.length > 0 && (
+        {offeredProposals.length > 0 && (
           <ProposalList
-            proposals={proposals} noteDriverId={note?.driver_id ?? ''} driverName={note?.driverName ?? ''}
+            marks={marks} proposals={offeredProposals} noteDriverId={note?.driver_id ?? ''} driverName={note?.driverName ?? ''}
             selected={selected} disabled={!mayEdit || saving} onToggle={toggle} t={t}
           />
         )}
@@ -280,7 +294,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
         {!loadFailed && hidden > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-fg-muted">{t('noteTrips.filter.hidden', { hidden, total: trips.length })}</p>
+            <p className="text-sm text-fg-muted">{t('noteTrips.filter.hidden', { hidden, total: offered.length })}</p>
             <Button type="button" variant="secondary" size="sm" onClick={() => setFilter(EMPTY_NOTE_TRIP_FILTER)}>
               {t('noteTrips.filter.showAll')}
             </Button>
@@ -356,15 +370,17 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
 interface TripStateProps {
   state: ReturnType<typeof tripRowState>;
+  exported: TripExportState | undefined;
   t: ReturnType<typeof useTranslation>['t'];
 }
 
 /** The status cell: protected, or why it cannot be, plus warnings. A word, never colour alone. */
-function TripState({ state, t }: TripStateProps) {
+function TripState({ state, exported, t }: TripStateProps) {
   return (
     <span className="grid gap-1 text-xs">
       {state.linked && <Badge tone="positive">{t('protectedTrips.badge')}</Badge>}
       {state.automatic && <Badge>{t('noteTrips.state.automatic')}</Badge>}
+      {exported && <span><TripExportBadge state={exported} /></span>}
       {state.linkedByOtherNote && !state.linked && <Badge>{t('noteTrips.state.otherNote')}</Badge>}
       {state.problem && <span className="text-fg-muted">{t(TRIP_PROBLEM_KEYS[state.problem])}</span>}
       {state.warnings.map(warning => (
@@ -376,6 +392,7 @@ function TripState({ state, t }: TripStateProps) {
 
 interface ProposalListProps {
   proposals: readonly Proposal[];
+  marks: TripExportMarks;
   noteDriverId: string;
   driverName: string;
   selected: ReadonlySet<string>;
@@ -385,7 +402,7 @@ interface ProposalListProps {
 }
 
 /** Trips near the ride start the driver gave. Unticked until the office ticks one; saving is the dialog's. */
-function ProposalList({ proposals, noteDriverId, driverName, selected, disabled, onToggle, t }: ProposalListProps) {
+function ProposalList({ proposals, marks, noteDriverId, driverName, selected, disabled, onToggle, t }: ProposalListProps) {
   return (
     <section className="grid gap-2 rounded-control border border-line p-3" aria-labelledby="note-trip-proposals">
       <div>
@@ -405,7 +422,10 @@ function ProposalList({ proposals, noteDriverId, driverName, selected, disabled,
                 disabled={reasonKey !== null || disabled}
                 onChange={() => { if (reasonKey === null && !disabled) onToggle(proposal.trip_id); }}
               />
-              <ProposalDetails proposal={proposal} reasonKey={reasonKey} t={t} />
+              <ProposalDetails
+                proposal={proposal} exported={marks.get(proposal.trip_id) ?? proposal.reidey_export}
+                reasonKey={reasonKey} t={t}
+              />
             </li>
           );
         })}
@@ -414,8 +434,8 @@ function ProposalList({ proposals, noteDriverId, driverName, selected, disabled,
   );
 }
 
-function ProposalDetails({ proposal, reasonKey, t }: {
-  proposal: Proposal; reasonKey: string | null; t: ProposalListProps['t'];
+function ProposalDetails({ proposal, exported, reasonKey, t }: {
+  proposal: Proposal; exported: TripExportState | undefined; reasonKey: string | null; t: ProposalListProps['t'];
 }) {
   const driver = proposal.assigned_driver_name ?? proposal.original_driver_name;
   return (
@@ -431,6 +451,7 @@ function ProposalDetails({ proposal, reasonKey, t }: {
           <LtrFigure>±{Math.round(proposal.distance_seconds / 60)}</LtrFigure> {t('noteTrips.proposal.minutesUnit')}
         </span>
         <Badge>{t(proposalLabelKey(proposal.vehicle_match))}</Badge>
+        {exported && <TripExportBadge state={exported} />}
         {proposal.previously_removed && <Badge tone="caution">{t('noteTrips.proposal.removedBefore')}</Badge>}
       </span>
       <span>{proposal.route_start || '—'} / {proposal.route_end || '—'}</span>

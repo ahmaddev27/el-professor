@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Search, Trash2, Pencil as Edit2, StickyNote, Calendar, ChevronLeft, ChevronRight, Download, DownloadCloud, Loader2, Paperclip } from 'lucide-react';
 import {
   Alert, Badge, Button, ConfirmDialog, Dialog, DialogContent, DialogHeader, DialogTitle, EmptyState, Field, Input,
@@ -40,7 +40,8 @@ import { loadNoteRideCounts } from '../lib/noteRidesClient';
 import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
 import { protectedTripErrorText } from '../utils/protectedTrips';
 import { linkCountsByNote, rejectedNoteStillProtects } from '../utils/noteTripWindow';
-import { fetchNoteTripProposals, forceDeleteNote, NOTE_FORCE_DELETE_REASON } from '../lib/noteTripsClient';
+import { forceDeleteNote, NOTE_FORCE_DELETE_REASON } from '../lib/noteTripsClient';
+import { fetchOfferedProposals } from '../lib/tripExports';
 import { createProposalLoader, proposalCount, proposalNoteIds, type Proposal } from '../utils/noteTripProposals';
 
 interface Driver {
@@ -305,8 +306,10 @@ export function NotesPage() {
   const [proposals, setProposals] = useState<Map<string, Proposal[]> | null>(null);
   // One loader for the page's life: it remembers which request is newest, so a
   // slow answer to an earlier list cannot overwrite a newer one.
+  const companyIdRef = useRef(companyId);
+  companyIdRef.current = companyId;
   const [loadProposalsFor] = useState(() =>
-    createProposalLoader(ids => fetchNoteTripProposals(supabase, ids), setProposals));
+    createProposalLoader(ids => fetchOfferedProposals(supabase, companyIdRef.current as string, ids), setProposals));
   const [tripsNote, setTripsNote] = useState<Note | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; noteId: string }>({ open: false, noteId: '' });
   const [exporting, setExporting] = useState(false);

@@ -8,6 +8,7 @@
  * `noteTripProposals.test.ts` reads the migration so the constants cannot drift.
  */
 import { protectableTripProblem, type ProtectableTripFields } from './protectedTrips';
+import type { TripExportState } from './tripExports';
 import { TRIP_PROBLEM_KEYS } from './noteTripWindow';
 
 export const PROPOSAL_WINDOW_MINUTES = 90;
@@ -33,6 +34,8 @@ export interface Proposal extends ProtectableTripFields {
   route_start: string | null;
   route_end: string | null;
   assignment_planning_run_id: string | null;
+  /** Added by the browser from the export record, not by the RPC. */
+  reidey_export?: TripExportState;
 }
 
 /** Note id to its proposals, best first. A note the database did not answer for has no entry. */
