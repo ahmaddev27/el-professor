@@ -147,31 +147,13 @@ describe.each(['de', 'en', 'ar'] as const)('a trip of an applied month plan, in 
   });
 });
 
-describe('a cancelled trip the Uber pull stored says who cancelled it', () => {
-  const cancelled = (word: unknown): FahrtenbuchTrip => ({
-    ...reassignedTrip(), plausibility_status: 'canceled', is_canceled: true, raw_data_json: { uber_trip_status: word },
-  });
-  const badgeTexts = (tree: ReactTestRenderer) => tree.root.findAllByType(Badge).map(b => flatText(b));
+describe('a cancelled trip the Uber pull stored', () => {
+  const cancelled: FahrtenbuchTrip = {
+    ...reassignedTrip(), plausibility_status: 'canceled', is_canceled: true, raw_data_json: { uber_trip_status: 'rider_cancelled' },
+  };
 
-  it('rider and driver, in German', async () => {
-    mounted = await render('de', [cancelled('rider_cancelled')]);
-    expect(badgeTexts(mounted)).toEqual(['Storniert (Fahrgast)', 'Storniert (Fahrgast)']);
-    mounted.unmount();
-    mounted = await render('de', [cancelled('driver_cancelled')]);
-    expect(badgeTexts(mounted)).toEqual(['Storniert (Fahrer)', 'Storniert (Fahrer)']);
-  });
-
-  it('in English and Arabic, never the stored word', async () => {
-    mounted = await render('en', [cancelled('rider_cancelled')]);
-    expect(badgeTexts(mounted)[0]).toBe('Cancelled (rider)');
-    mounted.unmount();
-    mounted = await render('ar', [cancelled('driver_cancelled')]);
-    expect(badgeTexts(mounted)[0]).toBe('ملغاة (السائق)');
-    expect(textOf(mounted)).not.toContain('driver_cancelled');
-  });
-
-  it('control: an upload cancellation keeps the plain word', async () => {
-    mounted = await render('de', [cancelled(undefined)]);
-    expect(badgeTexts(mounted)).toEqual(['Storniert', 'Storniert']);
+  it('reads like any other cancelled trip', async () => {
+    mounted = await render('de', [cancelled]);
+    expect(mounted.root.findAllByType(Badge).map(b => flatText(b))).toEqual(['Storniert', 'Storniert']);
   });
 });

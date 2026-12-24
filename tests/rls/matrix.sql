@@ -1473,16 +1473,6 @@ INSERT INTO _mx_spec VALUES
      UPDATE driver_note_trips SET removed_at = now(), removed_reason = 'mx' WHERE id = {id}$q$, NULL,
   $q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by) VALUES ({co}, {ref:driver_notes}, {ref:fahrtenbuch_trips}, coalesce(auth.uid(), {admin}))$q$,
   $q$removed_reason = removed_reason$q$),
--- The Uber trips pull's run table (20261209100000): uber_pull_runs' shape. The
--- day differs per side, as for uber_pull_runs, because the key is UNIQUE on
--- (company_id, day_key, occurrence_day) and the MOVE probe would otherwise
--- collide for the owner too.
-(87, 'uber_trip_pull_runs', $q$id = {id}$q$,
-  $q$INSERT INTO uber_trip_pull_runs (id, company_id, day_key, occurrence_day)
-     VALUES ({id}, {co}, CASE '{s}' WHEN 'a' THEN DATE '2099-01-04' ELSE DATE '2099-01-05' END, DATE '2099-01-10')$q$, NULL,
-  $q$INSERT INTO uber_trip_pull_runs (company_id, day_key, occurrence_day)
-     VALUES ({co}, DATE '2098-01-06', DATE '2099-01-10')$q$,
-  $q$detail = detail$q$),
 -- 20261209160000: a ride typed on a note. The ride's fixture brings its own note (same id as the
 -- ride) with a vehicle, because the guard refuses a ride on a note with none and the shared note
 -- fixture must stay carless: a car on it would move driver_notes' own M cell.
@@ -1606,7 +1596,6 @@ INSERT INTO _mx_move VALUES
 ('uber_pull_schedules',                  $q$company_id = {other_co}$q$,
                                          $q$DELETE FROM uber_pull_schedules WHERE company_id = {other_co}$q$, 'Y', 'one schedule per company'),
 ('uber_pull_runs',                       $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
-('uber_trip_pull_runs',                  $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 -- The side's own address differs, so A's row moved into B collides with nothing.
 ('notification_recipients',              $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 -- The side's own driver name differs, so A's row moved into B collides with nothing.
@@ -2470,11 +2459,6 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('uber_pull_runs',                 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
-('uber_trip_pull_runs',            'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 -- 20261015140000. abrechnung_schedules' cells exactly: an administrator writes,
 -- every member reads, anon's column is a missing GRANT.
 ('notification_recipients',        'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
@@ -2590,8 +2574,6 @@ UPDATE _mx_expected x
      'abrechnung_schedules', 'abrechnung_deliveries',
      -- 20261015100000: the same shape and the same two triggers
      'uber_pull_schedules', 'uber_pull_runs',
-     -- 20261209100000: the same shape and the same two triggers
-     'uber_trip_pull_runs',
      -- 20261015140000: the same shape and the same two triggers
      'notification_recipients',
      -- 20261019110000: the same shape and the same two triggers
@@ -4488,32 +4470,13 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('income_import_uber_system(no run)',
      $q$SELECT income_import_uber_system(gen_random_uuid(), '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
-    -- The Uber trips pull (20261209100000): the job's alone. A client that could
-    -- call the claim would mark a day as pulled; the writer would put trips into
-    -- a company's Fahrtenbuch with no person looking. Behaviour:
+    -- The Uber trips writer (20261209100000): service_role's alone. The scheduled
+    -- pull that called it, its claim, its settle and its backfill were removed by
+    -- 20261224170000; the writer stays, and a client that could call it would put
+    -- trips into a company's Fahrtenbuch with no person looking. Behaviour:
     -- tests/rls/uber-trips-pull.sql.
-    ('uber_trip_pull_claim(company A, yesterday)',
-     $q$SELECT uber_trip_pull_claim({co},
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 1,
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date)::text$q$,
-     'PPPPPPP', NULL),
-    ('uber_trip_pull_settle(no run)',
-     $q$SELECT uber_trip_pull_settle(gen_random_uuid(), 'failed', NULL, 0, 0, 0, NULL)::text$q$,
-     'PPPPPPP', NULL),
     ('fahrtenbuch_uber_trips_apply(no trips)',
      $q$SELECT fahrtenbuch_uber_trips_apply({co}, DATE '2026-12-01', DATE '2026-12-01', ARRAY[]::date[], '[]'::jsonb)::text$q$,
-     'PPPPPPP', NULL),
-    -- The Uber trips backfill (20261213160000): the same as the window pull
-    -- above, service_role's alone. A client that could call the picker or the
-    -- claim would make the pull fill a company's old Fahrtenbuch with no person
-    -- looking. Behaviour: tests/rls/uber-trips-backfill.sql.
-    ('uber_trip_backfill_days(company A)',
-     $q$SELECT uber_trip_backfill_days({co})::text$q$,
-     'PPPPPPP', NULL),
-    ('uber_trip_backfill_claim(company A, an old day)',
-     $q$SELECT uber_trip_backfill_claim({co},
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 20,
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date)::text$q$,
      'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
