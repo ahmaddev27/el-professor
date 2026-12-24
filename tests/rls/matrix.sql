@@ -1504,7 +1504,20 @@ INSERT INTO _mx_spec VALUES
      VALUES ({id}, {co}, {ref:income_invoice_documents}, 1, 1, '2026-01-05', '2026-01-11', 0, 1, 0, 0, 1, 0, 0)$q$, NULL,
   $q$INSERT INTO income_invoices (company_id, document_id, position, number, period_start, period_end, bargeld_cents, umsatz_cents, trinkgeld_cents, aktionen_cents, uber_rows, hand_rows_excluded, days_without_uber)
      VALUES ({co}, {ref:income_invoice_documents}, 2, 99, '2026-02-02', '2026-02-08', 0, 1, 0, 0, 1, 0, 0)$q$,
-  $q$status = 'cancelled', cancelled_at = now(), cancel_reason = 'mx'$q$);
+  $q$status = 'cancelled', cancelled_at = now(), cancel_reason = 'mx'$q$),
+-- The Reidey trip export's record and cursor (20261225100000): SELECT for the
+-- company and the two service_role functions as the only writers, so every
+-- write cell is a missing GRANT. One cursor per company, so the INSERT probe
+-- clears the side's own first.
+(92, 'partner_trip_exports', $q$id = {id}$q$,
+  $q$INSERT INTO partner_trip_exports (id, company_id, uber_trip_uuid, seq, state) VALUES ({id}, {co}, {id}, 1, 'exported')$q$, NULL,
+  $q$INSERT INTO partner_trip_exports (company_id, uber_trip_uuid, seq, state) VALUES ({co}, {new}, 2, 'exported')$q$,
+  $q$seq = seq$q$),
+(93, 'partner_trip_export_cursors', $q$company_id = {co}$q$,
+  $q$INSERT INTO partner_trip_export_cursors (company_id) VALUES ({co})$q$,
+  $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {co}$q$,
+  $q$INSERT INTO partner_trip_export_cursors (company_id) VALUES ({co})$q$,
+  $q$last_seq = last_seq$q$);
 
 ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text, ADD COLUMN upd_pre text;
 UPDATE _mx_spec
@@ -1708,7 +1721,10 @@ INSERT INTO _mx_move VALUES
 ('driver_note_rides',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_rides_guard refuses it even for the owner'),
 ('income_invoice_series',                $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoice_records_guard refuses it even for the owner'),
 ('income_invoice_documents',             $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoice_records_guard refuses it even for the owner'),
-('income_invoices',                      $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoices_guard refuses it even for the owner');
+('income_invoices',                      $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoices_guard refuses it even for the owner'),
+('partner_trip_exports',                 $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
+('partner_trip_export_cursors',          $q$company_id = {other_co}$q$,
+                                         $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {other_co}$q$, 'Y', 'one cursor per company');
 
 -- Fixtures go in once; the file can be re-run against a kept container.
 DO $$
@@ -2362,6 +2378,17 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('income_invoices', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('income_invoices', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('income_invoices', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+-- 20261225100000: written by the job's functions alone.
+('partner_trip_exports', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('partner_trip_exports', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_exports', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_exports', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_exports', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('partner_trip_export_cursors', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('user_profiles',                      'S', '..', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 -- anon and super: since 20260916110010 the profile guard refuses a JWT putting a
 -- profile into a company before RLS is asked; both were RR
@@ -2604,7 +2631,9 @@ UPDATE _mx_expected x
      -- 20261209160000: page 'notes', with a DELETE policy, and a guard that refuses a move
      'driver_note_rides',
      -- 20261224130000: SELECT only, so what this adds is the SELECT inside a context
-     'income_invoice_series', 'income_invoice_documents', 'income_invoices');
+     'income_invoice_series', 'income_invoice_documents', 'income_invoices',
+     -- 20261225100000: SELECT only, the same
+     'partner_trip_exports', 'partner_trip_export_cursors');
 
 -- The account shell, where the rule above does not apply and the column
 -- copied from `super` is wrong: these predicates read get_user_company_id(),
@@ -4477,6 +4506,14 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     -- tests/rls/uber-trips-pull.sql.
     ('fahrtenbuch_uber_trips_apply(no trips)',
      $q$SELECT fahrtenbuch_uber_trips_apply({co}, DATE '2026-12-01', DATE '2026-12-01', ARRAY[]::date[], '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    -- The exported-trips job's two doors (20261225100000): service_role alone.
+    -- Behaviour: tests/rls/partner-trip-exports.sql.
+    ('partner_trip_exports_apply(empty page)',
+     $q$SELECT partner_trip_exports_apply({co}, gen_random_uuid(), 0, '[]'::jsonb)::text$q$,
+     'PPPPPPP', NULL),
+    ('partner_trip_exports_fetch_failed(refused)',
+     $q$SELECT partner_trip_exports_fetch_failed({co}, 'partner_refused')::text$q$,
      'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
