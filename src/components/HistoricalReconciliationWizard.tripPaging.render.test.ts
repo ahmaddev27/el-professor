@@ -3,7 +3,9 @@
  * import. PostgREST caps a response at 1000 rows without an error, so a driver
  * whose rides all lie past that cap was left unticked.
  *
- * Mutation control: with the old unpaged read, the first test fails.
+ * Mutation controls: it fails with the old unpaged read, and with
+ * `loadDriverConfigs` left out of `initOrLoadReconciliation`'s dependencies
+ * (step 2 then builds its ticks from before the rides arrived).
  */
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
@@ -11,7 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { de } from '../i18n/de';
 import type { FakeCall } from '../test-utils/fakeSupabase';
 
-const fake = vi.hoisted(() => ({ tripReads: [] as string[][] }));
+const fake = vi.hoisted(() => ({ tripReads: [] as string[][], saved: [] as unknown[] }));
 
 vi.mock('../lib/supabase', async () => {
   const { createFakeSupabase: make } = await import('../test-utils/fakeSupabase');
@@ -46,7 +48,9 @@ function answer(call: FakeCall): { data: unknown; error: unknown } {
       fake.tripReads.push(call.filters);
       return { data: page(call), error: null };
     case 'historical_reconciliations':
-      return { data: [{ id: 'rec-1', use_inhaber: false }], error: null };
+      return { data: [{ id: 'rec-1' }], error: null };
+    case 'historical_reconciliation_drivers':
+      return { data: call.op === 'select' ? fake.saved : null, error: null };
     default:
       return { data: [], error: null };
   }
@@ -59,27 +63,36 @@ async function settle() {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 }
 
+/** Renders the wizard, goes to step 2 once, and reads each driver's tick. */
+async function ticksOnFirstVisit() {
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(HistoricalReconciliationWizard, { onBack: () => {} })); });
+  await settle();
+  const next = tree.root.find(n => n.type === 'button' && textOf(n).trim() === de['rec2.next']);
+  await act(async () => { await next.props.onClick(); });
+  await settle();
+
+  return tree.root
+    .findAll(n => n.type === 'tr' && textOf(n).includes('Fahrer d'))
+    .map(row => [textOf(row).match(/Fahrer d\d/)?.[0], row.find(n => n.type === 'input' && n.props.type === 'checkbox').props.checked]);
+}
+
 describe('the Brutto wizard reads every ride of an import', () => {
   it('ticks a driver whose only ride is past row 1000, and no driver without a ride', async () => {
-    let tree!: ReactTestRenderer;
-    await act(async () => { tree = create(createElement(HistoricalReconciliationWizard, { onBack: () => {} })); });
-    await settle();
-    const click = async (label: string) => {
-      const button = tree.root.find(n => n.type === 'button' && textOf(n).trim() === label);
-      await act(async () => { await button.props.onClick(); });
-      await settle();
-    };
-    // The defaults are built by a callback memoized before the rides arrive; the
-    // saved `use_inhaber` renews it on the first visit, so the second one reads them.
-    await click(de['rec2.next']);
-    await click(de['common.back']);
-    await click(de['rec2.next']);
-
-    const ticked = tree.root
-      .findAll(n => n.type === 'tr' && textOf(n).includes('Fahrer d'))
-      .map(row => [textOf(row).match(/Fahrer d\d/)?.[0], row.find(n => n.type === 'input' && n.props.type === 'checkbox').props.checked]);
+    fake.saved = [];
+    const ticked = await ticksOnFirstVisit();
     expect(ticked).toEqual([['Fahrer d1', true], ['Fahrer d2', true], ['Fahrer d3', false]]);
     // Pages only stay disjoint under a total order.
     for (const filters of fake.tripReads) expect(filters.slice(-2)).toEqual(['order:id', `range:${filters[filters.length - 1].split(':')[1]}`]);
+  });
+});
+
+describe('the Brutto wizard keeps a saved row over the default tick', () => {
+  it('unticks a saved excluded driver who has rides, and ticks a saved included one who has none', async () => {
+    fake.saved = [
+      { driver_id: 'd1', hourly_rate_cents: 1300, target_gross_cents: 0, include_in_reconciliation: false, is_owner_driver: false },
+      { driver_id: 'd3', hourly_rate_cents: 1300, target_gross_cents: 0, include_in_reconciliation: true, is_owner_driver: false },
+    ];
+    expect(await ticksOnFirstVisit()).toEqual([['Fahrer d1', false], ['Fahrer d2', true], ['Fahrer d3', true]]);
   });
 });

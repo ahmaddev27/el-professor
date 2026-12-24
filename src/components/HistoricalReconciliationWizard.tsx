@@ -769,55 +769,6 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
 
   // ── Upsert reconciliation record and load saved Step 2 configs ─────────────
 
-  const initOrLoadReconciliation = useCallback(async () => {
-    if (!companyId || !selectedImportId) return;
-
-    // 1. Upsert the reconciliation record for this company/month/year
-    const { data: reconData, error: reconError } = await supabase
-      .from('historical_reconciliations')
-      .upsert(
-        {
-          company_id: companyId,
-          month,
-          year,
-          import_id: selectedImportId,
-          use_inhaber: useInhaber,
-          inhaber_driver_id: inhaberId || null,
-          inhaber_generate_pdf: inhaberGeneratePdf,
-        },
-        { onConflict: 'company_id,month,year', ignoreDuplicates: false }
-      )
-      .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
-      .single();
-
-    if (reconError || !reconData) {
-      // Try to fetch the existing record if upsert failed
-      const { data: existing } = await supabase
-        .from('historical_reconciliations')
-        .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
-        .eq('company_id', companyId)
-        .eq('month', month)
-        .eq('year', year)
-        .maybeSingle();
-      if (existing) {
-        setReconciliationId(existing.id);
-        if (existing.inhaber_driver_id) setInhaberId(existing.inhaber_driver_id);
-        if (typeof existing.use_inhaber === 'boolean') setUseInhaber(existing.use_inhaber);
-        if (typeof existing.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(existing.inhaber_generate_pdf);
-        await loadDriverConfigs(existing.id);
-      }
-      return;
-    }
-
-    setReconciliationId(reconData.id);
-    // Restore Inhaber settings from DB (only if they were previously saved)
-    if (reconData.inhaber_driver_id) setInhaberId(reconData.inhaber_driver_id);
-    if (typeof reconData.use_inhaber === 'boolean') setUseInhaber(reconData.use_inhaber);
-    if (typeof reconData.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(reconData.inhaber_generate_pdf);
-
-    await loadDriverConfigs(reconData.id);
-  }, [companyId, selectedImportId, month, year, useInhaber, inhaberId, inhaberGeneratePdf]);
-
   const loadDriverConfigs = useCallback(async (reconId: string) => {
     // Load saved driver configs for this reconciliation
     const { data: savedRows } = await supabase
@@ -871,6 +822,55 @@ export default function HistoricalReconciliationWizard({ onBack }: Props) {
     setDriverConfigs(merged);
     setSaveStatus('saved');
   }, [buildDefaultConfigs, allDrivers]);
+
+  const initOrLoadReconciliation = useCallback(async () => {
+    if (!companyId || !selectedImportId) return;
+
+    // 1. Upsert the reconciliation record for this company/month/year
+    const { data: reconData, error: reconError } = await supabase
+      .from('historical_reconciliations')
+      .upsert(
+        {
+          company_id: companyId,
+          month,
+          year,
+          import_id: selectedImportId,
+          use_inhaber: useInhaber,
+          inhaber_driver_id: inhaberId || null,
+          inhaber_generate_pdf: inhaberGeneratePdf,
+        },
+        { onConflict: 'company_id,month,year', ignoreDuplicates: false }
+      )
+      .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
+      .single();
+
+    if (reconError || !reconData) {
+      // Try to fetch the existing record if upsert failed
+      const { data: existing } = await supabase
+        .from('historical_reconciliations')
+        .select('id, use_inhaber, inhaber_driver_id, inhaber_generate_pdf')
+        .eq('company_id', companyId)
+        .eq('month', month)
+        .eq('year', year)
+        .maybeSingle();
+      if (existing) {
+        setReconciliationId(existing.id);
+        if (existing.inhaber_driver_id) setInhaberId(existing.inhaber_driver_id);
+        if (typeof existing.use_inhaber === 'boolean') setUseInhaber(existing.use_inhaber);
+        if (typeof existing.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(existing.inhaber_generate_pdf);
+        await loadDriverConfigs(existing.id);
+      }
+      return;
+    }
+
+    setReconciliationId(reconData.id);
+    // Restore Inhaber settings from DB (only if they were previously saved)
+    if (reconData.inhaber_driver_id) setInhaberId(reconData.inhaber_driver_id);
+    if (typeof reconData.use_inhaber === 'boolean') setUseInhaber(reconData.use_inhaber);
+    if (typeof reconData.inhaber_generate_pdf === 'boolean') setInhaberGeneratePdf(reconData.inhaber_generate_pdf);
+
+    await loadDriverConfigs(reconData.id);
+  }, [companyId, selectedImportId, month, year, useInhaber, inhaberId, inhaberGeneratePdf, loadDriverConfigs]);
 
   // ── Autosave driverConfigs to DB ───────────────────────────────────────────
 
