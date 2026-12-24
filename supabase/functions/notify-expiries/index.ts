@@ -37,6 +37,12 @@
  * opens the sealed Reidey token, so this function's environment names
  * PARTNER_SEAL_KEY and PARTNER_REIDEY_BASE_URL in `main/index.ts`.
  *
+ * `{"job":"trip_exports"}` reads the trips each company's fleet manager
+ * exported in Reidey and applies them to the Fahrtenbuch
+ * (`_shared/trip-exports-delivery.ts`), with the same sealed token and the same
+ * two variables as the earnings pull. Its cron line is its own, every ten
+ * minutes (HANDOFF.md).
+ *
  * `{"job":"abrechnung"}` runs the scheduled weekly Abrechnung (drivers' mails and
  * the managers' summary, `_shared/abrechnung-delivery.ts`). It is a second job
  * here rather than a second function because its caller is the same kind of
@@ -71,6 +77,7 @@ import { runNotificationJob, type NotificationRunMode } from '../_shared/notific
 import { runAbrechnungJob } from '../_shared/abrechnung-delivery.ts';
 import { runUberPullJob } from '../_shared/uber-pull-delivery.ts';
 import { runUberHistory, type UberHistoryReport } from '../_shared/uber-history-delivery.ts';
+import { runTripExportsJob } from '../_shared/trip-exports-delivery.ts';
 import { runSimPrewarmStep } from '../_shared/sim-prewarm-delivery.ts';
 
 const FN = 'notify-expiries';
@@ -104,8 +111,8 @@ function bearer(req: Request): string | null {
  * notifications keeps working unchanged. `mode` is `dry_run` for anything that
  * is not exactly `send`, and an unreadable body is a dry run of the default job.
  */
-type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'sim_cache_prewarm';
-const JOB_NAMES: readonly JobName[] = ['expiries', 'abrechnung', 'uber_pull', 'uber_history', 'sim_cache_prewarm'];
+type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'sim_cache_prewarm' | 'trip_exports';
+const JOB_NAMES: readonly JobName[] = ['expiries', 'abrechnung', 'uber_pull', 'uber_history', 'sim_cache_prewarm', 'trip_exports'];
 /** The body is returned too, because the pre-warmer reads its step from it. */
 async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode: NotificationRunMode; body: unknown }> {
   try {
@@ -187,6 +194,14 @@ Deno.serve(async (req: Request) => {
       }));
       if (history) console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job: 'uber_history', mode, ...history }));
       return respond({ ok: true, job, ...report, ...(history ? { history } : {}) });
+    }
+
+    if (job === 'trip_exports') {
+      const report = await runTripExportsJob(admin, mode);
+      // The run's shape for the cron line's log: counts and codes only.
+      const { items: _items, ...counts } = report;
+      console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job, ...counts }));
+      return respond({ ok: true, job, ...report });
     }
 
     if (job === 'sim_cache_prewarm') {

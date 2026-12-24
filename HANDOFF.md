@@ -2,6 +2,21 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): El-Professor fetches the trips a fleet manager exports in Reidey** (branch `feat/reidey-trip-export-intake`, PR into `staging`; migration `20261225100000`, additive, no `SCHEMA_EPOCH` bump). EP half only: it does nothing until Reidey serves `GET /api/v1/elprofessor/trip-exports` and the cron line below is installed.
+  - **Job `trip_exports`** in `notify-expiries` (no new env variable; a dry run unless the body says `"mode":"send"`). Per connected company it reads the feed from the stored cursor with the sealed Reidey token and applies each page through `partner_trip_exports_apply` (service role): records and cursor in one transaction, one call of the unchanged writer `fahrtenbuch_uber_trips_apply` per dispatch day. The next request's `after` is the acknowledgement.
+  - **Withdrawal:** not yet written, never arrives; written and unused, the trip is deleted (its removed note links archived first); linked to a note, reassigned, in a planning run, a saved plan or a finalized month, it is kept and marked.
+  - **Records:** `partner_trip_exports` and `partner_trip_export_cursors` (members read, only the two RPCs write). Unlinked exports are kept for ever.
+  - **Later PR:** the note dialog badge and notices, and the `imp.error.dayPulled` wording, which still speaks of the Uber pull.
+  - **Host steps, all waiting for the owner, in this order:**
+    1. Merge the Reidey branch (that deploys Reidey), and confirm `FLEET_TRIP_ACTIVITY_SYNC` and `UBER_SERVER_SYNC` are on; backfill the older days to be offered.
+    2. Deploy EP to staging, then a dry run (writes nothing): `curl -fsS -m 300 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' -d '{"job":"trip_exports"}' https://api-staging.elprofessor.eu/functions/v1/notify-expiries`, then the same once with `"mode":"send"`.
+    3. Only on the owner's explicit yes, a new file `/etc/cron.d/el-professor-trip-exports` (root, mode 0644), the same shape as `el-professor-uber` (`SHELL=/bin/bash` and the `PATH` line first). The production line:
+
+       ```
+       */10 * * * * root cd /srv/PRO/deploy && tr -d '\r' < .env | grep -qx 'PROJECT_NAME=ya-mobility' && flock -n /run/lock/el-professor-trip-exports-production.lock curl -fsS -m 120 -X POST -H "Authorization: Bearer $(tr -d '\r' < /srv/PRO/deploy/.env | sed -n 's/^SERVICE_ROLE_KEY=//p')" -H 'Content-Type: application/json' -d '{"job":"trip_exports","mode":"send"}' https://api.elprofessor.eu/functions/v1/notify-expiries 2>&1 | logger -t el-professor-trip-exports
+       ```
+
+       Read the runs with `journalctl -t el-professor-trip-exports`; remove it with `rm /etc/cron.d/el-professor-trip-exports`.
 - **24.12.2026 (latest): a paused Uber pull no longer opens invoice issuing over an unfinished history rebuild** (branch `fix/invoice-history-paused`, PR into `staging`; migration `20261224150000`; no data written, no `SCHEMA_EPOCH` bump, no host step).
   - `income_invoice_history_state` answered `none` for a company whose pull is paused or has no live credential, so `history_open` fell away while approved weeks were unapplied. The plan's own state decides now.
   - Also: the invoice register installs only its newest read (`IncomeInvoiceList`).
