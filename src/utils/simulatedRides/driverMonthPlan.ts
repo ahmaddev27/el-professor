@@ -62,7 +62,9 @@ import type { UberMonthImport } from './uberImport';
  * ## How many minutes
  *
  * The month's target is the middle of the configured range (the owner's: the
- * minimum), cut to what the eligible days can hold under both the day and the
+ * minimum; a range narrower than one whole minute, such as Min = Max from the
+ * full salary, its largest whole minute: `wholeMinuteBounds`), cut to what the
+ * eligible days can hold under both the day and the
  * week caps, and spread over the days. The base spread is water-filling, so a
  * month's goal came out as nearly the same minutes on every worked day; when a
  * run seed is given (the generator always gives one), a seeded pass then varies
@@ -252,7 +254,7 @@ export interface DriverMonthPlan {
   window: { source: WindowSource; startMinute: number; endMinute: number } | null;
   uberDetail: UberDriverDetail;
   days: DriverDayPlan[];
-  /** The middle of the range (owner: the minimum), in minutes; null without a usable range. */
+  /** The middle of the range (owner: the minimum; under one whole minute wide: its largest whole minute), in minutes; null without a usable range. */
   targetMinutes: number | null;
   capacityMinutes: number;
   plannedMinutes: number;
@@ -569,6 +571,39 @@ function planningRange(config: DriverPlanConfig, isOwner: boolean): { range: Hou
   return { range: { ...range, problems }, unavailable };
 }
 
+/**
+ * The whole minutes a month is planned on. A range at least one whole minute
+ * wide is planned, as it always was, on the minute nearest its middle, which
+ * lies inside it (the owner, or a range without a ceiling, on its minimum
+ * rounded up). A range narrower than one whole minute holds no whole minute at
+ * all: Min = Max, from the full salary or from the income of chosen days
+ * (24.12.2026), is one point such as 1.296,29 € / 14 €/h = 5555,53 minutes.
+ * Its middle rounded up to 5556, over the maximum, and `checkDriverShifts`
+ * refused the month for a minute. Such a range is planned on the largest whole
+ * minute not above its maximum, and that minute is its minimum too: less than
+ * a minute under the point is no shortfall. The maximum is never moved.
+ */
+export function wholeMinuteBounds(minHours: number, maxHours: number | null): { minMinutes: number; targetMinutes: number; narrow: boolean } {
+  const minMinutes = Math.ceil(minHours * 60);
+  if (maxHours == null) return { minMinutes, targetMinutes: minMinutes, narrow: false };
+  const largest = Math.floor(maxHours * 60);
+  if (minMinutes > largest) return { minMinutes: largest, targetMinutes: largest, narrow: true };
+  return { minMinutes, targetMinutes: Math.round(((minHours + maxHours) / 2) * 60), narrow: false };
+}
+
+/**
+ * Minutes against a range as `assessAgainstRange` judges them, except that a
+ * range narrower than one whole minute is met by its largest whole minute
+ * (`wholeMinuteBounds`), which lies under its minimum by a fraction of a minute.
+ * The standard monthly plan keeps its own judgement.
+ */
+export function assessPlanMinutes(minutes: number, range: HoursRange, isOwner: boolean): RangeAssessment {
+  const assessment = assessAgainstRange(minutes, range, isOwner);
+  if (assessment.position !== 'below' || range.minHours == null) return assessment;
+  const bounds = wholeMinuteBounds(range.minHours, range.effectiveMaxHours);
+  return bounds.narrow && minutes >= bounds.minMinutes ? { position: 'in_range', deviationHours: 0 } : assessment;
+}
+
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
   const isOwner = config.employmentType === 'company_owner';
   const { range, unavailable } = planningRange(config, isOwner);
@@ -654,10 +689,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     return notPlannedPlan({ ...base, discrepancies: [{ kind: 'configuration_required', problems }, ...discrepancies] }, 'configuration_required', isOwner);
   }
 
-  const minMinutes = Math.ceil(range.minHours * 60);
-  const targetMinutes = isOwner || range.effectiveMaxHours == null
-    ? minMinutes
-    : Math.round(((range.minHours + range.effectiveMaxHours) / 2) * 60);
+  const { minMinutes, targetMinutes } = wholeMinuteBounds(range.minHours, isOwner ? null : range.effectiveMaxHours);
   base.targetMinutes = targetMinutes;
   const open = days.map((d, i) => ({ d, i })).filter(x => x.d.status === 'planned');
   if (open.length === 0) return notPlannedPlan(base, 'no_eligible_day', isOwner);
@@ -708,7 +740,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const plannedMinutes = plannedDays.reduce((s, d) => s + d.plannedMinutes, 0);
   return {
     ...base, days: plannedDays, targetMinutes, planned: true, notPlannedReason: null, plannedMinutes,
-    assessment: assessAgainstRange(plannedMinutes, range, isOwner),
+    assessment: assessPlanMinutes(plannedMinutes, range, isOwner),
   };
 }
 
