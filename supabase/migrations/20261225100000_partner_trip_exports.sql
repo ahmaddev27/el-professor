@@ -338,6 +338,7 @@ DECLARE
   v_row     record;
   v_last    bigint;
   v_counts  jsonb;
+  v_outcome text;
 BEGIN
   IF p_company_id IS NULL OR p_ledger_uuid IS NULL OR p_after IS NULL OR p_after < 0
      OR NOT app_private.partner_trip_export_entries_ok(p_after, p_entries) THEN
@@ -399,10 +400,12 @@ BEGIN
      WHERE r.company_id = p_company_id AND r.state = 'withdrawn' AND r.processed_at IS NULL
      ORDER BY r.seq
   LOOP
+    -- Called before the UPDATE, never inside it: deleting the trip sets this
+    -- row's trip_id to NULL, which PostgreSQL refuses on a row being updated.
+    v_outcome := app_private.partner_trip_export_withdraw(
+      p_company_id, v_row.uber_trip_uuid, v_row.outcome, v_row.trip_id);
     UPDATE public.partner_trip_exports
-       SET outcome = app_private.partner_trip_export_withdraw(
-             p_company_id, v_row.uber_trip_uuid, v_row.outcome, v_row.trip_id),
-           processed_at = clock_timestamp()
+       SET outcome = v_outcome, processed_at = clock_timestamp()
      WHERE id = v_row.id;
   END LOOP;
 
