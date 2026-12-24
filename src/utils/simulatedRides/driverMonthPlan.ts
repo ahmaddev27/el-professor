@@ -199,6 +199,8 @@ export type DayStatus =
   | 'absent'
   | 'window_too_short'
   | 'no_uber_activity'
+  /** Chosen days only: the driver has no Uber income on them, so there is no salary to plan hours from. */
+  | 'no_range_income'
   | 'real_trips'
   | 'clock_unreadable';
 
@@ -572,6 +574,10 @@ function planningRange(config: DriverPlanConfig, isOwner: boolean): { range: Hou
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
   const isOwner = config.employmentType === 'company_owner';
   const { range, unavailable } = planningRange(config, isOwner);
+  // On chosen days the salary of those days is the only salary (24.12.2026). A driver
+  // they give none has no day to plan, like a driver whose every day is closed; that
+  // is no fault on the Drivers page, so it must not block the month's validation.
+  const idle = inputs.range !== undefined && unavailable;
   const { window, problem: windowProblem } = resolveWindow(config);
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
@@ -625,6 +631,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     if (length < MIN_DAY_MINUTES) {
       return { ...day, status: day.blockingNote ? 'absent' : 'window_too_short', windowStartMs: start, windowEndMs: end };
     }
+    if (idle) return { ...day, status: 'no_range_income', windowStartMs: start, windowEndMs: end };
     if (activeDays && !activeDays.has(w.date)) return { ...day, status: 'no_uber_activity', windowStartMs: start, windowEndMs: end };
     return { ...day, windowStartMs: start, windowEndMs: end, capacityMinutes: dayCapacityMinutes(length) };
   });
@@ -645,6 +652,8 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
 
   if (config.status !== 'active') return notPlannedPlan(base, 'inactive', isOwner);
   if (config.planningEnabled === false) return notPlannedPlan(base, 'planning_disabled', isOwner);
+  // Ahead of the configuration: no income, no hours to plan, whatever the rate or window say.
+  if (idle) return notPlannedPlan(base, 'no_eligible_day', isOwner);
   const problems = [
     ...(unavailable ? ['full_salary_unavailable' as const] : []),
     ...range.problems,
@@ -733,6 +742,7 @@ export function uberActivity(uber: Pick<UberMonthImport, 'days' | 'periods'>): {
   }
   const weeklyOnly = new Set<string>();
   for (const period of uber.periods) {
+    if (period.handTyped) continue;
     const set = activeDays.get(period.driverId);
     if (!set) {
       weeklyOnly.add(period.driverId);

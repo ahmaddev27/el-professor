@@ -170,6 +170,17 @@ export interface DayRange {
 export const dayInRange = (day: string, range: DayRange | undefined): boolean =>
   !range || (day >= range.from && day <= range.to);
 
+/**
+ * The Monday-to-Sunday week a day lies in. A hand-typed income row carries one
+ * date and stands for that whole week.
+ */
+export function weekOfDay(day: string): DayRange {
+  const shifted = (days: number): string =>
+    new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const weekday = isoWeekdayOf(day);
+  return { from: shifted(1 - weekday), to: shifted(7 - weekday) };
+}
+
 /** Null when the range is not a run of days of this month; `undefined` for the whole month. */
 export function dayRangeOfMonth(year: number, month: number, range: DayRange | undefined): DayRange | undefined | null {
   if (!range) return undefined;

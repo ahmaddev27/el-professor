@@ -2,6 +2,10 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): eight review fixes to the simulator's day range** (branch `fix/sim-day-range-review`, PR into `staging`; browser and verifier script only, no migration, no host step). Whole month unchanged, no golden moved.
+  - A driver with no income on the chosen days is listed as not planned (no configuration problem). A hand-typed row counts only when its Monday-to-Sunday week is inside the days.
+  - `scripts/fleetbook-report-verify.py` reads the chosen days from the files. Labels say "im Zeitraum"; the salary alert follows the run.
+  - **Open, older than this change:** the verifier rejects the second notice row of a study-mode report (the app forces study mode for a month with Uber earnings).
 - **24.12.2026 (latest): the simulator can generate chosen days of a month** (branch `feat/sim-day-range`, PR into `staging`, on top of #573; no migration, no host step). Whole month unchanged. In a range every driver's hours come from the Uber income of those days, not from the stored Min/Max; the owner should confirm that.
 - **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
   - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.

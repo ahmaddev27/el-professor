@@ -294,6 +294,7 @@ export type CapacityReason =
   | 'driver_window_too_short'
   | 'driver_window_unreadable'
   | 'driver_no_uber_activity'
+  | 'driver_no_range_income'
   | 'driver_has_real_trips'
   | 'driver_configuration_required'
   | 'shift_produced_no_ride'
@@ -589,7 +590,7 @@ export function noRidesReason(plans: readonly DriverMonthPlan[]): NoRidesReason 
     for (const plan of candidates) {
       for (const day of plan.days) {
         if (day.status === 'real_trips') days.realTrips += 1;
-        else if (day.status === 'no_uber_activity') days.noUberActivity += 1;
+        else if (day.status === 'no_uber_activity' || day.status === 'no_range_income') days.noUberActivity += 1;
         else days.other += 1;
       }
     }
@@ -1687,6 +1688,7 @@ const REFUSAL_TEXT: Record<CapacityReason, string> = {
   driver_window_too_short: 'Arbeitsfenster des Fahrers an diesem Tag zu kurz',
   driver_window_unreadable: 'Arbeitsfenster fällt in die Zeitumstellung und ist nicht eindeutig',
   driver_no_uber_activity: 'Uber meldet für den Fahrer an diesem Tag keine Fahrt',
+  driver_no_range_income: 'Keine Uber-Einnahmen des Fahrers an den gewählten Tagen - kein Gehalt, nicht eingeplant',
   driver_has_real_trips: 'Fahrer hat an diesem Tag echte Fahrten - nicht simuliert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster des Fahrers fehlt (CONFIGURATION_REQUIRED)',
   shift_produced_no_ride: 'Schicht ergab keine Fahrt (keine berechnete Route oder keine Zeit)',
@@ -1749,6 +1751,7 @@ function dayRefusal(day: string, driverId: string, d: DriverDayPlan, plan: Drive
     case 'window_too_short': return { day, reason: 'driver_window_too_short', driverId, ...note };
     case 'clock_unreadable': return { day, reason: 'driver_window_unreadable', driverId };
     case 'no_uber_activity': return { day, reason: 'driver_no_uber_activity', driverId };
+    case 'no_range_income': return { day, reason: 'driver_no_range_income', driverId };
     case 'real_trips': return { day, reason: 'driver_has_real_trips', driverId };
     case 'not_needed': return { day, reason: 'driver_not_needed', driverId };
     case 'driver_not_planned':

@@ -2,7 +2,7 @@ import type { supabase } from '../../lib/supabase';
 import { fetchAllPaginated } from '../fetchAllPaginated';
 import { sumIncomeAmount } from '../salaryDue';
 import { getBusinessMonthRange } from '../weekCalculations';
-import { dayInRange, type DayRange } from './period';
+import { dayInRange, weekOfDay, type DayRange } from './period';
 import {
   readUberMonth,
   type SalaryIncomeBasis,
@@ -66,17 +66,18 @@ export function salaryIncomeByDriver(
 /**
  * The same figures for a chosen run of days (24.12.2026): those days' rows
  * alone. A period row counts only when it lies wholly inside them, because a
- * week reaching outside cannot say which part of it was earned inside.
+ * week reaching outside cannot say which part of it was earned inside. A
+ * hand-typed row is such a week: its Monday-to-Sunday week must lie inside.
  */
 export function salaryIncomeInRange(
   range: DayRange,
   rows: readonly UberIncomeRow[],
   drivers: readonly UberDriverRef[],
 ): Record<string, SalaryIncomeBasis> {
-  const inside = rows.filter(r => r.source == null
-    ? dayInRange(r.date, range)
-    : !!r.source_period_start && !!r.source_period_end
-      && r.source_period_start >= range.from && r.source_period_end <= range.to);
+  const inside = rows.filter(r => {
+    const span = r.source == null ? weekOfDay(r.date) : { from: r.source_period_start, to: r.source_period_end };
+    return !!span.from && !!span.to && dayInRange(span.from, range) && dayInRange(span.to, range);
+  });
   return incomeBasisByDriver(inside, drivers);
 }
 
