@@ -339,6 +339,8 @@ export function paySheetRows(result: FullMonthResult): Row[] {
       if (!result.financial.uberRead) open.push('Uber-Zahlen nicht gelesen');
       if (ratioBp === null) open.push('kein Provisionssatz');
       if (rate === null) open.push('kein Stundenlohn');
+      if (plan.fullSalary === 'computed') open.push('volles Gehalt: Gehaltsrahmen = berechnetes Gehalt des Abrechnungsmonats');
+      if (plan.fullSalary === 'unavailable') open.push('volles Gehalt nicht berechenbar (keine Uber-Zahlen)');
       for (const problem of plan.range.problems) open.push(`Stundenrahmen: ${problem}`);
       const position = outcome ? POSITION_WORD[outcome.assessment.position] ?? outcome.assessment.position : '';
       if (position) open.push(position);

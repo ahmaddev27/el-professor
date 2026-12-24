@@ -31,7 +31,7 @@ import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours'
 import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
-import { calendarMonthInput, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing } from '../utils/simulatedRides/calendarRun';
+import { calendarMonthInput, fullSalaryBlocked, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing, type FullSalaryBlockReason } from '../utils/simulatedRides/calendarRun';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm, type CalendarFormField } from '../utils/simulatedRides/calendarForm';
 import { generateFullMonth, type FullMonthFailure, type FullMonthResult } from '../utils/simulatedRides/fullMonth';
 import { loadUberMonth } from '../utils/simulatedRides/uberImportLoader';
@@ -88,14 +88,14 @@ const BASE_REFUSAL_KEYS: Record<BaseRefusal, TranslationKey> = {
   geocoder_unavailable: 'simrides.cal.error.base.geocoderUnavailable',
 };
 
-const FULL_MONTH_FAILURE_KEY = (failure: FullMonthFailure): TranslationKey => {
+const FULL_MONTH_FAILURE_KEY = (failure: FullMonthFailure, fullSalaryBlocks: boolean): TranslationKey => {
   if (failure.kind === 'month_out_of_range') return 'simrides.cal.error.month';
   if (failure.kind === 'address_pool_too_small') return 'simrides.cal.error.poolSmall';
   if (failure.kind === 'no_simulated_rides') {
     if (failure.reason === 'no_open_day' && failure.days) return 'simrides.cal.error.noOpenDay';
-    return failure.reason === 'driver_configuration'
-      ? 'simrides.cal.error.noDriverHours'
-      : 'simrides.cal.error.noRides';
+    if (failure.reason !== 'driver_configuration') return 'simrides.cal.error.noRides';
+    // A full-salary driver has no range to enter: the notes above the error say why.
+    return fullSalaryBlocks ? 'simrides.cal.error.noDriverPlannable' : 'simrides.cal.error.noDriverHours';
   }
   return 'simrides.cal.error.settings';
 };
@@ -108,6 +108,11 @@ const FULL_MONTH_FAILURE_VARS = (failure: FullMonthFailure): TranslationVars | u
     noUber: String(failure.days.noUberActivity),
     other: String(failure.days.other),
   };
+};
+
+const FULL_SALARY_KEYS: Record<FullSalaryBlockReason, TranslationKey> = {
+  no_figures: 'simrides.cal.fullSalary.noFigures',
+  no_hourly_rate: 'simrides.cal.fullSalary.noRate',
 };
 
 const monthBounds = (year: number, month: number): { first: string; last: string } => {
@@ -172,6 +177,7 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
+  const [salaryBlocked, setSalaryBlocked] = useState<ReturnType<typeof fullSalaryBlocked>>([]);
   // null while the read is under way: no note about the id is drawn until it has answered.
   const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
   const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
@@ -351,6 +357,7 @@ export default function SimulatedRidesPage() {
   const begin = () => {
     setError(null);
     setCalendarResult(null);
+    setSalaryBlocked([]);
     setZipNotice(null);
     setFormError(null);
     setRoutingFailed(false);
@@ -386,16 +393,20 @@ export default function SimulatedRidesPage() {
       let want = ROUTING_START_POINTS;
       let sourcing: Sourcing | null;
       let outcome: ReturnType<typeof generateFullMonth>;
+      let blocked: ReturnType<typeof fullSalaryBlocked> = [];
       for (;;) {
         sourcing = await sourcePoints(pool, origin, want);
         if (!sourcing) return;
         setPhase('generating');
         await nextTick();
-        outcome = generateFullMonth(calendarMonthInput({
+        const input = calendarMonthInput({
           ...period, seed: drawRunSeed(), tenantId: companyId,
           base: { point: origin, source: located.source, label: located.label },
           cars, carIds, drivers, events, sourcing, form: parsed,
-        }));
+        });
+        blocked = fullSalaryBlocked(input);
+        setSalaryBlocked(blocked);
+        outcome = generateFullMonth(input);
         if (outcome.ok || outcome.failure.kind !== 'address_pool_too_small' || sourcing.estimate || sourcing.poolDrawnInFull) break;
         // Ask at once for what the refused month says it will use (16.12.2026), not the next step.
         want = routingPointsAfterRefusal(want, outcome.failure.reached);
@@ -404,7 +415,7 @@ export default function SimulatedRidesPage() {
         const cityHasNoMore = outcome.failure.kind === 'address_pool_too_small' && sourcing.poolDrawnInFull;
         throw new Error(cityHasNoMore
           ? t('simrides.cal.error.cityTooSmall', { count: String(sourcing.points.length) })
-          : t(FULL_MONTH_FAILURE_KEY(outcome.failure), FULL_MONTH_FAILURE_VARS(outcome.failure)));
+          : t(FULL_MONTH_FAILURE_KEY(outcome.failure, blocked.length > 0), FULL_MONTH_FAILURE_VARS(outcome.failure)));
       }
       setCalendarResult(await completeRouteChecks(outcome.result, sourcing.travel, {
         router: createTravelRouteClient({}, 'sim'), storage: typeof window === 'undefined' ? null : window.localStorage,
@@ -530,6 +541,9 @@ export default function SimulatedRidesPage() {
             </Button>
             {busy ? <p role="status" className="text-sm text-fg-muted">{t(PROGRESS_KEYS[phase], progress)}</p> : null}
           </div>
+          {salaryBlocked.map(d => (
+            <Alert key={d.id} tone="caution" role="note">{t(FULL_SALARY_KEYS[d.reason], { name: d.name })}</Alert>
+          ))}
           {error ? <Alert tone="critical">{error}</Alert> : null}
         </CardContent>
       </Card>

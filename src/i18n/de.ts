@@ -8333,6 +8333,11 @@ export const de = {
   'inc.invoice.warn.unmatched':            '{count} Uber-Einträge ohne zugeordneten Fahrer sind enthalten.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.fullSalary.noFigures': '{name}: Volles Gehalt ist gewählt, aber für diesen Monat liegen keine Uber-Zahlen vor. Das Gehalt ist nicht berechenbar, der Fahrer wurde nicht eingeplant.',
+  'simrides.cal.fullSalary.noRate':    '{name}: Volles Gehalt ist gewählt, aber der Stundenlohn fehlt. Bitte auf der Fahrer-Seite eintragen, der Fahrer wurde nicht eingeplant.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noDriverPlannable': 'Kein Fahrer konnte eingeplant werden. Die Gründe zum vollen Gehalt stehen darüber; bei anderen Fahrern bitte Stundenlohn und Gehaltsspanne prüfen. Es wurde nichts erzeugt.',
   'inc.invoice.error.requestCancelled': 'Die frühere Rechnung zu dieser Anfrage ist storniert. Bitte erneut ausstellen.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────

@@ -2,6 +2,9 @@
 
 Last updated: **24.12.2026**
 
+- **24.12.2026 (latest): the simulator honours "full salary (all on the bank)"** (branch `fix/sim-full-salary`, PR into `staging`; no migration, no host step).
+  - A flagged driver is planned on Min = Max = the full computed salary of the business month (the Monatsplanung rule), hours = salary / hourly rate. Without income rows, or without an hourly rate, the screen names the driver and the reason.
+  - Unflagged drivers are unchanged: no golden moved, `FULL_MONTH_GENERATOR_VERSION` not bumped.
 - **24.12.2026 (latest): two trip reads stopped silently at 1000 rows** (branch `fix/trip-reads-paged`, PR into `staging`; browser only, no migration).
   - **Cause.** PostgREST caps a response at 1000 rows without an error. The Brutto wizard's driver match lost drivers of a larger import; Abnahme-Diagnose judged a truncated run.
   - **Fix.** Both reads go through `fetchAllPaginated`, with `id` as the final order key. In the wizard a superseded read no longer writes, and a failed read preselects nobody, as before.

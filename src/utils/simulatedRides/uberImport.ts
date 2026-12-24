@@ -127,7 +127,21 @@ export interface UberIssue {
 /** Whether the month has a per-day figure for every driver Uber reported, for some, or for none. */
 export type UberDailyDetail = 'available' | 'partial' | 'unavailable';
 
+/** A driver's salary-relevant income of the business month (see `uberImportLoader.ts`). */
+export interface SalaryIncomeBasis {
+  /** Umsatz + Aktionen, euro. */
+  revenue: number;
+  /** Trinkgeld, euro. */
+  tips: number;
+}
+
 export interface UberMonthImport {
+  /**
+   * By driver id, over the BUSINESS month (not the calendar month the rest of
+   * this object reads). Set by the loader; a driver with no such row is absent.
+   * Read only for drivers planned on their full salary.
+   */
+  salaryIncome?: Record<string, SalaryIncomeBasis>;
   year: number;
   month: number;
   days: UberDriverDay[];

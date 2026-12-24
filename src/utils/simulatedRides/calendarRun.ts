@@ -2,6 +2,7 @@ import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
 import type { CompanySimulationSettings } from '../../lib/simulationSettingsClient';
 import type { WerkstattCheckRow } from '../constraintDecisionLog';
 import type { StructuredNote } from '../monatsplanungPhase3';
+import { calcSalaryFromIncome } from '../salaryDue';
 import type { BaseSource } from './baseSelection';
 import type { CalendarFormResult } from './calendarForm';
 import { measureFareTariff, notReadFareTariff, type TariffTripRow } from './fareTariff';
@@ -101,6 +102,37 @@ export function shareSettingForRun(setting: ShareSetting | null, runSeed: number
   return setting && setting.mode === 'random' ? { ...setting, seed: runSeed } : setting;
 }
 
+/**
+ * The full computed salary of a driver planned on it, by the same rule as
+ * `MonthlyPlanPage`: (Umsatz + Aktionen) × salary_ratio + Trinkgeld of the
+ * business month. Null when no figures say what it is, never a silent zero.
+ */
+function fullSalaryAmount(a: CalendarRunArgs, driverId: string): number | null {
+  const basis = a.events.uber?.salaryIncome?.[driverId];
+  if (!basis) return null;
+  const { amountDue } = calcSalaryFromIncome({ ...basis, salaryRatio: a.events.facts.get(driverId)?.salary_ratio });
+  return amountDue > 0 ? amountDue : null;
+}
+
+/** Added only for a flagged driver, so every other driver's input is the one it always was. */
+function fullSalaryFields(a: CalendarRunArgs, driverId: string) {
+  return a.events.facts.get(driverId)?.planning_full_salary
+    ? { planning_full_salary: true, planning_full_salary_amount: fullSalaryAmount(a, driverId) }
+    : {};
+}
+
+export type FullSalaryBlockReason = 'no_figures' | 'no_hourly_rate';
+
+/** The drivers planned on their full salary who cannot be planned, and why; the screen says it in the UI language. */
+export function fullSalaryBlocked(input: FullMonthInput): { id: string; name: string; reason: FullSalaryBlockReason }[] {
+  return input.drivers.flatMap((d): { id: string; name: string; reason: FullSalaryBlockReason }[] => {
+    if (!d.planning_full_salary || d.planning_enabled === false || (d.status ?? 'active') !== 'active') return [];
+    if (d.planning_full_salary_amount == null) return [{ id: d.id, name: d.name, reason: 'no_figures' }];
+    const rate = d.planning_hourly_rate;
+    return rate != null && rate > 0 ? [] : [{ id: d.id, name: d.name, reason: 'no_hourly_rate' }];
+  });
+}
+
 export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
   // Real trips are kept as read and their driver-days are not simulated
   // over; their operating day is cut the way the month's settings cut it.
@@ -130,6 +162,7 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
         planning_hourly_rate: f?.planning_hourly_rate ?? null, salary_ratio: f?.salary_ratio ?? null,
         planning_target_salary: f?.planning_target_salary ?? null,
         target_monthly_hours: f?.target_monthly_hours ?? null, max_monthly_hours: f?.max_monthly_hours ?? null,
+        ...fullSalaryFields(a, d.id),
       };
     }),
     driverNotesMap: a.events.notes, werkstattChecks: a.events.checks,

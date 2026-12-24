@@ -75,6 +75,8 @@ export interface DriverPlanningFacts {
   planning_min_salary: number | null;
   planning_max_salary: number | null;
   planning_hourly_rate: number | null;
+  /** "Volles Gehalt": the whole computed salary, Min/Max ignored (13.12.2026). */
+  planning_full_salary?: boolean | null;
   salary_ratio: number | null;
   planning_target_salary: number | null;
   target_monthly_hours: number | null;
@@ -84,7 +86,7 @@ export interface DriverPlanningFacts {
 const DRIVER_PLANNING_COLUMNS = [
   'id', 'status', 'employment_type', 'allowed_weekdays', 'planning_enabled', 'work_window_start', 'work_window_end',
   'is_full_day_available', 'planning_min_salary', 'planning_max_salary', 'planning_hourly_rate', 'salary_ratio',
-  'planning_target_salary', 'target_monthly_hours', 'max_monthly_hours',
+  'planning_target_salary', 'target_monthly_hours', 'max_monthly_hours', 'planning_full_salary',
 ].join(', ');
 
 export async function loadDriverPlanningFacts(companyId: string): Promise<Map<string, DriverPlanningFacts>> {

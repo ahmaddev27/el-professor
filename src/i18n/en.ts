@@ -8259,6 +8259,11 @@ export const en: PartialDictionary = {
   'inc.invoice.warn.unmatched':            '{count} Uber entries without an assigned driver are included.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.fullSalary.noFigures': '{name}: full salary is selected, but there are no Uber figures for this month. The salary cannot be computed, so the driver was not planned.',
+  'simrides.cal.fullSalary.noRate':    '{name}: full salary is selected, but the hourly wage is missing. Please enter it on the Fahrer page; the driver was not planned.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.error.noDriverPlannable': 'No driver could be planned. The reasons for full salary are shown above; for other drivers please check the hourly wage and salary range. Nothing was generated.',
   'inc.invoice.error.requestCancelled': 'The earlier invoice for this request was cancelled. Please issue it again.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
