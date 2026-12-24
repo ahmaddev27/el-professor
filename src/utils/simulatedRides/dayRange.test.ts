@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
 import { noRealTrips, readRealTrips, type RealTripRow } from './realTrips';
+import { buildMonthClosing } from './monthClosing';
 import { verifyMonth } from './monthVerification';
 import { reportFileName, sourceSheetRows, uberStyleFileName } from './monthWorkbook';
 import { fahrtenbuchZipFileName, hoursSummaryFileName, summaryOfSet } from './stundennachweisZip';
@@ -66,6 +67,10 @@ describe('the chosen days', () => {
     expect(half.month.shifts.length).toBeGreaterThan(0);
     expect(half.month.shifts.filter(s => !inside(s.operatingDay, HALF))).toEqual([]);
     expect(half.month.rides.filter(r => !half.month.shifts.some(x => x.id === r.shiftId))).toEqual([]);
+    expect(half.days.map(d => d.day)).toEqual(Array.from({ length: 14 }, (_, i) => `2026-09-${String(i + 7).padStart(2, '0')}`));
+    // The same pay is planned in full inside the range, not thinned out over the month.
+    const minutes = (r: FullMonthResult) => r.month.shifts.reduce((n, x) => n + ((x.plannedEndMs ?? x.endMs) - x.startMs) / 60_000, 0);
+    expect(minutes(half)).toBeGreaterThan(minutes(whole) * 0.9);
     expect(half.provenance.range).toEqual(HALF);
     expect(half.provenance.runId).not.toBe(whole.provenance.runId);
   });
@@ -105,11 +110,12 @@ const uberRow = (id: number, day: string, amount: number, from = day, to = day):
   id, type: 'umsatz', amount, date: day, driver_name: 'Anna', source: 'uber', source_driver_key: 'ext', source_period_start: from, source_period_end: to, trip_count: 1,
 });
 const ANNA = { id: 'd-1', name: 'Anna' };
-const ROWS = [uberRow(1, '2026-09-08', 100), uberRow(2, '2026-09-25', 900), uberRow(3, '2026-09-14', 400, '2026-09-14', '2026-09-22')];
+const handRow = (id: number, day: string, amount: number): UberIncomeRow => ({ ...uberRow(id, day, amount), source: null, source_driver_key: null, source_period_start: null, source_period_end: null });
+const ROWS = [handRow(4, '2026-09-10', 30), handRow(5, '2026-09-28', 70), uberRow(1, '2026-09-08', 100), uberRow(2, '2026-09-25', 900), uberRow(3, '2026-09-14', 400, '2026-09-14', '2026-09-22')];
 
 describe('hours and calibration come from the income of the chosen days', () => {
   it('sums the salary income of the chosen days; a week reaching outside is not counted', () => {
-    expect(salaryIncomeInRange(HALF, ROWS, [ANNA])).toEqual({ 'd-1': { revenue: 100, tips: 0 } });
+    expect(salaryIncomeInRange(HALF, ROWS, [ANNA])).toEqual({ 'd-1': { revenue: 130, tips: 0 } });
   });
 
   it('plans every driver on that income, stored Min/Max unused, and calibrates to the days alone', () => {
@@ -130,7 +136,7 @@ describe('hours and calibration come from the income of the chosen days', () => 
     };
     const partial = calendarMonthInput({ ...args, range: HALF });
     expect(partial.range).toEqual(HALF);
-    expect(partial.drivers[0]).toMatchObject({ planning_full_salary: true, planning_full_salary_amount: 50 });
+    expect(partial.drivers[0]).toMatchObject({ planning_full_salary: true, planning_full_salary_amount: 65 });
     expect(partial.studyMode).toEqual({ enabled: true, targetUmsatzCents: 10_000 });
     const month = calendarMonthInput(args);
     expect('range' in month).toBe(false);
@@ -167,6 +173,7 @@ describe('the files say which days they cover', () => {
     const set = buildSimulatedStundennachweise(half, new Date('2026-12-24T10:00:00Z'));
     expect(set.sheets.length).toBeGreaterThan(0);
     expect(JSON.stringify(set.sheets[0])).toContain(label);
+    expect(JSON.stringify(buildMonthClosing(half).payload.sheets)).toContain(`"Zeitraum","${label}"`);
     expect(JSON.stringify(summaryOfSet(half, set, new Date('2026-12-24T10:00:00Z'), { companyName: 'Firma', personalnummerByDriverId: new Map() }))).toContain(label);
   });
 });
