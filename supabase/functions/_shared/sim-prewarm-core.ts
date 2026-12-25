@@ -12,7 +12,9 @@
  * nobody reads. So every choice here is a twin of the browser's:
  * - the pool (`buildOverpassPool`: one Nominatim search for the city's box, one Overpass
  *   query inside it);
- * - the order the addresses are verified in (`selectRoutingPoints`, by a hash of the label);
+ * - the order the addresses are verified in (by a hash of the label; the browser's
+ *   `orderForVerification` for a pool whose addresses each have their own point, see
+ *   `orderCandidates` for the known gap);
  * - the verdict on a geocoder answer (`poolVerification`'s `judge`);
  * - the routed set of a size (`prepareRouting`: whole chunks of 100 until enough are kept);
  * - the sizes the browser can land on (`nextRoutingPoints`, from 1200 up);
@@ -88,14 +90,17 @@ export function labelHash(text: string): number {
 }
 
 /**
- * The order the browser verifies a pool in: one address per point (the first wins), sorted
- * by the label's hash, then the label. `prepareRouting` takes `selectRoutingPoints(pool,
- * pool.length)` and draws chunks from its front.
+ * The order the warmer verifies a pool in: one address per point (the first wins), sorted
+ * by the label's hash, then the label.
  *
- * The browser grows the pool with each address's house-number neighbours first
- * (`expandWithNeighbours`), but a neighbour carries its source's point and comes after it, so
- * the dedupe by point drops every one: the order is the same with or without them, and the
- * warmer leaves them out. The parity test pins that.
+ * Known gap (25.12.2026): this is no longer exactly the browser's order. The browser grows
+ * the pool with each address's house-number neighbours (`expandWithNeighbours`), asks about
+ * every label (`orderForVerification`, deduped by label) and merges two addresses only when
+ * the geocoder puts them on one point. A neighbour carries its source's seed point, so this
+ * dedupe by point drops every one: the warmer warms no neighbour, and a pool with two labels
+ * on one seed point is drawn differently. For a pool whose addresses each have their own
+ * point the two orders are the same. A leg the warmer did not warm is a cache miss in the
+ * browser, never a wrong ride. The parity test pins both halves.
  */
 export function orderCandidates<T extends PrewarmAddress>(pool: readonly T[]): T[] {
   const unique = new Map<string, T>();

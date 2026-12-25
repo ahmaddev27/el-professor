@@ -19,7 +19,7 @@ import { expandWithNeighbours } from './simulatedRides/addressNeighbours';
 import { NOMINATIM_URL } from './simulatedRides/addressPool';
 import { MIN_OVERPASS_POOL, OVERPASS_URL, buildOverpassPool, overpassQuery, parseOverpassElements } from './simulatedRides/overpassPool';
 import { verifyPool } from './simulatedRides/poolVerification';
-import { pointKey, selectRoutingPairs, selectRoutingPoints } from './simulatedRides/travelModel';
+import { orderForVerification, pointKey, selectRoutingPairs, selectRoutingPoints } from './simulatedRides/travelModel';
 import type { PoolAddress } from './simulatedRides/types';
 
 /**
@@ -33,6 +33,15 @@ import type { PoolAddress } from './simulatedRides/types';
  * If a row fails here the warmer warms the wrong addresses or pairs: they are
  * then simply cache misses, routed on demand, never a wrong ride. Fix the twin,
  * never the browser.
+ *
+ * One gap is known and pinned (25.12.2026): the browser now asks the geocoder
+ * about every label and merges two addresses only on the points it answers
+ * (`orderForVerification`, `prepareRouting`), so a house-number neighbour,
+ * which carries its source's point until then, can reach the routed set. The
+ * warmer still merges by the seed point before it asks (`orderCandidates`),
+ * so it warms no neighbour and, where two labels share a seed point, its
+ * chunks and the browser's part. The parity below holds for a pool whose
+ * addresses all have their own point; the gap test says what differs.
  */
 
 /** A small deterministic generator, so the pool is the same on every run. */
@@ -58,6 +67,11 @@ function syntheticPool(n: number, seed = 7): PoolAddress[] {
   // Two addresses on one point: the first wins in both orders.
   if (n > 3) out.push({ label: 'Testweg 900, 19999 Teststadt, Deutschland', lat: out[3].lat, lon: out[3].lon });
   return out;
+}
+
+/** The same pool with no two addresses on one point: where the warmer and the browser still agree exactly. */
+function distinctPool(n: number, seed = 7): PoolAddress[] {
+  return syntheticPool(n, seed).filter(a => !a.label.startsWith('Testweg 900,'));
 }
 
 const plain = (points: readonly { label: string; lat: number; lon: number }[]) =>
@@ -103,16 +117,33 @@ describe('the pre-warmer asks for what the browser asks for', () => {
     expect(core.pointKey({ lat: 51.1234565, lon: 7.0000004 })).toBe(pointKey({ lat: 51.1234565, lon: 7.0000004 }));
   });
 
-  it('draws the candidates in the browser order, one per point', () => {
-    const pool = syntheticPool(400);
-    expect(plain(core.orderCandidates(pool))).toEqual(plain(selectRoutingPoints(pool, pool.length)));
+  it('draws the candidates in the browser order when every address has its own point', () => {
+    const pool = distinctPool(400);
+    expect(new Set(pool.map(pointKey)).size).toBe(pool.length);
+    expect(plain(core.orderCandidates(pool))).toEqual(plain(orderForVerification(pool)));
+    // Unchanged for such a pool by the 25.12 fix: the old merge by point had nothing to merge.
+    expect(plain(orderForVerification(pool))).toEqual(plain(selectRoutingPoints(pool, pool.length)));
   });
 
-  it('needs no neighbour expansion: the browser drops every neighbour on its source point', () => {
+  it('the known gap: the browser asks about every neighbour and shared-point label, the warmer one address per seed point', () => {
     const pool = syntheticPool(200);
     const expanded = expandWithNeighbours(pool);
     expect(expanded.length).toBeGreaterThan(pool.length);
-    expect(plain(selectRoutingPoints(expanded, expanded.length))).toEqual(plain(core.orderCandidates(pool)));
+
+    // The warmer: the neighbours fold into their source, and so does the second label on a shared point.
+    const warmer = core.orderCandidates(expanded);
+    expect(plain(warmer)).toEqual(plain(core.orderCandidates(pool)));
+    expect(warmer.length).toBe(pool.length - 1);
+
+    // The browser: every label, in the same hash order, merged only on the geocoder's answer.
+    const browser = orderForVerification(expanded);
+    expect(browser.length).toBe(new Set(expanded.map(a => a.label)).size);
+    const warmed = new Set(warmer.map(a => a.label));
+    const notWarmed = browser.filter(a => !warmed.has(a.label)).map(a => a.label);
+    expect(notWarmed).toContain('Testweg 900, 19999 Teststadt, Deutschland');
+    expect(notWarmed.length).toBe(expanded.length - warmer.length);
+    // Whatever the warmer draws, the browser draws too, in the same relative order.
+    expect(browser.filter(a => warmed.has(a.label)).map(a => a.label)).toEqual(warmer.map(a => a.label));
   });
 
   it('climbs the same rungs', () => {
@@ -172,7 +203,8 @@ describe('the pre-warmer asks for what the browser asks for', () => {
   });
 
   it('chooses the routed set of a rung the way prepareRouting does, and warms every pool leg it routes', async () => {
-    const pool = syntheticPool(420);
+    // A pool with a point per address: two labels on one point are the known gap above.
+    const pool = distinctPool(420);
     const base = { lat: 51.0, lon: 7.0 };
     const asked: RoutePair[] = [];
     const router = {

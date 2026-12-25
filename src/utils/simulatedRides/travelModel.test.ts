@@ -10,6 +10,7 @@ import {
   layeredTravelModel,
   matrixCoverage,
   matrixTravelModel,
+  orderForVerification,
   pointKey,
   selectRoutingPairs,
   selectRoutingPoints,
@@ -283,6 +284,24 @@ describe('choosing the routed points', () => {
     const doubled = [...pool, ...pool.map(a => ({ ...a, label: `${a.label} (dup)` }))];
     const picked = selectRoutingPoints(doubled, 80);
     expect(new Set(picked.map(pointKey)).size).toBe(picked.length);
+  });
+});
+
+describe('the order the pool is verified in (25.12.2026)', () => {
+  const pool: PoolAddress[] = Array.from({ length: 40 }, (_, i) => ({ label: `Teststraße ${i + 1}, 40210 Demostadt, Deutschland`, lat: 51.1 + i * 0.001, lon: 7.0 }));
+
+  it('is the routed order exactly for a pool whose labels and points are all distinct', () => {
+    expect(orderForVerification(pool)).toEqual(selectRoutingPoints(pool, pool.length));
+    expect(orderForVerification([...pool].reverse())).toEqual(selectRoutingPoints(pool, pool.length));
+  });
+
+  it('asks about every label, also those that share a seed point, and about each label once', () => {
+    const seeded = pool.map(a => ({ ...a, label: a.label.replace('Teststraße', 'Testweg'), maxMoveMeters: 136 }));
+    const ordered = orderForVerification([...pool, ...seeded, ...pool]);
+    expect(ordered).toHaveLength(80);
+    expect(new Set(ordered.map(a => a.label)).size).toBe(80);
+    // The first entry of a label wins, so a neighbour keeps its own limit into the check.
+    expect(ordered.filter(a => a.label.startsWith('Testweg')).every(a => a.maxMoveMeters === 136)).toBe(true);
   });
 });
 

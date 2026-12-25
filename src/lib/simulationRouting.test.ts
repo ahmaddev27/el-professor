@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RouteBatchAnswer } from '../../supabase/functions/_shared/travel-route-core';
 import { haversineKm } from '../utils/simulatedRides/geo';
 import { pointKey } from '../utils/simulatedRides/travelModel';
+import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
 import type { PoolAddress } from '../utils/simulatedRides/types';
 import type { TravelRouter } from '../utils/travelRouting/prefetch';
 import type { GeocodeClient } from './geocodeClient';
@@ -489,5 +490,97 @@ describe('the cache keys', () => {
   it('the verification key follows the text as well as the point', () => {
     const renamed = POOL.map((a, i) => (i === 0 ? { ...a, label: 'Teststraße 99, 40210 Demostadt, Deutschland' } : a));
     expect(verificationCacheKey(renamed)).not.toBe(verificationCacheKey(POOL));
+  });
+});
+
+describe('house-number neighbours reach the routed pool (25.12.2026)', () => {
+  // Two invented addresses on a street; the expansion adds their house-number neighbours,
+  // each seeded on its source's point. The geocoder puts every house where its own number is.
+  const REAL: PoolAddress[] = [
+    { label: 'Teststrasse 10, 42651 Teststadt, Deutschland', lat: 51.17, lon: 7.08 },
+    { label: 'Testweg 4, 42651 Teststadt, Deutschland', lat: 51.171, lon: 7.081 },
+  ];
+  const STEP = 0.00009; // about 10 m of latitude per house number, inside every neighbour's limit
+  const numberOf = (label: string) => Number(/\s(\d+),/.exec(label)![1]);
+  const sourceOf = (label: string) => REAL.find(r => r.label.split(' ')[0] === label.split(' ')[0])!;
+
+  /** The geocoder's own house-level point for a label, or null for a house it does not know. */
+  function houseAt(label: string, options: { shared?: [string, string]; unknown?: string } = {}) {
+    if (label === options.unknown) return null;
+    const twin = options.shared && label === options.shared[1] ? options.shared[0] : label;
+    const source = sourceOf(twin);
+    return { lat: source.lat + (numberOf(twin) - numberOf(source.label)) * STEP, lon: source.lon };
+  }
+
+  function neighbourSetup(options: { shared?: [string, string]; unknown?: string } = {}) {
+    const base = setup({ pool: REAL });
+    const asked: string[] = [];
+    const geocoder: GeocodeClient = {
+      geocode: async batch => ({
+        ok: true,
+        dataUpdated: '2026-10-01',
+        results: batch.map(q => {
+          asked.push(q.text);
+          const at = houseAt(q.text, options);
+          return at
+            ? { id: q.id, kind: 'located' as const, lat: at.lat, lon: at.lon, precision: 'exact' as const, osm: null }
+            : { id: q.id, kind: 'unlocated' as const, reason: 'not_found' as const };
+        }),
+      }),
+    };
+    const deps = (): RoutingDeps => ({ ...base.deps(), geocoder });
+    return { deps, asked };
+  }
+
+  it('routes every neighbour the geocoder places, at the geocoder\'s point, not 2 of 78', async () => {
+    const pool = expandWithNeighbours(REAL);
+    expect(pool).toHaveLength(78);
+    const s = neighbourSetup();
+    const outcome = await prepareRouting({ pool, base: BASE, deps: s.deps() });
+    if (!outcome.ok) throw new Error(outcome.reason);
+
+    expect(new Set(s.asked)).toEqual(new Set(pool.map(a => a.label)));
+    expect(outcome.provenance.addressesKept).toBe(78);
+    expect(outcome.points).toHaveLength(78);
+    for (const p of outcome.points) {
+      expect(p).not.toHaveProperty('maxMoveMeters');
+      expect({ lat: p.lat, lon: p.lon }).toEqual(houseAt(p.label));
+    }
+  });
+
+  it('two labels the geocoder puts on one point route once, and a house it does not know is dropped', async () => {
+    const pool = expandWithNeighbours(REAL);
+    const shared: [string, string] = ['Teststrasse 11, 42651 Teststadt, Deutschland', 'Teststrasse 12, 42651 Teststadt, Deutschland'];
+    const unknown = 'Testweg 30, 42651 Teststadt, Deutschland';
+    const s = neighbourSetup({ shared, unknown });
+    const outcome = await prepareRouting({ pool, base: BASE, deps: s.deps() });
+    if (!outcome.ok) throw new Error(outcome.reason);
+
+    expect(outcome.points.map(p => p.label)).not.toContain(unknown);
+    expect(outcome.provenance.addressesDroppedByReason).toEqual({ not_found: 1, same_point: 1 });
+    expect(Number(outcome.provenance.addressesKept) + 2).toBe(outcome.provenance.addressesChecked);
+    const keys = outcome.points.map(p => pointKey(p));
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(outcome.points.filter(p => shared.includes(p.label))).toHaveLength(1);
+    expect(outcome.points).toHaveLength(76);
+  });
+
+  it('a neighbour the geocoder places beyond its own limit is dropped as moved, and nothing else is kept in its place', async () => {
+    const pool = expandWithNeighbours(REAL).filter(a => a.label.startsWith('Teststrasse'));
+    const far = 'Teststrasse 40, 42651 Teststadt, Deutschland';
+    const s = neighbourSetup();
+    const deps = s.deps();
+    const geocoder: GeocodeClient = {
+      geocode: async batch => {
+        const answer = await deps.geocoder.geocode(batch);
+        if (!answer.ok) return answer;
+        // 30 numbers on: its limit is 100 + 30 x 18 = 640, capped at 400 m; this answer is about 1 km off.
+        return { ...answer, results: answer.results.map((r, n) => (batch[n].text === far && r.kind === 'located' ? { ...r, lat: r.lat + 0.009 } : r)) };
+      },
+    };
+    const outcome = await prepareRouting({ pool, base: BASE, deps: { ...deps, geocoder } });
+    if (!outcome.ok) throw new Error(outcome.reason);
+    expect(outcome.points.map(p => p.label)).not.toContain(far);
+    expect(outcome.provenance.addressesDroppedByReason).toEqual({ moved: 1 });
   });
 });

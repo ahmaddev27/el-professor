@@ -162,7 +162,10 @@ vi.mock('../lib/geocodeClient', () => ({
         ok: true,
         dataUpdated: null,
         results: batch.map(q => {
-          const a = POOL.find(p => p.label === q.text)!;
+          // A neighbour number the pool does not hold (above its last house) is a house the
+          // city does not have: a real geocoder answers it unlocated, never located.
+          const a = POOL.find(p => p.label === q.text);
+          if (!a) return { id: q.id, kind: 'unlocated', reason: 'not_found' };
           return { id: q.id, kind: 'located', lat: a.lat, lon: a.lon, precision: 'exact', osm: null };
         }),
       };
