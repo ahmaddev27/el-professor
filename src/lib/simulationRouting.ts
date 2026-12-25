@@ -3,6 +3,7 @@ import { withRouteChecks, type FullMonthResult, type RoutingProvenance } from '.
 import { POOL_MAX_AGE_DAYS } from '../utils/simulatedRides/addressPool';
 import {
   countDropped,
+  SAME_POINT_REASON,
   verifyPool,
   type DroppedAddress,
   type PoolVerification,
@@ -13,9 +14,9 @@ import {
   legKey,
   matrixCoverage,
   matrixTravelModel,
+  orderForVerification,
   pointKey,
   selectRoutingPairs,
-  selectRoutingPoints,
   type RoutedMatrix,
   type TravelModel,
 } from '../utils/simulatedRides/travelModel';
@@ -446,6 +447,10 @@ async function verifyDrawn(a: {
 }): Promise<DrawnVerification> {
   const kept: PoolAddress[] = [];
   const dropped: DroppedAddress[] = [];
+  // One address per verified point, the first in the fixed order winning: two labels the
+  // geocoder puts on one point are one place to drive to. Applied here and not stored with the
+  // chunk, so a cached chunk is still exactly what `verifyPool` answered for it.
+  const keptAt = new Set<string>();
   let checked = 0;
   let dataUpdated: string | null = null;
   let cached = true;
@@ -471,7 +476,15 @@ async function verifyDrawn(a: {
       v = { kept: outcome.kept, dropped: outcome.dropped, checked: outcome.checked, dataUpdated: outcome.dataUpdated };
       writeStamped(a.deps.storage, key, v, a.now());
     }
-    kept.push(...v.kept);
+    for (const address of v.kept) {
+      const at = pointKey(address);
+      if (keptAt.has(at)) {
+        dropped.push({ label: address.label, reason: SAME_POINT_REASON });
+        continue;
+      }
+      keptAt.add(at);
+      kept.push(address);
+    }
     dropped.push(...v.dropped);
     checked += v.checked;
     dataUpdated = dataUpdated ?? v.dataUpdated;
@@ -494,9 +507,11 @@ export async function prepareRouting(args: {
   const pauseMs = deps.pauseMs ?? SERVICE_PAUSE_MS;
 
   // 1. Which addresses are real: drawn from the whole pool in a fixed order, a chunk at a time,
-  // until `want` of them are verified or the pool has no more.
+  // until `want` of them are verified or the pool has no more. Every label is asked about, and
+  // points are merged only on the geocoder's answer (`verifyDrawn`): a house-number neighbour
+  // carries its source's point until then (25.12.2026).
   const want = Math.max(MIN_ROUTED_POINTS, args.want ?? ROUTING_START_POINTS);
-  const ordered = selectRoutingPoints(pool, pool.length);
+  const ordered = orderForVerification(pool);
   const verification = await verifyDrawn({ ordered, want, deps, now, pauseMs, sleep, onProgress });
   if (!verification.ok) return { ok: false, reason: 'verification_failed', detail: verification.detail, dropped: [] };
   if (verification.kept.length < MIN_ROUTED_POINTS) {

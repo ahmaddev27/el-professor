@@ -52,8 +52,13 @@ import type { PoolAddress } from './types';
 
 export const MOVED_REASON = 'moved';
 
+/** A kept address the geocoder put on the point of one kept before it: the
+ * pool keeps one address per point, so the later one is counted here rather
+ * than routed twice (25.12.2026). Set by `prepareRouting`, never by `verifyPool`. */
+export const SAME_POINT_REASON = 'same_point';
+
 export type DropReason = Exclude<UnlocatedReason, 'rate_limited' | 'service_error' | 'bad_answer' | 'unreachable' | 'timeout' | 'rejected'>
-  | typeof MOVED_REASON;
+  | typeof MOVED_REASON | typeof SAME_POINT_REASON;
 
 export interface DroppedAddress {
   label: string;

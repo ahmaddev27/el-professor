@@ -207,6 +207,27 @@ export function selectRoutingPoints(pool: readonly PoolAddress[], max: number): 
     .map(x => x.a);
 }
 
+/**
+ * The order the pool is verified in (25.12.2026): every label once, in
+ * `selectRoutingPoints`' hash order, with no merge by point.
+ *
+ * A house-number neighbour carries its source's point until the geocoder
+ * answers for it (`addressNeighbours.ts`), so a merge by point before the
+ * check folded every neighbour into its source and none was ever asked about:
+ * 78 candidates went in and 2 came out. Points are merged after the check, on
+ * the geocoder's own points (`prepareRouting`). For a pool whose labels and
+ * points are all distinct this is `selectRoutingPoints(pool, pool.length)`
+ * exactly, so its verification chunks, and their cache keys, are unchanged.
+ */
+export function orderForVerification(pool: readonly PoolAddress[]): PoolAddress[] {
+  const unique = new Map<string, PoolAddress>();
+  for (const a of pool) if (!unique.has(a.label)) unique.set(a.label, a);
+  return [...unique.values()]
+    .map(a => ({ a, h: labelHash(a.label) }))
+    .sort((x, y) => x.h - y.h || x.a.label.localeCompare(y.a.label))
+    .map(x => x.a);
+}
+
 /** One ordered pair to route: from where, to where. */
 export interface RoutingPair { from: GeoPoint; to: GeoPoint }
 
