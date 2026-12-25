@@ -583,6 +583,18 @@ BEGIN
     NOT has_table_privilege('authenticated', 'public.cash_movements', 'INSERT')
     AND NOT has_table_privilege('authenticated', 'public.salary_cash_receipts', 'INSERT'));
 
+  -- 20261224130000: written by the three income_invoice functions alone, which
+  -- ask page 'income' (issue) or is_company_admin() (cancel, start number).
+  PERFORM _pk_ok('left alone: the Umsatzrechnung tables carry no write policy to gate',
+    NOT EXISTS (SELECT 1 FROM pg_policies
+                 WHERE schemaname = 'public'
+                   AND tablename IN ('income_invoice_series', 'income_invoice_documents', 'income_invoices')
+                   AND cmd <> 'SELECT'));
+  PERFORM _pk_ok('left alone: …and no client role holds a write privilege on them',
+    NOT has_table_privilege('authenticated', 'public.income_invoices', 'INSERT')
+    AND NOT has_table_privilege('authenticated', 'public.income_invoice_documents', 'INSERT')
+    AND NOT has_table_privilege('authenticated', 'public.income_invoice_series', 'UPDATE'));
+
   PERFORM _pk_ok('left alone: document_counters is out of every client role''s reach',
     NOT has_table_privilege('anon', 'public.document_counters', 'SELECT')
     AND NOT has_table_privilege('authenticated', 'public.document_counters', 'SELECT'));

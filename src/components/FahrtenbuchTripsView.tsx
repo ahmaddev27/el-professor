@@ -17,7 +17,6 @@ import { protectingNoteTypeKeys } from '../utils/noteTypeLabelKeys';
 import type { ProtectedTripLink } from '../utils/protectedTrips';
 import { SimulatedBadge, SimulatedNotice } from './simulatedRides/SimulatedBadge';
 import { UberPullBadge } from './UberPullBadge';
-import { pulledCancellationLabelKey } from '../lib/uberTripsOutcomeLabels';
 import {
   Alert,
   Badge,
@@ -222,12 +221,6 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
     return labelKey ? t(labelKey) : status;
   };
 
-  // A cancelled trip the Uber pull stored says who cancelled it.
-  const tripStatusLabel = (trip: FahrtenbuchTrip): string => {
-    const pulled = trip.plausibility_status === 'canceled' ? pulledCancellationLabelKey(trip) : null;
-    return pulled ? t(pulled) : statusLabel(trip.plausibility_status);
-  };
-
   /** The import the toolbar's two downloads read their month and year from. */
   const selectedImport = () =>
     selectedImportId !== 'all'
@@ -384,7 +377,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
       id: 'status',
       header: t('common.status'),
       hideBelow: 'sm',
-      cell: trip => <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{tripStatusLabel(trip)}</Badge>,
+      cell: trip => <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{statusLabel(trip.plausibility_status)}</Badge>,
     },
     {
       id: 'locked',
@@ -648,7 +641,7 @@ const FahrtenbuchTripsView: React.FC<Props> = ({ drivers, cars }) => {
                       </p>
                     </div>
                     <div className="ms-auto flex flex-col items-end gap-1">
-                      <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{tripStatusLabel(trip)}</Badge>
+                      <Badge tone={STATUS_TONE[trip.plausibility_status] ?? 'neutral'}>{statusLabel(trip.plausibility_status)}</Badge>
                       {trip.is_simulated ? <SimulatedBadge /> : null}
                       {protectedBadge(protectedTrips.get(trip.id))}
                     </div>

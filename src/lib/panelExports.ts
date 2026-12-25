@@ -101,7 +101,7 @@ export interface PanelExportChrome {
   totals: string;
 }
 
-function chromeLabels(text: PanelExportChrome): ExportChromeLabels {
+function chromeLabels(text: PanelExportChrome): Partial<ExportChromeLabels> {
   return {
     emptyState: text.empty,
     activeFilters: text.filters,

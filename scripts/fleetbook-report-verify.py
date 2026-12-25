@@ -27,7 +27,7 @@ zoneinfo):
     Since 13.12.2026 (owner) the month's share rate grosses the fares up to
     Umsatz / (1 - r); that is printed as the source sheet's gross-up rows and
     is no second share row, so this check is unchanged;
-  - the calendar: every day of the month a row of B, 24 h or 23/25;
+  - the calendar: every day of the month (of the chosen days in a range report) a row of B, 24 h or 23/25;
   - overlaps: no vehicle and no driver (by id) holds two rides at once;
   - shifts (parts) at most 360 minutes (no universal floor since Round 8: a
     shift is as long as its driver's plan), the last ride by the planned end;
@@ -94,6 +94,8 @@ BOOK_HEADER = [
     "Zahlungsart", "Abholort", "Zielort", "Vorreservierte Fahrt", "Kennzeichnung",
 ]
 BOOK_NOTICE_START = "SIMULIERT"
+# The second notice row of a month whose fares were calibrated (marker.ts, STUDY_MODE_NOTICE): this text and no other.
+STUDY_MODE_NOTICE = "STUDIENMODUS – Fahrpreise auf Ziel-Umsatz kalibriert. Nicht für den Betrieb, nur fuer die Studie."
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
 HANDLING = 45
 RETURN_PURPOSE = "letzter Zielort zurueck zum Betriebssitz"
@@ -165,10 +167,12 @@ def check_book(check, report, rides):
     check(list(rows[0]) == BOOK_HEADER, "report: row 1 is Uber's 18 headers and Kennzeichnung")
     data = rows[1:1 + len(rides)]
     tail = rows[1 + len(rides):]
+    if len(tail) == 3 and tail[2][0] == STUDY_MODE_NOTICE and all(c is None for c in tail[2][1:]):
+        tail = tail[:2]
     check(len(data) == len(rides) and all(r[0] is not None for r in data), "report: one row per ride of A", f"{len(data)} rows")
     check(all(r[18] == "SIMULIERT" for r in data), "report: SIMULIERT in column S of every data row")
     check(len(tail) == 2 and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
-          and all(c is None for c in tail[1][1:]), "report: one empty row, then the notice in column A and nothing after")
+          and all(c is None for c in tail[1][1:]), "report: one empty row, then the notice in column A and nothing after but the study-mode notice")
     mismatched = []
     for ride, row in zip(rides, data):
         want = ride["Fahrpreis (EUR)"] if ride["Status"] == "abgeschlossen" else ride["Stornogebuehr (EUR)"]
@@ -258,10 +262,25 @@ def check_whole_euro_tips(check, done):
     check(not off, "A: every completed ride's tip is a whole euro from 0 to 10", f"{len(off)} of {len(done)} are not{': ' + ', '.join(map(str, off[:4])) if off else ''}")
 
 
-TIP_SCOPES = ("Tag", "Woche im Monat")
+def chosen_days(text):
+    """The first and last day of a range report's "Zeitraum" line ("DD.MM.YYYY bis DD.MM.YYYY"); None for a whole month."""
+    found = re.fullmatch(r"(\d{2})\.(\d{2})\.(\d{4}) bis (\d{2})\.(\d{2})\.(\d{4})", str(text or ""))
+    if not found:
+        return None
+    d1, m1, y1, d2, m2, y2 = found.groups()
+    return f"{y1}-{m1}-{d1}", f"{y2}-{m2}-{d2}"
 
 
-def check_closing_tips(check, book, rides, uber):
+def expected_dates(first_row_day, chosen):
+    """The calendar days a report must hold: the chosen days, or every day of the month of its first row."""
+    year, month = int(first_row_day[:4]), int(first_row_day[5:7])
+    last = calendar.monthrange(year, month)[1]
+    start, end = (int(chosen[0][8:]), int(chosen[1][8:])) if chosen else (1, last)
+    month_text = chosen[0][:7] if chosen else first_row_day[:7]
+    return [f"{month_text}-{d:02d}" for d in range(start, end + 1)]
+
+
+def check_closing_tips(check, book, rides, uber, week_scope):
     # The owner's tip rule of 18.12.2026, read per Uber row of sheet 4 against the simulated rides of the Fahrtenbuch:
     # the rides of that driver whose shift's operating day lies in the row's Datum..Bis carry exactly the whole euros the
     # rule spreads, each a whole euro from 0 to 10, no value more often than the euros need; what is left is the remainder.
@@ -273,7 +292,7 @@ def check_closing_tips(check, book, rides, uber):
     by_driver = defaultdict(list)
     for r in done:
         by_driver[r["Fahrer-ID"]].append((shift_day.get(r["Schicht"], str(r["Betriebstag"])), r))
-    allocated = [u for u in uber if u["Zeilenart"] in TIP_SCOPES and "Trinkgeld:" not in str(u["Hinweise"] or "")
+    allocated = [u for u in uber if u["Zeilenart"] in ("Tag", week_scope) and "Trinkgeld:" not in str(u["Hinweise"] or "")
                  and isinstance(u["Trinkgeld importiert (EUR)"], (int, float))]
     backed, wrong = set(), []
     for u in allocated:
@@ -401,9 +420,7 @@ def verify(report_path, ops_path):
     # ── B: the calendar ──────────────────────────────────────────────────────
     _, b_rows = table(book, "B Monatsuebersicht")
     days = [r for r in b_rows if r["Datum"] != "Summe"]
-    first = days[0]["Datum"]
-    year, month = int(first[:4]), int(first[5:7])
-    expected_days = [f"{year}-{month:02d}-{d:02d}" for d in range(1, calendar.monthrange(year, month)[1] + 1)]
+    expected_days = expected_dates(days[0]["Datum"], chosen_days(settings_of(book).get("Zeitraum")))
     check([r["Datum"] for r in days] == expected_days, "B: every calendar day is a row", f"{len(days)} days")
     odd = {r["Datum"]: r["Stunden"] for r in days if r["Stunden"] != 24}
     check(all(h in (23, 25) for h in odd.values()), "B: a day is 24 h, or 23/25 on a clock change", json.dumps(odd))
@@ -697,9 +714,12 @@ def verify_closing(path):
     total = days[-1] if days else {}
     check(total.get("Datum") == "Summe", "6: the last row is the total")
     month_days = [r for r in days if isinstance(r.get("Datum"), str) and r["Datum"][:4].isdigit()]
+    chosen = chosen_days(facts.get("Zeitraum"))
+    # A range report names its weeks after the chosen days, never after the month.
+    week_scope, across_label = (("Woche im Zeitraum", "Woche ueber die Zeitraumgrenze") if chosen
+                                else ("Woche im Monat", "Woche ueber die Monatsgrenze"))
     if month_days:
-        y, m = int(month_days[0]["Datum"][:4]), int(month_days[0]["Datum"][5:7])
-        check([r["Datum"] for r in month_days] == [f"{y}-{m:02d}-{d:02d}" for d in range(1, calendar.monthrange(y, m)[1] + 1)],
+        check([r["Datum"] for r in month_days] == expected_dates(month_days[0]["Datum"], chosen),
               "6: one row per calendar day, none missing", f"{len(month_days)} days")
     sim = sum(cents(r["Fahrpreis (EUR)"]) for r in rides if r["Kennzeichnung"] == "SIMULIERT" and r["Status"] == "abgeschlossen")
     check(sim == cents(total.get("Fahrpreise simuliert (EUR)")), "1 = 6: simulated fares", f"{sim / 100:.2f} EUR")
@@ -715,7 +735,7 @@ def verify_closing(path):
 
     _, uber = table(book, "Uber Tagesabgleich")
     read = facts.get("Pruefsumme Uber-Zahlen") != "nicht gelesen"
-    counted_rows = [r for r in uber if r["Zeilenart"] in ("Tag", "Woche im Monat")]
+    counted_rows = [r for r in uber if r["Zeilenart"] in ("Tag", week_scope)]
     if read:
         umsatz = sum(cents(r["Umsatz (EUR, importiert)"]) for r in counted_rows if isinstance(r["Umsatz (EUR, importiert)"], (int, float)))
         check(umsatz == cents(total.get("Umsatz importiert (EUR)")), "4 = 6: Uber turnover inside the month", f"{umsatz / 100:.2f} EUR")
@@ -742,8 +762,8 @@ def verify_closing(path):
     check(gap_header is not None and gross_ok and not wrong_gap,
           "4: the gap is Umsatz (gross in a grossed-up month) minus simulated and real fares",
           f"{'gross' if bp is not None else 'net'}, {len(gap_rows)} days, {len(wrong_gap)} wrong")
-    check_closing_tips(check, book, rides, uber)
-    across = [r for r in uber if str(r["Zeilenart"]).startswith("Woche ueber die Monatsgrenze")]
+    check_closing_tips(check, book, rides, uber, week_scope)
+    across = [r for r in uber if str(r["Zeilenart"]).startswith(across_label)]
     check(all(r["Status"] == "INCOMPLETE" for r in across), "4: a week across the month boundary stays INCOMPLETE", f"{len(across)} weeks")
     failed = [r for r in uber if r["Status"] == "FAILED"]
     open_rows = [r for r in uber if r["Status"] in ("FAILED", "INCOMPLETE")]

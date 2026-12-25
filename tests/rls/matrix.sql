@@ -1473,16 +1473,6 @@ INSERT INTO _mx_spec VALUES
      UPDATE driver_note_trips SET removed_at = now(), removed_reason = 'mx' WHERE id = {id}$q$, NULL,
   $q$INSERT INTO driver_note_trips (company_id, note_id, trip_id, created_by) VALUES ({co}, {ref:driver_notes}, {ref:fahrtenbuch_trips}, coalesce(auth.uid(), {admin}))$q$,
   $q$removed_reason = removed_reason$q$),
--- The Uber trips pull's run table (20261209100000): uber_pull_runs' shape. The
--- day differs per side, as for uber_pull_runs, because the key is UNIQUE on
--- (company_id, day_key, occurrence_day) and the MOVE probe would otherwise
--- collide for the owner too.
-(87, 'uber_trip_pull_runs', $q$id = {id}$q$,
-  $q$INSERT INTO uber_trip_pull_runs (id, company_id, day_key, occurrence_day)
-     VALUES ({id}, {co}, CASE '{s}' WHEN 'a' THEN DATE '2099-01-04' ELSE DATE '2099-01-05' END, DATE '2099-01-10')$q$, NULL,
-  $q$INSERT INTO uber_trip_pull_runs (company_id, day_key, occurrence_day)
-     VALUES ({co}, DATE '2098-01-06', DATE '2099-01-10')$q$,
-  $q$detail = detail$q$),
 -- 20261209160000: a ride typed on a note. The ride's fixture brings its own note (same id as the
 -- ride) with a vehicle, because the guard refuses a ride on a note with none and the shared note
 -- fixture must stay carless: a car on it would move driver_notes' own M cell.
@@ -1493,9 +1483,54 @@ INSERT INTO _mx_spec VALUES
      VALUES ({id}, {co}, {id}, 'mx from', 'mx to', 5, '2026-05-06 08:00+02', '2026-05-06 08:30+02', {admin})$q$, NULL,
   $q$INSERT INTO driver_note_rides (company_id, note_id, from_address, to_address, km, start_at, end_at, created_by)
      VALUES ({co}, {id}, 'mx new', 'mx new to', 6, '2026-05-07 08:00+02', '2026-05-07 08:30+02', coalesce(auth.uid(), {admin}))$q$,
-  $q$km = km$q$);
+  $q$km = km$q$),
+-- 20261224130000: the Umsatzrechnung tables. Client roles hold SELECT only, so
+-- every principal's write is P; what needs preparing is the owner's validity
+-- pass, because the guards refuse the owner too (upd_pre, del_pre below).
+(89, 'income_invoice_series', $q$company_id = {co}$q$,
+  $q$INSERT INTO income_invoice_series (company_id, start_number, next_number) VALUES ({co}, 1, 2)$q$,
+  $q$ALTER TABLE income_invoice_series DISABLE TRIGGER income_invoice_records_guard;
+     DELETE FROM income_invoice_series WHERE company_id = {co}$q$,
+  $q$INSERT INTO income_invoice_series (company_id, start_number, next_number) VALUES ({co}, 5, 5)$q$,
+  $q$set_at = set_at$q$),
+(90, 'income_invoice_documents', $q$id = {id}$q$,
+  $q$INSERT INTO income_invoice_documents (id, company_id, request_id, request_fingerprint, period_from, period_to, split_mode, rule_version, lh_name)
+     VALUES ({id}, {co}, {id}, 'mx', '2026-01-05', '2026-01-11', 'single', 'v1', 'mx')$q$, NULL,
+  $q$INSERT INTO income_invoice_documents (company_id, request_id, request_fingerprint, period_from, period_to, split_mode, rule_version, lh_name)
+     VALUES ({co}, {new}, 'mx new', '2026-02-02', '2026-02-08', 'single', 'v1', 'mx')$q$,
+  $q$lh_email = lh_email$q$),
+(91, 'income_invoices', $q$id = {id}$q$,
+  $q$INSERT INTO income_invoices (id, company_id, document_id, position, number, period_start, period_end, bargeld_cents, umsatz_cents, trinkgeld_cents, aktionen_cents, uber_rows, hand_rows_excluded, days_without_uber)
+     VALUES ({id}, {co}, {ref:income_invoice_documents}, 1, 1, '2026-01-05', '2026-01-11', 0, 1, 0, 0, 1, 0, 0)$q$, NULL,
+  $q$INSERT INTO income_invoices (company_id, document_id, position, number, period_start, period_end, bargeld_cents, umsatz_cents, trinkgeld_cents, aktionen_cents, uber_rows, hand_rows_excluded, days_without_uber)
+     VALUES ({co}, {ref:income_invoice_documents}, 2, 99, '2026-02-02', '2026-02-08', 0, 1, 0, 0, 1, 0, 0)$q$,
+  $q$status = 'cancelled', cancelled_at = now(), cancel_reason = 'mx'$q$),
+-- The Reidey trip export's record and cursor (20261225100000): SELECT for the
+-- company and the two service_role functions as the only writers, so every
+-- write cell is a missing GRANT. One cursor per company, so the INSERT probe
+-- clears the side's own first.
+(92, 'partner_trip_exports', $q$id = {id}$q$,
+  $q$INSERT INTO partner_trip_exports (id, company_id, uber_trip_uuid, seq, state) VALUES ({id}, {co}, {id}, 1, 'exported')$q$, NULL,
+  $q$INSERT INTO partner_trip_exports (company_id, uber_trip_uuid, seq, state) VALUES ({co}, {new}, 2, 'exported')$q$,
+  $q$seq = seq$q$),
+(93, 'partner_trip_export_cursors', $q$company_id = {co}$q$,
+  $q$INSERT INTO partner_trip_export_cursors (company_id) VALUES ({co})$q$,
+  $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {co}$q$,
+  $q$INSERT INTO partner_trip_export_cursors (company_id) VALUES ({co})$q$,
+  $q$last_seq = last_seq$q$);
 
-ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text;
+ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text, ADD COLUMN upd_pre text;
+UPDATE _mx_spec
+   SET upd_pre = $q$ALTER TABLE income_invoice_documents DISABLE TRIGGER income_invoice_records_guard$q$,
+       del_pre = $q$ALTER TABLE income_invoice_documents DISABLE TRIGGER income_invoice_records_guard;
+                    ALTER TABLE income_invoices DISABLE TRIGGER income_invoices_guard$q$
+ WHERE tbl = 'income_invoice_documents';
+UPDATE _mx_spec
+   SET del_pre = $q$ALTER TABLE income_invoice_series DISABLE TRIGGER income_invoice_records_guard$q$
+ WHERE tbl = 'income_invoice_series';
+UPDATE _mx_spec
+   SET del_pre = $q$ALTER TABLE income_invoices DISABLE TRIGGER income_invoices_guard$q$
+ WHERE tbl = 'income_invoices';
 UPDATE _mx_spec
    SET del_pre = $q$INSERT INTO drivers (id, company_id, name) VALUES ({new}, {co}, 'MX deletable driver {s}')$q$,
        del_key = $q$id = {new}$q$
@@ -1574,7 +1609,6 @@ INSERT INTO _mx_move VALUES
 ('uber_pull_schedules',                  $q$company_id = {other_co}$q$,
                                          $q$DELETE FROM uber_pull_schedules WHERE company_id = {other_co}$q$, 'Y', 'one schedule per company'),
 ('uber_pull_runs',                       $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
-('uber_trip_pull_runs',                  $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 -- The side's own address differs, so A's row moved into B collides with nothing.
 ('notification_recipients',              $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 -- The side's own driver name differs, so A's row moved into B collides with nothing.
@@ -1684,7 +1718,13 @@ INSERT INTO _mx_move VALUES
 ('company_simulation_settings',          $q$company_id = {other_co}$q$,
                                          $q$DELETE FROM company_simulation_settings WHERE company_id = {other_co}$q$, 'Y', 'one settings row per company'),
 ('driver_note_trips',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_trips_guard_update refuses it even for the owner'),
-('driver_note_rides',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_rides_guard refuses it even for the owner');
+('driver_note_rides',                    $q$company_id = {other_co}$q$, NULL, 'T', 'driver_note_rides_guard refuses it even for the owner'),
+('income_invoice_series',                $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoice_records_guard refuses it even for the owner'),
+('income_invoice_documents',             $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoice_records_guard refuses it even for the owner'),
+('income_invoices',                      $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoices_guard refuses it even for the owner'),
+('partner_trip_exports',                 $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
+('partner_trip_export_cursors',          $q$company_id = {other_co}$q$,
+                                         $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {other_co}$q$, 'Y', 'one cursor per company');
 
 -- Fixtures go in once; the file can be re-run against a kept container.
 DO $$
@@ -2323,6 +2363,32 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('driver_note_rides',                  'U', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 ('driver_note_rides',                  'D', 'PP', '..', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 ('driver_note_rides',                  'M', 'PP', '..', 'T.', 'T.', 'T.', '.T', '..', NULL),
+('income_invoice_series', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('income_invoice_series', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_series', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_series', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_series', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_documents', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('income_invoice_documents', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_documents', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_documents', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoice_documents', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoices', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('income_invoices', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoices', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoices', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('income_invoices', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+-- 20261225100000: written by the job's functions alone.
+('partner_trip_exports', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('partner_trip_exports', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_exports', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_exports', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_exports', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('partner_trip_export_cursors', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('partner_trip_export_cursors', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('user_profiles',                      'S', '..', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 -- anon and super: since 20260916110010 the profile guard refuses a JWT putting a
 -- profile into a company before RLS is asked; both were RR
@@ -2420,11 +2486,6 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('uber_pull_runs',                 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('uber_pull_runs',                 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
-('uber_trip_pull_runs',            'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
-('uber_trip_pull_runs',            'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 -- 20261015140000. abrechnung_schedules' cells exactly: an administrator writes,
 -- every member reads, anon's column is a missing GRANT.
 ('notification_recipients',        'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
@@ -2540,8 +2601,6 @@ UPDATE _mx_expected x
      'abrechnung_schedules', 'abrechnung_deliveries',
      -- 20261015100000: the same shape and the same two triggers
      'uber_pull_schedules', 'uber_pull_runs',
-     -- 20261209100000: the same shape and the same two triggers
-     'uber_trip_pull_runs',
      -- 20261015140000: the same shape and the same two triggers
      'notification_recipients',
      -- 20261019110000: the same shape and the same two triggers
@@ -2570,7 +2629,11 @@ UPDATE _mx_expected x
      -- 20261206140000: page 'notes', and a trigger that refuses a move for every writer
      'driver_note_trips',
      -- 20261209160000: page 'notes', with a DELETE policy, and a guard that refuses a move
-     'driver_note_rides');
+     'driver_note_rides',
+     -- 20261224130000: SELECT only, so what this adds is the SELECT inside a context
+     'income_invoice_series', 'income_invoice_documents', 'income_invoices',
+     -- 20261225100000: SELECT only, the same
+     'partner_trip_exports', 'partner_trip_export_cursors');
 
 -- The account shell, where the rule above does not apply and the column
 -- copied from `super` is wrong: these predicates read get_user_company_id(),
@@ -2842,6 +2905,7 @@ BEGIN
         FOREACH side IN ARRAY ARRAY['a', 'b'] LOOP
           pre  := CASE v_op WHEN 'I' THEN _mx_fill(r.ins_pre, r.tbl, side)
                             WHEN 'M' THEN _mx_fill(r.mov_pre, r.tbl, side)
+                            WHEN 'U' THEN _mx_fill(r.upd_pre, r.tbl, side)
                             WHEN 'D' THEN _mx_fill(r.del_pre, r.tbl, side) END;
           stmt := CASE v_op
                     WHEN 'S' THEN format('SELECT count(*) FROM %I WHERE %s', r.tbl, _mx_fill(r.key, r.tbl, side))
@@ -4435,32 +4499,21 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('income_import_uber_system(no run)',
      $q$SELECT income_import_uber_system(gen_random_uuid(), '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
-    -- The Uber trips pull (20261209100000): the job's alone. A client that could
-    -- call the claim would mark a day as pulled; the writer would put trips into
-    -- a company's Fahrtenbuch with no person looking. Behaviour:
+    -- The Uber trips writer (20261209100000): service_role's alone. The scheduled
+    -- pull that called it, its claim, its settle and its backfill were removed by
+    -- 20261224170000; the writer stays, and a client that could call it would put
+    -- trips into a company's Fahrtenbuch with no person looking. Behaviour:
     -- tests/rls/uber-trips-pull.sql.
-    ('uber_trip_pull_claim(company A, yesterday)',
-     $q$SELECT uber_trip_pull_claim({co},
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 1,
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date)::text$q$,
-     'PPPPPPP', NULL),
-    ('uber_trip_pull_settle(no run)',
-     $q$SELECT uber_trip_pull_settle(gen_random_uuid(), 'failed', NULL, 0, 0, 0, NULL)::text$q$,
-     'PPPPPPP', NULL),
     ('fahrtenbuch_uber_trips_apply(no trips)',
      $q$SELECT fahrtenbuch_uber_trips_apply({co}, DATE '2026-12-01', DATE '2026-12-01', ARRAY[]::date[], '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
-    -- The Uber trips backfill (20261213160000): the same as the window pull
-    -- above, service_role's alone. A client that could call the picker or the
-    -- claim would make the pull fill a company's old Fahrtenbuch with no person
-    -- looking. Behaviour: tests/rls/uber-trips-backfill.sql.
-    ('uber_trip_backfill_days(company A)',
-     $q$SELECT uber_trip_backfill_days({co})::text$q$,
+    -- The exported-trips job's two doors (20261225100000): service_role alone.
+    -- Behaviour: tests/rls/partner-trip-exports.sql.
+    ('partner_trip_exports_apply(empty page)',
+     $q$SELECT partner_trip_exports_apply({co}, gen_random_uuid(), 0, '[]'::jsonb)::text$q$,
      'PPPPPPP', NULL),
-    ('uber_trip_backfill_claim(company A, an old day)',
-     $q$SELECT uber_trip_backfill_claim({co},
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 20,
-          ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date)::text$q$,
+    ('partner_trip_exports_fetch_failed(refused)',
+     $q$SELECT partner_trip_exports_fetch_failed({co}, 'partner_refused')::text$q$,
      'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
@@ -4582,6 +4635,26 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('salary_payment_till_set(cash payment of A)',
      $q$SELECT salary_payment_till_set({ref:rpc_salary_payment}, true) ->> 'ok'$q$,
      'PNYYYNN', NULL),
+    -- Umsatzrechnungen (20261224130000). The preview is SECURITY INVOKER, so the
+    -- uncovered sweep never names it: this line is written by hand. The three
+    -- writers answer true for "got past the role gate", so a reason such as
+    -- invalid_request or not_found reads Y. income follows the page 'income';
+    -- cancel and the start number are the administrator's alone.
+    ('income_invoice_preview(a week)',
+     $q$SELECT income_invoice_preview('2026-01-05', '2026-01-11', 'weekly') ->> 'ok'$q$,
+     'PYYYYYN', NULL),
+    ('income_invoice_history_state(a day)',
+     $q$SELECT income_invoice_history_state('2026-01-11')$q$,
+     'PYYYYYY', NULL),
+    ('income_invoice_issue(nothing confirmed)',
+     $q$SELECT coalesce(income_invoice_issue(gen_random_uuid(), '2026-01-05', '2026-01-11', 'weekly', '[]'::jsonb) ->> 'reason', 'ok') <> 'not_authorized'$q$,
+     'PNYYYYN', NULL),
+    ('income_invoice_cancel(an unknown id)',
+     $q$SELECT coalesce(income_invoice_cancel(ARRAY[gen_random_uuid()], 'mx') ->> 'reason', 'ok') <> 'not_authorized'$q$,
+     'PNNNYYN', NULL),
+    ('income_invoice_series_set(1)',
+     $q$SELECT coalesce(income_invoice_series_set(1) ->> 'reason', 'ok') <> 'not_authorized'$q$,
+     'PNNNYYN', NULL),
     -- The Uber earnings import (20261013120000). Probed on the confirmed link
     -- above, so an authorised caller of company A succeeds and the cell measures
     -- the gate. The viewer is refused by the gate (42501, T) and company B's
@@ -4736,6 +4809,10 @@ UPDATE _mx_rpc r SET staff = o.staff
     ('record_cash_movement(company A)',                              'TT'),
     ('issue_salary_cash_receipt(no payment)',                        'TT'),
     ('salary_payment_till_set(cash payment of A)',                   'TT'),
+    ('income_invoice_preview(a week)',                               'YY'),
+    ('income_invoice_issue(nothing confirmed)',                      'TT'),
+    ('income_invoice_cancel(an unknown id)',                         'TT'),
+    ('income_invoice_series_set(1)',                                 'TT'),
     -- The preview is the screen's and STABLE: a view context reads the opened
     -- company through get_active_company_id() like any other read, and a
     -- support session is that company's administrator.
@@ -4794,6 +4871,8 @@ BEGIN
       ('record_cash_movement(company A)'),
       ('issue_salary_cash_receipt(no payment)'),
       ('salary_payment_till_set(cash payment of A)'),
+      ('income_invoice_preview(a week)'), ('income_invoice_issue(nothing confirmed)'),
+      ('income_invoice_cancel(an unknown id)'), ('income_invoice_series_set(1)'),
       ('abrechnung_schedule_preview(a week)'),
       ('income_import_uber(confirmed link of A)'),
       ('partner_drivers_import(administrator)'),

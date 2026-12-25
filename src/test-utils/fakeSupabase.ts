@@ -6,10 +6,18 @@
  * Every call is recorded, and `answer` decides what each one returns. The builder
  * is a thenable that accepts any filter method, so a screen's own query chain
  * needs no per-screen fake.
+ *
+ * An answer may also be a promise, for a test that holds a read in flight and
+ * decides when, and in which order, the reads come back. A plain answer still
+ * settles at once, exactly as before.
  */
 
 export type FakeOp = 'select' | 'insert' | 'update' | 'delete';
 export type FakeAnswer = { data: unknown; error: unknown };
+export type FakeReply = FakeAnswer | PromiseLike<FakeAnswer>;
+
+const isPending = (reply: FakeReply): reply is PromiseLike<FakeAnswer> =>
+  reply != null && typeof (reply as PromiseLike<FakeAnswer>).then === 'function';
 
 export interface FakeCall {
   table: string;
@@ -22,19 +30,26 @@ export interface FakeCall {
 
 const WRITES: readonly FakeOp[] = ['insert', 'update', 'delete'];
 
-export function createFakeSupabase(answer: (call: FakeCall) => FakeAnswer) {
+export function createFakeSupabase(answer: (call: FakeCall) => FakeReply) {
   const calls: FakeCall[] = [];
 
   const builder = (call: FakeCall, single: { on: boolean }): unknown =>
     new Proxy(() => undefined, {
       get(_target, prop: string) {
         if (prop === 'then') {
-          return (resolve: (value: FakeAnswer) => void) => {
-            const result = answer(call);
-            if (single.on && Array.isArray(result.data)) {
-              resolve({ ...result, data: result.data[0] ?? null });
+          return (resolve: (value: FakeAnswer) => void, reject?: (reason: unknown) => void) => {
+            const settle = (result: FakeAnswer) => {
+              if (single.on && Array.isArray(result.data)) {
+                resolve({ ...result, data: result.data[0] ?? null });
+              } else {
+                resolve(result);
+              }
+            };
+            const reply = answer(call);
+            if (isPending(reply)) {
+              reply.then(settle, reject);
             } else {
-              resolve(result);
+              settle(reply);
             }
           };
         }

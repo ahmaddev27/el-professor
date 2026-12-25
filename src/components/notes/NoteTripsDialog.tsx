@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { useToast } from '../../contexts/ToastContext';
 import { supabase } from '../../lib/supabase';
 import { loadProtectedTripLinks } from '../../lib/protectedTripLinks';
 import { insertNoteTripLinks, loadNoteTrips, removeNoteTripLink } from '../../lib/noteTripsClient';
+import { loadTripExportMarks } from '../../lib/tripExports';
+import { offeredForLinking, type TripExportMarks, type TripExportState } from '../../utils/tripExports';
+import { TripExportBadge } from '../TripExportBadge';
 import {
   indexProtectedTripLinks, protectedTripErrorText, type ProtectedTripLink,
 } from '../../utils/protectedTrips';
@@ -63,6 +66,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   const { showToast } = useToast();
   const [trips, setTrips] = useState<NoteTripListFields[]>([]);
   const [links, setLinks] = useState<ProtectedTripLink[]>([]);
+  const [marks, setMarks] = useState<TripExportMarks>(new Map());
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<NoteTripFilter>(EMPTY_NOTE_TRIP_FILTER);
@@ -74,9 +78,13 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   const [reasonProblem, setReasonProblem] = useState('');
 
   const tripWindow = useMemo(() => (note ? noteTripWindow(note) : null), [note]);
+  // The proposals' trip ids the last load asked the export state of.
+  const askedProposalIds = useRef<ReadonlySet<string>>(new Set());
+  const proposalKey = proposals.map(proposal => proposal.trip_id).join(',');
 
-  const load = useCallback(async (isCurrent: () => boolean) => {
+  const load = useCallback(async (isCurrent: () => boolean, proposalTripIds: readonly string[]) => {
     if (!note) return;
+    askedProposalIds.current = new Set(proposalTripIds);
     setLoading(true);
     setLoadFailed(false);
     try {
@@ -86,7 +94,10 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       const rows = await loadNoteTrips(supabase, {
         companyId, driver: { id: note.driver_id, name: note.driverName }, window: tripWindow, linkedTripIds, label,
       });
+      // Every trip the dialog can show, the proposals included: a withdrawn proposal must not be offered either.
+      const exportMarks = await loadTripExportMarks(supabase, companyId, [...rows.map(row => row.id), ...proposalTripIds]);
       if (!isCurrent()) return;
+      setMarks(exportMarks);
       setLinks(live);
       setTrips(rows);
       setFilter(prev => (prev.plate ? prev : { ...prev, plate: preselectedPlate(note.plate, platesOf(rows)) }));
@@ -103,26 +114,64 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
     setRemoving(null);
     setFilter(noteFilterSeed(note));
     setTrips([]);
+    setMarks(new Map());
     if (!note) return;
     let current = true;
-    void load(() => current);
+    void load(() => current, proposals.map(proposal => proposal.trip_id));
     return () => { current = false; };
     // Reload only when another note is opened; `load` changes with the language.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.id]);
 
+  // Proposals that arrive while the dialog is open are read again; ones already asked about, or gone, are not.
+  useEffect(() => {
+    if (!note) return;
+    const ids = proposalKey ? proposalKey.split(',') : [];
+    if (ids.every(id => askedProposalIds.current.has(id))) return;
+    let current = true;
+    void load(() => current, ids);
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposalKey]);
+
   const index = useMemo(() => indexProtectedTripLinks(links), [links]);
+  // A withdrawn export is not offered for a new link; this note's links stay. A failed read offers nothing.
+  const offered = useMemo(
+    () => (loadFailed ? [] : offeredForLinking(trips, trip => trip.id, marks,
+      id => (index.get(id) ?? []).some(link => link.noteId === note?.id))),
+    [loadFailed, trips, marks, index, note?.id],
+  );
+  const offeredProposals = useMemo(
+    () => (loadFailed ? [] : offeredForLinking(proposals, proposal => proposal.trip_id, marks)),
+    [loadFailed, proposals, marks],
+  );
+
   const plates = useMemo(() => {
-    const loaded = platesOf(trips);
+    const loaded = platesOf(offered);
     const noteKey = normalizePlate(note?.plate);
     return note?.plate && !loaded.some(p => normalizePlate(p) === noteKey)
       ? [...loaded, note.plate].sort()
       : loaded;
-  }, [trips, note?.plate]);
-  const shown = useMemo(() => filterNoteTrips(trips, filter), [trips, filter]);
+  }, [offered, note?.plate]);
+  const shown = useMemo(() => filterNoteTrips(offered, filter), [offered, filter]);
+  // The filters open pre-filled from the note, so hidden rides have to be said out loud.
+  const hidden = offered.length - shown.length;
+  const allHidden = hidden > 0 && shown.length === 0;
+  // Withdrawn exports are left out of the list, so an empty list must not read as "no trips".
+  const withheld = loadFailed ? 0 : trips.length - offered.length;
+  const allWithheld = withheld > 0 && offered.length === 0;
+  const withheldLine = tPlural({ one: 'noteTrips.withheld.one', other: 'noteTrips.withheld.other' }, withheld);
   const stateOf = (trip: NoteTripListFields) => tripRowState(trip, {
     noteDriverId: note?.driver_id ?? '', noteId: note?.id ?? '', links: index.get(trip.id) ?? [],
   });
+  // What is counted and saved: the ticks on trips still offered and still selectable. A tick stays in `selected`,
+  // but a trip whose export was withdrawn after it was ticked counts for nothing, in the footer and in the insert.
+  const offeredIds = new Set([
+    ...offered.filter(trip => stateOf(trip).selectable).map(trip => trip.id),
+    ...offeredProposals.filter(p => proposalDisabledReason(p, note?.driver_id ?? '') === null).map(p => p.trip_id),
+  ]);
+  const chosen = [...selected].filter(id => offeredIds.has(id));
+  const busy = saving || loading || loadFailed;
 
   const toggle = (id: string) => setSelected(prev => {
     const next = new Set(prev);
@@ -132,13 +181,13 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
   const refresh = async () => {
     let current = true;
-    await load(() => current);
+    await load(() => current, proposals.map(proposal => proposal.trip_id));
     current = false;
     onChanged();
   };
 
   const save = async () => {
-    if (!note) return;
+    if (!note || chosen.length === 0) return;
     setSaving(true);
     setProblem('');
     try {
@@ -146,7 +195,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error(t('common.error'));
       const userId = user.id;
-      await insertNoteTripLinks(supabase, newLinkRows(companyId, note.id, userId, [...selected]));
+      await insertNoteTripLinks(supabase, newLinkRows(companyId, note.id, userId, chosen));
       showToast('success', t('noteTrips.saved'));
       setSelected(new Set());
       await refresh();
@@ -186,7 +235,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           <Checkbox
             label={<span className="sr-only">{t('noteTrips.col.select')}</span>}
             checked={state.linked || selected.has(trip.id)}
-            disabled={!state.selectable || !mayEdit || saving}
+            disabled={!state.selectable || !mayEdit || busy}
             onChange={() => toggle(trip.id)}
           />
         );
@@ -225,7 +274,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
         </span>
       ),
     },
-    { id: 'state', header: t('noteTrips.col.state'), cell: trip => <TripState state={stateOf(trip)} t={t} /> },
+    { id: 'state', header: t('noteTrips.col.state'), cell: trip => <TripState state={stateOf(trip)} exported={marks.get(trip.id)} t={t} /> },
   ];
 
   const removeAction = (trip: NoteTripListFields) => {
@@ -253,10 +302,10 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           </DialogDescription>
         </DialogHeader>
 
-        {proposals.length > 0 && (
+        {offeredProposals.length > 0 && (
           <ProposalList
-            proposals={proposals} noteDriverId={note?.driver_id ?? ''} driverName={note?.driverName ?? ''}
-            selected={selected} disabled={!mayEdit || saving} onToggle={toggle} t={t}
+            marks={marks} proposals={offeredProposals} noteDriverId={note?.driver_id ?? ''} driverName={note?.driverName ?? ''}
+            selected={selected} disabled={!mayEdit || busy} onToggle={toggle} t={t}
           />
         )}
 
@@ -275,6 +324,17 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           </Field>
         </div>
 
+        {withheld > 0 && !allWithheld && <p className="text-sm text-fg-muted">{withheldLine}</p>}
+
+        {!loadFailed && hidden > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-fg-muted">{t('noteTrips.filter.hidden', { hidden, total: offered.length })}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setFilter(EMPTY_NOTE_TRIP_FILTER)}>
+              {t('noteTrips.filter.showAll')}
+            </Button>
+          </div>
+        )}
+
         {loadFailed ? (
           <Alert tone="critical">{t('noteTrips.loadFailed')}</Alert>
         ) : (
@@ -291,8 +351,9 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
             emptyState={
               <EmptyState
                 size="sm"
-                title={t('noteTrips.empty.title')}
-                description={tripWindow
+                title={t(allWithheld ? 'noteTrips.empty.withheldTitle'
+                  : allHidden ? 'noteTrips.empty.filteredTitle' : 'noteTrips.empty.title')}
+                description={allWithheld ? withheldLine : allHidden ? t('noteTrips.empty.filteredHint') : tripWindow
                   ? t('noteTrips.empty.hint', {
                       driver: note?.driverName ?? '',
                       from: germanDate(tripWindow.from),
@@ -327,11 +388,11 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
         <DialogFooter>
           <span className="me-auto self-center text-sm text-fg-muted">
-            {tPlural({ one: 'noteTrips.selected.one', other: 'noteTrips.selected.other' }, selected.size)}
+            {tPlural({ one: 'noteTrips.selected.one', other: 'noteTrips.selected.other' }, chosen.length)}
           </span>
           <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>{t('common.close')}</Button>
           {mayEdit && (
-            <Button type="button" disabled={saving || selected.size === 0}
+            <Button type="button" disabled={busy || chosen.length === 0}
               onClick={() => { void save(); }}>
               {t('common.save')}
             </Button>
@@ -344,15 +405,17 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
 
 interface TripStateProps {
   state: ReturnType<typeof tripRowState>;
+  exported: TripExportState | undefined;
   t: ReturnType<typeof useTranslation>['t'];
 }
 
 /** The status cell: protected, or why it cannot be, plus warnings. A word, never colour alone. */
-function TripState({ state, t }: TripStateProps) {
+function TripState({ state, exported, t }: TripStateProps) {
   return (
     <span className="grid gap-1 text-xs">
       {state.linked && <Badge tone="positive">{t('protectedTrips.badge')}</Badge>}
       {state.automatic && <Badge>{t('noteTrips.state.automatic')}</Badge>}
+      {exported && <span><TripExportBadge state={exported} /></span>}
       {state.linkedByOtherNote && !state.linked && <Badge>{t('noteTrips.state.otherNote')}</Badge>}
       {state.problem && <span className="text-fg-muted">{t(TRIP_PROBLEM_KEYS[state.problem])}</span>}
       {state.warnings.map(warning => (
@@ -364,6 +427,7 @@ function TripState({ state, t }: TripStateProps) {
 
 interface ProposalListProps {
   proposals: readonly Proposal[];
+  marks: TripExportMarks;
   noteDriverId: string;
   driverName: string;
   selected: ReadonlySet<string>;
@@ -373,7 +437,7 @@ interface ProposalListProps {
 }
 
 /** Trips near the ride start the driver gave. Unticked until the office ticks one; saving is the dialog's. */
-function ProposalList({ proposals, noteDriverId, driverName, selected, disabled, onToggle, t }: ProposalListProps) {
+function ProposalList({ proposals, marks, noteDriverId, driverName, selected, disabled, onToggle, t }: ProposalListProps) {
   return (
     <section className="grid gap-2 rounded-control border border-line p-3" aria-labelledby="note-trip-proposals">
       <div>
@@ -393,7 +457,10 @@ function ProposalList({ proposals, noteDriverId, driverName, selected, disabled,
                 disabled={reasonKey !== null || disabled}
                 onChange={() => { if (reasonKey === null && !disabled) onToggle(proposal.trip_id); }}
               />
-              <ProposalDetails proposal={proposal} reasonKey={reasonKey} t={t} />
+              <ProposalDetails
+                proposal={proposal} exported={marks.get(proposal.trip_id) ?? proposal.reidey_export}
+                reasonKey={reasonKey} t={t}
+              />
             </li>
           );
         })}
@@ -402,8 +469,8 @@ function ProposalList({ proposals, noteDriverId, driverName, selected, disabled,
   );
 }
 
-function ProposalDetails({ proposal, reasonKey, t }: {
-  proposal: Proposal; reasonKey: string | null; t: ProposalListProps['t'];
+function ProposalDetails({ proposal, exported, reasonKey, t }: {
+  proposal: Proposal; exported: TripExportState | undefined; reasonKey: string | null; t: ProposalListProps['t'];
 }) {
   const driver = proposal.assigned_driver_name ?? proposal.original_driver_name;
   return (
@@ -419,6 +486,7 @@ function ProposalDetails({ proposal, reasonKey, t }: {
           <LtrFigure>±{Math.round(proposal.distance_seconds / 60)}</LtrFigure> {t('noteTrips.proposal.minutesUnit')}
         </span>
         <Badge>{t(proposalLabelKey(proposal.vehicle_match))}</Badge>
+        {exported && <TripExportBadge state={exported} />}
         {proposal.previously_removed && <Badge tone="caution">{t('noteTrips.proposal.removedBefore')}</Badge>}
       </span>
       <span>{proposal.route_start || '—'} / {proposal.route_end || '—'}</span>

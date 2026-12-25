@@ -6,14 +6,14 @@
   back at the end, so the files after it see only the migrations and the seeds.
   Every figure, name and address below is invented.
 
-    1. shape      the three RPCs, the helpers and the trigger functions
-    2. claim      window, company state and subscription, the held day, D6's re-claim
+  The scheduled pull and its ledger were removed by 20261224170000; this file now
+  covers the writer and the stored-trip guards.
+
+    1. shape      the writer, the trigger functions, and the removed objects gone
     3. validate   the contract refusals of the writer (22023)
     3b. one rule  the fixture list both readers of a trip are held to
     4. apply      days, outcomes, the raw construction, the month import, D1
     5. forgery    only the writer makes a pull; a pulled day takes no upload
-    6. settle     once, and only values the table accepts
-    7. run table  tenant reading, no client write, both context triggers
     8. controls   each refusal above has a case beside it that must pass
 
   DISCARD PLANS runs before every principal, as matrix.sql's guard does.
@@ -102,8 +102,6 @@ DO $$
 DECLARE v_fn text;
 BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
-    'public.uber_trip_pull_claim(uuid, date, date)',
-    'public.uber_trip_pull_settle(uuid, text, text, integer, integer, integer, jsonb, integer)',
     'public.fahrtenbuch_uber_trips_apply(uuid, date, date, date[], jsonb)'] LOOP
     PERFORM _utk_ok('shape: ' || v_fn || ' is a definer for service_role only',
       to_regprocedure(v_fn) IS NOT NULL
@@ -118,110 +116,16 @@ BEGIN
   PERFORM _utk_ok('shape: the immutability trigger names uber_trip_uuid',
     (SELECT prosrc FROM pg_proc WHERE oid = 'public.protect_fahrtenbuch_immutable_fields()'::regprocedure)
       LIKE '%uber_trip_uuid%');
-END $$;
-
--- ─── 2. claim ───────────────────────────────────────────────────────────────
-
-DO $$
-DECLARE
-  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
-  v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
-  v_run uuid; v_again uuid;
-BEGIN
-  PERFORM _utk_ok('claim: authenticated may not call it',
-    _utk_try('authenticated', 'a0000000-0000-4000-8000-000000000001',
-      format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 1, v_today)) LIKE 'ERR 42501%');
-  PERFORM _utk_ok('claim: anon may not call it',
-    _utk_try('anon', NULL, format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 1, v_today)) LIKE 'ERR 42501%');
-  PERFORM _utk_ok('claim: service_role may',
-    _utk_try('service_role', NULL, format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 2, v_today)) = 'rows 1');
-
-  PERFORM _utk_ok('claim: today as the day is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today, v_today)) = '22023');
-  PERFORM _utk_ok('claim: a day eight mornings back is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 8, v_today)) = '22023');
-  PERFORM _utk_ok('claim: a morning two days back is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 3, v_today - 2)) = '22023');
-  PERFORM _utk_ok('claim: a NULL argument is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_claim(%L, NULL, %L)', co, v_today)) = '22023');
-  PERFORM _utk_ok('claim control: the seventh day back is accepted',
-    _utk_state(format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 7, v_today)) = 'ok');
-
-  v_run := public.uber_trip_pull_claim(co, v_today - 1, v_today);
-  PERFORM _utk_ok('claim: a new day returns an id', v_run IS NOT NULL);
-  PERFORM _utk_ok('claim: the same day again the same morning is held (NULL)',
-    public.uber_trip_pull_claim(co, v_today - 1, v_today) IS NULL);
-
-  PERFORM public.uber_trip_pull_settle(v_run, 'partner_not_ready', NULL, 0, 0, 0, '[{"reason": "partner_not_ready"}]');
-  v_again := public.uber_trip_pull_claim(co, v_today - 1, v_today);
-  PERFORM _utk_ok('claim D6: a day settled partner_not_ready is claimed again, on the same row', v_again = v_run);
-  PERFORM _utk_ok('claim D6: the reopened row is clean',
-    (SELECT outcome IS NULL AND settled_at IS NULL AND held_back IS NULL FROM uber_trip_pull_runs WHERE id = v_run));
-
-  PERFORM public.uber_trip_pull_settle(v_run, 'partner_unavailable', 'x', 0, 0, 0, NULL);
-  PERFORM _utk_ok('claim D6: partner_unavailable is reopened too', public.uber_trip_pull_claim(co, v_today - 1, v_today) = v_run);
-
-  PERFORM public.uber_trip_pull_settle(v_run, 'imported', NULL, 3, 0, 0, NULL);
-  PERFORM _utk_ok('claim control: an imported day is final for the morning',
-    public.uber_trip_pull_claim(co, v_today - 1, v_today) IS NULL);
-  PERFORM public.uber_trip_pull_settle(public.uber_trip_pull_claim(co, v_today - 2, v_today), 'failed', NULL, 0, 0, 0, NULL);
-  PERFORM _utk_ok('claim control: a failed day is final for the morning',
-    public.uber_trip_pull_claim(co, v_today - 2, v_today) IS NULL);
-  PERFORM _utk_ok('claim: tomorrow is not a morning',
-    _utk_state(format('SELECT public.uber_trip_pull_claim(%L, %L, %L)', co, v_today - 1, v_today + 1)) = '22023');
-
-  UPDATE companies SET status = 'inactive' WHERE id = 'c0000000-0000-4000-8000-00000000000b';
-  PERFORM _utk_ok('claim: a company that is not active is not claimed',
-    public.uber_trip_pull_claim('c0000000-0000-4000-8000-00000000000b', v_today - 1, v_today) IS NULL);
-  UPDATE companies SET status = 'active' WHERE id = 'c0000000-0000-4000-8000-00000000000b';
-
-  -- a lapsed subscription: uber_pull_daily_candidates' own terms, a second wall here
-  UPDATE companies SET subscription_expires_at = now() - interval '1 day' WHERE id = 'c0000000-0000-4000-8000-00000000000b';
-  PERFORM _utk_ok('claim: a company whose subscription has expired is not claimed',
-    public.uber_trip_pull_claim('c0000000-0000-4000-8000-00000000000b', v_today - 1, v_today) IS NULL);
-  UPDATE companies SET subscription_expires_at = NULL, subscription_status = 'inactive'
-   WHERE id = 'c0000000-0000-4000-8000-00000000000b';
-  PERFORM _utk_ok('claim: a company whose subscription is not active is not claimed',
-    public.uber_trip_pull_claim('c0000000-0000-4000-8000-00000000000b', v_today - 1, v_today) IS NULL);
-  UPDATE companies SET subscription_status = 'active', subscription_expires_at = now() + interval '30 days'
-   WHERE id = 'c0000000-0000-4000-8000-00000000000b';
-  PERFORM _utk_ok('claim: neither lapse left a run behind',
-    NOT EXISTS (SELECT 1 FROM uber_trip_pull_runs WHERE company_id = 'c0000000-0000-4000-8000-00000000000b'));
-  PERFORM _utk_ok('claim control: the same company active, with a live subscription, is claimed',
-    public.uber_trip_pull_claim('c0000000-0000-4000-8000-00000000000b', v_today - 1, v_today) IS NOT NULL);
-END $$;
-
--- ─── 2b. an open run a crashed worker left behind ───────────────────────────
-
-DO $$
-DECLARE
-  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
-  v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
-  v_run uuid; v_open uuid; v_done uuid;
-BEGIN
-  v_open := public.uber_trip_pull_claim(co, v_today - 4, v_today);
-  PERFORM _utk_ok('stale claim: a fresh open run is claimed once', v_open IS NOT NULL);
-
-  UPDATE uber_trip_pull_runs SET claimed_at = now() - interval '9 minutes' WHERE id = v_open;
-  PERFORM _utk_ok('stale claim control: a run open for 9 minutes may still be live and is not claimed again',
-    public.uber_trip_pull_claim(co, v_today - 4, v_today) IS NULL);
-
-  UPDATE uber_trip_pull_runs SET claimed_at = now() - interval '11 minutes' WHERE id = v_open;
-  v_run := public.uber_trip_pull_claim(co, v_today - 4, v_today);
-  PERFORM _utk_ok('stale claim: a run open for 11 minutes is claimed again, on the same row', v_run = v_open);
-  PERFORM _utk_ok('stale claim: the reopened row is clean and freshly claimed',
-    (SELECT outcome IS NULL AND settled_at IS NULL AND held_back IS NULL AND claimed_at >= now() - interval '1 minute'
-       FROM uber_trip_pull_runs WHERE id = v_open));
-  PERFORM _utk_ok('stale claim: and then it is held again',
-    public.uber_trip_pull_claim(co, v_today - 4, v_today) IS NULL);
-
-  v_done := public.uber_trip_pull_claim(co, v_today - 5, v_today);
-  PERFORM public.uber_trip_pull_settle(v_done, 'imported', NULL, 1, 0, 0, NULL);
-  UPDATE uber_trip_pull_runs SET claimed_at = now() - interval '3 hours' WHERE id = v_done;
-  PERFORM _utk_ok('stale claim control: an old settled run stays final for the morning',
-    public.uber_trip_pull_claim(co, v_today - 5, v_today) IS NULL);
-  PERFORM _utk_ok('stale claim: the constant is ten minutes',
-    app_private.uber_trip_open_run_stale_after() = interval '10 minutes');
+  PERFORM _utk_ok('shape: the run table of the removed pull is gone',
+    to_regclass('public.uber_trip_pull_runs') IS NULL);
+  PERFORM _utk_ok('shape: the functions of the removed pull are gone',
+    NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname IN ('public', 'app_private') AND p.proname IN (
+        'uber_trip_pull_claim', 'uber_trip_pull_settle', 'uber_trip_backfill_days', 'uber_trip_backfill_claim',
+        'uber_trip_backfill_floor', 'uber_trip_backfill_morning_limit', 'uber_trip_backfill_span',
+        'uber_trip_open_run_stale_after', 'uber_trip_held_back_ok')));
+  PERFORM _utk_ok('shape: the driver delete guard no longer names the run table',
+    NOT EXISTS (SELECT 1 FROM app_private.driver_reference_json_exclusions() WHERE tbl = 'uber_trip_pull_runs'));
 END $$;
 
 -- ─── 3. validate ────────────────────────────────────────────────────────────
@@ -712,14 +616,6 @@ BEGIN
     AND EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE uber_trip_uuid = '55555555-5555-4555-8555-555555555502'));
   PERFORM _utk_ok('simulated week: the pull import counts only the imported trip',
     (SELECT row_count FROM fahrtenbuch_imports WHERE company_id = co AND source = 'uber_pull' AND year = 2026 AND month = 8) = 1);
-  PERFORM _utk_ok('simulated week: the day entry is storable on the run',
-    (SELECT public.uber_trip_pull_settle(
-       public.uber_trip_pull_claim(co, ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date - 6,
-                                       ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date),
-       'refused', NULL, 0, 0, 0, '[{"reason": "simulated_week"}]')));
-  PERFORM _utk_ok('simulated week: held_back still refuses an unknown reason',
-    _utk_state('SELECT app_private.uber_trip_held_back_ok(''[{"reason": "other"}]'')::int / 0') = '22012'
-    AND NOT app_private.uber_trip_held_back_ok('[{"reason": "other"}]'));
 
   -- control: any other exception still propagates, it is not turned into a held day
   CREATE FUNCTION pg_temp._utk_boom() RETURNS trigger LANGUAGE plpgsql AS $f$
@@ -793,93 +689,6 @@ BEGIN
     _utk_state('UPDATE fahrtenbuch_trips SET assignment_note = ''n'' WHERE uber_trip_uuid IS NOT NULL') = 'ok');
   PERFORM _utk_ok('row key: a pulled key with the wrong basis is refused',
     _utk_state(format('INSERT INTO fahrtenbuch_trips (company_id, import_id, trip_date, original_driver_name, assigned_driver_name, source_row_key, source_row_key_basis, uber_trip_uuid) VALUES (%L, %L, DATE ''2026-09-09'', ''x'', ''x'', ''uber_trip:44444444-4444-4444-8444-444444444444'', ''derived_order_transmission'', gen_random_uuid())', co, v_pull)) = '23514');
-END $$;
-
--- ─── 6. settle ──────────────────────────────────────────────────────────────
-
-DO $$
-DECLARE
-  co constant uuid := 'c0000000-0000-4000-8000-00000000000a';
-  v_today date := ((now() AT TIME ZONE 'Europe/Berlin') - interval '4 hours')::date;
-  v_run uuid := public.uber_trip_pull_claim(co, v_today - 3, v_today);
-BEGIN
-  PERFORM _utk_ok('settle: a claimed run exists', v_run IS NOT NULL);
-  PERFORM _utk_ok('settle: authenticated may not call it',
-    _utk_try('authenticated', 'a0000000-0000-4000-8000-000000000001',
-      format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, NULL)', v_run)) LIKE 'ERR 42501%');
-  PERFORM _utk_ok('settle: an unknown outcome is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''bogus'', NULL, 0, 0, 0, NULL)', v_run)) = '22023');
-  PERFORM _utk_ok('settle: a long detail is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''failed'', repeat(''x'', 201), 0, 0, 0, NULL)', v_run)) = '22023');
-  PERFORM _utk_ok('settle: a negative count is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, -1, 0, 0, NULL)', v_run)) = '22023');
-  PERFORM _utk_ok('settle: held_back with a name is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, ''[{"reason": "day_uploaded", "name": "Max Muster"}]'')', v_run)) = '22023');
-  PERFORM _utk_ok('settle: held_back with another reason is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, ''[{"reason": "other"}]'')', v_run)) = '22023');
-  PERFORM _utk_ok('settle: held_back that is not an array is refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, ''{"reason": "day_uploaded"}'')', v_run)) = '22023');
-  PERFORM _utk_ok('settle: six held_back entries are refused',
-    _utk_state(format('SELECT public.uber_trip_pull_settle(%L, ''imported'', NULL, 0, 0, 0, %L)', v_run,
-      (SELECT jsonb_agg('{"reason": "day_uploaded"}'::jsonb) FROM generate_series(1, 6)))) = '22023');
-  PERFORM _utk_ok('settle: nothing was settled by the refusals', (SELECT outcome IS NULL FROM uber_trip_pull_runs WHERE id = v_run));
-  PERFORM _utk_ok('settle control: a valid settle returns true',
-    public.uber_trip_pull_settle(v_run, 'day_uploaded', 'detail', 0, 0, 0, '[{"reason": "day_uploaded"}]'));
-  PERFORM _utk_ok('settle: a second settle returns false and changes nothing',
-    NOT public.uber_trip_pull_settle(v_run, 'failed', NULL, 9, 9, 9, NULL)
-    AND (SELECT outcome = 'day_uploaded' AND rows_inserted = 0 FROM uber_trip_pull_runs WHERE id = v_run));
-  PERFORM _utk_ok('settle: an unknown run returns false', NOT public.uber_trip_pull_settle(gen_random_uuid(), 'failed', NULL, 0, 0, 0, NULL));
-  PERFORM _utk_ok('settle: a NULL run is refused',
-    _utk_state('SELECT public.uber_trip_pull_settle(NULL, ''failed'', NULL, 0, 0, 0, NULL)') = '22023');
-END $$;
-
--- ─── 7. the run table ───────────────────────────────────────────────────────
-
-DO $$
-DECLARE
-  adm constant uuid := 'a0000000-0000-4000-8000-000000000001';
-  vw  constant uuid := 'a0000000-0000-4000-8000-000000000003';
-  bdm constant uuid := 'b0000000-0000-4000-8000-000000000001';
-  stf constant uuid := '50000000-0000-4000-8000-000000000001';
-  v_a bigint := (SELECT count(*) FROM uber_trip_pull_runs WHERE company_id = 'c0000000-0000-4000-8000-00000000000a');
-  v_b bigint := (SELECT count(*) FROM uber_trip_pull_runs WHERE company_id = 'c0000000-0000-4000-8000-00000000000b');
-BEGIN
-  PERFORM _utk_ok('run table: both companies have rows to see', v_a > 0 AND v_b > 0);
-  PERFORM _utk_ok('run table: an administrator of A sees A''s rows and none of B''s',
-    _utk_try('authenticated', adm, 'SELECT 1 FROM uber_trip_pull_runs') = 'rows ' || v_a);
-  PERFORM _utk_ok('run table: a viewer of A reads the same rows',
-    _utk_try('authenticated', vw, 'SELECT 1 FROM uber_trip_pull_runs') = 'rows ' || v_a);
-  PERFORM _utk_ok('run table: an administrator of B sees B''s rows only',
-    _utk_try('authenticated', bdm, 'SELECT 1 FROM uber_trip_pull_runs') = 'rows ' || v_b);
-  PERFORM _utk_ok('run table: platform staff with no context sees none',
-    _utk_try('authenticated', stf, 'SELECT 1 FROM uber_trip_pull_runs') = 'rows 0');
-  PERFORM _utk_ok('run table: anon is refused', _utk_try('anon', NULL, 'SELECT 1 FROM uber_trip_pull_runs') LIKE 'ERR 42501%');
-  PERFORM _utk_ok('run table: service_role holds no SELECT (it reads through the functions)',
-    _utk_try('service_role', NULL, 'SELECT 1 FROM uber_trip_pull_runs') LIKE 'ERR 42501%');
-  PERFORM _utk_ok('run table: no client inserts',
-    _utk_try('authenticated', adm, format('INSERT INTO uber_trip_pull_runs (company_id, day_key, occurrence_day) VALUES (%L, DATE ''2026-01-01'', DATE ''2026-01-02'')', 'c0000000-0000-4000-8000-00000000000a')) LIKE 'ERR 42501%');
-  PERFORM _utk_ok('run table: no client updates',
-    _utk_try('authenticated', adm, 'UPDATE uber_trip_pull_runs SET detail = ''x''') LIKE 'ERR 42501%');
-  PERFORM _utk_ok('run table: no client deletes',
-    _utk_try('authenticated', adm, 'DELETE FROM uber_trip_pull_runs') LIKE 'ERR 42501%');
-  PERFORM _utk_ok('run table: service_role cannot write it directly either',
-    _utk_try('service_role', NULL, 'DELETE FROM uber_trip_pull_runs') LIKE 'ERR 42501%');
-  PERFORM _utk_ok('run table: it carries both context triggers',
-    (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.uber_trip_pull_runs'::regclass
-       AND tgname IN ('refuse_read_only_context_write', 'record_support_write') AND tgenabled = 'O') = 2);
-  PERFORM _utk_ok('run table: deleting its company removes its runs',
-    _utk_state('DELETE FROM uber_trip_pull_runs WHERE company_id = ''c0000000-0000-4000-8000-00000000000b''') = 'ok');
-END $$;
-
--- ─── 8. the driver delete guard ─────────────────────────────────────────────
-
-DO $$
-BEGIN
-  PERFORM _utk_ok('guard: held_back is excluded from the driver delete guard, with a reason',
-    EXISTS (SELECT 1 FROM app_private.driver_reference_json_exclusions()
-             WHERE tbl = 'uber_trip_pull_runs' AND col = 'held_back' AND length(reason) > 20));
-  PERFORM _utk_ok('guard control: the older exclusions are still there',
-    (SELECT count(*) FROM app_private.driver_reference_json_exclusions()) >= 16);
 END $$;
 
 ROLLBACK;

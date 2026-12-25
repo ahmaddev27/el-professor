@@ -8,8 +8,9 @@ import {
   type WerkstattCheckRow,
 } from '../constraintDecisionLog';
 import { DEFAULT_OPTIONS, SHIFT_LIMITS, newAddressUse, runShift, validateRides, type Context, type PlannedShift, type ShiftEnd } from './generator';
-import { assessAgainstRange, type RangeAssessment } from '../monthlyPlan/hoursRange';
+import type { RangeAssessment } from '../monthlyPlan/hoursRange';
 import {
+  assessPlanMinutes,
   BREAK_MINUTES,
   isoWeekStart,
   MAX_DAY_WORK_MINUTES,
@@ -23,7 +24,7 @@ import {
   type DriverMonthPlan,
   type DriverPlanConfig,
 } from './driverMonthPlan';
-import { buildPeriod, operatingDayIn, type PeriodDay } from './period';
+import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange, type PeriodDay } from './period';
 import { NOTE_RIDE_REASON_TEXT, notesWithout, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
 import { fnv1a, fnv1a32 } from './hash';
 import { createRng } from './rng';
@@ -38,6 +39,7 @@ import {
 import { resolveShareRate, shareSettingProblem, type ShareSetting } from './monthlyRate';
 import { grossUpCents } from './grossUp';
 import { allocateImportedTips, reconcileMonth, type FinancialReconciliation, type ReconcileUber } from './reconciliation';
+import { hasRangeIncome } from './uberImport';
 import { resolveSettings, type SettingsProblem, type SimulationTenantSettings } from './tenantSettings';
 import { routeChecks, summariseRouteChecks, type RouteCheck, type RouteCheckSummary } from './routeCheck';
 import {
@@ -59,7 +61,7 @@ import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
 import { startsDuty, type GeneratedMonth, type GeneratorOptions, type GeoPoint, type PoolAddress, type SimRide, type SimShift, type SimVehicle } from './types';
 import type { BaseSource } from './baseSelection';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
-import { plateKey, type RealTrip, type RealTripsRead } from './realTrips';
+import { plateKey, realTripsInRange, type RealTrip, type RealTripsRead } from './realTrips';
 import { notReadFareTariff, type FareTariffRecord } from './fareTariff';
 import { calibrateTariffToTarget, applyCalibratedTariff, computeSimulatedFareCents, type StudyModeConfig, DEFAULT_BASE_TARIFF } from './studyMode';
 
@@ -145,6 +147,10 @@ export interface FullMonthDriver {
   planning_min_salary?: number | null;
   planning_max_salary?: number | null;
   planning_hourly_rate?: number | null;
+  /** Planned on the full computed salary: Min = Max = the amount below, the stored range is ignored. */
+  planning_full_salary?: boolean;
+  /** Set with the flag; null when the month's salary cannot be computed. */
+  planning_full_salary_amount?: number | null;
   salary_ratio?: number | null;
   planning_target_salary?: number | null;
   target_monthly_hours?: number | null;
@@ -166,6 +172,8 @@ export interface FullMonthInput {
   year: number;
   /** 1..12. */
   month: number;
+  /** The chosen days of the month (24.12.2026); absent for the whole month. */
+  range?: DayRange;
   base: GeoPoint;
   pool: readonly PoolAddress[];
   vehicles: readonly FullMonthVehicle[];
@@ -288,6 +296,7 @@ export type CapacityReason =
   | 'driver_window_too_short'
   | 'driver_window_unreadable'
   | 'driver_no_uber_activity'
+  | 'driver_no_range_income'
   | 'driver_has_real_trips'
   | 'driver_configuration_required'
   | 'shift_produced_no_ride'
@@ -364,6 +373,8 @@ export interface Provenance {
   };
   /** Always true. The month is simulated and says so in its own record. */
   simulated: true;
+  /** Present only when chosen days were generated, not the whole month (24.12.2026). */
+  range?: DayRange;
   /** The model every drive time came from. `measured: false` is the haversine estimate. */
   travel: { source: string; measured: boolean };
   routing: RoutingProvenance | null;
@@ -522,6 +533,7 @@ export type FullMonthFailure =
   | { kind: 'settings'; problem: SettingsProblem }
   | { kind: 'options'; problem: NonNullable<ReturnType<typeof marginProblem>> }
   | { kind: 'month_out_of_range' }
+  | { kind: 'day_range_invalid' }
   | {
       kind: 'address_pool_too_small';
       /**
@@ -580,7 +592,7 @@ export function noRidesReason(plans: readonly DriverMonthPlan[]): NoRidesReason 
     for (const plan of candidates) {
       for (const day of plan.days) {
         if (day.status === 'real_trips') days.realTrips += 1;
-        else if (day.status === 'no_uber_activity') days.noUberActivity += 1;
+        else if (day.status === 'no_uber_activity' || day.status === 'no_range_income') days.noUberActivity += 1;
         else days.other += 1;
       }
     }
@@ -858,7 +870,13 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const travel = input.travel ?? ESTIMATE_TRAVEL_MODEL;
   const baseLabel = input.baseLabel ?? 'Betriebssitz';
 
-  const period = buildPeriod(input.year, input.month, settings);
+  const range = dayRangeOfMonth(input.year, input.month, input.range);
+  if (range === null) return { ok: false, failure: { kind: 'day_range_invalid' } };
+  // Built from the whole month and then cut, so a day's own facts do not move.
+  const period = buildPeriod(input.year, input.month, settings).filter(d => dayInRange(d.day, range));
+  // The real trips the month reports. The vehicle and driver holds below still
+  // read every trip: a ride just outside the chosen days is still a real ride.
+  const realRead = input.realTrips ? realTripsInRange(input.realTrips, range) : undefined;
   // What the simulator judges against. The log (sheet H) keeps the originals, so
   // a reader sees the note's real dates.
   const notesInPeriod = period.length > 0
@@ -892,10 +910,12 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const uber = input.uber
     ? uberActivity(input.uber)
     : { activeDays: new Map<string, Set<string>>(), weeklyOnly: new Set<string>() };
+  const rangeIncome = new Set(range ? input.drivers.filter(d => hasRangeIncome(input.uber, d)).map(d => d.id) : []);
   const driverPlans = input.drivers.map(d => planDriverMonth(planConfigOf(d), {
     seed: input.seed,
     year: input.year,
     month: input.month,
+    ...(range ? { range, rangeIncome } : {}),
     settings,
     notes: notesInPeriod,
     uberActiveDays: uber.activeDays,
@@ -1330,17 +1350,19 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       uberPeriods: input.uber?.periods.length ?? 0,
     },
     simulated: true,
+    // Only for chosen days, so a whole month keeps its record and run id.
+    ...(range ? { range } : {}),
     travel: { source: travel.source, measured: travel.measured },
     routing: input.routing ?? null,
     tenantId: input.tenantId ?? null,
     base: { lat: input.base.lat, lon: input.base.lon, source: input.baseSource ?? null, label: baseLabel },
     returnToBase: ctx.returnToBase === true,
-    realTrips: input.realTrips ? {
-      trips: input.realTrips.trips.length,
-      driverDays: [...input.realTrips.days.values()].reduce((n, days) => n + days.size, 0),
-      unattributed: input.realTrips.unattributed.length,
-      unreadableAmounts: input.realTrips.unreadableAmounts.length,
-      digest: fnv1a(input.realTrips.trips.map(t => `${t.tripId}|${t.operatingDay}|${t.driverId ?? ''}|${t.plate ?? ''}|${t.startMs ?? ''}|${t.endMs ?? ''}`).join('\n')),
+    realTrips: realRead ? {
+      trips: realRead.trips.length,
+      driverDays: [...realRead.days.values()].reduce((n, days) => n + days.size, 0),
+      unattributed: realRead.unattributed.length,
+      unreadableAmounts: realRead.unreadableAmounts.length,
+      digest: fnv1a(realRead.trips.map(t => `${t.tripId}|${t.operatingDay}|${t.driverId ?? ''}|${t.plate ?? ''}|${t.startMs ?? ''}|${t.endMs ?? ''}`).join('\n')),
     } : null,
     fareTariff,
     financial: { uberDigest: uberDigestOf(input.uber), shareSetting: input.shareSetting ?? null, settingsSource: input.settingsSource ?? 'company_settings' },
@@ -1395,7 +1417,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       driverPlans,
       driverOutcomes,
       vehicleUnavailability: [...unavailability],
-      realTrips: input.realTrips ?? null,
+      realTrips: realRead ?? null,
       noteRides: noteMonth.report,
       financial,
     },
@@ -1651,7 +1673,9 @@ function runIdOf(p: Provenance): string {
     // Same rule for typed rides: a month without any keeps the id it had.
     ...(p.noteRides ? [p.noteRides] : []),
     // And for the gross-up (13.12.2026): a month that has none keeps the id it had.
-    ...(p.grossUp ? [p.grossUp] : [])]);
+    ...(p.grossUp ? [p.grossUp] : []),
+    // And for chosen days (24.12.2026): a whole month keeps the id it had.
+    ...(p.range ? [p.range] : [])]);
   return `SIM-${p.year}-${mm}-${p.seed}-${fnv1a(basis)}`;
 }
 
@@ -1667,6 +1691,7 @@ const REFUSAL_TEXT: Record<CapacityReason, string> = {
   driver_window_too_short: 'Arbeitsfenster des Fahrers an diesem Tag zu kurz',
   driver_window_unreadable: 'Arbeitsfenster fällt in die Zeitumstellung und ist nicht eindeutig',
   driver_no_uber_activity: 'Uber meldet für den Fahrer an diesem Tag keine Fahrt',
+  driver_no_range_income: 'Keine Uber-Einnahmen des Fahrers an den gewählten Tagen - kein Gehalt, nicht eingeplant',
   driver_has_real_trips: 'Fahrer hat an diesem Tag echte Fahrten - nicht simuliert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster des Fahrers fehlt (CONFIGURATION_REQUIRED)',
   shift_produced_no_ride: 'Schicht ergab keine Fahrt (keine berechnete Route oder keine Zeit)',
@@ -1698,7 +1723,7 @@ function refusalDecision(vehicles: readonly FullMonthVehicle[]) {
 const isActiveDriver = (d: FullMonthDriver): boolean => d.status == null || d.status === 'active';
 
 /** A driver as `planDriverMonth` reads him. A null status is the column's default, `active`. */
-function planConfigOf(d: FullMonthDriver): DriverPlanConfig {
+export function planConfigOf(d: FullMonthDriver): DriverPlanConfig {
   return {
     id: d.id,
     name: d.name,
@@ -1716,6 +1741,7 @@ function planConfigOf(d: FullMonthDriver): DriverPlanConfig {
     targetSalary: d.planning_target_salary ?? null,
     targetMonthlyHours: d.target_monthly_hours ?? null,
     maxMonthlyHours: d.max_monthly_hours ?? null,
+    ...(d.planning_full_salary ? { fullSalary: { amount: d.planning_full_salary_amount ?? null } } : {}),
   };
 }
 
@@ -1728,6 +1754,7 @@ function dayRefusal(day: string, driverId: string, d: DriverDayPlan, plan: Drive
     case 'window_too_short': return { day, reason: 'driver_window_too_short', driverId, ...note };
     case 'clock_unreadable': return { day, reason: 'driver_window_unreadable', driverId };
     case 'no_uber_activity': return { day, reason: 'driver_no_uber_activity', driverId };
+    case 'no_range_income': return { day, reason: 'driver_no_range_income', driverId };
     case 'real_trips': return { day, reason: 'driver_has_real_trips', driverId };
     case 'not_needed': return { day, reason: 'driver_not_needed', driverId };
     case 'driver_not_planned':
@@ -1977,7 +2004,7 @@ function outcomeOf(plan: DriverMonthPlan, shifts: readonly SimShift[], missed: {
     placedMinutes,
     placedShifts: new Set(own.map(s => s.dutyId ?? s.id)).size,
     missedDays: missed,
-    assessment: assessAgainstRange(placedMinutes, plan.range, plan.isOwner),
+    assessment: assessPlanMinutes(placedMinutes, plan.range, plan.isOwner),
   };
 }
 

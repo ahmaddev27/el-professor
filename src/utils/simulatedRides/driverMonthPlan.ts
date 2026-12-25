@@ -9,7 +9,7 @@ import {
   type HoursRangeProblem,
   type RangeAssessment,
 } from '../monthlyPlan/hoursRange';
-import { calendarDaysOfMonth, isoWeekdayOf, operatingDayIn, operatingDayStartIn } from './period';
+import { calendarDaysOfMonth, dayInRange, isoWeekdayOf, operatingDayIn, operatingDayStartIn, type DayRange } from './period';
 import { createRng, type Rng } from './rng';
 import { fnv1a32 } from './hash';
 import type { SimulationTenantSettings } from './tenantSettings';
@@ -62,7 +62,9 @@ import type { UberMonthImport } from './uberImport';
  * ## How many minutes
  *
  * The month's target is the middle of the configured range (the owner's: the
- * minimum), cut to what the eligible days can hold under both the day and the
+ * minimum; a range narrower than one whole minute, such as Min = Max from the
+ * full salary, its largest whole minute: `wholeMinuteBounds`), cut to what the
+ * eligible days can hold under both the day and the
  * week caps, and spread over the days. The base spread is water-filling, so a
  * month's goal came out as nearly the same minutes on every worked day; when a
  * run seed is given (the generator always gives one), a seeded pass then varies
@@ -153,6 +155,12 @@ export interface DriverPlanConfig {
   targetSalary: number | null;
   targetMonthlyHours: number | null;
   maxMonthlyHours: number | null;
+  /**
+   * Present only for a driver planned on the full computed salary (owner,
+   * 24.12.2026): Min = Max = `amount`, `minSalary`/`maxSalary` are ignored.
+   * A null amount means the month's salary cannot be computed.
+   */
+  fullSalary?: { amount: number | null };
 }
 
 /** What Uber reported for the driver in the month, as `uberImport.ts` read it. */
@@ -161,6 +169,8 @@ export type UberDriverDetail = 'daily' | 'weekly_only' | 'none';
 export interface DriverMonthInputs {
   year: number;
   month: number;
+  /** The chosen days of that month; absent for the whole month (24.12.2026). */
+  range?: DayRange;
   settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
   /** Non-neutral notes by driver UUID (`loadDriverNotes`). */
   notes: ReadonlyMap<string, readonly StructuredNote[]>;
@@ -168,6 +178,8 @@ export interface DriverMonthInputs {
   uberActiveDays: ReadonlyMap<string, ReadonlySet<string>>;
   /** Drivers Uber reported for the month only as a period total. */
   uberWeeklyOnly: ReadonlySet<string>;
+  /** Chosen days only: drivers with any income on them, whether or not it gives a salary. */
+  rangeIncome?: ReadonlySet<string>;
   /** Operating days that already hold real trips, by driver UUID (section 4). */
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
   /**
@@ -191,6 +203,8 @@ export type DayStatus =
   | 'absent'
   | 'window_too_short'
   | 'no_uber_activity'
+  /** Chosen days only: the driver has no Uber income on them, so there is no salary to plan hours from. */
+  | 'no_range_income'
   | 'real_trips'
   | 'clock_unreadable';
 
@@ -220,7 +234,7 @@ export interface DriverDayPlan {
 export type NotPlannedReason = 'inactive' | 'planning_disabled' | 'configuration_required' | 'no_eligible_day';
 
 export type DriverDiscrepancy =
-  | { kind: 'configuration_required'; problems: (HoursRangeProblem | WindowProblem)[] }
+  | { kind: 'configuration_required'; problems: (HoursRangeProblem | WindowProblem | 'full_salary_unavailable')[] }
   | { kind: 'capacity_below_minimum'; minMinutes: number; capacityMinutes: number }
   | { kind: 'target_cut_to_capacity'; targetMinutes: number; capacityMinutes: number }
   | { kind: 'target_below_one_shift'; targetMinutes: number }
@@ -236,13 +250,17 @@ export interface DriverMonthPlan {
   driverName: string;
   employmentType: string | null;
   isOwner: boolean;
+  /** Set only for a driver planned on the full salary. */
+  fullSalary?: 'computed' | 'unavailable';
+  /** Chosen days only: no income at all on them. */
+  noRangeIncome?: true;
   planned: boolean;
   notPlannedReason: NotPlannedReason | null;
   range: HoursRange;
   window: { source: WindowSource; startMinute: number; endMinute: number } | null;
   uberDetail: UberDriverDetail;
   days: DriverDayPlan[];
-  /** The middle of the range (owner: the minimum), in minutes; null without a usable range. */
+  /** The middle of the range (owner: the minimum; under one whole minute wide: its largest whole minute), in minutes; null without a usable range. */
   targetMinutes: number | null;
   capacityMinutes: number;
   plannedMinutes: number;
@@ -544,9 +562,70 @@ function notPlannedPlan(
   return { ...base, days, discrepancies, planned: false, notPlannedReason: reason, plannedMinutes: 0, assessment: assessAgainstRange(0, base.range, isOwner) };
 }
 
+/** The salary bounds the hours are planned from: the stored range, or the full salary twice. */
+function salaryBounds(config: DriverPlanConfig): { minSalary: number | null; maxSalary: number | null } {
+  if (!config.fullSalary) return { minSalary: config.minSalary, maxSalary: config.maxSalary };
+  return { minSalary: config.fullSalary.amount, maxSalary: config.fullSalary.amount };
+}
+
+/** A full salary that cannot be computed is its own problem, not two missing fields the Drivers page disables. */
+function planningRange(config: DriverPlanConfig, isOwner: boolean): { range: HoursRange; unavailable: boolean } {
+  const range = computeHoursRange({ ...salaryBounds(config), hourlyRate: config.hourlyRate, isOwner });
+  const unavailable = config.fullSalary !== undefined && config.fullSalary.amount == null;
+  if (!unavailable) return { range, unavailable };
+  const problems = range.problems.filter(p => p !== 'missing_min_salary' && p !== 'missing_max_salary');
+  return { range: { ...range, problems }, unavailable };
+}
+
+/** Floating-point noise on salary / rate × 60; the tolerance `checkDriverShifts` gives its maximum. */
+const MINUTE_EPSILON = 1e-6;
+
+/**
+ * The whole minutes a month is planned on. A range at least one whole minute
+ * wide is planned, as it always was, on the minute nearest its middle, which
+ * lies inside it (the owner, or a range without a ceiling, on its minimum
+ * rounded up). A range that holds no whole minute is usually Min = Max, from
+ * the full salary or from the income of chosen days (24.12.2026): one point
+ * such as 1.296,29 € / 14 €/h = 5555,53 minutes. (A narrow range that does
+ * hold a whole minute keeps the old rule: its middle rounds to that minute.)
+ * Its middle rounded up to 5556, over the maximum, and `checkDriverShifts`
+ * refused the month for a minute. Such a range is planned on the largest whole
+ * minute not above its maximum, and that minute is its minimum too: less than
+ * a minute under the point is no shortfall. The maximum is never moved.
+ */
+export function wholeMinuteBounds(minHours: number, maxHours: number | null): { minMinutes: number; targetMinutes: number; narrow: boolean } {
+  const minMinutes = Math.ceil(minHours * 60);
+  if (maxHours == null) return { minMinutes, targetMinutes: minMinutes, narrow: false };
+  // 900,90 € / 14 €/h is 3861 minutes, but 3860,9999999999995 in floating point.
+  const largest = Math.floor(maxHours * 60 + MINUTE_EPSILON);
+  if (minMinutes > largest) return { minMinutes: largest, targetMinutes: largest, narrow: true };
+  return { minMinutes, targetMinutes: Math.round(((minHours + maxHours) / 2) * 60), narrow: false };
+}
+
+/**
+ * Minutes against a range as `assessAgainstRange` judges them, except that a
+ * range narrower than one whole minute is met by its largest whole minute
+ * (`wholeMinuteBounds`), which lies under its minimum by a fraction of a minute.
+ * The standard monthly plan keeps its own judgement.
+ */
+export function assessPlanMinutes(minutes: number, range: HoursRange, isOwner: boolean): RangeAssessment {
+  const assessment = assessAgainstRange(minutes, range, isOwner);
+  if (assessment.position !== 'below' && assessment.position !== 'above_cap') return assessment;
+  const { minHours, effectiveMaxHours: maxHours } = range;
+  if (minHours == null || maxHours == null || (maxHours - minHours) * 60 >= 1) return assessment;
+  const meets = minutes >= wholeMinuteBounds(minHours, maxHours).minMinutes && minutes <= maxHours * 60 + MINUTE_EPSILON;
+  return meets ? { position: 'in_range', deviationHours: 0 } : assessment;
+}
+
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
   const isOwner = config.employmentType === 'company_owner';
-  const range = computeHoursRange({ minSalary: config.minSalary, maxSalary: config.maxSalary, hourlyRate: config.hourlyRate, isOwner });
+  const { range, unavailable } = planningRange(config, isOwner);
+  // On chosen days the salary of those days is the only salary (24.12.2026). A driver
+  // with no income on them has no day to plan, like a driver whose every day is closed;
+  // that is no fault on the Drivers page, so it must not block the month's validation.
+  // Income that gives no salary (a crossing week, a net of zero or less, another name
+  // on the rows) is not "no income": it stays a configuration problem.
+  const idle = inputs.range !== undefined && unavailable && !inputs.rangeIncome?.has(config.id);
   const { window, problem: windowProblem } = resolveWindow(config);
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
@@ -560,8 +639,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const ref = (n: StructuredNote): PlanNoteRef => ({ id: n.id, type: n.note_type });
   const exclusionsOf = (n: StructuredNote) => noteExclusions(n, inputs.settings);
 
-  const calendar = calendarDaysOfMonth(inputs.year, inputs.month);
-  const windows = window ? windowsOfMonth(window, inputs) : calendar.map(date => ({ date, startMs: null, endMs: null }));
+  // Cut to the chosen days: the hours range is spread, and the week cap counted, over them alone.
+  const calendar = calendarDaysOfMonth(inputs.year, inputs.month).filter(day => dayInRange(day, inputs.range));
+  const windows = window
+    ? windowsOfMonth(window, inputs).filter(w => dayInRange(w.date, inputs.range))
+    : calendar.map(date => ({ date, startMs: null, endMs: null }));
 
   const discrepancies: DriverDiscrepancy[] = noteConflicts(confirmed, notes.filter(n => n.note_planning_behavior === 'must_include_in_plan'), calendar, inputs.settings);
   const days: DriverDayPlan[] = windows.map(w => {
@@ -597,6 +679,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     if (length < MIN_DAY_MINUTES) {
       return { ...day, status: day.blockingNote ? 'absent' : 'window_too_short', windowStartMs: start, windowEndMs: end };
     }
+    if (idle) return { ...day, status: 'no_range_income', windowStartMs: start, windowEndMs: end };
     if (activeDays && !activeDays.has(w.date)) return { ...day, status: 'no_uber_activity', windowStartMs: start, windowEndMs: end };
     return { ...day, windowStartMs: start, windowEndMs: end, capacityMinutes: dayCapacityMinutes(length) };
   });
@@ -608,23 +691,28 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const base = {
     driverId: config.id, driverName: config.name, employmentType: config.employmentType, isOwner, range, window, uberDetail,
     days, targetMinutes: null as number | null, capacityMinutes, discrepancies,
+    ...(config.fullSalary ? { fullSalary: unavailable ? 'unavailable' as const : 'computed' as const } : {}),
+    ...(idle ? { noRangeIncome: true as const } : {}),
     printed: {
       salaryRatio: config.salaryRatio, targetSalary: config.targetSalary, targetMonthlyHours: config.targetMonthlyHours,
-      maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, minSalary: config.minSalary, maxSalary: config.maxSalary,
+      maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, ...salaryBounds(config),
     },
   };
 
   if (config.status !== 'active') return notPlannedPlan(base, 'inactive', isOwner);
   if (config.planningEnabled === false) return notPlannedPlan(base, 'planning_disabled', isOwner);
-  const problems = [...range.problems, ...(windowProblem ? [windowProblem] : [])];
+  // Ahead of the configuration: no income, no hours to plan, whatever the rate or window say.
+  if (idle) return notPlannedPlan(base, 'no_eligible_day', isOwner);
+  const problems = [
+    ...(unavailable ? ['full_salary_unavailable' as const] : []),
+    ...range.problems,
+    ...(windowProblem ? [windowProblem] : []),
+  ];
   if (!range.usable || problems.length > 0 || range.minHours == null) {
     return notPlannedPlan({ ...base, discrepancies: [{ kind: 'configuration_required', problems }, ...discrepancies] }, 'configuration_required', isOwner);
   }
 
-  const minMinutes = Math.ceil(range.minHours * 60);
-  const targetMinutes = isOwner || range.effectiveMaxHours == null
-    ? minMinutes
-    : Math.round(((range.minHours + range.effectiveMaxHours) / 2) * 60);
+  const { minMinutes, targetMinutes } = wholeMinuteBounds(range.minHours, isOwner ? null : range.effectiveMaxHours);
   base.targetMinutes = targetMinutes;
   const open = days.map((d, i) => ({ d, i })).filter(x => x.d.status === 'planned');
   if (open.length === 0) return notPlannedPlan(base, 'no_eligible_day', isOwner);
@@ -675,7 +763,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const plannedMinutes = plannedDays.reduce((s, d) => s + d.plannedMinutes, 0);
   return {
     ...base, days: plannedDays, targetMinutes, planned: true, notPlannedReason: null, plannedMinutes,
-    assessment: assessAgainstRange(plannedMinutes, range, isOwner),
+    assessment: assessPlanMinutes(plannedMinutes, range, isOwner),
   };
 }
 

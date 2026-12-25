@@ -200,6 +200,20 @@ describe('the loader', async () => {
     expect(UBER_PARTNER).toBe('reidey');
   });
 
+  it('sums each driver\'s salary income over the business month, by name, hand rows included', async () => {
+    const { salaryIncomeByDriver } = await import('./uberImportLoader');
+    const rows = [
+      daily('anna', '2026-09-07', 'umsatz', 1000), daily('anna', '2026-09-07', 'trinkgeld', 20),
+      daily('anna', '2026-10-04', 'aktionen', 50), daily('anna', '2026-09-07', 'bargeld', 999),
+      daily('anna', '2026-09-06', 'umsatz', 5000), daily('anna', '2026-10-05', 'umsatz', 5000),
+      daily('anna', '2026-09-09', 'umsatz', 100, { source: null }),
+    ];
+    // September 2026 runs from Monday 07.09. to Sunday 04.10. (Monday owns the month).
+    expect(salaryIncomeByDriver(2026, 9, rows, [ANNA, { id: 'other', name: 'Nobody' }])).toEqual({
+      [ANNA.id]: { revenue: 1150, tips: 20 },
+    });
+  });
+
   it('a failed read fails the load; it never answers an empty month', async () => {
     const { client } = createFakeSupabase(call =>
       call.table === 'income' ? { data: null, error: { message: 'boom' } } : { data: [], error: null });

@@ -1,3 +1,4 @@
+import { weekOfDay, type DayRange } from './period';
 import { toCents } from '../money';
 
 /**
@@ -127,12 +128,31 @@ export interface UberIssue {
 /** Whether the month has a per-day figure for every driver Uber reported, for some, or for none. */
 export type UberDailyDetail = 'available' | 'partial' | 'unavailable';
 
+/** A driver's salary-relevant income of the business month (see `uberImportLoader.ts`). */
+export interface SalaryIncomeBasis {
+  /** Umsatz + Aktionen, euro. */
+  revenue: number;
+  /** Trinkgeld, euro. */
+  tips: number;
+}
+
 export interface UberMonthImport {
+  /**
+   * By driver id, over the BUSINESS month (not the calendar month the rest of
+   * this object reads). Set by the loader; a driver with no such row is absent.
+   * Read only for drivers planned on their full salary.
+   */
+  salaryIncome?: Record<string, SalaryIncomeBasis>;
   year: number;
   month: number;
   days: UberDriverDay[];
   periods: UberPeriodTotal[];
   handRows: UberHandRow[];
+  /**
+   * Chosen days only: hand-typed weeks reaching outside them. Kept apart from
+   * `periods` because no reader may take one for an Uber figure.
+   */
+  handWeeks?: UberPeriodTotal[];
   issues: UberIssue[];
   dailyDetail: UberDailyDetail;
   /** Sums over `days` only: the figures that can be attributed to a calendar day of the month. */
@@ -220,6 +240,56 @@ function resolverFor(drivers: readonly UberDriverRef[], links: readonly UberPart
 }
 
 /**
+ * A hand-typed row stands for its whole week. When that week reaches outside the
+ * chosen days it is kept here as a hand-typed week, so it is listed and counted
+ * nowhere. False for every other row, which stays a hand row.
+ */
+function addCutHandWeek(
+  weeks: Map<string, UberPeriodTotal>,
+  row: UberIncomeRow,
+  range: DayRange,
+  resolve: (row: UberIncomeRow) => Resolved | 'unresolved' | 'ambiguous',
+): boolean {
+  const week = weekOfDay(row.date);
+  const cut = week.from <= range.to && week.to >= range.from && (week.from < range.from || week.to > range.to);
+  const cents = amountCents(row.amount);
+  const who = resolve(row);
+  if (!cut || cents == null || who === 'unresolved' || who === 'ambiguous') return false;
+  if (!(UBER_FIGURE_TYPES as readonly string[]).includes(row.type)) return false;
+  const type = row.type as UberFigureType;
+  const mapKey = `${who.driver.id}|${week.from}`;
+  const period = weeks.get(mapKey) ?? {
+    driverId: who.driver.id, driverName: who.driver.name, periodStart: week.from, periodEnd: week.to,
+    days: 7, placement: 'crosses_month_boundary' as const, figures: emptyFigures(), identity: who.identity,
+    rowIds: [], negativeTypes: [], overlappingDailyDates: [],
+  };
+  period.figures[FIELD[type]] += cents;
+  period.rowIds.push(String(row.id));
+  if (cents < 0 && !period.negativeTypes.includes(type)) period.negativeTypes.push(type);
+  weeks.set(mapKey, period);
+  return true;
+}
+
+const byWeek = (a: UberPeriodTotal, b: UberPeriodTotal): number =>
+  a.periodStart.localeCompare(b.periodStart) || a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId);
+
+/**
+ * Whether the chosen days show any money for this driver, computable as a salary
+ * or not: a day or week Uber reported for him, a typed row or week, or a salary
+ * basis (which may net to zero or less). Only a driver with none of these has
+ * "no income" on those days.
+ */
+export function hasRangeIncome(uber: Partial<UberMonthImport> | undefined, driver: UberDriverRef): boolean {
+  if (!uber) return false;
+  const mine = (x: { driverId: string }) => x.driverId === driver.id;
+  return !!uber.salaryIncome?.[driver.id]
+    || !!uber.days?.some(mine)
+    || !!uber.periods?.some(mine)
+    || !!uber.handWeeks?.some(mine)
+    || !!uber.handRows?.some(r => r.driverName === driver.name);
+}
+
+/**
  * Read one calendar month's Uber figures out of the rows the loader returned.
  * Rows outside the month (the loader reads the weeks around it) are ignored;
  * every row inside it ends up in exactly one of `days`, `periods`,
@@ -231,14 +301,21 @@ export function readUberMonth(
   rows: readonly UberIncomeRow[],
   drivers: readonly UberDriverRef[],
   links: readonly UberPartnerLink[],
+  /**
+   * The chosen days (24.12.2026). Everything below reads them as it reads the
+   * month: a period reaching outside them is `crosses_month_boundary` and is
+   * counted in no total.
+   */
+  range?: DayRange,
 ): UberMonthImport {
-  const monthStart = `${year}-${pad2(month)}-01`;
-  const monthEnd = `${year}-${pad2(month)}-${pad2(new Date(Date.UTC(year, month, 0)).getUTCDate())}`;
+  const monthStart = range?.from ?? `${year}-${pad2(month)}-01`;
+  const monthEnd = range?.to ?? `${year}-${pad2(month)}-${pad2(new Date(Date.UTC(year, month, 0)).getUTCDate())}`;
   const resolve = resolverFor(drivers, links);
   const issues: UberIssue[] = [];
   const handRows: UberHandRow[] = [];
   const dayMap = new Map<string, UberDriverDay>();
   const periodMap = new Map<string, UberPeriodTotal>();
+  const cutHandWeeks = new Map<string, UberPeriodTotal>();
   const seenKeys = new Set<string>();
 
   const ordered = [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id), 'en', { numeric: true }));
@@ -246,6 +323,7 @@ export function readUberMonth(
     const rowId = String(row.id);
 
     if (row.source == null) {
+      if (range && addCutHandWeek(cutHandWeeks, row, range, resolve)) continue;
       if (row.date >= monthStart && row.date <= monthEnd) {
         const cents = amountCents(row.amount);
         if (cents == null) issues.push({ rowId, issue: 'amount_invalid', detail: String(row.amount) });
@@ -337,7 +415,8 @@ export function readUberMonth(
     p.overlappingDailyDates.sort();
   }
   days.sort((a, b) => (a.date === b.date ? a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId) : a.date.localeCompare(b.date)));
-  periods.sort((a, b) => a.periodStart.localeCompare(b.periodStart) || a.driverName.localeCompare(b.driverName, 'de') || a.driverId.localeCompare(b.driverId));
+  periods.sort(byWeek);
+  const handWeeks = [...cutHandWeeks.values()].sort(byWeek);
 
   const dailyTotals = emptyFigures();
   for (const d of days) addFigures(dailyTotals, d.figures);
@@ -349,5 +428,8 @@ export function readUberMonth(
   const onlyPeriods = [...reported].some(id => !withDaily.has(id)) || periods.length > 0;
   const dailyDetail: UberDailyDetail = withDaily.size === 0 ? 'unavailable' : onlyPeriods ? 'partial' : 'available';
 
-  return { year, month, days, periods, handRows, issues, dailyDetail, dailyTotals, insidePeriodTotals };
+  return {
+    year, month, days, periods, handRows, issues, dailyDetail, dailyTotals, insidePeriodTotals,
+    ...(handWeeks.length > 0 ? { handWeeks } : {}),
+  };
 }

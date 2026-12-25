@@ -28,7 +28,12 @@ vi.mock('./styledWorkbookDownload', () => ({
   styledWorkbookBlob: () => { throw new Error('the ExcelJS writer must not be reached'); },
 }));
 
-import { deliverWorkbook, deliverWorkbookPayload, downloadServiceWorkbook } from './serviceWorkbookDownload';
+import {
+  deliverStyledWorkbook,
+  deliverWorkbook,
+  deliverWorkbookPayload,
+  downloadServiceWorkbook,
+} from './serviceWorkbookDownload';
 
 function workbook(): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
@@ -158,5 +163,49 @@ describe('deliverWorkbookPayload', () => {
     deliverWorkbookPayload(payload, 'a.xlsx');
     await settle();
     expect(reports[0].retry).toBeUndefined();
+  });
+});
+
+describe('deliverStyledWorkbook', () => {
+  const payload = {
+    version: 2 as const,
+    sheets: [{ name: 'S', layout: 'table' as const, title: 'S', columns: [{ header: 'a', kind: 'text' as const }], rows: [] }],
+  };
+  let reports: ExportFailureReport[];
+  let unregister: () => void;
+
+  beforeEach(() => {
+    triggerDownload.mockClear(); fetchWorkbook.mockReset(); writeFile.mockClear();
+    reports = [];
+    unregister = setExportFailureSink(report => reports.push(report));
+  });
+  afterEach(() => unregister());
+
+  it('posts the built payload and downloads the answer', async () => {
+    const blob = new Blob(['PK']);
+    fetchWorkbook.mockResolvedValue(blob);
+    deliverStyledWorkbook(() => Promise.resolve(payload), 'a.xlsx');
+    await settle();
+    expect(fetchWorkbook).toHaveBeenCalledWith(payload);
+    expect(triggerDownload).toHaveBeenCalledWith(blob, 'a.xlsx');
+    expect(reports).toEqual([]);
+  });
+
+  it('a failed request: one report with a retry, and no file', async () => {
+    fetchWorkbook.mockRejectedValue(new ExportServiceError('unreachable'));
+    deliverStyledWorkbook(() => payload, 'a.xlsx');
+    await settle();
+    expect(reports).toHaveLength(1);
+    expect(reports[0].retry).toBeDefined();
+    expect(triggerDownload).not.toHaveBeenCalled();
+  });
+
+  it('a payload that cannot be built is reported and nothing is posted', async () => {
+    deliverStyledWorkbook(() => { throw new ExportServiceError('rejected', { code: 'invalid_cell' }); }, 'a.xlsx');
+    await settle();
+    expect(reports).toHaveLength(1);
+    expect(reports[0].retry).toBeUndefined();
+    expect(fetchWorkbook).not.toHaveBeenCalled();
+    expect(triggerDownload).not.toHaveBeenCalled();
   });
 });

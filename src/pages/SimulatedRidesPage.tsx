@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlaskConical } from 'lucide-react';
-import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, PageHeader } from '../components/ui';
+import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, NativeSelect, PageHeader } from '../components/ui';
 import { CalendarResult } from '../components/simulatedRides/CalendarResult';
 import { CalendarSettings } from '../components/simulatedRides/CalendarSettings';
 import { SimulationSettingsPanel } from '../components/simulatedRides/SimulationSettingsPanel';
@@ -31,11 +31,12 @@ import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours'
 import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
-import { calendarMonthInput, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing } from '../utils/simulatedRides/calendarRun';
+import { calendarMonthInput, fullSalaryBlocked, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing, type FullSalaryBlockReason } from '../utils/simulatedRides/calendarRun';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm, type CalendarFormField } from '../utils/simulatedRides/calendarForm';
 import { generateFullMonth, type FullMonthFailure, type FullMonthResult } from '../utils/simulatedRides/fullMonth';
 import { loadUberMonth } from '../utils/simulatedRides/uberImportLoader';
 import { loadNoteRides } from '../utils/simulatedRides/noteRidesLoader';
+import { calendarDaysOfMonth, dayRangeOfMonth, type DayRange } from '../utils/simulatedRides/period';
 import { loadRealTripRows } from '../utils/simulatedRides/realTripsLoader';
 import { loadTariffTripRows } from '../utils/simulatedRides/fareTariffLoader';
 import type { VehicleUnavailabilityRow } from '../utils/simulatedRides/vehicleAvailability';
@@ -88,14 +89,25 @@ const BASE_REFUSAL_KEYS: Record<BaseRefusal, TranslationKey> = {
   geocoder_unavailable: 'simrides.cal.error.base.geocoderUnavailable',
 };
 
-const FULL_MONTH_FAILURE_KEY = (failure: FullMonthFailure): TranslationKey => {
+// The same reasons for chosen days, where the sentence must not speak of the month.
+const RANGE_SALARY_KEYS: Record<FullSalaryBlockReason, TranslationKey> = {
+  no_figures: 'simrides.cal.range.noFigures',
+  not_computable: 'simrides.cal.range.notComputable',
+  no_hourly_rate: 'simrides.cal.range.noRate',
+};
+
+const germanDay = (day: string): string => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
+
+const FULL_MONTH_FAILURE_KEY = (failure: FullMonthFailure, fullSalaryBlocks: boolean, inRange: boolean): TranslationKey => {
   if (failure.kind === 'month_out_of_range') return 'simrides.cal.error.month';
+  if (failure.kind === 'day_range_invalid') return 'simrides.cal.error.range';
   if (failure.kind === 'address_pool_too_small') return 'simrides.cal.error.poolSmall';
   if (failure.kind === 'no_simulated_rides') {
-    if (failure.reason === 'no_open_day' && failure.days) return 'simrides.cal.error.noOpenDay';
-    return failure.reason === 'driver_configuration'
-      ? 'simrides.cal.error.noDriverHours'
-      : 'simrides.cal.error.noRides';
+    if (failure.reason === 'no_open_day' && failure.days) return inRange ? 'simrides.cal.error.noOpenDayRange' : 'simrides.cal.error.noOpenDay';
+    if (failure.reason !== 'driver_configuration') return 'simrides.cal.error.noRides';
+    // A full-salary driver has no range to enter: the notes above the error say why.
+    if (inRange && fullSalaryBlocks) return 'simrides.cal.error.noDriverPlannableRange';
+    return fullSalaryBlocks ? 'simrides.cal.error.noDriverPlannable' : 'simrides.cal.error.noDriverHours';
   }
   return 'simrides.cal.error.settings';
 };
@@ -108,6 +120,13 @@ const FULL_MONTH_FAILURE_VARS = (failure: FullMonthFailure): TranslationVars | u
     noUber: String(failure.days.noUberActivity),
     other: String(failure.days.other),
   };
+};
+
+const FULL_SALARY_KEYS: Record<FullSalaryBlockReason, TranslationKey> = {
+  no_figures: 'simrides.cal.fullSalary.noFigures',
+  // Only a run over chosen days reports this reason.
+  not_computable: 'simrides.cal.fullSalary.noFigures',
+  no_hourly_rate: 'simrides.cal.fullSalary.noRate',
 };
 
 const monthBounds = (year: number, month: number): { first: string; last: string } => {
@@ -160,6 +179,12 @@ export default function SimulatedRidesPage() {
   const canEditSimulationSettings = !scope.readOnly && (isAdmin || scope.kind === 'support');
 
   const [monthKey, setMonthKey] = useState(defaultMonthKey);
+  // The chosen days; '' is the month's own first or last day.
+  const [fromDay, setFromDay] = useState('');
+  const [toDay, setToDay] = useState('');
+  // Drivers whose Uber week reaches outside the chosen days of the last run.
+  const [crossing, setCrossing] = useState<string[]>([]);
+  const [handCrossing, setHandCrossing] = useState<string[]>([]);
   const [city, setCity] = useState('');
   // Offered to the settings panel when a company first switches to a random share; a run draws its own.
   const [suggestedSeed] = useState(() => drawRunSeed());
@@ -172,6 +197,9 @@ export default function SimulatedRidesPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
   const [calendarResult, setCalendarResult] = useState<FullMonthResult | null>(null);
+  const [salaryBlocked, setSalaryBlocked] = useState<ReturnType<typeof fullSalaryBlocked>>([]);
+  // Whether the run that named them was a range: the live Von/Bis may have moved since.
+  const [runWasRange, setRunWasRange] = useState(false);
   // null while the read is under way: no note about the id is drawn until it has answered.
   const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
   const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
@@ -265,6 +293,12 @@ export default function SimulatedRidesPage() {
     return year >= 2000 && month >= 1 && month <= 12 ? { year, month } : null;
   }, [monthKey]);
 
+  const monthDays = useMemo(() => (period ? calendarDaysOfMonth(period.year, period.month) : []), [period]);
+  const from = monthDays.includes(fromDay) ? fromDay : monthDays[0] ?? '';
+  const to = monthDays.includes(toDay) && toDay >= from ? toDay : monthDays[monthDays.length - 1] ?? '';
+  // Undefined for the whole month, which is then exactly the run it always was.
+  const range: DayRange | undefined = period ? dayRangeOfMonth(period.year, period.month, { from, to }) ?? undefined : undefined;
+
   const ensurePool = useCallback(async (): Promise<{ pool: AddressPool; cached: boolean }> => {
     const storage = typeof window === 'undefined' ? null : window.localStorage;
     // Overpass first: thousands of real addresses, enough for a month that never repeats one.
@@ -296,18 +330,20 @@ export default function SimulatedRidesPage() {
    * read throws: a month planned without a window it did not hear about looks
    * exactly like one that honoured it.
    */
-  const readEvents = async (year: number, month: number, calendar: boolean, tenant?: Partial<SimulationTenantSettings>): Promise<RunEvents> => {
+  const readEvents = async (year: number, month: number, calendar: boolean, tenant?: Partial<SimulationTenantSettings>, days?: DayRange): Promise<RunEvents> => {
     if (!companyId) throw new Error(t('simrides.error.generic'));
-    const { first, last } = monthBounds(year, month);
+    const bounds = monthBounds(year, month);
+    const first = days?.from ?? bounds.first;
+    const last = days?.to ?? bounds.last;
     try {
       const [notes, facts, checks, unavailability, uber, realTrips, noteRideRead, tariffTrips, simulation] = await Promise.all([
         loadDriverNotes(companyId, addDays(first, -7)),
         loadDriverPlanningFacts(companyId),
         calendar ? loadWerkstattChecks(companyId, first, last) : Promise.resolve([] as WerkstattCheckRow[]),
         calendar ? loadVehicleUnavailability(companyId, addDays(first, -1), addDays(last, 2)) : Promise.resolve([] as VehicleUnavailabilityRow[]),
-        calendar ? loadUberMonth(companyId, year, month, supabase) : Promise.resolve(null),
+        calendar ? loadUberMonth(companyId, year, month, supabase, days) : Promise.resolve(null),
         calendar ? loadRealTripRows(companyId, year, month, supabase) : Promise.resolve(null),
-        calendar ? loadNoteRides(companyId, year, month, supabase, tenant) : Promise.resolve(null),
+        calendar ? loadNoteRides(companyId, year, month, supabase, tenant, days) : Promise.resolve(null),
         // The fare tariff's own read: the month and the five before it.
         calendar ? loadTariffTripRows(companyId, year, month, supabase) : Promise.resolve(null),
         // Read again for the run rather than taken from the panel: a month runs
@@ -351,6 +387,9 @@ export default function SimulatedRidesPage() {
   const begin = () => {
     setError(null);
     setCalendarResult(null);
+    setSalaryBlocked([]);
+    setCrossing([]);
+    setHandCrossing([]);
     setZipNotice(null);
     setFormError(null);
     setRoutingFailed(false);
@@ -359,6 +398,7 @@ export default function SimulatedRidesPage() {
   const generateCalendar = async () => {
     if (!period || !companyId) return;
     begin();
+    setRunWasRange(range !== undefined);
     const parsed = parseCalendarForm(form);
     if (!parsed.ok) { setFormError(parsed.field); return; }
     setPhase('events');
@@ -372,7 +412,11 @@ export default function SimulatedRidesPage() {
         setPhase('idle');
         return;
       }
-      const events = await readEvents(period.year, period.month, true, parsed.settings);
+      const events = await readEvents(period.year, period.month, true, parsed.settings, range);
+      if (range) {
+        setCrossing([...new Set((events.uber?.periods ?? []).filter(p => p.placement === 'crosses_month_boundary').map(p => p.driverName))]);
+        setHandCrossing([...new Set((events.uber?.handWeeks ?? []).map(p => p.driverName))]);
+      }
       if (events.simulation) setSimulationSettings(events.simulation);
       setPhase('pool');
       const { pool: rawPool } = await ensurePool();
@@ -386,16 +430,20 @@ export default function SimulatedRidesPage() {
       let want = ROUTING_START_POINTS;
       let sourcing: Sourcing | null;
       let outcome: ReturnType<typeof generateFullMonth>;
+      let blocked: ReturnType<typeof fullSalaryBlocked> = [];
       for (;;) {
         sourcing = await sourcePoints(pool, origin, want);
         if (!sourcing) return;
         setPhase('generating');
         await nextTick();
-        outcome = generateFullMonth(calendarMonthInput({
-          ...period, seed: drawRunSeed(), tenantId: companyId,
+        const input = calendarMonthInput({
+          ...period, ...(range ? { range } : {}), seed: drawRunSeed(), tenantId: companyId,
           base: { point: origin, source: located.source, label: located.label },
           cars, carIds, drivers, events, sourcing, form: parsed,
-        }));
+        });
+        blocked = fullSalaryBlocked(input);
+        setSalaryBlocked(blocked);
+        outcome = generateFullMonth(input);
         if (outcome.ok || outcome.failure.kind !== 'address_pool_too_small' || sourcing.estimate || sourcing.poolDrawnInFull) break;
         // Ask at once for what the refused month says it will use (16.12.2026), not the next step.
         want = routingPointsAfterRefusal(want, outcome.failure.reached);
@@ -404,7 +452,7 @@ export default function SimulatedRidesPage() {
         const cityHasNoMore = outcome.failure.kind === 'address_pool_too_small' && sourcing.poolDrawnInFull;
         throw new Error(cityHasNoMore
           ? t('simrides.cal.error.cityTooSmall', { count: String(sourcing.points.length) })
-          : t(FULL_MONTH_FAILURE_KEY(outcome.failure), FULL_MONTH_FAILURE_VARS(outcome.failure)));
+          : t(FULL_MONTH_FAILURE_KEY(outcome.failure, blocked.length > 0, Boolean(range)), FULL_MONTH_FAILURE_VARS(outcome.failure)));
       }
       setCalendarResult(await completeRouteChecks(outcome.result, sourcing.travel, {
         router: createTravelRouteClient({}, 'sim'), storage: typeof window === 'undefined' ? null : window.localStorage,
@@ -491,8 +539,20 @@ export default function SimulatedRidesPage() {
           <hr className="m-0 border-0 border-t border-line" />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('simrides.field.month')} hint={t('simrides.field.monthHint')}>
-              <Input type="month" value={monthKey} onChange={e => setMonthKey(e.target.value)} disabled={busy} />
+              <Input type="month" value={monthKey} onChange={e => { setMonthKey(e.target.value); setFromDay(''); setToDay(''); }} disabled={busy} />
             </Field>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <Field label={t('simrides.field.from')} hint={t('simrides.field.rangeHint')}>
+                <NativeSelect value={from} onChange={e => setFromDay(e.target.value)} disabled={busy || !period}>
+                  {monthDays.map(day => <option key={day} value={day}>{germanDay(day)}</option>)}
+                </NativeSelect>
+              </Field>
+              <Field label={t('simrides.field.to')}>
+                <NativeSelect value={to} onChange={e => setToDay(e.target.value)} disabled={busy || !period}>
+                  {monthDays.filter(day => day >= from).map(day => <option key={day} value={day}>{germanDay(day)}</option>)}
+                </NativeSelect>
+              </Field>
+            </div>
             <Field label={t('simrides.field.city')} hint={base ? t('simrides.field.cityHintBase') : t('simrides.field.cityHintCalendar')}>
               <Input value={city} onChange={e => setCity(e.target.value)} disabled={busy} />
             </Field>
@@ -515,6 +575,9 @@ export default function SimulatedRidesPage() {
           ) : null}
           <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
             disabled={busy} errorField={formError} />
+          {range ? (
+            <Alert tone="neutral" role="note">{t('simrides.cal.range.hoursNote', { from: germanDay(range.from), to: germanDay(range.to) })}</Alert>
+          ) : null}
           {routingFailed ? (
             <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
               <input type="checkbox" className={checkboxClass} checked={allowEstimate} onChange={e => setAllowEstimate(e.target.checked)} disabled={busy} />
@@ -530,6 +593,15 @@ export default function SimulatedRidesPage() {
             </Button>
             {busy ? <p role="status" className="text-sm text-fg-muted">{t(PROGRESS_KEYS[phase], progress)}</p> : null}
           </div>
+          {salaryBlocked.map(d => (
+            <Alert key={d.id} tone="caution" role="note">{t((runWasRange ? RANGE_SALARY_KEYS : FULL_SALARY_KEYS)[d.reason], { name: d.name })}</Alert>
+          ))}
+          {crossing.length > 0 ? (
+            <Alert tone="caution" role="note">{t('simrides.cal.range.crossing', { names: crossing.join(', ') })}</Alert>
+          ) : null}
+          {handCrossing.length > 0 ? (
+            <Alert tone="caution" role="note">{t('simrides.cal.range.handCrossing', { names: handCrossing.join(', ') })}</Alert>
+          ) : null}
           {error ? <Alert tone="critical">{error}</Alert> : null}
         </CardContent>
       </Card>

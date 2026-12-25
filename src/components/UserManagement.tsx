@@ -784,7 +784,7 @@ const UserManagement: React.FC = () => {
           inactive:       t('overview.status.inactive'),
           pending_invite: t('users.badge.pendingInvite'),
         }[v as string] ?? String(v ?? '')) },
-        { key: 'created_at',  label: t('users.export.createdAt'),  width: 16, format: v => v ? new Date(v as string).toLocaleDateString('de-DE') : '' },
+        { key: 'created_at',  label: t('users.export.createdAt'),  width: 16, type: 'date' },
       ],
       rows: users as unknown as Record<string, unknown>[],
       // The totals row's LABEL, not a figure in the name column: keyed on the

@@ -120,7 +120,7 @@ function driversPlanned(result: FullMonthResult): VerificationCheck {
   }
   if (unconfigured.length > 0) {
     return check('drivers_planned', label, 'not_verified',
-      `${unconfigured.length} Fahrer ohne Stundenrahmen oder Zeitfenster (CONFIGURATION_REQUIRED): ${unconfigured.map(p => p.driverName).join(', ')}`);
+      `${unconfigured.length} Fahrer ohne Stundenrahmen oder Zeitfenster (CONFIGURATION_REQUIRED): ${unconfigured.map(p => p.fullSalary === 'unavailable' ? `${p.driverName} (volles Gehalt nicht berechenbar)` : p.driverName).join(', ')}`);
   }
   return check('drivers_planned', label, 'passed', `${planned.length} Fahrer geplant`);
 }

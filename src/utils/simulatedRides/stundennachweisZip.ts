@@ -9,6 +9,7 @@
  * The PDFs are rendered by `deps.renderPdf`, lazily, so this module and its tests
  * need no canvas. Nothing is stored, mailed or booked.
  */
+import { periodFileTag, rangeLabelDe } from './period';
 import JSZip from 'jszip';
 import type { WorkbookPayload } from '../../lib/workbookContract';
 import type { StundennachweisExportData } from '../stundennachweisPdfExport';
@@ -43,14 +44,14 @@ export interface FahrtenbuchZip {
 
 /** `SIMULIERT_Fahrtenbuch_und_Stundennachweise_<YYYY>-<MM>_<seed>.zip` */
 export function fahrtenbuchZipFileName(result: FullMonthResult): string {
-  const { year, month, seed } = result.provenance;
-  return `SIMULIERT_Fahrtenbuch_und_Stundennachweise_${year}-${String(month).padStart(2, '0')}_${seed}.zip`;
+  const { year, month, seed, range } = result.provenance;
+  return `SIMULIERT_Fahrtenbuch_und_Stundennachweise_${periodFileTag(year, month, range)}_${seed}.zip`;
 }
 
 /** `SIMULIERT_Monatsuebersicht_Arbeitsstunden_<YYYY>-<MM>_<seed>.pdf` */
 export function hoursSummaryFileName(result: FullMonthResult): string {
-  const { year, month, seed } = result.provenance;
-  return simulatedFileName(`Monatsuebersicht_Arbeitsstunden_${year}-${String(month).padStart(2, '0')}_${seed}.pdf`);
+  const { year, month, seed, range } = result.provenance;
+  return simulatedFileName(`Monatsuebersicht_Arbeitsstunden_${periodFileTag(year, month, range)}_${seed}.pdf`);
 }
 
 /** The summary of the very set the per-driver PDFs come from: one call, one source. */
@@ -64,6 +65,7 @@ export function summaryOfSet(
     year: set.year,
     month: set.month,
     companyName: context.companyName,
+    ...(result.provenance.range ? { rangeLabel: rangeLabelDe(result.provenance.range) } : {}),
     generatedAt,
     sheets: set.sheets.map(s => s.sheet),
     withheld: set.withheld,

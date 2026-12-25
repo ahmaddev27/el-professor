@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileSearch } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import FahrtenbuchTripsView from '../components/FahrtenbuchTripsView';
+import { TripExportNotice } from '../components/TripExportNotice';
 import type { DriverOption, CarOption } from '../components/FahrtenbuchImportModal';
 import { supabase } from '../lib/supabase';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
@@ -9,7 +10,6 @@ import { useTranslation } from '../contexts/LanguageContext';
 import { tripAnalysisLinkShown } from '../components/navVisibility';
 import { ACTIVE_DRIVER_STATUS } from '../utils/driverStatus';
 import { Button, PageHeader } from '../components/ui';
-import { UberTripsPullCard } from '../components/UberTripsPullCard';
 
 // The Fahrtenbuch used to be a sub-view of DocumentsPage; it has its own route
 // now. The two lookups below moved with it unchanged.
@@ -63,7 +63,7 @@ const FahrtenbuchPage: React.FC = () => {
           ) : undefined
         }
       />
-      <div className="mb-4 grid grid-cols-1"><UberTripsPullCard /></div>
+      <TripExportNotice companyId={companyId} />
       <FahrtenbuchTripsView drivers={drivers} cars={cars} />
     </div>
   );

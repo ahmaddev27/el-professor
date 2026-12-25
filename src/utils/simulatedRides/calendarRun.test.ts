@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm } from './calendarForm';
-import { calendarMonthInput, savedBasePoint, type CalendarEvents, type CalendarRunArgs } from './calendarRun';
+import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
+import { calendarMonthInput, fullSalaryBlocked, savedBasePoint, type CalendarEvents, type CalendarRunArgs } from './calendarRun';
+import { planDriverMonth } from './driverMonthPlan';
+import { planConfigOf } from './fullMonth';
 
 const form = parseCalendarForm(DEFAULT_CALENDAR_FORM);
 if (!form.ok) throw new Error('the default calendar form must parse');
@@ -114,5 +117,60 @@ describe('calendarMonthInput: the company share is always a random draw on the r
   it('ignores a stored fixed setting and a missing one alike, forcing the random draw', () => {
     expect(calendarMonthInput(args({ seed: 987654, events: events({ simulation: { shareSetting: { mode: 'fixed', percent: 33 }, returnToBase: false, studyMode: { enabled: false, targetUmsatzCents: null }, stored: true, updatedAt: null } }) })).shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 987654 });
     expect(calendarMonthInput(args({ seed: 987654 })).shareSetting).toEqual({ mode: 'random', scope: 'month', seed: 987654 });
+  });
+});
+
+describe('a driver planned on the full salary (24.12.2026)', () => {
+  const facts = (over: Partial<DriverPlanningFacts> = {}): Map<string, DriverPlanningFacts> => new Map([['d-1', {
+    id: 'd-1', status: 'active', employment_type: 'employee', allowed_weekdays: null, planning_enabled: true, work_window_start: null,
+    work_window_end: null, is_full_day_available: true, planning_min_salary: null, planning_max_salary: null, planning_hourly_rate: 14,
+    salary_ratio: 0.5, planning_target_salary: null, target_monthly_hours: null, max_monthly_hours: null, planning_full_salary: true, ...over,
+  }]]);
+  const uber = (salaryIncome: Record<string, { revenue: number; tips: number }>) => ({ ...uberMonth(0, 0), salaryIncome });
+  const inputFor = (over: Partial<DriverPlanningFacts> = {}, income: Record<string, { revenue: number; tips: number }> = { 'd-1': { revenue: 2000, tips: 120 } }) =>
+    calendarMonthInput(args({ events: events({ facts: facts(over), uber: uber(income) }) }));
+  const planConfigOfInput = (input: ReturnType<typeof calendarMonthInput>) => planDriverMonth(planConfigOf(input.drivers[0]), {
+    year: 2026, month: 9, settings: { timeZone: 'Europe/Berlin', operatingDayStartHour: 0 },
+    notes: new Map(), uberActiveDays: new Map(), uberWeeklyOnly: new Set(),
+  });
+
+  it('with empty Min/Max gets Min = Max = (revenue × ratio) + tips, and the hours of that salary', () => {
+    const input = inputFor();
+    expect(input.drivers[0]).toMatchObject({ planning_full_salary: true, planning_full_salary_amount: 1120 });
+    const config = planConfigOfInput(input);
+    expect(config.range).toMatchObject({ minHours: 80, maxHours: 80, usable: true });
+    expect(config.printed).toMatchObject({ minSalary: 1120, maxSalary: 1120 });
+    expect(config.fullSalary).toBe('computed');
+    expect(config.planned).toBe(true);
+    expect(fullSalaryBlocked(input)).toEqual([]);
+  });
+
+  it('a stored range is ignored once the flag is set', () => {
+    expect(inputFor({ planning_min_salary: 1, planning_max_salary: 9999 }).drivers[0].planning_full_salary_amount).toBe(1120);
+  });
+
+  it('without Uber figures gets the full-salary reason, never missing Min/Max', () => {
+    const input = inputFor({}, {});
+    const plan = planConfigOfInput(input);
+    expect(plan.notPlannedReason).toBe('configuration_required');
+    expect(plan.fullSalary).toBe('unavailable');
+    expect(plan.discrepancies[0]).toEqual({ kind: 'configuration_required', problems: ['full_salary_unavailable'] });
+    expect(fullSalaryBlocked(input)).toEqual([{ id: 'd-1', name: 'Anna', reason: 'no_figures' }]);
+  });
+
+  it('a salary with no hourly rate is named as the missing rate', () => {
+    const input = inputFor({ planning_hourly_rate: null });
+    expect(fullSalaryBlocked(input)).toEqual([{ id: 'd-1', name: 'Anna', reason: 'no_hourly_rate' }]);
+    expect(planConfigOfInput(input).discrepancies[0]).toEqual({ kind: 'configuration_required', problems: ['missing_hourly_rate'] });
+  });
+
+  it('a driver without the flag is handed on exactly as before', () => {
+    const plain = { planning_full_salary: false, planning_min_salary: 700, planning_max_salary: 800 };
+    const withIncome = inputFor(plain).drivers[0];
+    expect('planning_full_salary' in withIncome).toBe(false);
+    expect('planning_full_salary_amount' in withIncome).toBe(false);
+    expect(withIncome).toMatchObject({ planning_min_salary: 700, planning_max_salary: 800 });
+    const plan = planConfigOfInput(inputFor(plain));
+    expect('fullSalary' in plan).toBe(false);
   });
 });

@@ -19,12 +19,12 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 
 ## Waiting on the owner
 
-- Promoting the Uber-trips status fix to production, to unblock the September–November Fahrtenbuch backfill. The trips pull held a whole operating day fail-closed when a ride carried a status word with no rule (`delivery_failed`, `failed`, `fare_split`), so those days never imported and the backfill stalled. Once promoted, every connected company's missing days from 01.09.2026 fill in progressively over the morning runs — not instantly, and only days Uber still returns (details in [HANDOFF.md](HANDOFF.md)).
-- Merging PR #556 and promoting it, so the note-trips linking picker fills on Uber-pulled months. Pulled trips were written with no driver id, and the picker matches a note to trips by driver id, so it came up empty even when the driver's name was right there. The fix fills the id on every pulled trip (at insert and, once, for the ones already stored) and a re-runnable backfill links the roughly 10,591 pulled trips Y&A already holds (details in [HANDOFF.md](HANDOFF.md)).
+- Whether the one pulled trip left on production goes too (a ride of 06.12.2026 a driver note protects), and whether the uncalled trip writer is dropped or reused by the list of Reidey's exported trips that replaces the scheduled trips pull, cancelled on 24.12.2026 (details in [HANDOFF.md](HANDOFF.md)).
 - Two flags on the host's nightly backup, so the simulator's shared cache rows stay out of the dump (PR #541; the exact line is in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - Switching on the simulator cache pre-warmer on staging: copy the script to the host, set the flag, install the one-line cron (the steps are in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).
 - Rotating the secrets that were exposed in chat (listed in [HANDOFF.md](HANDOFF.md)).
+- Umsatzrechnungen: the title, the correction window and the number format, and the Steuerberater's confirmation of the wording, before any real invoice on production.
 - Whether a view-only support context may keep editing a subscription row.
 - The other open decisions and questions in [HANDOFF.md](HANDOFF.md), including how overlapping salary rows are merged.
 

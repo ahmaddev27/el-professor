@@ -1,5 +1,5 @@
 /**
- * The scheduled Uber trips pull: which seven days are due, and a strict reading
+ * The Uber trips contract: which seven days are due, and a strict reading
  * of Reidey's `GET /api/v1/elprofessor/trips` answer. Decided here and tested
  * without a database or a network.
  *
@@ -9,7 +9,6 @@
  *
  * 1. **"Today" is the Berlin date of (now - 4 h)**, Uber's operating-day start,
  *    and the window is the seven Berlin calendar days `today-7 ... today-1`.
- *    The database's `uber_trip_pull_claim` computes the same date.
  * 2. **A trip's day** (D1) is the date of `dispatched_at` (the order's
  *    transmission to the vehicle, Berlin wall time), else of `ordered_at` when
  *    the ride was cancelled before dispatch. It is the day Uber's own

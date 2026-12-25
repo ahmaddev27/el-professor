@@ -106,6 +106,8 @@ export interface HoursSummaryWithheld {
 }
 
 export interface BuildMonthlyHoursSummaryInput {
+  /** The chosen days, when the sheets cover only part of the month (24.12.2026). */
+  rangeLabel?: string;
   year: number;
   /** 1–12. */
   month: number;
@@ -240,7 +242,7 @@ export function buildMonthlyHoursSummary(input: BuildMonthlyHoursSummaryInput): 
     monthLabel,
     companyName: company,
     title: HOURS_SUMMARY_TITLE,
-    periodLine: company ? `${monthLabel} · ${company}` : monthLabel,
+    periodLine: [monthLabel, input.rangeLabel, company].filter(Boolean).join(' · '),
     subtitle: HOURS_SUMMARY_SUBTITLE,
     noticeLines: noticeLinesFor(input),
     columns: HOURS_SUMMARY_COLUMNS,

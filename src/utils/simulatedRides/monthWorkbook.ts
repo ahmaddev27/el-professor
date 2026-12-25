@@ -1,3 +1,4 @@
+import { periodFileTag, rangeLabelDe, type DayRange } from './period';
 import { CONTRACT_LIMITS, CONTRACT_VERSION, type PayloadCell, type WorkbookPayload } from '../../lib/workbookContract';
 import type { ConstraintDecision } from '../constraintDecisionLog';
 import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from './fareTariff';
@@ -192,6 +193,7 @@ export const REASON_TEXT: Record<CapacityReason, string> = {
   driver_window_too_short: 'Arbeitsfenster des Fahrers zu kurz',
   driver_window_unreadable: 'Arbeitsfenster in der Zeitumstellung nicht eindeutig',
   driver_no_uber_activity: 'Uber meldet keine Fahrt des Fahrers',
+  driver_no_range_income: 'keine Uber-Einnahmen des Fahrers an den gewaehlten Tagen (kein Gehalt)',
   driver_has_real_trips: 'echte Fahrten des Fahrers - nicht simuliert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster fehlt (CONFIGURATION_REQUIRED)',
   shift_produced_no_ride: 'Schicht ohne Fahrt',
@@ -617,6 +619,7 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     ['Seed', p.seed],
     ['Jahr', p.year],
     ['Monat', p.month],
+    ...(p.range ? [['Zeitraum', rangeLabelDe(p.range)] as Row] : []),
     ['Eingabequelle', 'period_driven: Tage aus dem Kalender, Einnahmen erzeugt, keine Messung'],
     ['Schichten je Fahrzeug und Tag', p.shiftsPerVehicleDay],
     ['Betriebssitz', p.base.label],
@@ -627,7 +630,7 @@ export function sourceSheetRows(result: FullMonthResult, verification: MonthVeri
     // The real trips are records; this file holds the simulation only and names how many it left alone.
     // Cars with no Fahrzeugtyp: the column Fahrzeugtyp reads the word Mietwagen there (07.12.2026).
     ...(p.vehiclesWithoutType.length > 0 ? [['Fahrzeuge ohne Fahrzeugtyp (Spalte schreibt Mietwagen)', p.vehiclesWithoutType.join(', ')] as Row] : []),
-    ['Echte Fahrten im Monat (IMPORTIERT, unveraendert, nicht in dieser Datei)', p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
+    [`Echte Fahrten im ${p.range ? 'Zeitraum' : 'Monat'} (IMPORTIERT, unveraendert, nicht in dieser Datei)`, p.realTrips ? p.realTrips.trips : 'nicht gelesen'],
     ['Fahrertage mit echten Fahrten (nicht simuliert)', p.realTrips ? p.realTrips.driverDays : 'nicht gelesen'],
     ['Echte Fahrten ohne eindeutigen Fahrer', p.realTrips ? p.realTrips.unattributed : 'nicht gelesen'],
     ['Echte Fahrten mit unlesbarem Betrag', p.realTrips ? p.realTrips.unreadableAmounts : 'nicht gelesen'],
@@ -706,9 +709,8 @@ export function assemblePayload(tables: ReadonlyArray<readonly [string, Row[]]>)
 /** The verdict in the file's own name, so a file that was not validated cannot pass for one that was. */
 export function reportFileName(kind: string, result: FullMonthResult, verification: MonthVerification): string {
   const p = result.provenance;
-  const mm = String(p.month).padStart(2, '0');
   const routing = verification.routing === 'estimate' ? '_ESTIMATE_ONLY' : '';
-  return simulatedFileName(`${kind}_${p.year}-${mm}_${p.seed}_${verification.verdict}${routing}.xlsx`);
+  return simulatedFileName(`${kind}_${periodFileTag(p.year, p.month, p.range)}_${p.seed}_${verification.verdict}${routing}.xlsx`);
 }
 
 /** What the simulator's Fahrtenbuch report needs from the company to be named like Uber's file. */
@@ -733,8 +735,12 @@ export function reportNameBasis(verification: MonthVerification, naming?: Report
   return verification.verdict === 'VALIDATED_FOR_EXPORT' ? 'uber' : 'not_validated';
 }
 
-/** `<YYYY-MM-01>_<YYYY-MM-DD last day>_Fahrtenbuch_<uuid>.xlsx`, from the month's own year and month only. */
-export function uberStyleFileName(year: number, month: number, uberOrgUuid: string): string {
+/**
+ * `<YYYY-MM-01>_<YYYY-MM-DD last day>_Fahrtenbuch_<uuid>.xlsx`, from the month's own year and month only;
+ * the two days of the range when chosen days were generated.
+ */
+export function uberStyleFileName(year: number, month: number, uberOrgUuid: string, range?: DayRange): string {
+  if (range) return `${range.from}_${range.to}_Fahrtenbuch_${uberOrgUuid}.xlsx`;
   const mm = String(month).padStart(2, '0');
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return `${year}-${mm}-01_${year}-${mm}-${String(lastDay).padStart(2, '0')}_Fahrtenbuch_${uberOrgUuid}.xlsx`;
@@ -748,7 +754,7 @@ export function fahrtenbuchReportFileName(
 ): string {
   if (reportNameBasis(verification, naming) !== 'uber') return reportFileName('Monatsbericht', result, verification);
   const p = result.provenance;
-  return uberStyleFileName(p.year, p.month, naming!.uberOrgUuid!);
+  return uberStyleFileName(p.year, p.month, naming!.uberOrgUuid!, p.range);
 }
 
 /** The tables of the checks, in `CHECK_SHEET_ORDER`; the operational report adds its own and the source sheet. */

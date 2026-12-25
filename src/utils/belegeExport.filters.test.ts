@@ -35,7 +35,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
-import { buildTableWorkbook } from './excelExport';
+import { buildTableWorkbook, buildStyledExport } from './excelExport';
 import { translate } from '../i18n';
 import type { TranslationKey, TranslationVars } from '../i18n';
 import type { Receipt } from '../types/receipt';
@@ -249,13 +249,14 @@ describe('the totals row', () => {
 // ── The date column and the filename ─────────────────────────────────────────
 
 describe('dates', () => {
-  it('are written DD.MM.YYYY, zero-padded', () => {
-    // The column used to be `new Date(v).toLocaleDateString('de-DE')`, which does
-    // not pad: it wrote "1.9.2026" where the screen writes "01.09.2026". Reading
-    // the stored YYYY-MM-DD text also drops the UTC-midnight hazard that had
-    // already cost this screen every receipt on a period's last day.
-    const ws = sheetOf([receipt({ date: '2026-09-01' })], NO_RECEIPT_FILTERS);
-    expect(at(ws, FIRST_DATA_ROW, colOf('date')).v).toBe('01.09.2026');
+  it('are sent as real dates, which the workbook shows DD.MM.YYYY', async () => {
+    // The stored YYYY-MM-DD text goes as it is: no `new Date(v)`, so no
+    // UTC-midnight hazard, and the date format pads "01.09.2026".
+    const options = buildBelegeExportOptions([receipt({ date: '2026-09-01' })], NO_RECEIPT_FILTERS, de);
+    const [sheet] = (await buildStyledExport([options])).sheets;
+    const column = options.columns.findIndex(c => c.key === 'date');
+    expect(sheet.columns[column].kind).toBe('date');
+    expect(sheet.rows[0][column]).toEqual({ t: 'd', v: '2026-09-01' });
   });
 
   it('never appear in US order in the band or the rows', () => {

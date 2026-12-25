@@ -17,9 +17,6 @@
  * functions that skips their own authorization, which is worse than a line in
  * two lists.
  *
- * `{"job":"uber_trips"}` pulls the seven completed days of trips through Reidey
- * (`_shared/uber-trips-delivery.ts`), on its own cron line.
- *
  * `{"job":"sim_cache_prewarm","step":…}` is one step of the simulator cache
  * pre-warmer (`_shared/sim-prewarm-delivery.ts`): `plan`, `pool`, `geocode` or
  * `route`, asked one at a time by the host wrapper `deploy/sim-cache-prewarm.py`,
@@ -39,6 +36,12 @@
  * no host change, no new function. It
  * opens the sealed Reidey token, so this function's environment names
  * PARTNER_SEAL_KEY and PARTNER_REIDEY_BASE_URL in `main/index.ts`.
+ *
+ * `{"job":"trip_exports"}` reads the trips each company's fleet manager
+ * exported in Reidey and applies them to the Fahrtenbuch
+ * (`_shared/trip-exports-delivery.ts`), with the same sealed token and the same
+ * two variables as the earnings pull. Its cron line is its own, every ten
+ * minutes (HANDOFF.md).
  *
  * `{"job":"abrechnung"}` runs the scheduled weekly Abrechnung (drivers' mails and
  * the managers' summary, `_shared/abrechnung-delivery.ts`). It is a second job
@@ -73,8 +76,8 @@ import { logFailure } from '../_shared/otp-core.ts';
 import { runNotificationJob, type NotificationRunMode } from '../_shared/notification-delivery.ts';
 import { runAbrechnungJob } from '../_shared/abrechnung-delivery.ts';
 import { runUberPullJob } from '../_shared/uber-pull-delivery.ts';
-import { runUberTripsJob } from '../_shared/uber-trips-delivery.ts';
 import { runUberHistory, type UberHistoryReport } from '../_shared/uber-history-delivery.ts';
+import { runTripExportsJob } from '../_shared/trip-exports-delivery.ts';
 import { runSimPrewarmStep } from '../_shared/sim-prewarm-delivery.ts';
 
 const FN = 'notify-expiries';
@@ -108,8 +111,8 @@ function bearer(req: Request): string | null {
  * notifications keeps working unchanged. `mode` is `dry_run` for anything that
  * is not exactly `send`, and an unreadable body is a dry run of the default job.
  */
-type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'uber_trips' | 'sim_cache_prewarm';
-const JOB_NAMES: readonly JobName[] = ['expiries', 'abrechnung', 'uber_pull', 'uber_history', 'uber_trips', 'sim_cache_prewarm'];
+type JobName = 'expiries' | 'abrechnung' | 'uber_pull' | 'uber_history' | 'sim_cache_prewarm' | 'trip_exports';
+const JOB_NAMES: readonly JobName[] = ['expiries', 'abrechnung', 'uber_pull', 'uber_history', 'sim_cache_prewarm', 'trip_exports'];
 /** The body is returned too, because the pre-warmer reads its step from it. */
 async function requestOf(req: Request): Promise<{ job: JobName | 'unknown'; mode: NotificationRunMode; body: unknown }> {
   try {
@@ -193,15 +196,11 @@ Deno.serve(async (req: Request) => {
       return respond({ ok: true, job, ...report, ...(history ? { history } : {}) });
     }
 
-    if (job === 'uber_trips') {
-      const report = await runUberTripsJob(admin, mode);
-      // Counts and codes only: no name, address, amount or trip id appears in it.
-      console.log(JSON.stringify({
-        level: 'info', fn: FN, step: 'run', job, mode,
-        today: report.today, companies_scanned: report.companies_scanned, claimed: report.claimed,
-        already_held: report.already_held, claim_failed: report.claim_failed,
-        failed: report.failed, deferred: report.deferred, outcomes: report.outcomes,
-      }));
+    if (job === 'trip_exports') {
+      const report = await runTripExportsJob(admin, mode);
+      // The run's shape for the cron line's log: counts and codes only.
+      const { items: _items, ...counts } = report;
+      console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job, ...counts }));
       return respond({ ok: true, job, ...report });
     }
 

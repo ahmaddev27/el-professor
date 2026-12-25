@@ -51,8 +51,9 @@ import { FEATURE_LABEL_KEY } from '../pages/PlatformPlansPage';
 import { BILLING_STATUS_BADGE, BILLING_STATUS_LABEL_KEYS } from '../pages/SubscriptionBillingPage';
 import { APPROVAL_LOOK, STATUS_CFG as PLATFORM_COMPANY_STATUS, SUBSCRIPTION_LOOK } from '../components/admin/platformCompanyLook';
 import { UBER_PULL_OUTCOME_KEYS } from '../lib/uberPullOutcomeLabels';
-import { UBER_TRIPS_OUTCOME_KEYS } from '../lib/uberTripsOutcomeLabels';
+import { TRIP_EXPORT_BADGE_KEYS, TRIP_EXPORT_NOTICE_KEYS } from '../utils/tripExports';
 import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
+import { INCOME_INVOICE_SPLIT_LABEL_KEYS, INCOME_INVOICE_STATUS_LABEL_KEYS } from '../utils/incomeInvoiceLabelKeys';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path: string): string => readFileSync(fileURLToPath(new URL(path, ROOT)), 'utf8');
@@ -291,21 +292,15 @@ describe('every stored code has a word', () => {
     expect(missingFrom(Object.keys(copy), domainOf('uber_pull_runs_outcome_check'))).toEqual(['imported_with_gap']);
   });
 
-  // The trips pull's own outcome list (20261209100000), a sibling table of the earnings runs.
-  it('Uber trips pull runs: every outcome a run may end in', () => {
-    expect(missingFrom(Object.keys(UBER_TRIPS_OUTCOME_KEYS), domainOf('uber_trip_pull_runs_outcome_check'))).toEqual([]);
+  it('Reidey trip exports: every outcome has a sentence or needs none, every state a badge', () => {
+    expect(missingFrom(Object.keys(TRIP_EXPORT_NOTICE_KEYS), domainOf('partner_trip_exports_outcome_check'))).toEqual([]);
+    expect(missingFrom(Object.keys(TRIP_EXPORT_BADGE_KEYS), domainOf('partner_trip_exports_state_check'))).toEqual([]);
   });
 
-  it('control: the trips outcome map without partner_not_ready is caught', () => {
-    const copy: Record<string, string> = { ...UBER_TRIPS_OUTCOME_KEYS };
-    delete copy.partner_not_ready;
-    expect(missingFrom(Object.keys(copy), domainOf('uber_trip_pull_runs_outcome_check'))).toEqual(['partner_not_ready']);
-  });
-
-  it('control: the trips outcome map without unknown_status is caught', () => {
-    const copy: Record<string, string> = { ...UBER_TRIPS_OUTCOME_KEYS };
-    delete copy.unknown_status;
-    expect(missingFrom(Object.keys(copy), domainOf('uber_trip_pull_runs_outcome_check'))).toEqual(['unknown_status']);
+  it('control: the export notice map without not_storable is caught', () => {
+    const copy: Record<string, string | null> = { ...TRIP_EXPORT_NOTICE_KEYS };
+    delete copy.not_storable;
+    expect(missingFrom(Object.keys(copy), domainOf('partner_trip_exports_outcome_check'))).toEqual(['not_storable']);
   });
 
   // One map since 06.12.2026: the Notes page's type list and the Fahrtenbuch's
@@ -319,6 +314,19 @@ describe('every stored code has a word', () => {
     const copy: Record<string, string> = { ...NOTE_TYPE_LABEL_KEYS };
     delete copy.wait;
     expect(missingFrom(Object.keys(copy), domainOf('driver_notes_note_type_known'))).toEqual(['wait']);
+  });
+});
+
+describe('Umsatzrechnungen', () => {
+  it('names every status and split mode the database holds', () => {
+    expect(missingFrom(Object.keys(INCOME_INVOICE_STATUS_LABEL_KEYS), domainOf('income_invoices_status_check'))).toEqual([]);
+    expect(missingFrom(Object.keys(INCOME_INVOICE_SPLIT_LABEL_KEYS), domainOf('income_invoice_documents_split_mode_check'))).toEqual([]);
+  });
+
+  it('control: the status map without cancelled is caught', () => {
+    const copy: Record<string, string> = { ...INCOME_INVOICE_STATUS_LABEL_KEYS };
+    delete copy.cancelled;
+    expect(missingFrom(Object.keys(copy), domainOf('income_invoices_status_check'))).toEqual(['cancelled']);
   });
 });
 
@@ -344,7 +352,6 @@ describe('every word is in the German dictionary', () => {
     ...Object.values(SYSTEM_ROLE_LABEL_KEYS),
     ...Object.values(MENU_ROLE_LABEL_KEYS),
     ...Object.values(UBER_PULL_OUTCOME_KEYS),
-    ...Object.values(UBER_TRIPS_OUTCOME_KEYS),
   ];
 
   it('names no key de.ts lacks', () => {
