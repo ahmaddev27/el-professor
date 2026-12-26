@@ -259,7 +259,7 @@ BEGIN
   RETURN v_out;
 END $$;
 
--- The window of 30 seconds and the lease are moved back by hand.
+-- The window of 10 seconds and the lease are moved back by hand.
 CREATE OR REPLACE FUNCTION _ptl_age(p_start boolean, p_lease boolean, p_waiter boolean) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -388,7 +388,7 @@ BEGIN
 END $$;
 
 -- The sequence of the addendum, and every wait answer bounded: a fetch runs with a lease of
--- a minute and the window of 30 seconds; the waiter is told the window, never the lease.
+-- a minute and the window of 10 seconds; the waiter is told the window, never the lease.
 CREATE OR REPLACE FUNCTION _ptl_p_retry() RETURNS boolean
 LANGUAGE plpgsql AS $$
 DECLARE a jsonb; w jsonb; p jsonb; q jsonb; r jsonb; v_ok boolean;
@@ -396,7 +396,7 @@ BEGIN
   DELETE FROM app_private.partner_trip_export_fetches;
   a := _ptl_claim(true);
   w := _ptl_claim(true);
-  v_ok := a ->> 'state' = 'claimed' AND _ptl_bounded(w) AND (w ->> 'retry_after_ms')::int <= 30000;
+  v_ok := a ->> 'state' = 'claimed' AND _ptl_bounded(w) AND (w ->> 'retry_after_ms')::int BETWEEN 1000 AND 10000;
   -- The window is open and the fetch still runs: one second, not the rest of the lease.
   PERFORM _ptl_age(true, false, false);
   p := _ptl_claim(true, (w ->> 'waiter_token')::uuid);
@@ -475,7 +475,7 @@ BEGIN
   PERFORM _ptl_ok('rule limit: the 24th failure ends in retries_exhausted and stops', _ptl_p_exhaust());
   PERFORM _ptl_ok('rule renewed: a new export of a trip starts its count again', _ptl_p_renewed());
   PERFORM _ptl_ok('rule busy: a second cron claim finds the lease', _ptl_p_busy());
-  PERFORM _ptl_ok('rule recent: the cron skips a company fetched under 30 seconds ago', _ptl_p_recent());
+  PERFORM _ptl_ok('rule recent: the cron skips a company fetched under 10 seconds ago', _ptl_p_recent());
   PERFORM _ptl_ok('rule release: only the holder''s token releases', _ptl_p_release());
   PERFORM _ptl_ok('rule ring: claimed, then wait, then coalesced', _ptl_p_ring());
   PERFORM _ptl_ok('rule waiter: a waiter claims when free and is covered afterwards', _ptl_p_waiter());
@@ -551,7 +551,7 @@ SELECT _ptl_control('a new export resets the count', ARRAY['app_private.partner_
   'attempts = CASE WHEN excluded.state = ''exported'' THEN 0 ELSE r.attempts END,', 'attempts = r.attempts,', '_ptl_p_renewed');
 SELECT _ptl_control('a live lease is busy', ARRAY['public.partner_trip_exports_fetch_claim(uuid, boolean, uuid)'],
   'IF v_live THEN RETURN jsonb_build_object(''state'', ''busy''); END IF;', 'IF false THEN RETURN jsonb_build_object(''state'', ''busy''); END IF;', '_ptl_p_busy');
-SELECT _ptl_control('the window of 30 seconds', ARRAY['public.partner_trip_exports_fetch_claim(uuid, boolean, uuid)'],
+SELECT _ptl_control('the window of 10 seconds', ARRAY['public.partner_trip_exports_fetch_claim(uuid, boolean, uuid)'],
   'IF NOT v_open THEN RETURN jsonb_build_object(''state'', ''recent''); END IF;', 'IF false THEN RETURN jsonb_build_object(''state'', ''recent''); END IF;', '_ptl_p_recent');
 SELECT _ptl_control('release by token', ARRAY['public.partner_trip_exports_fetch_release(uuid, uuid)'],
   'AND fetch_token = p_token;', ';', '_ptl_p_release');

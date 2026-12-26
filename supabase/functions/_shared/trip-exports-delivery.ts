@@ -20,7 +20,7 @@ import {
 import { MAX_UNAVAILABLE, getWithinTimeout } from './uber-trips-core.ts';
 import {
   callTimeoutMs, feedUrl, inErrorBackoff, mayStartMore, orderByStaleness, readApplyAnswer, readClaimAnswer,
-  readFeedAnswer, remainingMs, ringMayContinue, ringWaitDeadline, runRing, syncCompany,
+  readFeedAnswer, remainingMs, runRing, startDeadlineMs, syncCompany,
   type ClaimAnswer, type CompanyResult, type CursorRow, type FeedError, type FeedPorts, type RingOutcome,
 } from './trip-exports-core.ts';
 
@@ -51,10 +51,16 @@ export interface TripExportsRunReport {
   items: TripExportsRunItem[];
 }
 
+/**
+ * When this worker booted: evaluated once per worker, shared by every request
+ * it serves. The runtime ends a worker 60 s after its boot, so every question
+ * about the time left counts from here, never from a request's start.
+ */
+const WORKER_BOOTED_AT = Date.now();
+
 export async function runTripExportsJob(
   admin: SupabaseClient, mode: TripExportsRunMode,
 ): Promise<TripExportsRunReport> {
-  const startedAt = Date.now();
   const report: TripExportsRunReport = {
     mode, companies_scanned: 0, companies_read: 0, failed: 0, deferred: 0,
     entries: 0, skipped: {}, outcomes: {}, items: [],
@@ -71,7 +77,7 @@ export async function runTripExportsJob(
   });
   let unavailable = 0;
   for (let i = 0; i < companies.length; i++) {
-    if (unavailable >= MAX_UNAVAILABLE || !mayStartMore(startedAt, Date.now())) {
+    if (unavailable >= MAX_UNAVAILABLE || !mayStartMore(WORKER_BOOTED_AT, Date.now())) {
       report.deferred = companies.length - i;
       break;
     }
@@ -83,7 +89,7 @@ export async function runTripExportsJob(
         continue;
       }
       const result = await runClaimed(admin, companyId, claim.token, () =>
-        runCompany(ctx, companyId, cursors.get(companyId), startedAt, () => pagesAllowed(startedAt, unavailable)));
+        runCompany(ctx, companyId, cursors.get(companyId), () => pagesAllowed(unavailable)));
       if (result.stopped === 'partner_unavailable') unavailable += 1;
       addResult(report, companyId, result);
     } catch (err) {
@@ -94,8 +100,8 @@ export async function runTripExportsJob(
   return report;
 }
 
-function pagesAllowed(startedAt: number, unavailable: number): boolean {
-  return unavailable < MAX_UNAVAILABLE && mayStartMore(startedAt, Date.now());
+function pagesAllowed(unavailable: number): boolean {
+  return unavailable < MAX_UNAVAILABLE && mayStartMore(WORKER_BOOTED_AT, Date.now());
 }
 
 async function claimFetch(
@@ -129,28 +135,27 @@ async function releaseFetch(admin: SupabaseClient, companyId: string, token: str
  * and the same writer as the cron; the ring only decides when to ask.
  */
 export async function runTripExportsRing(admin: SupabaseClient, companyId: string): Promise<RingOutcome> {
-  const startedAt = Date.now();
   const ctx = partnerContextOf(admin);
   try {
-    return await runRing({
+    const outcome = await runRing({
       claim: (waiter) => claimFetch(admin, companyId, true, waiter),
       release: (token) => releaseFetch(admin, companyId, token),
       async fetchCompany() {
         const cursor = (await loadCursors(admin, [companyId])).get(companyId);
-        // Waiting is not working: the start budget counts from the claim, the
-        // worker's own end (remainingMs) from the request.
-        const claimedAt = Date.now();
-        const result = await runCompany(ctx, companyId, cursor, startedAt, () => ringMayContinue(claimedAt, startedAt, Date.now()));
+        const result = await runCompany(ctx, companyId, cursor, () => mayStartMore(WORKER_BOOTED_AT, Date.now()));
         console.log(JSON.stringify({
-          level: 'info', fn: FN, step: 'ring', job: 'trip_exports',
+          level: 'info', fn: FN, step: 'ring', job: 'trip_exports', company_id: companyId,
           pages: result.pages, entries: result.entries, stopped: result.stopped,
         }));
       },
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       now: () => Date.now(),
-    }, ringWaitDeadline(startedAt));
+    }, startDeadlineMs(WORKER_BOOTED_AT));
+    console.log(JSON.stringify({ level: 'info', fn: FN, step: 'ring_outcome', job: 'trip_exports', company_id: companyId, outcome }));
+    return outcome;
   } catch (err) {
     logFailure(FN, 'ring', { ...LOG_CONTEXT, company_id: companyId }, err);
+    console.log(JSON.stringify({ level: 'info', fn: FN, step: 'ring_outcome', job: 'trip_exports', company_id: companyId, outcome: 'budget' }));
     return 'budget';
   }
 }
@@ -195,7 +200,7 @@ async function loadCursors(admin: SupabaseClient, ids: string[]): Promise<Map<st
 }
 
 async function runCompany(
-  ctx: PartnerContext, companyId: string, cursor: CursorRow | undefined, startedAt: number,
+  ctx: PartnerContext, companyId: string, cursor: CursorRow | undefined,
   mayContinue: () => boolean,
 ): Promise<CompanyResult> {
   const token = await openToken(ctx, companyId);
@@ -209,7 +214,7 @@ async function runCompany(
     return { pages: 0, entries: 0, outcomes: {}, stopped: code };
   }
   const start = { ledgerUuid: cursor?.ledgerUuid ?? null, lastSeq: cursor?.lastSeq ?? 0 };
-  return syncCompany(portsOf(ctx, companyId, token.value, startedAt, mayContinue), start);
+  return syncCompany(portsOf(ctx, companyId, token.value, mayContinue), start);
 }
 
 async function recordError(admin: SupabaseClient, companyId: string, code: FeedError): Promise<void> {
@@ -220,19 +225,19 @@ async function recordError(admin: SupabaseClient, companyId: string, code: FeedE
 }
 
 function portsOf(
-  ctx: PartnerContext, companyId: string, token: string, startedAt: number, mayContinue: () => boolean,
+  ctx: PartnerContext, companyId: string, token: string, mayContinue: () => boolean,
 ): FeedPorts {
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
   return {
     mayContinue,
     async fetchPage(after) {
       const url = feedUrl(ctx.endpointOrigin, after);
-      return readFeedAnswer(await getWithinTimeout(url, { headers }, callTimeoutMs(CALL_TIMEOUT_MS, startedAt, Date.now())), after);
+      return readFeedAnswer(await getWithinTimeout(url, { headers }, callTimeoutMs(CALL_TIMEOUT_MS, WORKER_BOOTED_AT, Date.now())), after);
     },
     async apply(ledgerUuid, after, entries) {
       const { data, error } = await ctx.admin.rpc('partner_trip_exports_apply', {
         p_company_id: companyId, p_ledger_uuid: ledgerUuid, p_after: after, p_entries: entries,
-      }).abortSignal(AbortSignal.timeout(remainingMs(startedAt, Date.now())));
+      }).abortSignal(AbortSignal.timeout(remainingMs(WORKER_BOOTED_AT, Date.now())));
       if (!error) return readApplyAnswer(data);
       logFailure(FN, 'apply', { ...LOG_CONTEXT, company_id: companyId }, error);
       return { kind: 'failed' };

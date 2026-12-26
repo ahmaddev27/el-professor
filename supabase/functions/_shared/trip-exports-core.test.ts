@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  ERROR_BACKOFF_MS, MIN_FETCH_MS, RING_WAIT_MS, SAFETY_MARGIN_MS, START_BUDGET_MS, WORKER_LIFETIME_MS, callTimeoutMs,
-  inErrorBackoff, mayStartMore, readClaimAnswer, remainingMs, ringMayContinue, ringWaitDeadline, runRing,
+  ERROR_BACKOFF_MS, MIN_START_MS, RING_WAIT_MS, SAFETY_MARGIN_MS, WORKER_LIFETIME_MS, callTimeoutMs,
+  inErrorBackoff, mayStartMore, readClaimAnswer, remainingMs, runRing, startDeadlineMs,
   type ClaimAnswer, type CursorRow, type RingPorts,
   FEED_LIMIT, feedUrl, orderByStaleness, parseFeedBody, readApplyAnswer, readFeedAnswer, syncCompany,
   type ApplyAnswer, type FeedAnswer, type FeedCursor, type FeedEntry, type FeedPorts,
@@ -298,18 +298,24 @@ describe('budget', () => {
     expect(main).toContain(`workerTimeoutMs: ${WORKER_LIFETIME_MS.toLocaleString('en').replace(/,/g, '_')}`);
   });
 
-  it('starts nothing new after 20 s', () => {
-    expect(mayStartMore(0, START_BUDGET_MS - 1)).toBe(true);
-    expect(mayStartMore(0, START_BUDGET_MS)).toBe(false);
+  it('starts nothing new once less than 12 s of the worker are left, counted from its boot', () => {
+    expect(MIN_START_MS).toBe(12_000);
+    expect(mayStartMore(0, 43_000)).toBe(true);
+    expect(mayStartMore(0, 43_001)).toBe(false);
+    expect(startDeadlineMs(0)).toBe(43_001);
+    expect(mayStartMore(0, startDeadlineMs(0) - 1)).toBe(true);
+    expect(mayStartMore(0, startDeadlineMs(0))).toBe(false);
   });
 
-  it('the call timeout shrinks with the time left and never goes below zero', () => {
+  it('the call timeout keeps 5 s for the apply and never goes below zero', () => {
     expect(callTimeoutMs(15_000, 0, 0)).toBe(15_000);
     expect(remainingMs(0, 10_000)).toBe(WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - 10_000);
-    expect(callTimeoutMs(15_000, 0, 45_000)).toBe(10_000);
+    expect(callTimeoutMs(15_000, 0, 30_000)).toBe(15_000);
+    expect(callTimeoutMs(15_000, 0, 40_000)).toBe(10_000);
+    expect(callTimeoutMs(15_000, 0, 52_000)).toBe(0);
     expect(callTimeoutMs(15_000, 0, 58_000)).toBe(0);
-    // mutation control: the plain ceiling would outlast the worker
-    expect(Math.min(15_000, 15_000)).toBeGreaterThan(callTimeoutMs(15_000, 0, 45_000));
+    // mutation control: without the reserve the GET would take what the apply needs
+    expect(remainingMs(0, 40_000)).toBeGreaterThan(callTimeoutMs(15_000, 0, 40_000));
   });
 });
 
@@ -419,17 +425,23 @@ describe('runRing', () => {
 });
 
 // A model of the claim door with the migration's numbers, on a clock the test moves by hand.
-const WINDOW_MS = 30_000;
+const WINDOW_MS = 10_000;
 const SEC = 1000;
+const PAGE_MS = 1 * SEC;
 
-function simulateRings(opts: { deadline: (start: number) => number; budgetFrom: 'claim' | 'request'; fetchMs: number }) {
+/** The rule under test; `since` is the clock the budget counts from. */
+type Since = 'boot' | 'request';
+
+function simulateRings(opts: { bootedAt: number; since: Since }) {
   let lastStarted = -Infinity;
   let runningUntil = -Infinity;
   let waiterUntil = -Infinity;
-  const fetches: { startedAt: number; pages: number }[] = [];
-  const ring = async (startedAt: number) => {
+  const fetches: { startedAt: number; pages: number; pageStarts: number[] }[] = [];
+  const outcomes: string[] = [];
+  const ring = async (startedAt: number, maxPages = 100) => {
     let clock = startedAt;
     let waiter: string | null = null;
+    const from = opts.since === 'boot' ? opts.bootedAt : startedAt;
     const ports: RingPorts = {
       now: () => clock,
       sleep: async (ms) => { clock += ms; },
@@ -445,59 +457,96 @@ function simulateRings(opts: { deadline: (start: number) => number; budgetFrom: 
       },
       fetchCompany: async () => {
         const claimedAt = clock;
-        const more = () => (opts.budgetFrom === 'claim'
-          ? ringMayContinue(claimedAt, startedAt, clock)
-          : mayStartMore(startedAt, clock));
+        const pageStarts: number[] = [];
         let pages = 0;
-        do { clock += opts.fetchMs; pages += 1; } while (pages < 3 && more());
-        fetches.push({ startedAt: claimedAt, pages });
+        do {
+          pageStarts.push(clock);
+          clock += PAGE_MS; pages += 1;
+        } while (pages < maxPages && mayStartMore(from, clock));
+        fetches.push({ startedAt: claimedAt, pages, pageStarts });
         runningUntil = clock;
       },
     };
-    return runRing(ports, opts.deadline(startedAt));
+    outcomes.push(await runRing(ports, startDeadlineMs(from)));
   };
-  return { ring, fetches };
+  return { ring, fetches, outcomes };
 }
 
-describe('the ring waiter against the claim door, with the real constants', () => {
-  const scenario = async (o: Parameters<typeof simulateRings>[0]) => {
-    const sim = simulateRings(o);
-    await sim.ring(0);
-    await sim.ring(1 * SEC);
-    await sim.ring(5 * SEC);
-    return sim.fetches;
+describe('the ring against the claim door and the worker boot, with the real constants', () => {
+  // a worker aged 29 s: the last fetch of this company began at 28 s
+  const lastFetchAt28 = async (since: Since) => {
+    const sim = simulateRings({ bootedAt: 0, since });
+    await sim.ring(28 * SEC, 1);
+    await sim.ring(29 * SEC);
+    return { sim };
   };
 
-  it('rings at 0 s, 1 s and 5 s with a fetch of 3 s make exactly two fetches, the second at 30 s with several pages', async () => {
-    const fetches = await scenario({ deadline: ringWaitDeadline, budgetFrom: 'claim', fetchMs: 1 * SEC });
-    expect(fetches).toHaveLength(2);
-    expect(fetches[1].startedAt).toBe(30 * SEC);
-    expect(fetches[1].pages).toBeGreaterThan(1);
+  it('a ring at a worker age of 29 s, last fetch begun at 28 s: the trailing fetch starts at 38 s and reads a page, none past an age of 43 s', async () => {
+    const { sim } = await lastFetchAt28('boot');
+    // the 28 s fetch itself ran on the first ring; the second ring fetched at 38 s
+    expect(sim.fetches).toHaveLength(2);
+    const trailing = sim.fetches[1];
+    expect(trailing.startedAt).toBe(38 * SEC);
+    expect(trailing.pages).toBeGreaterThanOrEqual(1);
+    expect(Math.max(...trailing.pageStarts)).toBeLessThanOrEqual(43 * SEC);
+    expect(sim.outcomes).toEqual(['fetched', 'fetched']);
   });
 
-  it('mutation control: the old 20 s deadline loses the waiter', async () => {
-    const fetches = await scenario({ deadline: (s) => s + START_BUDGET_MS, budgetFrom: 'claim', fetchMs: 1 * SEC });
-    expect(fetches).toHaveLength(1);
+  it('a ring at a worker age of 29.9 s with nothing running fetches at once', async () => {
+    const sim = simulateRings({ bootedAt: 0, since: 'boot' });
+    await sim.ring(29_900);
+    expect(sim.fetches).toHaveLength(1);
+    expect(sim.fetches[0].startedAt).toBe(29_900);
+    expect(sim.outcomes).toEqual(['fetched']);
   });
 
-  it('mutation control: a start budget counted from the request leaves the second fetch one page', async () => {
-    const fetches = await scenario({ deadline: ringWaitDeadline, budgetFrom: 'request', fetchMs: 1 * SEC });
-    expect(fetches).toHaveLength(2);
-    expect(fetches[1].pages).toBe(1);
+  it('a ring that can no longer start a page stops with budget and fetches nothing', async () => {
+    const sim = simulateRings({ bootedAt: 0, since: 'boot' });
+    await sim.ring(44 * SEC);
+    expect(sim.fetches).toHaveLength(0);
+    expect(sim.outcomes).toEqual(['budget']);
   });
 
-  it('ringWaitDeadline counts from the ring\'s request', () => {
-    expect(ringWaitDeadline(1_000)).toBe(1_000 + RING_WAIT_MS);
+  it('mutation control: counting from the request instead of the boot reads pages past the worker\'s end', async () => {
+    const { sim } = await lastFetchAt28('request');
+    const trailing = sim.fetches[1];
+    expect(Math.max(...trailing.pageStarts)).toBeGreaterThan(43 * SEC);
+    expect(trailing.pageStarts.some((t) => t >= (WORKER_LIFETIME_MS - SAFETY_MARGIN_MS))).toBe(true);
+  });
+});
+
+/** The cron loop of `runTripExportsJob`: one company after another while the worker has time. */
+function simulateCron(opts: { bootedAt: number; runStart: number; since: Since; companies: number; companyMs: number }) {
+  const from = opts.since === 'boot' ? opts.bootedAt : opts.runStart;
+  let clock = opts.runStart;
+  const starts: number[] = [];
+  let deferred = 0;
+  let claims = 0;
+  let released = 0;
+  for (let i = 0; i < opts.companies; i++) {
+    if (!mayStartMore(from, clock)) { deferred = opts.companies - i; break; }
+    claims += 1;
+    starts.push(clock);
+    clock += opts.companyMs;
+    released += 1;
+  }
+  return { starts, deferred, claims, released };
+}
+
+describe('the cron run in a worker that is already old, with the real constants', () => {
+  const base = { bootedAt: 0, runStart: 25 * SEC, companies: 10, companyMs: 6 * SEC };
+
+  it('starts no company after a worker age of 43 s, defers the rest and gives every claim back', () => {
+    const run = simulateCron({ ...base, since: 'boot' });
+    expect(run.starts).toEqual([25 * SEC, 31 * SEC, 37 * SEC, 43 * SEC]);
+    expect(Math.max(...run.starts)).toBeLessThanOrEqual(43 * SEC);
+    expect(run.deferred).toBe(6);
+    expect(run.released).toBe(run.claims);
   });
 
-  it('a ring fetch begun at the end of a wait stops while a page still has time to finish', () => {
-    // claimed at 30 s, the ring's request at 0 s: the claim's own budget runs to 50 s
-    expect(ringMayContinue(30 * SEC, 0, 44 * SEC)).toBe(true);
-    expect(ringMayContinue(30 * SEC, 0, 46 * SEC)).toBe(false);
-    expect(ringMayContinue(30 * SEC, 0, 50 * SEC)).toBe(false);
-    // mutation control: the claim's budget alone would start a page with 9 s left
-    expect(mayStartMore(30 * SEC, 46 * SEC)).toBe(true);
-    expect(remainingMs(0, 46 * SEC)).toBeLessThan(MIN_FETCH_MS);
+  it('mutation control: counting from the run\'s start goes on past an age of 43 s', () => {
+    const run = simulateCron({ ...base, since: 'request' });
+    expect(Math.max(...run.starts)).toBeGreaterThan(43 * SEC);
   });
 });
 
@@ -512,10 +561,6 @@ describe('the ring constants against the migration', () => {
   it('the waiter lasts as long as the migration lets it', () => {
     expect(seconds('c_wait')).toBe(RING_WAIT_MS);
     expect(seconds('c_window')).toBe(WINDOW_MS);
-  });
-
-  it('a waiter at its latest moment still has time to fetch', () => {
-    expect(WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - seconds('c_wait')).toBeGreaterThanOrEqual(MIN_FETCH_MS);
   });
 
   it('the retry delay is the error backoff', () => {

@@ -23,6 +23,8 @@
        public.partner_trip_exports_fetch_release, for the cron and the doorbell.
        A waiting ring is told when the window opens (or one second, when it is
        open and a fetch still runs), never later than its own waiter ends.
+       The window between two fetches is 10 seconds, so that a worker's last
+       ring (taken at an age of 30 seconds) starts its trailing fetch by 40.
     5. The trip ring has its own rate count in the doorbell
        (20261008170000): app_private.partner_doorbell_events gets a column
        kind, and public.partner_doorbell_resolve a third argument p_kind that
@@ -370,7 +372,7 @@ REVOKE ALL ON app_private.partner_trip_export_fetches FROM PUBLIC, anon, authent
 
 -- Takes the right to fetch one company's feed, or says why not. Every outcome
 -- is a return value; only a broken argument contract raises.
---   cron (p_ring false):  busy while a fetch runs, recent inside 30 seconds of
+--   cron (p_ring false):  busy while a fetch runs, recent inside 10 seconds of
 --                         the last start, else claimed.
 --   ring (p_ring true):   counted; claimed when free and the window is open;
 --                         coalesced when a waiter already stands for it;
@@ -387,7 +389,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $fn$
 DECLARE
-  c_window CONSTANT interval := interval '30 seconds';
+  c_window CONSTANT interval := interval '10 seconds';
   c_lease  CONSTANT interval := interval '60 seconds';
   c_wait   CONSTANT interval := interval '35 seconds';
   v_now    timestamptz := clock_timestamp();

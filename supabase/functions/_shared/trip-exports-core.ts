@@ -208,46 +208,37 @@ export const WORKER_LIFETIME_MS = 60_000;
 /** Left for the answer and the last record after the run's own work. */
 export const SAFETY_MARGIN_MS = 5_000;
 /**
- * No new company and no new page after this long from the job's start. A ring
- * counts it from its claim, not from its request: waiting is not working.
+ * A company or a page starts only while at least this much of the worker is
+ * left (a worker age of 43 s at the latest). The clock is the worker's boot:
+ * the runtime kills a worker 60 s after it booted, not after a request began,
+ * and shares one worker between requests while it is under 30 s old.
  */
-export const START_BUDGET_MS = 20_000;
-/** How long a ring waits for its turn: the database's waiter, `c_wait` in 20261225110000 (a test compares). */
+export const MIN_START_MS = 12_000;
+/** The GET leaves this much of the worker's time to the apply that follows it. */
+export const APPLY_RESERVE_MS = 5_000;
+/** `c_wait` in 20261225110000, how long the database keeps a waiter; a test compares. Not a limit of the ring's own. */
 export const RING_WAIT_MS = 35_000;
-/** The least time left, at the end of a wait or before a ring's next page, that still makes starting it worth it. */
-export const MIN_FETCH_MS = 10_000;
-
-/** A ring's waiting ends with the waiter, counted from the ring's request. */
-export function ringWaitDeadline(requestStartedMs: number): number {
-  return requestStartedMs + RING_WAIT_MS;
-}
 /** The cron leaves a company alone this long after an error (the cron runs hourly). */
 export const ERROR_BACKOFF_MS = 55 * 60_000;
 
-/** Time left before the worker's own limit, never negative. */
-export function remainingMs(startedAtMs: number, nowMs: number): number {
-  return Math.max(0, WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - (nowMs - startedAtMs));
+/** Time left before the worker's own limit, counted from its boot, never negative. */
+export function remainingMs(bootedAtMs: number, nowMs: number): number {
+  return Math.max(0, WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - (nowMs - bootedAtMs));
 }
 
-/**
- * Whether a ring's fetch may start another page. Its start budget counts from
- * the claim, but the worker ends counted from the request, so a fetch begun at
- * the end of a wait also stops while a page still has time to finish: a page
- * cut by the worker's end would be recorded as an error and put the company
- * into the cron's error backoff.
- */
-export function ringMayContinue(claimedAtMs: number, requestStartedMs: number, nowMs: number): boolean {
-  return mayStartMore(claimedAtMs, nowMs) && remainingMs(requestStartedMs, nowMs) >= MIN_FETCH_MS;
+/** Whether a new company or page may still be started: the one rule of the cron and the ring. */
+export function mayStartMore(bootedAtMs: number, nowMs: number): boolean {
+  return remainingMs(bootedAtMs, nowMs) >= MIN_START_MS;
 }
 
-/** Whether a new company or page may still be started. */
-export function mayStartMore(startedAtMs: number, nowMs: number): boolean {
-  return nowMs - startedAtMs < START_BUDGET_MS;
+/** The first instant `mayStartMore` is false: a ring's waiting ends there (`budget`). */
+export function startDeadlineMs(bootedAtMs: number): number {
+  return bootedAtMs + WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - MIN_START_MS + 1;
 }
 
-/** The GET's timeout: its own ceiling, or what the worker has left. */
-export function callTimeoutMs(callCeilingMs: number, startedAtMs: number, nowMs: number): number {
-  return Math.min(callCeilingMs, remainingMs(startedAtMs, nowMs));
+/** The GET's timeout: its own ceiling, or what the worker has left less the apply's reserve. */
+export function callTimeoutMs(callCeilingMs: number, bootedAtMs: number, nowMs: number): number {
+  return Math.min(callCeilingMs, Math.max(0, remainingMs(bootedAtMs, nowMs) - APPLY_RESERVE_MS));
 }
 
 const at = (iso: string | null): number => (iso ? Date.parse(iso) : 0);
