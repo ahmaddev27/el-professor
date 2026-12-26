@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  ERROR_BACKOFF_MS, SAFETY_MARGIN_MS, START_BUDGET_MS, WORKER_LIFETIME_MS, callTimeoutMs, inErrorBackoff,
+  mayStartMore, readClaimAnswer, remainingMs, runRing,
+  type ClaimAnswer, type CursorRow, type RingPorts,
   FEED_LIMIT, feedUrl, orderByStaleness, parseFeedBody, readApplyAnswer, readFeedAnswer, syncCompany,
   type ApplyAnswer, type FeedAnswer, type FeedCursor, type FeedEntry, type FeedPorts,
 } from './trip-exports-core.ts';
@@ -252,11 +256,164 @@ describe('syncCompany', () => {
   });
 });
 
+const row = (lastOkAt: string | null, lastErrorAt: string | null = null): CursorRow =>
+  ({ ledgerUuid: null, lastSeq: 0, lastOkAt, lastErrorAt });
+
 describe('orderByStaleness', () => {
-  it('puts never-read companies first, then the longest without a good run', () => {
-    const lastOk = new Map<string, string | null>([
-      ['a', '2026-12-24T10:00:00+00:00'], ['b', null], ['c', '2026-12-23T10:00:00+00:00'],
+  it('puts never-read companies first, then the longest since the last try, errors included', () => {
+    const cursors = new Map<string, CursorRow>([
+      ['a', row('2026-12-24T10:00:00+00:00')],
+      ['b', row(null)],
+      ['c', row('2026-12-23T10:00:00+00:00')],
+      // good run long ago, but tried again (and failed) yesterday evening: after c, before a
+      ['e', row('2026-12-20T10:00:00+00:00', '2026-12-24T09:00:00+00:00')],
     ]);
-    expect(orderByStaleness(['a', 'b', 'c', 'd'], lastOk)).toEqual(['b', 'd', 'c', 'a']);
+    expect(orderByStaleness(['a', 'b', 'c', 'd', 'e'], cursors)).toEqual(['b', 'd', 'c', 'e', 'a']);
+  });
+
+  it('mutation control: ordering on last_ok_at alone would put the failing company first', () => {
+    const cursors = new Map<string, CursorRow>([
+      ['c', row('2026-12-23T10:00:00+00:00')], ['e', row('2026-12-20T10:00:00+00:00', '2026-12-24T09:00:00+00:00')],
+    ]);
+    const okOnly = ['c', 'e'].sort((x, y) => Date.parse(cursors.get(x)!.lastOkAt!) - Date.parse(cursors.get(y)!.lastOkAt!));
+    expect(okOnly[0]).toBe('e');
+    expect(orderByStaleness(['c', 'e'], cursors)[0]).toBe('c');
+  });
+});
+
+describe('error backoff', () => {
+  const now = Date.parse('2026-12-25T12:00:00Z');
+  it('skips an error younger than 55 minutes on the cron, not an older one or none', () => {
+    expect(ERROR_BACKOFF_MS).toBe(55 * 60_000);
+    expect(inErrorBackoff(row(null, new Date(now - 54 * 60_000).toISOString()), now)).toBe(true);
+    expect(inErrorBackoff(row(null, new Date(now - 56 * 60_000).toISOString()), now)).toBe(false);
+    expect(inErrorBackoff(row('2026-12-25T11:59:00Z'), now)).toBe(false);
+    expect(inErrorBackoff(undefined, now)).toBe(false);
+  });
+});
+
+describe('budget', () => {
+  it('the worker lifetime is the router timeout', () => {
+    const main = readFileSync(new URL('../main/index.ts', import.meta.url), 'utf8');
+    expect(main).toContain(`workerTimeoutMs: ${WORKER_LIFETIME_MS.toLocaleString('en').replace(/,/g, '_')}`);
+  });
+
+  it('starts nothing new after 20 s', () => {
+    expect(mayStartMore(0, START_BUDGET_MS - 1)).toBe(true);
+    expect(mayStartMore(0, START_BUDGET_MS)).toBe(false);
+  });
+
+  it('the call timeout shrinks with the time left and never goes below zero', () => {
+    expect(callTimeoutMs(15_000, 0, 0)).toBe(15_000);
+    expect(remainingMs(0, 10_000)).toBe(WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - 10_000);
+    expect(callTimeoutMs(15_000, 0, 45_000)).toBe(10_000);
+    expect(callTimeoutMs(15_000, 0, 58_000)).toBe(0);
+    // mutation control: the plain ceiling would outlast the worker
+    expect(Math.min(15_000, 15_000)).toBeGreaterThan(callTimeoutMs(15_000, 0, 45_000));
+  });
+});
+
+describe('readClaimAnswer', () => {
+  it('reads every state and refuses the unknown as not_candidate', () => {
+    expect(readClaimAnswer({ state: 'claimed', token: 't' })).toEqual({ state: 'claimed', token: 't' });
+    expect(readClaimAnswer({ state: 'wait', waiter_token: 'w', retry_after_ms: 300 }))
+      .toEqual({ state: 'wait', waiterToken: 'w', retryAfterMs: 300 });
+    expect(readClaimAnswer({ state: 'coalesced' })).toEqual({ state: 'coalesced' });
+    expect(readClaimAnswer({ state: 'claimed' })).toEqual({ state: 'not_candidate' });
+    expect(readClaimAnswer(null)).toEqual({ state: 'not_candidate' });
+  });
+});
+
+/** An in-memory stand-in for the claim table, with a virtual clock. */
+function fakeClaims(fetchMs: number) {
+  const t = { now: 0, running: false, waiter: null as string | null, rings: 0, covered: 0, concurrent: 0, maxConcurrent: 0, fetches: 0 };
+  let sleepers: Array<() => void> = [];
+  const ports = (): RingPorts => ({
+    now: () => t.now,
+    async sleep(ms) { await new Promise<void>((r) => { sleepers.push(r); void ms; }); },
+    async claim(waiter): Promise<ClaimAnswer> {
+      if (waiter !== null) {
+        if (t.covered >= t.rings) return { state: 'covered' };
+        if (t.waiter !== waiter) return { state: 'superseded' };
+      } else {
+        t.rings += 1;
+        if (t.running) {
+          if (t.waiter) return { state: 'coalesced' };
+          t.waiter = 'w1';
+          return { state: 'wait', waiterToken: 'w1', retryAfterMs: 100 };
+        }
+      }
+      if (t.running) return { state: 'wait', waiterToken: waiter!, retryAfterMs: 100 };
+      t.running = true; t.covered = t.rings; t.waiter = null;
+      return { state: 'claimed', token: 'tok' };
+    },
+    async release() { t.running = false; },
+    async fetchCompany() {
+      t.concurrent += 1; t.fetches += 1; t.maxConcurrent = Math.max(t.maxConcurrent, t.concurrent);
+      await new Promise<void>((r) => { sleepers.push(r); void fetchMs; });
+      t.concurrent -= 1;
+    },
+  });
+  const wake = async () => { const s = sleepers; sleepers = []; s.forEach((f) => f()); await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); };
+  return { t, ports, wake };
+}
+
+describe('runRing', () => {
+  it('first ring fetches once; a ring during it waits; a third coalesces; the waiter fetches after, never alongside', async () => {
+    const f = fakeClaims(1);
+    const first = runRing(f.ports(), 10_000);
+    await new Promise((r) => setTimeout(r, 0));
+    const second = runRing(f.ports(), 10_000);
+    await new Promise((r) => setTimeout(r, 0));
+    const third = await runRing(f.ports(), 10_000);
+    expect(third).toBe('coalesced');
+    await f.wake(); // first fetch ends
+    expect(await first).toBe('fetched');
+    await f.wake(); // waiter's sleep ends, it claims and starts its fetch
+    await f.wake(); // its fetch ends
+    expect(await second).toBe('fetched');
+    expect(f.t.fetches).toBe(2);
+    expect(f.t.maxConcurrent).toBe(1);
+  });
+
+  it('mutation control: a ring without the claim lets two fetches overlap', async () => {
+    const f = fakeClaims(1);
+    const naive = (p: RingPorts) => p.fetchCompany();
+    const a = naive(f.ports());
+    const b = naive(f.ports());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.t.maxConcurrent).toBe(2);
+    await f.wake(); await a; await b;
+  });
+
+  it.each(['not_candidate', 'covered', 'superseded', 'expired', 'coalesced'] as const)('stops on %s without a fetch', async (state) => {
+    let fetched = 0;
+    const out = await runRing({
+      now: () => 0, sleep: async () => {}, release: async () => {},
+      claim: async () => ({ state }), fetchCompany: async () => { fetched += 1; },
+    }, 1000);
+    expect(out).toBe(state);
+    expect(fetched).toBe(0);
+  });
+
+  it('releases the claim when the fetch throws', async () => {
+    let released = '';
+    await expect(runRing({
+      now: () => 0, sleep: async () => {}, release: async (t) => { released = t; },
+      claim: async () => ({ state: 'claimed', token: 'tok' }), fetchCompany: async () => { throw new Error('x'); },
+    }, 1000)).rejects.toThrow('x');
+    expect(released).toBe('tok');
+  });
+
+  it('a waiter stops at the end of the budget and never sleeps past it', async () => {
+    let clock = 0;
+    const slept: number[] = [];
+    const out = await runRing({
+      now: () => clock, release: async () => {}, fetchCompany: async () => {},
+      claim: async () => ({ state: 'wait', waiterToken: 'w', retryAfterMs: 5_000 }),
+      sleep: async (ms) => { slept.push(ms); clock += ms; },
+    }, 12_000);
+    expect(out).toBe('budget');
+    expect(slept).toEqual([5_000, 5_000, 2_000]);
   });
 });
