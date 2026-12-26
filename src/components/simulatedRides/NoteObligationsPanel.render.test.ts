@@ -1,0 +1,150 @@
+import { createElement } from 'react';
+import { act, create, type ReactTestInstance } from 'react-test-renderer';
+import { describe, expect, it, vi } from 'vitest';
+import { translate, type Language } from '../../i18n';
+import type { FullMonthResult } from '../../utils/simulatedRides/fullMonth';
+import {
+  NOTE_OBLIGATION_CAUSE_TEXT, noteObligationKeys, type NoteObligation, type NoteObligationCause,
+} from '../../utils/simulatedRides/noteObligations';
+
+/**
+ * The panel of the notes that must be in the plan: nothing when there are none,
+ * the ones with something to do first and open, the rest behind one control,
+ * every cause with its sentence and next step in all three languages.
+ */
+
+const lang = vi.hoisted(() => ({ current: 'de' as 'de' | 'en' | 'ar', values: new Map<string, unknown>() }));
+vi.mock('../../contexts/LanguageContext', async () => {
+  const { translate: tr } = await import('../../i18n');
+  const valueFor = (language: 'de' | 'en' | 'ar') => {
+    if (!lang.values.has(language)) {
+      lang.values.set(language, {
+        language,
+        t: (key: never, vars?: never) => tr(language, key, vars),
+        tPlural: (keys: { one: never; other: never }, count: number, vars?: never) =>
+          tr(language, count === 1 ? keys.one : keys.other, { ...(vars ?? {}), count } as never),
+      });
+    }
+    return lang.values.get(language);
+  };
+  return { useTranslation: () => valueFor(lang.current) };
+});
+
+const { NoteObligationsPanel } = await import('./NoteObligationsPanel');
+const { NoteTimeRange } = await import('../notes/NoteTimeRange');
+
+function obligation(over: Partial<NoteObligation> = {}): NoteObligation {
+  return {
+    noteId: 'note-1', noteType: 'kontrolle', driverId: 'drv-1', driverName: 'Fahrer Eins', days: ['2026-11-28'], plate: null,
+    time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: { plate: 'XX-AB 12', startMs: 0, endMs: 1 }, realRides: 0,
+    ...over,
+  };
+}
+
+const resultOf = (list: NoteObligation[]) => ({ noteObligations: list }) as unknown as FullMonthResult;
+
+const textOf = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(textOf).join('');
+
+function draw(list: NoteObligation[], language: Language = 'de') {
+  lang.current = language;
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(createElement(NoteObligationsPanel, { result: resultOf(list) })); });
+  return tree;
+}
+
+const showAllButton = (tree: ReturnType<typeof create>) => tree.root.findAll(n => n.type === 'button')[0];
+
+describe('NoteObligationsPanel', () => {
+  it('draws nothing when no note must be in the plan', () => {
+    expect(draw([]).toJSON()).toBeNull();
+  });
+
+  it('counts the notes that stand in the book: "{ok} von {total}"', () => {
+    const tree = draw([
+      obligation({ noteId: 'a', outcome: 'simulated' }),
+      obligation({ noteId: 'b', outcome: 'real_rides', realRides: 2, duty: null }),
+      obligation({ noteId: 'c', outcome: 'missing', cause: 'absent', duty: null }),
+    ]);
+    expect(textOf(tree.root)).toContain('2 von 3 stehen im Fahrtenbuch');
+  });
+
+  it('shows the notes with something to do first and open, the others only behind the one control', () => {
+    const tree = draw([
+      obligation({ noteId: 'a', driverName: 'Anna Ok', outcome: 'simulated', days: ['2026-11-26'] }),
+      obligation({ noteId: 'b', driverName: 'Berta Fehlt', outcome: 'missing', cause: 'absent', duty: null, days: ['2026-11-27'] }),
+      obligation({ noteId: 'c', driverName: 'Clara Teils', outcome: 'partly', cause: 'time_not_met', days: ['2026-11-28'] }),
+    ]);
+    let text = textOf(tree.root);
+    expect(text).toContain('Berta Fehlt');
+    expect(text).toContain('Clara Teils');
+    expect(text.indexOf('Berta Fehlt')).toBeLessThan(text.indexOf('Clara Teils'));
+    expect(text).not.toContain('Anna Ok');
+    act(() => { showAllButton(tree).props.onClick(); });
+    text = textOf(tree.root);
+    expect(text).toContain('Anna Ok');
+    expect(text.indexOf('Clara Teils')).toBeLessThan(text.indexOf('Anna Ok'));
+  });
+
+  it('has no show-all control when every note has something to do', () => {
+    const tree = draw([obligation({ outcome: 'missing', cause: 'absent', duty: null })]);
+    expect(tree.root.findAll(n => n.type === 'button')).toHaveLength(0);
+  });
+
+  it('writes the date German with Latin digits, the driver and the note type', () => {
+    const tree = draw([obligation({ outcome: 'missing', cause: 'absent', duty: null, days: ['2026-11-28'] })], 'ar');
+    const text = textOf(tree.root);
+    expect(text).toContain('28.11.2026');
+    expect(text).toContain('Fahrer Eins');
+    expect(tree.root.findAll(n => n.type === 'bdi' && textOf(n) === '28.11.2026')).toHaveLength(1);
+  });
+
+  it('real rides: the sentence with the count and the export next step, always shown', () => {
+    const tree = draw([obligation({ outcome: 'real_rides', realRides: 3, duty: null })]);
+    act(() => { showAllButton(tree).props.onClick(); });
+    const text = textOf(tree.root);
+    expect(text).toContain('3 echte Fahrten dieses Tages stehen unverändert im Fahrtenbuch. An diesem Tag wird nichts simuliert.');
+    expect(text).toContain('Fehlen Fahrten dieses Tages? In Reidey nach Fahrer und Tag filtern, alle auswählen und exportieren.');
+  });
+
+  it('a contradictory time gets its sentence and moves the note to the open ones', () => {
+    const tree = draw([obligation({ outcome: 'simulated', timeContradictory: true })]);
+    expect(tree.root.findAll(n => n.type === 'button')).toHaveLength(0);
+    expect(textOf(tree.root)).toContain('Die Uhrzeit der Notiz ist widersprüchlich (Ende vor Beginn) und wurde nicht verwendet. Bitte in der Notiz korrigieren.');
+  });
+
+  it('the German dictionary says exactly the contract text of every cause (test 17)', () => {
+    for (const cause of Object.keys(NOTE_OBLIGATION_CAUSE_TEXT) as NoteObligationCause[]) {
+      const keys = noteObligationKeys(cause);
+      expect(translate('de', keys.messageKey as never), cause).toBe(NOTE_OBLIGATION_CAUSE_TEXT[cause].text);
+      expect(translate('de', keys.nextStepKey as never), cause).toBe(NOTE_OBLIGATION_CAUSE_TEXT[cause].nextStep);
+    }
+  });
+
+  it('every cause renders its sentence and its next step in German, English and Arabic (test 17)', () => {
+    for (const language of ['de', 'en', 'ar'] as const) {
+      for (const cause of Object.keys(NOTE_OBLIGATION_CAUSE_TEXT) as NoteObligationCause[]) {
+        const keys = noteObligationKeys(cause);
+        const sentence = translate(language, keys.messageKey as never);
+        const next = translate(language, keys.nextStepKey as never);
+        const text = textOf(draw([obligation({ outcome: 'missing', cause, duty: null })], language).root);
+        expect(sentence, `${language} ${cause}`).not.toBe(keys.messageKey);
+        expect(next, `${language} ${cause}`).not.toBe(keys.nextStepKey);
+        expect(text, `${language} ${cause} sentence`).toContain(sentence);
+        expect(text, `${language} ${cause} next`).toContain(next);
+        if (language === 'ar') expect(sentence).toMatch(/[؀-ۿ]/);
+        if (language === 'en') expect(sentence).not.toBe(NOTE_OBLIGATION_CAUSE_TEXT[cause].text);
+      }
+    }
+  });
+
+  it('Arabic shows a note time as 06:00–03:00 +1, in this order, as one left-to-right island (test 17)', () => {
+    lang.current = 'ar';
+    let tree!: ReturnType<typeof create>;
+    act(() => { tree = create(createElement(NoteTimeRange, { start: '06:00:00', end: '03:00:00' })); });
+    const island = tree.root.findAll(n => n.type === 'bdi')[0];
+    expect(island.props.dir).toBe('ltr');
+    expect(textOf(island)).toBe('06:00–03:00 +1');
+    expect(textOf(tree.root)).toContain(translate('ar', 'notes.time.endsNextDay'));
+  });
+});
