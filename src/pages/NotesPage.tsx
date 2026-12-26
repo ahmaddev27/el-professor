@@ -349,10 +349,10 @@ export function NotesPage() {
   }, [companyId]);
 
   useEffect(() => {
-    if (!companyId) {
-      setPartnerConnection(null);
-      return;
-    }
+    // The old company's connection must not stay on screen while the new answer is on its way.
+    setPartnerConnection(null);
+    if (!companyId) return;
+    let current = true;
     void (async () => {
       const { data } = await supabase
         .from('partner_connections')
@@ -361,6 +361,7 @@ export function NotesPage() {
         .neq('status', 'revoked')
         .limit(1)
         .maybeSingle();
+      if (!current) return;
       const fleet = (data?.external_company_id as string | null)?.trim() ?? '';
       // A connection recorded before the partner answered with an identity has
       // no fleet id, and there is nothing to fetch by — so it is not one.
@@ -368,6 +369,7 @@ export function NotesPage() {
         ? { partner: data.partner as string, fleet }
         : null);
     })();
+    return () => { current = false; };
   }, [companyId]);
 
   // A review or a document changes the stored note while its dialog is open;

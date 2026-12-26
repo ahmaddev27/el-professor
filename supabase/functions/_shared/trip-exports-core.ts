@@ -359,10 +359,16 @@ function claimAnswerOf(claim: Exclude<ClaimAnswer, { state: 'claimed' }>): OnDem
   }
 }
 
+/** Thrown inside the claim to leave it (the claim is released) with the pause's answer. */
+class PausedAfterClaim extends Error {
+  constructor(readonly answer: OnDemandAnswer) { super('paused_after_claim'); }
+}
+
 /**
  * One question from the browser: the pause first, then the worker's time,
  * then the same claim, cursor and `runCompany` as the cron. The cursor is read
- * again once claimed, because a ring may have moved it in between. Nothing
+ * again once claimed, because a ring may have moved it in between, and the
+ * pause is checked once more on that row. Nothing
  * thrown leaves: it is logged and answered `unavailable`.
  */
 export async function runOnDemand(ports: OnDemandPorts): Promise<OnDemandRun> {
@@ -385,9 +391,18 @@ export async function runOnDemand(ports: OnDemandPorts): Promise<OnDemandRun> {
   }
   if (claim.state !== 'claimed') return { answer: claimAnswerOf(claim), result: null };
   try {
-    const result = await ports.runClaimed(claim.token, async () => ports.runCompany(await ports.readCursor()));
+    const result = await ports.runClaimed(claim.token, async () => {
+      const claimed = await ports.readCursor();
+      // A try that ended between the first read and the claim: its pause counts. Only `last_ok_at` and
+      // `last_error_at` are read, never the claim's own `last_started_at`, which the claim has just stamped.
+      const pausedNow = onDemandPause(claimed, ports.now());
+      if (pausedNow) throw new PausedAfterClaim(pausedNow);
+      return ports.runCompany(claimed);
+    });
     return { answer: onDemandAnswerOf(result.stopped, result.entries), result };
   } catch (err) {
+    // `runClaimed` has already given the claim back.
+    if (err instanceof PausedAfterClaim) return { answer: err.answer, result: null };
     ports.logFailure('fetch', err);
     return UNAVAILABLE;
   }

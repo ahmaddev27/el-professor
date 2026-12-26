@@ -168,11 +168,28 @@ describe('runOnDemand', () => {
   it('reads the cursor again after the claim and fetches from that one', async () => {
     const result = done({ pages: 1, entries: 4 });
     const { fake, calls } = ports({
-      cursors: [cursor({ lastSeq: 5, lastOkAt: ago(120_000) }), cursor({ lastSeq: 9, lastOkAt: ago(2_000) })],
+      cursors: [cursor({ lastSeq: 5, lastOkAt: ago(120_000) }), cursor({ lastSeq: 9, lastOkAt: ago(90_000) })],
       result,
     });
     expect(await runOnDemand(fake)).toEqual({ answer: { ok: true, state: 'fetched', entries: 4 }, result });
     expect(calls).toEqual(['read', 'claim', 'claimed:tok', 'read', 'run:9', 'release:tok']);
+  });
+
+  it('a try that ended before the claim pauses the call: nothing is sent and the claim is given back', async () => {
+    const { fake, calls } = ports({
+      cursors: [cursor({ lastSeq: 5, lastOkAt: ago(120_000) }), cursor({ lastSeq: 9, lastOkAt: ago(2_000) })],
+    });
+    expect(await runOnDemand(fake)).toEqual({ answer: { ok: true, state: 'recent', entries: 0 }, result: null });
+    expect(calls).toEqual(['read', 'claim', 'claimed:tok', 'read', 'release:tok']);
+  });
+
+  it('a stored error on the second read answers like the first read would, claim given back', async () => {
+    const { fake, calls, failures } = ports({
+      cursors: [undefined, cursor({ lastErrorAt: ago(2_000), lastError: 'token_rejected' })],
+    });
+    expect((await runOnDemand(fake)).answer).toEqual({ ok: false, reason: 'token_rejected', entries: 0 });
+    expect(calls).toEqual(['read', 'claim', 'claimed:tok', 'read', 'release:tok']);
+    expect(failures).toEqual([]);
   });
 
   it('answers a refusal with what was applied before it', async () => {

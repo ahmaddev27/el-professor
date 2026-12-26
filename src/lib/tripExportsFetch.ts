@@ -45,11 +45,33 @@ export interface FunctionsCaller {
   functions: { invoke(name: string, options?: { method?: 'POST' }): Promise<{ data: unknown; error: unknown }> };
 }
 
+/**
+ * How long the browser waits for one answer: a little above the longest time the
+ * function itself may run (`WORKER_LIFETIME_MS`, 60 s, in
+ * `supabase/functions/_shared/trip-exports-core.ts`, which also keeps its own
+ * safety margin inside it). A dead network or a laptop that slept leaves the
+ * call open for ever, and the dialog would never ask again. A test reads the
+ * core's value and compares.
+ */
+export const ASK_LIMIT_MS = 65_000;
+
 export async function askReideyForTrips(client: FunctionsCaller): Promise<TripExportsFetchOutcome> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const limit = new Promise<TripExportsFetchOutcome>((resolve) => {
+    timer = setTimeout(() => resolve(UNAVAILABLE), ASK_LIMIT_MS);
+  });
+  const call = (async (): Promise<TripExportsFetchOutcome> => {
+    try {
+      const { data, error } = await client.functions.invoke('trip-exports-fetch', { method: 'POST' });
+      return tripExportsOutcomeOf(data, error);
+    } catch {
+      return UNAVAILABLE;
+    }
+  })();
   try {
-    const { data, error } = await client.functions.invoke('trip-exports-fetch', { method: 'POST' });
-    return tripExportsOutcomeOf(data, error);
-  } catch {
-    return UNAVAILABLE;
+    // A late answer after the limit settles `call` into nothing: the race has already been decided.
+    return await Promise.race([call, limit]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 }

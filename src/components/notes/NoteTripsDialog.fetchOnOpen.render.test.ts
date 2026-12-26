@@ -19,6 +19,7 @@ import type { Proposal } from '../../utils/noteTripProposals';
  * - the edit-right condition: `enabled: reideyConnected` without `&& mayEdit`: "without the edit right" fails;
  * - the read counter: drop `if (seq !== readSeq.current) return;` after the loads: "an older read" fails;
  * - the one-time plate seed: drop the `seededFor` check: "entries > 0 reads again" fails;
+ * - the ask's time limit: `askReideyForTrips` returns the bare call, no race with the limit: "an ask that never settles" fails;
  * - the 8 s timer: re-read on `busy` without the opening check: "not after closing" fails.
  */
 
@@ -47,6 +48,7 @@ vi.mock('../ui', async importOriginal => {
 });
 
 const { NoteTripsDialog } = await import('./NoteTripsDialog');
+const { ASK_LIMIT_MS } = await import('../../lib/tripExportsFetch');
 
 const COMPANY = 'c0ffee00-0000-4000-8000-000000000001';
 const DRIVER = 'd0000000-0000-4000-8000-000000000001';
@@ -265,10 +267,27 @@ describe('NoteTripsDialog: our trips first, Reidey only when none answers the no
     expect(reads()).toBe(2);
     expect(asked()).toBe(2);
 
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     page.document.visibilityState = 'hidden';
-    await new Promise(resolve => setTimeout(resolve, 2_050));
+    await act(async () => { vi.advanceTimersByTime(2_050); });
     await comeBack('visibilitychange');
     expect(reads()).toBe(2);
+  });
+
+  it('an ask that never settles is given up after the limit, so a return asks again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    fetchReply = () => new Promise<FakeAnswer>(() => {});
+    const { tree } = await open();
+    expect(asked()).toBe(1);
+    expect(textOf(tree)).toContain('Reidey wird nach neu exportierten Fahrten gefragt');
+    await comeBack('focus');
+    expect(asked()).toBe(1); // still asking: no second ask while the first is open
+    await act(async () => { vi.advanceTimersByTime(ASK_LIMIT_MS + 1); });
+    await settle(10);
+    expect(status(tree)).toHaveLength(1);
+    expect(textOf(tree)).not.toContain('Reidey wird nach neu exportierten Fahrten gefragt');
+    await comeBack('focus');
+    expect(asked()).toBe(2);
   });
 
   it('entries > 0 reads again and keeps the ticks and a plate filter set to "all"', async () => {
