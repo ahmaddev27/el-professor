@@ -257,7 +257,7 @@ describe('syncCompany', () => {
 });
 
 const row = (lastOkAt: string | null, lastErrorAt: string | null = null): CursorRow =>
-  ({ ledgerUuid: null, lastSeq: 0, lastOkAt, lastErrorAt });
+  ({ ledgerUuid: null, lastSeq: 0, lastOkAt, lastErrorAt, lastError: null });
 
 describe('orderByStaleness', () => {
   it('puts never-read companies first, then the longest since the last try, errors included', () => {

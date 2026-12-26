@@ -8345,6 +8345,13 @@ export const de = {
   'tripExport.notice.reason.retriesExhausted': 'Nach 24 Versuchen nicht geschrieben – bitte prüfen',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.reideyHint':   'Für {driver} ist vom {from} bis {to} keine Fahrt aus Reidey hier. In Reidey unter „El-Professor-Fahrten“ die Fahrten auswählen und exportieren, danach erscheinen sie hier. Die Fahrten eines Tages stehen dort ab dem nächsten Morgen bereit. Fehlt eine exportierte Fahrt, nennt die Seite Fahrtenbuch den Grund.',
+  'noteTrips.empty.reideyTitle':  'Keine exportierten Fahrten',
+  'noteTrips.reidey.asking':      'Reidey wird nach neu exportierten Fahrten gefragt …',
+  'noteTrips.reidey.done':        'Gerade mit Reidey abgeglichen.',
+  'noteTrips.reidey.unavailable': 'Reidey konnte gerade nicht abgefragt werden. Die Liste zeigt den letzten Stand.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'cashBook.export.button':               'Export für den Steuerberater',
   'cashBook.export.description':          'Alle Bewegungen der Kasse im gewählten Zeitraum als PDF oder Excel. Das Dokument ist immer auf Deutsch.',
   'cashBook.export.title':                'Kassenbuch für den Steuerberater',
