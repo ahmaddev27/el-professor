@@ -19,6 +19,12 @@ export const cashBookFileName = (doc: CashBookDocument): string =>
 const blockNotes = (doc: CashBookDocument): string[] =>
   [...doc.block, doc.saldo].map(item => `${item.label}: ${item.text}`);
 
+/** The PDF draws the block as label and figure; the Saldo, the line the others add up to, in bold. */
+const blockSummary = (doc: CashBookDocument): NonNullable<PdfTableModel['summary']> => [
+  ...doc.block.map(item => ({ label: item.label, value: item.text })),
+  { label: doc.saldo.label, value: doc.saldo.text, bold: true },
+];
+
 export function cashBookPdfModel(doc: CashBookDocument, createdAt: Date): PdfTableModel {
   return {
     companyName: doc.companyName,
@@ -30,7 +36,8 @@ export function cashBookPdfModel(doc: CashBookDocument, createdAt: Date): PdfTab
     align: ['left', 'left', 'left', 'left', 'right', 'right'],
     rows: doc.rows.map(row => ({ cells: row.cells })),
     totals: [TOTALS_LABEL, '', '', '', doc.totals.incomeText, doc.totals.expenseText],
-    notes: blockNotes(doc),
+    notes: [],
+    summary: blockSummary(doc),
     createdAt,
   };
 }
