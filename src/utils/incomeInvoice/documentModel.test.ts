@@ -8,29 +8,37 @@ const NBSP = '\u00a0';
 describe('the Umsatzrechnung model', () => {
   const model = buildIncomeInvoiceDocument(sampleInvoice(3));
 
-  it('carries the seven headers and the subtitle verbatim', () => {
+  it('carries the six headers verbatim, the invoice number is not one', () => {
     expect(model.headers).toEqual([
       'Datum (von ... bis ...)', 'Vom Rechnungsbetrag Bar erhalten', 'Vom Rechnungsbetrag überwiesen',
       'Überwiesene Trinkgelder (Unversteuert)', 'Überweisungssumme',
-      'Gesamtbetrag ohne Trinkgeld (Versteuert)', 'Rechnungsnummer',
+      'Gesamtbetrag ohne Trinkgeld (Versteuert)',
     ]);
-    expect(model.subtitle).toBe('( Die Rechnung wurde laut dem Dashboard erstellt )');
+  });
+
+  it('carries neither the number nor the issue date in any cell or field', () => {
+    expect(model.rows.every(row => row.cells.length === 6)).toBe(true);
+    expect(Object.keys(model).sort()).toEqual([
+      'companyName', 'fileName', 'headers', 'issuedAt', 'letterheadLines', 'periodLine', 'rows', 'title',
+      'totals', 'totalsCents',
+    ]);
+    expect(JSON.stringify(model.rows.map(row => row.cells))).not.toMatch(/\b10[0-2]\b/);
   });
 
   it('writes German money and dates', () => {
     expect(model.periodLine).toBe('Zeitraum: 05.01.2026 bis 25.01.2026');
     expect(model.rows[0].cells).toEqual([
       '05.01.2026 bis 11.01.2026', `226,26${NBSP}€`, `437,93${NBSP}€`, `28,00${NBSP}€`,
-      `465,93${NBSP}€`, `664,19${NBSP}€`, '100',
+      `465,93${NBSP}€`, `664,19${NBSP}€`,
     ]);
-    expect(model.issuedLine).toBe('Erstellt am 03.02.2026');
   });
 
-  it('marks a cancelled row and leaves it out of the totals', () => {
+  it('says storniert behind the period of a cancelled row and leaves it out of the totals', () => {
     const invoice = sampleInvoice(3);
     invoice.rows[1].status = 'cancelled';
     const cancelled = buildIncomeInvoiceDocument(invoice);
-    expect(cancelled.rows[1].cells[6]).toBe('101 (storniert)');
+    expect(cancelled.rows[1].cells[0]).toBe('12.01.2026 bis 18.01.2026 (storniert)');
+    expect(cancelled.rows[0].cells[0]).not.toContain('storniert');
     expect(cancelled.totals[0]).toBe(`452,52${NBSP}€`);
   });
 

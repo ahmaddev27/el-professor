@@ -26,7 +26,7 @@ function printed(payload: StyledWorkbookPayload): string[][] {
 
 const pdfTable = (model: InvoiceDocumentModel): string[][] => [
   ...model.rows.map(row => row.cells),
-  ['', ...model.totals, ''],
+  ['', ...model.totals],
 ];
 
 describe('the Umsatzrechnung workbook', () => {
@@ -44,15 +44,23 @@ describe('the Umsatzrechnung workbook', () => {
     expect(printed(tampered)).not.toEqual(pdfTable(model));
   });
 
-  it('carries the title, period, subtitle, footnote and letterhead of the PDF', () => {
+  it('carries the title, period and letterhead of the PDF, and nothing of the four hidden items', () => {
     const [sheet] = payload.sheets;
-    expect([sheet.title, sheet.subtitle]).toEqual([model.title, model.subtitle]);
-    expect(sheet.meta).toEqual([model.periodLine, model.issuedLine]);
-    expect(sheet.notes).toEqual([model.footnote]);
+    expect(sheet.title).toBe(model.title);
+    expect(sheet.subtitle).toBeUndefined();
+    expect(sheet.meta).toEqual([model.periodLine]);
+    expect(sheet.notes).toBeUndefined();
+    expect(sheet.columns).toHaveLength(6);
+    expect(JSON.stringify(payload)).not.toMatch(/Dashboard|Rechnungsnummer|Erstellt am|Ein Tag umfasst/);
     expect(sheet.columns.map(c => c.header)).toEqual([...model.headers]);
     expect(payload.letterhead!.lines.map(l => l.text)).toEqual([model.companyName, ...model.letterheadLines]);
     expect(payload.letterhead!.logo).toBeUndefined();
     expect(incomeInvoiceWorkbook(model, 'UE5H').letterhead!.logo).toEqual({ png: 'UE5H' });
+  });
+
+  it('writes every amount column as money and only the period as text', () => {
+    expect(payload.sheets[0].columns.map(c => c.kind)).toEqual(['text', 'money', 'money', 'money', 'money', 'money']);
+    expect(payload.sheets[0].rows[1][0]).toBe('12.01.2026 bis 18.01.2026 (storniert)');
   });
 
   it('names nothing but the company', () => {

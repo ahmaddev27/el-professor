@@ -11,25 +11,22 @@ import { INVOICE_PAGE_LABEL, INVOICE_TOTALS_LABEL } from './documentText';
 
 const euros = (cents: readonly number[]): number[] => cents.map(value => value / 100);
 
-/** Date range, five money columns, invoice number (text: a cancelled one says so). */
-const kindOf = (index: number, count: number): ColumnKind =>
-  index === 0 || index === count - 1 ? 'text' : 'money';
+/** Date range (text: a cancelled one says so), then five money columns. */
+const kindOf = (index: number): ColumnKind => (index === 0 ? 'text' : 'money');
 
 export function incomeInvoiceWorkbook(
   model: InvoiceDocumentModel,
   logoPng: string | null,
 ): StyledWorkbookPayload {
-  const columns = model.headers.map((header, i) => ({ header, kind: kindOf(i, model.headers.length) }));
+  const columns = model.headers.map((header, i) => ({ header, kind: kindOf(i) }));
   return buildStyledWorkbook({
     sheets: [{
       name: model.title,
       title: model.title,
-      subtitle: model.subtitle,
-      meta: [model.periodLine, model.issuedLine],
+      meta: [model.periodLine],
       columns,
-      rows: model.rows.map(row => [row.cells[0], ...euros(row.cents), row.cells[row.cells.length - 1]]),
-      totals: { label: INVOICE_TOTALS_LABEL, cells: [null, ...euros(model.totalsCents), null] },
-      notes: [model.footnote],
+      rows: model.rows.map(row => [row.cells[0], ...euros(row.cents)]),
+      totals: { label: INVOICE_TOTALS_LABEL, cells: [null, ...euros(model.totalsCents)] },
     }],
     letterhead: {
       lines: [

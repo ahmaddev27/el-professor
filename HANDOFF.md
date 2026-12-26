@@ -2,6 +2,13 @@
 
 Last updated: **26.12.2026**
 
+- **26.12.2026: the Umsatzrechnung no longer prints four things** (branch `fix/invoice-hide-four-items`, PR into `staging`; brief `design-inputs/briefs/invoice-hide-four-items-2026-12-26/BRIEF.md`; no migration, no host step, no change in the export service's code).
+  - **Gone from the PDF and the Excel** (owner, 26.12.2026): the line `( Die Rechnung wurde laut dem Dashboard erstellt )`, the last column `Rechnungsnummer`, the footnote about the 04:00 to 04:00 day, and `Erstellt am …` in the footer. Six columns remain, the last an amount (right-aligned in the PDF, kind `money` in the workbook). Do not bring them back.
+  - **A cancelled row says so behind its period** in the first cell (`05.01.2026 bis 11.01.2026 (storniert)`), still out of the sum. `cancelledNumber` became `cancelledPeriod`.
+  - **Unchanged:** numbers are given, stored and never reused; the list on the screen shows number and issue date; the file name carries `Nr_…`; the PDF's creation date is still the issue date. The document is drawn from the stored snapshot at each download, so an earlier invoice shows the new look at its next download.
+  - **Open:** § 14 Abs. 4 UStG counts the number and the issue date among an invoice's details. The owner has been told; whether the Steuerberater accepts the document without them is open.
+  - `inc.invoice.cancel.description` was reworded by hand in the three dictionaries because `i18n-merge.mjs` refuses to change an existing key.
+
 - **26.12.2026: the second review of the address pre-warmer** (branch `fix/sim-prewarm-review-2`, PR into `staging`; brief `design-inputs/briefs/sim-address-preparation-2026-12-26/REVIEW-2.md`; no migration, no golden moved, ride output byte-identical). The job stays off on production.
   - **One line is at most 64 KiB.** `forEachLine` and the quoted-field path of `_shared/sim-address-order.ts` take at most 65,536 characters for one line, quotes included (`MAX_LINE_LENGTH`; a real line is under 300). Above it the answer is `cut_answer`, reading stops and the body is cancelled. Until now a broken answer with no line break grew one string toward the 96 MiB ceiling and was scanned again from its start for every chunk.
   - **The wrapper no longer ends in a traceback:**

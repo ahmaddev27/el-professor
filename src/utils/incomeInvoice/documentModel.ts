@@ -9,7 +9,7 @@ import { invoiceFileName } from './fileName';
 import type { InvoiceFigures, InvoiceLetterhead, InvoiceRow, IssuedInvoice } from './types';
 
 export interface DocumentLine {
-  /** Date range, five money cells, invoice number. */
+  /** Date range (a cancelled one says so), five money cells. */
   cells: string[];
   /** The five money cells as the integer cents they were written from. */
   cents: number[];
@@ -21,14 +21,11 @@ export interface InvoiceDocumentModel {
   letterheadLines: string[];
   title: string;
   periodLine: string;
-  subtitle: string;
   headers: readonly string[];
   rows: DocumentLine[];
   /** Live rows only. */
   totals: string[];
   totalsCents: number[];
-  issuedLine: string;
-  footnote: string;
   issuedAt: Date;
   fileName: string;
 }
@@ -42,14 +39,11 @@ const centsOf = (figures: InvoiceFigures): number[] => moneyColumns(deriveColumn
 function documentLine(row: InvoiceRow): DocumentLine {
   const cents = centsOf(row);
   const cancelled = row.status === 'cancelled';
+  const period = text.periodText(formatDate(row.start), formatDate(row.end));
   return {
     cancelled,
     cents,
-    cells: [
-      text.periodText(formatDate(row.start), formatDate(row.end)),
-      ...cents.map(formatEuroCents),
-      cancelled ? text.cancelledNumber(row.number) : String(row.number),
-    ],
+    cells: [cancelled ? text.cancelledPeriod(period) : period, ...cents.map(formatEuroCents)],
   };
 }
 
@@ -74,13 +68,10 @@ export function buildIncomeInvoiceDocument(invoice: IssuedInvoice): InvoiceDocum
     letterheadLines: letterheadLines(invoice.letterhead),
     title: text.INVOICE_TITLE,
     periodLine: text.periodLine(formatDate(invoice.periodFrom), formatDate(invoice.periodTo)),
-    subtitle: text.INVOICE_SUBTITLE,
     headers: text.INVOICE_HEADERS,
     rows: rows.map(documentLine),
     totals: totalsCents.map(formatEuroCents),
     totalsCents,
-    issuedLine: text.issuedLine(berlinDate(invoice.issuedAt)),
-    footnote: text.INVOICE_FOOTNOTE,
     issuedAt: new Date(invoice.issuedAt),
     fileName: invoiceFileName(
       invoice.letterhead.name, invoice.periodFrom, invoice.periodTo, rows.map(row => row.number),

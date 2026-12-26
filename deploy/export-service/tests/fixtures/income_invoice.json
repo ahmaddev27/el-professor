@@ -30,10 +30,8 @@
       "name": "Rechnung",
       "layout": "table",
       "title": "Rechnung",
-      "subtitle": "( Die Rechnung wurde laut dem Dashboard erstellt )",
       "meta": [
-        "Zeitraum: 05.01.2026 bis 25.01.2026",
-        "Erstellt am 03.02.2026"
+        "Zeitraum: 05.01.2026 bis 25.01.2026"
       ],
       "columns": [
         {
@@ -59,10 +57,6 @@
         {
           "header": "Gesamtbetrag ohne Trinkgeld (Versteuert)",
           "kind": "money"
-        },
-        {
-          "header": "Rechnungsnummer",
-          "kind": "text"
         }
       ],
       "rows": [
@@ -72,17 +66,15 @@
           437.93,
           28,
           465.93,
-          664.19,
-          "100"
+          664.19
         ],
         [
-          "12.01.2026 bis 18.01.2026",
+          "12.01.2026 bis 18.01.2026 (storniert)",
           226.26,
           437.93,
           28,
           465.93,
-          664.19,
-          "101 (storniert)"
+          664.19
         ],
         [
           "19.01.2026 bis 25.01.2026",
@@ -90,8 +82,7 @@
           437.93,
           28,
           465.93,
-          664.19,
-          "102"
+          664.19
         ]
       ],
       "totals": {
@@ -102,13 +93,9 @@
           875.86,
           56,
           931.86,
-          1328.38,
-          null
+          1328.38
         ]
-      },
-      "notes": [
-        "Ein Tag umfasst den Zeitraum von 04:00 Uhr bis 04:00 Uhr des Folgetags."
-      ]
+      }
     }
   ]
 }
