@@ -21,6 +21,8 @@ export const REAL_TRIP_COLUMNS = [
   'original_driver_id', 'original_driver_name', 'car_identifier', 'route_start', 'route_end',
   'price_amount', 'tip_amount', 'cash_amount', 'online_amount', 'action_amount',
   'is_canceled', 'trip_status', 'declined_fee_cents', 'source_row_key', 'is_simulated',
+  // The stored row of the file, for the book's IMPORTIERT rows only (26.12.2026); no figure reads it.
+  'raw_data_json', 'order_transmitted_at',
 ].join(', ');
 
 type Amount = number | string | null;
@@ -49,6 +51,9 @@ export interface RealTripRow {
   declined_fee_cents: number | null;
   source_row_key: string | null;
   is_simulated: boolean | null;
+  /** The imported row by header name. Optional: a row read before the book carried real rides has none. */
+  raw_data_json?: Record<string, unknown> | null;
+  order_transmitted_at?: string | null;
 }
 
 export interface RealTripDriverRef {
@@ -95,6 +100,12 @@ export interface RealTrip {
   /** The stored fee of a declined order, in cents; 0 when the row names none. */
   declinedFeeCents: number;
   sourceRowKey: string | null;
+  /**
+   * The stored row of the imported file, by header name, exactly as read. Only the book's IMPORTIERT rows
+   * read it; the provenance digest and the run id never do. Null when the row stores none.
+   */
+  raw: Record<string, unknown> | null;
+  orderTransmittedMs: number | null;
 }
 
 export interface RealTripsRead {
@@ -201,6 +212,8 @@ export function readRealTrips(args: {
       canceled: row.is_canceled === true,
       declinedFeeCents: Number.isSafeInteger(row.declined_fee_cents) ? row.declined_fee_cents as number : 0,
       sourceRowKey: row.source_row_key,
+      raw: row.raw_data_json && typeof row.raw_data_json === 'object' && !Array.isArray(row.raw_data_json) ? row.raw_data_json : null,
+      orderTransmittedMs: instant(row.order_transmitted_at ?? null),
     });
   }
 
