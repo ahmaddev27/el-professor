@@ -8150,7 +8150,7 @@ export const en: PartialDictionary = {
   'inc.invoice.block.seriesNotSetAdmin':   'An administrator must set the first invoice number first.',
   'inc.invoice.cancel.action':             'Cancel invoice',
   'inc.invoice.cancel.confirm':            'Cancel invoice',
-  'inc.invoice.cancel.description':        'The number is kept and printed as cancelled.',
+  'inc.invoice.cancel.description':        'The number stays taken. The document shows the period as cancelled.',
   'inc.invoice.cancel.reason':             'Reason',
   'inc.invoice.cancel.title':              'Cancel invoice',
   'inc.invoice.col.cash':                  'Cash',

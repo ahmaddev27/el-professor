@@ -24,7 +24,7 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 - Switching the simulator's address pre-warmer back on, staging first: reinstall the wrapper, the night-only cron line, then the flag (the steps are in [HANDOFF.md](HANDOFF.md), entry of 26.12.2026; it is off on production).
 - The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).
 - Rotating the secrets that were exposed in chat (listed in [HANDOFF.md](HANDOFF.md)).
-- Umsatzrechnungen: the title, the correction window and the number format, and the Steuerberater's confirmation of the wording, before any real invoice on production.
+- Umsatzrechnungen: the title and the correction window, and the Steuerberater's confirmation of the wording, before any real invoice on production. The document prints neither the invoice number nor the issue date (owner, 26.12.2026); § 14 Abs. 4 UStG counts both as details of an invoice, so whether the Steuerberater accepts it is open.
 - Whether a view-only support context may keep editing a subscription row.
 - The other open decisions and questions in [HANDOFF.md](HANDOFF.md), including how overlapping salary rows are merged.
 

@@ -8224,7 +8224,7 @@ export const de = {
   'inc.invoice.block.seriesNotSetAdmin':   'Ein Administrator muss zuerst die erste Rechnungsnummer festlegen.',
   'inc.invoice.cancel.action':             'Stornieren',
   'inc.invoice.cancel.confirm':            'Stornieren',
-  'inc.invoice.cancel.description':        'Die Nummer bleibt bestehen und wird als storniert gedruckt.',
+  'inc.invoice.cancel.description':        'Die Nummer bleibt vergeben. Das Dokument zeigt den Zeitraum als storniert.',
   'inc.invoice.cancel.reason':             'Grund',
   'inc.invoice.cancel.title':              'Rechnung stornieren',
   'inc.invoice.col.cash':                  'Bar',
