@@ -121,7 +121,7 @@ export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: str
     nextStep: 'Die Uhrzeit der Notiz prüfen.',
   },
   car_not_in_run: {
-    text: 'Das Fahrzeug der Notiz gehört nicht zu den Fahrzeugen dieses Laufs.',
+    text: 'Das Fahrzeug der Notiz gehört nicht zu den Fahrzeugen, mit denen dieser Monat geplant wird.',
     nextStep: 'Das Fahrzeug auf der Fahrzeuge-Seite prüfen oder in der Notiz korrigieren.',
   },
   car_out: {
