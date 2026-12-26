@@ -2,6 +2,45 @@
 
 Last updated: **26.12.2026**
 
+- **26.12.2026: the simulator's addresses are checked ahead of time from the page's own list, and the page builds that list from one shared module** (branch `fix/sim-prewarm-pool-stream`, PR #591 into `staging`; brief `design-inputs/briefs/sim-address-preparation-2026-12-26/BRIEF.md`; no migration, no `SCHEMA_EPOCH` bump, no golden moved, `FULL_MONTH_GENERATOR_VERSION` unchanged, ride output byte-identical).
+  - **Why (measured):** the gateway allows the geocoder 5 requests a second for the whole stack, so a first month in a city spends 7 to 30 minutes checking its addresses. The pre-warmer exists to do that ahead of time, and had three faults:
+    - a large city's Overpass answer (67.7 MB of JSON) killed the 256 MB worker;
+    - the wrapper stopped after the first size (65 of 65 production route lines read `rung=1200 … full=true`: `chosenForRung` over the chunks verified so far always answers `full`, and the wrapper's test computed `full` with the same function);
+    - it prepared only the mapped addresses, about 41 % (a small city) and 35 % (a large city) of the labels the page asks since #586.
+    
+    In the browser the large city's neighbour expansion took 39 to 57 s on one thread, and the list did not fit localStorage, so every visit did it again.
+  - **One shared module, `supabase/functions/_shared/sim-address-order.ts`** (pure). It is the only copy of the Overpass query (now CSV: 10.5 MB instead of 67.7 MB for the large city), its line reader (quoted fields and doubled quotes undone, the count line first, a cut answer refused), the label, `parseAddressLabel`, `labelHash`, the neighbour constants, a fast `expandWithNeighbours` and `orderForVerification` (same output byte for byte and in the same order, proven against the old code kept as test helpers), and `firstLabelsInOrder`. `addressNeighbours.ts`, `overpassPool.ts` and `travelModel.ts` use it and keep their exported names.
+  - **Browser:** the pool is asked as CSV; the city's list is kept in the simulator's IndexedDB store under `simulatedRides.pool.` (no matrix reader takes it), and the old localStorage entry is removed when met; the status line paints before the heavy step.
+  - **Pre-warmer: addresses only** (routing 40 sources takes 0.9 s cold, checking 50 addresses 10 s).
+    - `pool` answers the first 10 000 labels of the page's order (`PREWARM_LABELS`; a full month asks 6 000 to 9 000), read as a stream. The 100 000-address refusal is gone; a byte ceiling of 96 MiB stays as a guard.
+    - `geocode` checks up to 50 a call through the same `geocodeAddresses` and `createSimGeocodeCache`, and answers counts only.
+    - The `route` step, the sizes and the pairs are gone, and `notify-expiries` no longer receives `OSRM_SIM_ORIGIN`.
+    - The wrapper keeps the labels and the index of the next batch. `PROGRESS_VERSION` 2 prepares every city again that the old rule marked done, `forget()` removes the old `.pool.json` and `.kept.jsonl`, and `--rungs` is gone (the dry check `--rungs 5000` in the 19.12.2026 steps under *Waiting on the owner* no longer applies).
+  - **Host steps after the release, the owner's (nothing was changed on any host):**
+    1. Reinstall the wrapper, because a release does not ship it. Staging (from the `staging` branch):
+
+       ```
+       curl -fsSL https://raw.githubusercontent.com/ahmaddev27/el-professor/staging/deploy/sim-cache-prewarm.py -o /srv/PRO-staging/deploy/sim-cache-prewarm.py && chown root:root /srv/PRO-staging/deploy/sim-cache-prewarm.py && chmod 0755 /srv/PRO-staging/deploy/sim-cache-prewarm.py
+       ```
+
+       Production (from the `main` branch, only after the promotion to `main` is deployed):
+
+       ```
+       curl -fsSL https://raw.githubusercontent.com/ahmaddev27/el-professor/main/deploy/sim-cache-prewarm.py -o /srv/PRO/deploy/sim-cache-prewarm.py && chown root:root /srv/PRO/deploy/sim-cache-prewarm.py && chmod 0755 /srv/PRO/deploy/sim-cache-prewarm.py
+       ```
+
+    2. Let the cron line run at night only. In `/etc/cron.d/el-professor-sim-prewarm` the schedule becomes `17 20-23,0-5 * * *`, the rest of the line unchanged. Staging:
+
+       ```
+       17 20-23,0-5 * * * root nice -n 19 ionice -c3 /usr/bin/python3 -I /srv/PRO-staging/deploy/sim-cache-prewarm.py staging 2>&1 | logger -t el-professor-sim-prewarm
+       ```
+
+       Production: the same with `/srv/PRO/deploy/sim-cache-prewarm.py production`.
+    3. Set `SIM_PREWARM_ENABLED=true` in that environment's `deploy/.env`. It is off on production since 26.12.2026 10:12 CET. Order for production: release, then the wrapper, then the cron line, then the switch.
+  - **Two corrections in the same PR:**
+    - the `trip_exports` header comment in `notify-expiries` now says hourly at minute 47;
+    - the trips cron line under the 24.12.2026 entry passes the service key with `curl -K <(echo …)`, so it no longer stands in curl's argument list, where any user of the host could read it with `ps`. An installed line with `-H "Authorization: Bearer $(…)"` is replaced the same way.
+
 - **26.12.2026: CLAUDE.md split into topic files that load only when needed** (branch `docs/split-claude-md`, PR into `staging`; brief `design-inputs/briefs/claude-md-split-2026-12-26/BRIEF.md`). No product code changed.
   - **Why:** the root file was 292,605 bytes and 854 lines and went into every session and every subagent, about 80,000 tokens each time. Claude Code recommends under 200 lines and warns at 40,000 characters.
   - **What:** the detail moved word for word into 31 files under `.claude/rules/`, each opening with a `paths:` list, so Claude Code loads a topic only when a matching file is opened. The root keeps what every change needs and a table naming the topics: 166 lines, 14,419 bytes. `src/claudeMd.test.ts` keeps the root under 200 lines and 20,000 characters, each topic under 40,000, every pattern matching a file, at most 80,000 characters loaded for one file, and the table naming every topic once.
@@ -54,7 +93,7 @@ Last updated: **26.12.2026**
     3. Only on the owner's explicit yes, a new file `/etc/cron.d/el-professor-trip-exports` (root, mode 0644), the same shape as `el-professor-uber` (`SHELL=/bin/bash` and the `PATH` line first). The production line:
 
        ```
-       47 * * * * root cd /srv/PRO/deploy && tr -d '\r' < .env | grep -qx 'PROJECT_NAME=ya-mobility' && flock -n /run/lock/el-professor-trip-exports-production.lock curl -fsS -m 120 -X POST -H "Authorization: Bearer $(tr -d '\r' < /srv/PRO/deploy/.env | sed -n 's/^SERVICE_ROLE_KEY=//p')" -H 'Content-Type: application/json' -d '{"job":"trip_exports","mode":"send"}' https://api.elprofessor.eu/functions/v1/notify-expiries 2>&1 | logger -t el-professor-trip-exports
+       47 * * * * root cd /srv/PRO/deploy && tr -d '\r' < .env | grep -qx 'PROJECT_NAME=ya-mobility' && flock -n /run/lock/el-professor-trip-exports-production.lock curl -fsS -m 120 -X POST -K <(echo "header = \"Authorization: Bearer $(tr -d '\r' < /srv/PRO/deploy/.env | sed -n 's/^SERVICE_ROLE_KEY=//p')\"") -H 'Content-Type: application/json' -d '{"job":"trip_exports","mode":"send"}' https://api.elprofessor.eu/functions/v1/notify-expiries 2>&1 | logger -t el-professor-trip-exports
        ```
 
        Hourly at :47, as the safety net behind Reidey's ring (26.12.2026; it read `*/10` until then). Never a minute another `notify-expiries` job starts in: they share one worker and one memory limit. Taken on the host: every tenth minute (abrechnung), :05 (uber_pull), :15, :25, :35, :45 and :55 (uber_history), :17 (the pre-warmer).

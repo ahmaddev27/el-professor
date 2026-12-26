@@ -3,6 +3,9 @@ import type { RouteBatchAnswer } from '../../supabase/functions/_shared/travel-r
 import { haversineKm } from '../utils/simulatedRides/geo';
 import { pointKey } from '../utils/simulatedRides/travelModel';
 import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
+import { OVERPASS_URL, buildOverpassPool, readCachedOverpassPool, writeCachedOverpassPool, type StreamFetchLike } from '../utils/simulatedRides/overpassPool';
+import { firstLabelsInOrder, orderForVerification, streamChunks } from '../../supabase/functions/_shared/sim-address-order';
+import { createMemoryMatrixStore } from './matrixStore';
 import type { PoolAddress } from '../utils/simulatedRides/types';
 import type { TravelRouter } from '../utils/travelRouting/prefetch';
 import type { GeocodeClient } from './geocodeClient';
@@ -583,4 +586,125 @@ describe('house-number neighbours reach the routed pool (25.12.2026)', () => {
     expect(outcome.points.map(p => p.label)).not.toContain(far);
     expect(outcome.provenance.addressesDroppedByReason).toEqual({ moved: 1 });
   });
+});
+
+/*
+ * Mutation controls (each applied, the named tests failed, each restored):
+ *   - the job's list without the neighbours         -> "asks the geocoder exactly the job's labels ..."
+ *   - the page folds labels by seed point first (#586's defect) -> both tests below and the three of 25.12.2026
+ *   - the matrix sweep takes every key, not only `simulatedRides.matrix.` -> "the matrix cache's sweep leaves the kept list alone"
+ */
+describe('the pre-warmer prepares exactly the labels the page asks about (26.12.2026)', () => {
+  // An invented city: streets "Testweg<s>" in three postcodes, a few mapped house numbers
+  // each (some written oddly), and a geocoder that puts house n of a street at a fixed
+  // point n steps along it, so every label it is asked about has a point of its own.
+  const STEP = 0.00009;
+  const PLACE = 'Musterstadt';
+  const streetPoint = (s: number, postcode: string, n: number) => ({
+    lat: 51.1 + s * 0.0012 + n * STEP,
+    lon: 7.0 + (Number(postcode) - 99000) * 0.012,
+  });
+  const ODD = ['25a', '07', '73,75,77', '3 b'];
+
+  function cityCsv(): string {
+    let seed = 7;
+    const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const lines: string[] = [];
+    for (let s = 0; s < 70; s++) {
+      const postcode = String(99000 + (s % 3));
+      for (let k = 0; k < 5; k++) {
+        const n = 1 + Math.floor(random() * 150);
+        const at = streetPoint(s, postcode, n);
+        lines.push(['node', at.lat.toFixed(7), at.lon.toFixed(7), `Testweg${s}`, String(n), postcode, PLACE, ''].join(','));
+      }
+      if (s % 9 === 0) {
+        const odd = ODD[s % ODD.length];
+        const at = streetPoint(s, postcode, 200);
+        const field = odd.includes(',') ? `"${odd}"` : odd;
+        lines.push(['way', at.lat.toFixed(7), (at.lon + 0.0004).toFixed(7), `Testweg${s}`, field, postcode, '', ''].join(','));
+      }
+    }
+    return `${['count', '', '', '', '', '', '', String(lines.length)].join(',')}\n${lines.join('\n')}\n`;
+  }
+
+  function recordingGeocoder(real: Map<string, { lat: number; lon: number }>) {
+    const asked: string[] = [];
+    const geocoder: GeocodeClient = {
+      geocode: async batch => ({
+        ok: true,
+        dataUpdated: '2026-10-01',
+        results: batch.map(q => {
+          asked.push(q.text);
+          const known = real.get(q.text);
+          const m = /^Testweg(\d+) (\d+), (\d{5}) Musterstadt, Deutschland$/.exec(q.text);
+          const at = known ?? (m ? streetPoint(Number(m[1]), m[3], Number(m[2])) : null);
+          return at
+            ? { id: q.id, kind: 'located' as const, lat: at.lat, lon: at.lon, precision: 'exact' as const, osm: null }
+            : { id: q.id, kind: 'unlocated' as const, reason: 'not_found' as const };
+        }),
+      }),
+    };
+    return { geocoder, asked };
+  }
+
+  async function pageAndJob() {
+    const text = cityCsv();
+    const fetchFn: StreamFetchLike = async url => (url.startsWith(OVERPASS_URL)
+      ? new Response(text)
+      : new Response(JSON.stringify([{ lat: '51.12', lon: '7.05', boundingbox: ['51.0', '51.3', '6.9', '7.2'] }])));
+    // The page: the Overpass pool, its neighbours, then prepareRouting from the first rung on.
+    const raw = await buildOverpassPool(PLACE, { fetchFn });
+    const pool = expandWithNeighbours(raw.addresses);
+    const s = setup({ pool });
+    const g = recordingGeocoder(new Map(raw.addresses.map(a => [a.label, { lat: a.lat, lon: a.lon }])));
+    const deps = (): RoutingDeps => ({ ...s.deps(), geocoder: g.geocoder });
+    // The job: the same answer, read as a stream, labels only.
+    const job = await firstLabelsInOrder(streamChunks(new Response(text).body!), PLACE, 10_000);
+    if (!job.ok) throw new Error(job.reason);
+    return { raw, pool, deps, asked: g.asked, job: job.labels };
+  }
+
+  it('asks the geocoder exactly the job\'s labels, in its order, on the first rung and the next', async () => {
+    const run = await pageAndJob();
+    expect(run.raw.addresses.length).toBeGreaterThanOrEqual(300);
+    expect(run.job).toHaveLength(Math.min(10_000, run.pool.length));
+
+    const first = await prepareRouting({ pool: run.pool, base: BASE, deps: run.deps(), want: ROUTING_START_POINTS });
+    if (!first.ok) throw new Error(first.reason);
+    const firstAsked = run.asked.length;
+    expect(firstAsked).toBeGreaterThanOrEqual(ROUTING_START_POINTS);
+    expect(run.asked).toEqual(run.job.slice(0, firstAsked));
+
+    // A refused month asks for more: the next labels, in the same order, none twice.
+    const second = await prepareRouting({ pool: run.pool, base: BASE, deps: run.deps(), want: routingPointsAfterRefusal(ROUTING_START_POINTS, undefined) });
+    if (!second.ok) throw new Error(second.reason);
+    expect(run.asked.length).toBeGreaterThan(firstAsked);
+    expect(run.asked.length).toBeLessThan(run.job.length);
+    expect(run.asked).toEqual(run.job.slice(0, run.asked.length));
+    expect(new Set(run.asked).size).toBe(run.asked.length);
+  }, 60_000);
+
+  it('the list the warmer prepared until 26.12.2026 (mapped addresses only) is not that list', async () => {
+    const run = await pageAndJob();
+    const first = await prepareRouting({ pool: run.pool, base: BASE, deps: run.deps(), want: ROUTING_START_POINTS });
+    if (!first.ok) throw new Error(first.reason);
+    const old = orderForVerification(run.raw.addresses).map(a => a.label);
+    const covered = run.asked.filter(label => old.includes(label)).length;
+    expect(old.slice(0, run.asked.length)).not.toEqual(run.asked);
+    expect(covered / run.asked.length).toBeLessThan(0.5);
+  }, 60_000);
+
+  it('the matrix cache\'s sweep leaves the kept list alone', async () => {
+    const run = await pageAndJob();
+    const store = createMemoryMatrixStore();
+    await writeCachedOverpassPool(run.raw, store);
+    await store.set('simulatedRides.matrix.v1:old', '{"stale":true}');
+    const deps = { ...run.deps(), matrixStore: store };
+    const outcome = await prepareRouting({ pool: run.pool, base: BASE, deps, want: 200 });
+    if (!outcome.ok) throw new Error(outcome.reason);
+    const keys = await store.keys();
+    expect(keys).not.toContain('simulatedRides.matrix.v1:old');
+    expect(keys.some(k => k.startsWith('simulatedRides.matrix.v2:'))).toBe(true);
+    expect((await readCachedOverpassPool(PLACE, store, null, new Date()))?.addresses).toEqual(run.raw.addresses);
+  }, 60_000);
 });
