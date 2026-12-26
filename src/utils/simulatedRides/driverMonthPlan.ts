@@ -166,6 +166,18 @@ export interface DriverPlanConfig {
 /** What Uber reported for the driver in the month, as `uberImport.ts` read it. */
 export type UberDriverDetail = 'daily' | 'weekly_only' | 'none';
 
+/** A day a must-include note needs worked (owner, 26.12.2026). Absent `requiredDays` = today's plan. */
+export interface RequiredDay {
+  noteId: string;
+  /** The operating days it may fall on: one for a one-day note, several for a range (any one satisfies it). */
+  days: readonly string[];
+  /** One-day note only: the instant or stop it names; the day's window widens to +-60 minutes around it. */
+  fromMs: number | null;
+  toMs: number | null;
+  /** True for a stopping note: a stop over 120 minutes is cut out of the day, a shorter one is placed around. */
+  stop: boolean;
+}
+
 export interface DriverMonthInputs {
   year: number;
   month: number;
@@ -182,6 +194,8 @@ export interface DriverMonthInputs {
   rangeIncome?: ReadonlySet<string>;
   /** Operating days that already hold real trips, by driver UUID (section 4). */
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Days must-include notes need worked, by driver UUID. Absent: the plan is what it was. */
+  requiredDays?: ReadonlyMap<string, readonly RequiredDay[]>;
   /**
    * The run's seed. When set, the per-day minutes are varied day to day
    * (`varyDurations`) so worked days are not identical; the month's total and

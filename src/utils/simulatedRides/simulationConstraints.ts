@@ -329,6 +329,31 @@ export function noteTimeAnchors(
   return out;
 }
 
+/** A must-include stopping note's time in one driver's day: no ride runs inside it, the day stays in the plan. */
+export interface NoteStop {
+  startMs: number;
+  endMs: number;
+  noteId: string;
+  /** The run's car the note names, or null. */
+  carId: string | null;
+}
+
+/**
+ * The stops of must-include breakdown, control and accident notes with a readable,
+ * non-contradictory clock window, per driver and operating day (owner, 26.12.2026).
+ * `withTypedRides`: ids of notes that carry typed rides in this run; they keep today's
+ * behaviour and give no stop. SIGNATURE ONLY in this commit: returns no stop.
+ */
+export function noteStops(
+  _notes: ReadonlyMap<string, readonly StructuredNote[]>,
+  _cars: readonly { id: string; plate: string }[],
+  _period: { firstDay: string; lastDay: string },
+  _settings: BindingSettings,
+  _withTypedRides?: ReadonlySet<string>,
+): Map<string, Map<string, NoteStop[]>> {
+  return new Map();
+}
+
 export interface VehicleFacts {
   /** `YYYY-MM-DD`, or null/undefined when not recorded. */
   tuev_gueltig_bis?: string | null;
