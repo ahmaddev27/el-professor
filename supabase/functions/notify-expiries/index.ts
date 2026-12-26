@@ -39,8 +39,8 @@
  * `{"job":"trip_exports"}` reads the trips each company's fleet manager
  * exported in Reidey and applies them to the Fahrtenbuch
  * (`_shared/trip-exports-delivery.ts`), with the same sealed token and the same
- * two variables as the earnings pull. Its cron line is its own, every ten
- * minutes (HANDOFF.md).
+ * two variables as the earnings pull. Its cron line is its own, hourly at
+ * minute 47 (HANDOFF.md).
  *
  * `{"job":"abrechnung"}` runs the scheduled weekly Abrechnung (drivers' mails and
  * the managers' summary, `_shared/abrechnung-delivery.ts`). It is a second job
