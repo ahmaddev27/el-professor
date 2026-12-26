@@ -25,7 +25,7 @@ import {
   type DriverPlanConfig,
 } from './driverMonthPlan';
 import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange, type PeriodDay } from './period';
-import type { NoteObligation } from './noteObligations';
+import type { BoundCarCause, NoteObligation } from './noteObligations';
 import { buildNoteObligations, buildRequiredDays, isMustNote } from './noteObligationBuild';
 import { noteClockWindow } from '../noteClockWindow';
 import { NOTE_RIDE_REASON_TEXT, notesWithout, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
@@ -1918,7 +1918,7 @@ type DriverShift =
       vehicle: FullMonthVehicle;
       review: StructuredNote[];
     }
-  | { ok: false; reason: CapacityReason; /** Why the bound car was not free, when a binding was the cause. */ boundCause?: string };
+  | { ok: false; reason: CapacityReason; /** Why the bound car was not free, when a binding was the cause. */ boundCause?: BoundCarCause };
 
 /**
  * The planned driver-day's duty, or the reason there is none.
@@ -1965,7 +1965,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
   const anchored = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? []);
 
   let lastProblem: CapacityReason = 'no_vehicle_free';
-  let boundCause: string | undefined;
+  let boundCause: BoundCarCause | undefined;
   for (let attempt = 0; attempt < 12; attempt++) {
     // The first draws hold the note's times; the last are free, so a time that cannot be met never costs the duty.
     const slot = anchored.length > 0 && attempt < ANCHORED_ATTEMPTS ? anchored[rng.int(0, anchored.length - 1)] : rng.int(0, slots);
@@ -2015,7 +2015,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
 }
 
 /** Why the car a note names was not free for this window: a stable code for sheet H. */
-function boundCarCause(args: DriverShiftArgs, carId: string, startMs: number, endMs: number, gapMs: number): string {
+function boundCarCause(args: DriverShiftArgs, carId: string, startMs: number, endMs: number, gapMs: number): BoundCarCause {
   const car = args.vehicles.find(v => v.id === carId);
   if (!car) return 'not_usable_today';
   if (unavailableDuring(args.unavailability, car.id, startMs, endMs)) return 'unavailable';

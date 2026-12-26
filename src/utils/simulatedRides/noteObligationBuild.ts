@@ -66,8 +66,9 @@ export function noteDaysIn(
 }
 
 /** Real trips of `realTrips` a note links to, by trip id. */
-function linkedTripsOf(note: StructuredNote, links: ReadonlyMap<string, readonly string[]> | undefined, byId: ReadonlyMap<string, RealTrip>): RealTrip[] {
-  return (note.id ? links?.get(note.id) ?? [] : []).map(id => byId.get(id)).filter((t): t is RealTrip => t !== undefined);
+function linkedTripsOf(note: StructuredNote, links: ReadonlyMap<string, readonly string[]> | undefined, byId: ReadonlyMap<string, RealTrip>, driverId: string): RealTrip[] {
+  // The full read, and only a trip of the note's own driver (review of 26.12.2026, point 7).
+  return (note.id ? links?.get(note.id) ?? [] : []).map(id => byId.get(id)).filter((t): t is RealTrip => t !== undefined && t.driverId === driverId);
 }
 
 function stopOf(stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>, driverId: string, noteId: string): NoteStop | null {
@@ -96,7 +97,7 @@ export function buildRequiredDays(env: RequiredDaysEnv): Map<string, RequiredDay
   for (const [driverId, list] of env.notes) {
     for (const note of list) {
       if (!isMustNote(note) || env.typedNoteIds.has(note.id)) continue;
-      const { days, at } = noteDaysIn(note, env.period, env.settings, linkedTripsOf(note, env.links, byId));
+      const { days, at } = noteDaysIn(note, env.period, env.settings, linkedTripsOf(note, env.links, byId, driverId));
       if (days.length === 0) continue;
       const stop = days.length === 1 ? stopOf(env.stops, driverId, note.id) : null;
       const row: RequiredDay = {
@@ -164,7 +165,7 @@ export function buildNoteObligations(env: ObligationEnv): NoteObligation[] {
     if (!nameOf.has(driverId)) continue;
     for (const note of list) {
       if (!isMustNote(note)) continue;
-      const linked = linkedTripsOf(note, env.links, byId);
+      const linked = linkedTripsOf(note, env.links, byId, driverId);
       const { days, at } = noteDaysIn(note, env.period, env.settings, linked);
       if (days.length === 0) continue;
       out.push(obligationOf(env, { driverId, driverName: nameOf.get(driverId) ?? '', note, days, at, linked, plateOf }));
@@ -192,10 +193,10 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
   const stop = contradictory ? null : stopOf(env.stops, driverId, note.id);
   const time = stop ? { startMs: stop.startMs, endMs: stop.endMs } : !contradictory && o.at !== null ? { startMs: o.at, endMs: o.at } : null;
 
-  const realIds = new Set([
-    ...o.linked.map(t => t.tripId),
-    ...env.realTrips.filter(t => t.status !== 'declined' && t.driverId === driverId && daySet.has(t.operatingDay)).map(t => t.tripId),
-  ]);
+  // Only what reaches the book counts (`bookRealTrips`): a declined order does not (point 8).
+  const ownDay = env.realTrips.filter(t => t.driverId === driverId && daySet.has(t.operatingDay));
+  const realIds = new Set([...o.linked, ...ownDay].filter(t => t.status !== 'declined').map(t => t.tripId));
+  const onlyDeclined = realIds.size === 0 && ownDay.length > 0;
   const typed = env.typedRides.rows.filter(r => r.ride.noteId === note.id);
   const shifts = env.shifts.filter(s => s.driver.id === driverId && daySet.has(s.operatingDay));
   const onCar = plate === null ? shifts : shifts.filter(s => s.vehicle.plate === plate);
@@ -212,7 +213,7 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     ? chosen.some(s => s.startMs <= stop.startMs && stop.endMs <= (s.plannedEndMs ?? s.endMs))
     : ridesOf(env, driverId, daySet).some(r => (r.startMs as number) <= time.startMs && time.startMs <= (r.endMs as number)));
   const shape = conflict ? 'car_conflict' : carMissing ? 'car_not_in_run' : null;
-  const cause = duty ? shape : noDutyCause(env, driverId, days) ?? shape;
+  const cause = duty ? shape : onlyDeclined ? 'only_declined' : noDutyCause(env, driverId, days) ?? shape;
   const { outcome, cause: finalCause } = obligationOutcome({
     realRides: realIds.size,
     typedRides: { total: typed.length, placed: typed.filter(r => r.placed).length },

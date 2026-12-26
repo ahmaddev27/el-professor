@@ -728,7 +728,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
   // Stops (26.12.2026): the car's state between segments. Without stops none of this is read.
   const stops = [...(plan.stops ?? [])].filter(x => x.startMs < plan.plannedEndMs && x.endMs > plan.startMs).sort((a, b) => a.startMs - b.startMs);
   let stopIdx = 0;
-  let standing: PrevRide | null = null;
+  let standing = null as PrevRide | null;
   let openMs = plan.startMs;
   let afterStop = false;
 
