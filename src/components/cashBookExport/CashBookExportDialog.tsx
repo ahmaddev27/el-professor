@@ -13,10 +13,12 @@ import { cashBookFileName, cashBookPdfModel, cashBookWorkbook } from '../../util
 import { vatLine } from '../../utils/periodExport/text';
 import { excelFileName } from '../../utils/periodExport/fileName';
 import { loadLogo } from '../../utils/periodExport/logoImage';
-import { latestPreset, rangeProblem, type PeriodKind, type RangeProblem } from '../../utils/periodExport/periods';
+import { exportRangeProblem, printedRange, type ExportRangeProblem } from '../../utils/incomeExport/period';
+import { latestPreset, type PeriodKind } from '../../utils/periodExport/periods';
 import type { DateRange } from '../../utils/periodExport/types';
 import type { TranslationKey } from '../../i18n';
-import { Alert } from '../ui';
+import { rangeText } from '../incomeExport/rangeText';
+import { Alert, ltrFigureText } from '../ui';
 import ExportButtons from '../periodExport/ExportButtons';
 import PeriodExportDialog from '../periodExport/PeriodExportDialog';
 import PeriodPicker from '../periodExport/PeriodPicker';
@@ -26,10 +28,11 @@ interface Period {
   range: DateRange;
 }
 
-const PROBLEM_KEYS: Partial<Record<RangeProblem, TranslationKey>> = {
+const PROBLEM_KEYS: Record<ExportRangeProblem, TranslationKey> = {
   incomplete: 'inc.invoice.block.incomplete',
   order: 'inc.invoice.block.order',
   too_long: 'inc.invoice.block.rangeTooLong',
+  future: 'inc.export.block.future',
 };
 
 /** Today in the product's own zone, `YYYY-MM-DD`: the Kassenbuch has no correction window, so today is allowed. */
@@ -37,6 +40,8 @@ const berlinToday = (): string => new Date().toLocaleDateString('sv-SE', { timeZ
 
 interface Props {
   companyId: string;
+  /** The page's own scope; without the payouts the balance would be wrong, so nothing is exported. */
+  ledgerInScope: boolean;
   onClose: () => void;
 }
 
@@ -44,15 +49,16 @@ interface Props {
  * The Kassenbuch for a period, for the tax adviser. A Dialog, not ConfirmDialog: it stays open while it reads and
  * shows why a read failed. One failed read means no document.
  */
-export default function CashBookExportDialog({ companyId, onClose }: Props) {
+export default function CashBookExportDialog({ companyId, ledgerInScope, onClose }: Props) {
   const { t } = useTranslation();
   const company = useOptionalCompanySettings();
   const latest = useMemo(berlinToday, []);
   const [period, setPeriod] = useState<Period>(() => ({ kind: 'week', range: latestPreset('week', latest) }));
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const problem = rangeProblem(period.range, latest);
-  const problemKey = problem ? PROBLEM_KEYS[problem] : undefined;
+  const problem = exportRangeProblem(period.range, latest);
+  // A running period prints up to today: the document, the file name and the hint read this one range.
+  const { range: printed, cut } = printedRange(period.range, latest);
 
   const settings = company && !company.loading && !company.error ? company.settings : null;
   const companyName = company?.companyName ?? '';
@@ -64,11 +70,11 @@ export default function CashBookExportDialog({ companyId, onClose }: Props) {
     try {
       const head = letterheadLines(settings, companyName, vatLine) ?? [{ text: companyName, role: 'name' as const }];
       const entries = await loadCashLedger({
-        client: supabase, companyId, from: period.range.start, to: period.range.end, ledgerInScope: true,
+        client: supabase, companyId, from: printed.start, to: printed.end, ledgerInScope,
         labels: CASH_BOOK_LABELS, loadLabels: { income: 'Bargeld', belege: 'Belege', movements: 'Kassenbewegungen' },
       });
       return buildCashBookDocument({
-        entries, from: period.range.start, to: period.range.end,
+        entries, from: printed.start, to: printed.end,
         companyName: head[0].text, letterheadLines: head.slice(1).map(line => line.text),
       });
     } catch (error) {
@@ -105,10 +111,12 @@ export default function CashBookExportDialog({ companyId, onClose }: Props) {
       busy={busy}
       onClose={onClose}
     >
-      <PeriodPicker period={period} latest={latest} disabled={false} onChange={setPeriod} />
-      {problemKey ? <Alert tone="critical">{t(problemKey)}</Alert> : null}
+      <PeriodPicker period={period} latest={latest} disabled={busy} onChange={setPeriod} />
+      {cut && !problem ? <Alert tone="neutral">{t('inc.export.hint.running', { range: ltrFigureText(rangeText(printed)) })}</Alert> : null}
+      {problem ? <Alert tone="critical">{t(PROBLEM_KEYS[problem])}</Alert> : null}
+      {!ledgerInScope ? <Alert tone="caution">{t('bargeld.ledgerUnavailable')}</Alert> : null}
       {failed ? <Alert tone="critical">{t('bargeld.loadFailed')}</Alert> : null}
-      <ExportButtons disabled={!!problem} makePdf={makePdf} makeExcel={makeExcel} onBusyChange={setBusy} />
+      <ExportButtons disabled={!!problem || !ledgerInScope} makePdf={makePdf} makeExcel={makeExcel} onBusyChange={setBusy} />
     </PeriodExportDialog>
   );
 }
