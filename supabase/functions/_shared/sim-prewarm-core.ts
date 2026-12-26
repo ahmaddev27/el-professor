@@ -278,20 +278,25 @@ function position(e: OverpassElement): PrewarmPoint | null {
   return present && Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
 }
 
+/** One element's address, or null when it lacks a street, number, postcode, place or position. */
+export function addressOfElement(raw: unknown, fallbackPlace: string): PrewarmAddress | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const e = raw as OverpassElement;
+  const street = text(e.tags?.['addr:street']);
+  const number = text(e.tags?.['addr:housenumber']);
+  const postcode = text(e.tags?.['addr:postcode']);
+  const place = text(e.tags?.['addr:city']) || fallbackPlace.trim();
+  const at = position(e);
+  if (!street || !number || !postcode || !place || !at) return null;
+  return { label: `${street} ${number}, ${postcode} ${place}, Deutschland`, ...at };
+}
+
 /** The addressed places of an Overpass answer, labelled and deduped by label (`parseOverpassElements`). */
 export function parseOverpassElements(elements: readonly unknown[], fallbackPlace: string): PrewarmAddress[] {
   const seen = new Map<string, PrewarmAddress>();
   for (const raw of elements) {
-    if (typeof raw !== 'object' || raw === null) continue;
-    const e = raw as OverpassElement;
-    const street = text(e.tags?.['addr:street']);
-    const number = text(e.tags?.['addr:housenumber']);
-    const postcode = text(e.tags?.['addr:postcode']);
-    const place = text(e.tags?.['addr:city']) || fallbackPlace.trim();
-    const at = position(e);
-    if (!street || !number || !postcode || !place || !at) continue;
-    const label = `${street} ${number}, ${postcode} ${place}, Deutschland`;
-    if (!seen.has(label)) seen.set(label, { label, ...at });
+    const address = addressOfElement(raw, fallbackPlace);
+    if (address !== null && !seen.has(address.label)) seen.set(address.label, address);
   }
   return [...seen.values()];
 }

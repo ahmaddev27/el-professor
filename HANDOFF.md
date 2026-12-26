@@ -2,6 +2,24 @@
 
 Last updated: **26.12.2026**
 
+- **26.12.2026: the pre-warmer's `pool` step no longer kills the edge worker** (branch `fix/sim-prewarm-pool-stream`, PR into `staging`; no migration, no `SCHEMA_EPOCH` bump, nothing on the browser's path, no golden or generator version moved).
+  - **Cause:** `poolStep` read the whole Overpass answer with `response.json()`; for a large city the body, its parsed objects and the pool together passed the worker's 256 MB (`memoryLimitMb`) and every hour the worker was killed, which stops every function for some seconds.
+  - **Fix:** `_shared/sim-prewarm-stream.ts` (pure, no Deno import) reads the answer as a stream and hands each element to `addressOfElement`, keeping label and point only. An answer over `OVERPASS_MAX_BYTES` (64 MiB) **or over `PREWARM_MAX_POOL_ADDRESSES` (100 000 distinct addresses, about 63 MiB of pool heap; refused, never truncated, so the pool and its order stay the browser's)** is refused as `pool_too_large` (reasons beside both constants); the wrapper parks that city like `refused` (re-asked after `RECHECK_DAYS`), and the log line says `refused=pool_too_large` with the city tag and no name. Measured on 300 000 invented addresses (a 54 MiB answer), outside the test runner: peak RSS 564 MiB with `response.json()`, 355 MiB streamed (the pool itself is about 190 MiB of heap).
+  - **`deploy/sim-cache-prewarm.py` changed, and it is a HOST file: a release does not ship it.** Install the new copy again by hand, as root. Staging (from the `staging` branch):
+
+    ```
+    curl -fsSL https://raw.githubusercontent.com/ahmaddev27/el-professor/staging/deploy/sim-cache-prewarm.py -o /srv/PRO-staging/deploy/sim-cache-prewarm.py && chown root:root /srv/PRO-staging/deploy/sim-cache-prewarm.py && chmod 0755 /srv/PRO-staging/deploy/sim-cache-prewarm.py
+    ```
+
+    Production (from the `main` branch, only after the promotion to `main` is deployed):
+
+    ```
+    curl -fsSL https://raw.githubusercontent.com/ahmaddev27/el-professor/main/deploy/sim-cache-prewarm.py -o /srv/PRO/deploy/sim-cache-prewarm.py && chown root:root /srv/PRO/deploy/sim-cache-prewarm.py && chmod 0755 /srv/PRO/deploy/sim-cache-prewarm.py
+    ```
+
+    **Order for production: release, then install the wrapper, then set `SIM_PREWARM_ENABLED=true`.** The pre-warmer is OFF now, so nothing runs in between. The cron line stays as it is.
+  - **The switch `SIM_PREWARM_ENABLED` in `deploy/.env` is the steerer's step after release**, not ours; nothing was changed on any host.
+
 - **26.12.2026: CLAUDE.md split into topic files that load only when needed** (branch `docs/split-claude-md`, PR into `staging`; brief `design-inputs/briefs/claude-md-split-2026-12-26/BRIEF.md`). No product code changed.
   - **Why:** the root file was 292,605 bytes and 854 lines and went into every session and every subagent, about 80,000 tokens each time. Claude Code recommends under 200 lines and warns at 40,000 characters.
   - **What:** the detail moved word for word into 31 files under `.claude/rules/`, each opening with a `paths:` list, so Claude Code loads a topic only when a matching file is opened. The root keeps what every change needs and a table naming the topics: 166 lines, 14,419 bytes. `src/claudeMd.test.ts` keeps the root under 200 lines and 20,000 characters, each topic under 40,000, every pattern matching a file, at most 80,000 characters loaded for one file, and the table naming every topic once.

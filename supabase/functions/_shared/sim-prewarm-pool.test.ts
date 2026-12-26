@@ -7,6 +7,7 @@ import {
   PREWARM_MIN_POOL,
 } from './sim-prewarm-core.ts';
 import { poolStep, PREWARM_USER_AGENT } from './sim-prewarm-steps.ts';
+import { OVERPASS_MAX_BYTES, PREWARM_MAX_POOL_ADDRESSES } from './sim-prewarm-stream.ts';
 
 /*
  * The pool step asks what the browser asks (one Nominatim search for the city's box,
@@ -19,6 +20,8 @@ import { poolStep, PREWARM_USER_AGENT } from './sim-prewarm-steps.ts';
  *   - poolStep sending no User-Agent                 -> "names itself to the public services"
  *   - poolStep accepting a pool under the minimum    -> "refuses a city the browser refuses"
  *   - poolStep ignoring Overpass's remark            -> "defers a city when a public service does not answer"
+ *   - the address-count cap never applied            -> "refuses cap+1 distinct addresses as pool_too_large, and takes cap"
+ *   - poolStep reading an answer of any size         -> "refuses an answer over the size limit as pool_too_large"
  */
 
 const json = (status: number, body: unknown) =>
@@ -45,7 +48,39 @@ function services(answer: { search?: Response | Error; overpass?: Response | Err
   return { fetchFn, calls };
 }
 
+/** An Overpass-shaped body a little over the limit, made of a few repeated chunks, never whole in memory. */
+function oversizedAnswer(): Response {
+  const head = new TextEncoder().encode('{"elements":[');
+  const filler = new TextEncoder().encode(`${JSON.stringify(elements(1)[0])},`.repeat(2000));
+  let sent = -1;
+  const total = Math.ceil(OVERPASS_MAX_BYTES / filler.byteLength) + 2;
+  return new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent < 0) controller.enqueue(head);
+      else if (sent < total) controller.enqueue(filler);
+      else controller.close();
+      sent += 1;
+    },
+  }), { status: 200 });
+}
+
 describe('poolStep', () => {
+  it('refuses cap+1 distinct addresses as pool_too_large, and takes cap', async () => {
+    const distinct = (n: number) => Array.from({ length: n }, (_, i) => ({
+      type: 'node', lat: 50 + i * 1e-5, lon: 7 + i * 1e-5,
+      tags: { 'addr:street': 'Testweg', 'addr:housenumber': String(i), 'addr:postcode': '10000' },
+    }));
+    const at = await poolStep('Teststadt', { fetchFn: services({ search: json(200, [BOX]), overpass: json(200, { elements: distinct(PREWARM_MAX_POOL_ADDRESSES) }) }).fetchFn });
+    expect(at.ok).toBe(true);
+    const over = await poolStep('Teststadt', { fetchFn: services({ search: json(200, [BOX]), overpass: json(200, { elements: distinct(PREWARM_MAX_POOL_ADDRESSES + 1) }) }).fetchFn });
+    expect(over).toEqual({ ok: false, reason: 'pool_too_large' });
+  }, 60_000);
+
+  it('refuses an answer over the size limit as pool_too_large, with no found count', async () => {
+    const { fetchFn } = services({ search: json(200, [BOX]), overpass: oversizedAnswer() });
+    expect(await poolStep('Teststadt', { fetchFn })).toEqual({ ok: false, reason: 'pool_too_large' });
+  }, 30_000);
+
   it('asks the browser\'s two questions and orders the pool as the browser does', async () => {
     const raw = elements(400);
     const { fetchFn, calls } = services({ search: json(200, [BOX]), overpass: json(200, { elements: raw }) });
