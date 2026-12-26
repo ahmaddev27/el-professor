@@ -114,7 +114,11 @@ const stamp = (ms: number | null): string => (ms === null ? '' : formatStamp(ms,
 export const isRealDeclined = (t: RealTrip): boolean => t.status === 'declined';
 
 const realTrips = (result: FullMonthResult): RealTrip[] => result.realTrips?.trips ?? [];
-const bookRealTrips = (result: FullMonthResult): RealTrip[] => realTrips(result).filter(t => !isRealDeclined(t));
+/**
+ * The real trips a book carries: every real trip of the read except declined orders. The one rule for the
+ * Monatsabschluss, the downloaded Fahrtenbuch (IMPORTIERT rows) and the screen's count (brief 26.12.2026, D1).
+ */
+export const bookRealTrips = (result: FullMonthResult): RealTrip[] => realTrips(result).filter(t => !isRealDeclined(t));
 const realCompleted = (t: RealTrip): boolean => !t.canceled && t.status !== 'cancelled' && !isRealDeclined(t);
 
 function legsByShift(result: FullMonthResult): Map<string, RepositioningLeg[]> {
