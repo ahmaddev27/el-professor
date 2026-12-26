@@ -28,8 +28,7 @@ export const SIMULATED_NOTICE =
 
 /**
  * The second notice row of a book that carries real rides (26.12.2026): written under SIMULATED_NOTICE only
- * when IMPORTIERT rows exist. It is a sign of its own for the import guard, so a file whose first notice row
- * was deleted and whose label column was removed is still refused while this row stands.
+ * when IMPORTIERT rows exist. It is a sign of its own for the import guard: either sign alone is enough for the refusal.
  */
 export const REAL_ROWS_NOTICE =
   'Zeilen mit IMPORTIERT sind echte, importierte Fahrten und unverändert übernommen. Alle Zeilen mit SIMULIERT sind erzeugt.';
@@ -103,10 +102,8 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
  * Whether a workbook handed to the REAL Fahrtenbuch import says it is simulated.
  *
  * A simulated file must never be taken in as a real one, however it got there:
- * a Fahrtenbuch is a statutory record. Three independent signs, any of which
- * refuses the file, so removing one (renaming the notice sheet, deleting the
- * label column of a copied sheet) is not enough to launder it. Removing two of them is: the notice row(s) AND the label
- * column together leave a sheet that cannot be told from a real export, and nothing here catches it (importGuard.test.ts pins that). The Fahrtenbuch
+ * a Fahrtenbuch is a statutory record. Three independent signs, and any one
+ * of them alone is enough for the refusal. The Fahrtenbuch
  * report itself writes the last two only (its sheet is `Sheet1`, 07.12.2026):
  *  - a sheet named `SIMULIERT`;
  *  - in the sheet that will be read, a `Kennzeichnung` header cell with a

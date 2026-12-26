@@ -171,6 +171,8 @@ export interface RequiredDay {
   noteId: string;
   /** The operating days it may fall on: one for a one-day note, several for a range (any one satisfies it). */
   days: readonly string[];
+  /** The note's own dates name one day, whatever is left of them in the month; absent reads as `days.length === 1`. */
+  oneDay?: boolean;
   /** One-day note only: the instant or stop it names; the day's window widens to +-60 minutes around it. */
   fromMs: number | null;
   toMs: number | null;
@@ -196,6 +198,8 @@ export interface DriverMonthInputs {
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Days must-include notes need worked, by driver UUID. Absent: the plan is what it was. */
   requiredDays?: ReadonlyMap<string, readonly RequiredDay[]>;
+  /** This driver's stops by the day they begin (a stop reaching into another operating day is kept free there too). */
+  stopSpans?: ReadonlyMap<string, readonly { startMs: number; endMs: number }[]>;
   /**
    * The run's seed. When set, the per-day minutes are varied day to day
    * (`varyDurations`) so worked days are not identical; the month's total and
@@ -484,6 +488,9 @@ export const LONG_STOP_MINUTES = 120;
 /** A required instant widens its day's window by this much each side, cut to the operating day. */
 const REQUIRED_MARGIN_MS = 60 * 60_000;
 
+/** One day by the note's own dates (point 8 of the review of 26.12.2026). */
+const isOneDay = (r: RequiredDay): boolean => r.oneDay ?? r.days.length === 1;
+
 const isLongStop = (r: RequiredDay): boolean =>
   r.stop && r.fromMs !== null && r.toMs !== null && r.toMs - r.fromMs > LONG_STOP_MINUTES * 60_000;
 
@@ -550,9 +557,9 @@ export function raiseStopDays(
   minutes: readonly number[], dates: readonly string[], caps: readonly number[], required: readonly RequiredDay[],
 ): number[] {
   const out = [...minutes];
-  const keep = new Set(required.filter(r => r.days.length === 1).map(r => r.days[0]));
+  const keep = new Set(required.filter(r => r.days.length === 1 && isOneDay(r)).map(r => r.days[0]));
   for (const r of required) {
-    if (!r.stop || isLongStop(r) || r.fromMs === null || r.toMs === null || r.days.length !== 1) continue;
+    if (!r.stop || isLongStop(r) || r.fromMs === null || r.toMs === null || r.days.length !== 1 || !isOneDay(r)) continue;
     const j = dates.indexOf(r.days[0]);
     if (j < 0) continue;
     let need = Math.min(Math.ceil((r.toMs - r.fromMs) / 60_000) + 60, caps[j]) - out[j];
@@ -756,7 +763,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
       blockingNote: null, reviewNotes: [],
     };
     const allowed = config.allowedWeekdays;
-    const requiredHere = required.filter(r => r.days.length === 1 && r.days[0] === w.date);
+    const requiredHere = required.filter(r => r.days.length === 1 && isOneDay(r) && r.days[0] === w.date);
     // A one-day must-include note opens its weekday (owner, 26.12.2026); a range opens none.
     if (allowed && allowed.length > 0 && !allowed.includes(isoWeekday) && requiredHere.length === 0) return { ...day, status: 'weekday_not_allowed' };
     if (realDays?.has(w.date)) {
@@ -782,7 +789,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     }
     // A stop over two hours leaves the day on either side of it; when that leaves less than a
     // shift the window stays whole and the placement reports it (a note never empties its day).
-    const longStops = requiredHere.filter(isLongStop).map(r => ({ start: r.fromMs!, end: r.toMs! }));
+    // A stop that began on another operating day is cut out of this one whatever its length: it is kept free here too (review 26.12.2026, point 16).
+    const reaching = [...(inputs.stopSpans?.entries() ?? [])].filter(([startDay]) => startDay !== w.date)
+      .flatMap(([, list]) => list).filter(x => x.startMs < end && x.endMs > start).map(x => ({ start: x.startMs, end: x.endMs }));
+    const longStops = [...requiredHere.filter(isLongStop).map(r => ({ start: r.fromMs!, end: r.toMs! })), ...reaching]
+      .filter((x, i, all) => all.findIndex(y => y.start === x.start && y.end === x.end) === i);
     if (longStops.length > 0) {
       const free = freeStretch(start, end, longStops);
       if (free && Math.floor((free.end - free.start) / 60_000) >= MIN_DAY_MINUTES) ({ start, end } = free);

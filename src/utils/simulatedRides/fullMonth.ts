@@ -47,6 +47,8 @@ import { resolveSettings, type SettingsProblem, type SimulationTenantSettings } 
 import { routeChecks, summariseRouteChecks, type RouteCheck, type RouteCheckSummary } from './routeCheck';
 import {
   blocksInSimulation,
+  markNotesWithTypedRides,
+  stopsTouching,
   clipNotesToPeriod,
   collapseDecisions,
   isRejectedNote,
@@ -894,9 +896,10 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const realRead = input.realTrips ? realTripsInRange(input.realTrips, range) : undefined;
   // What the simulator judges against. The log (sheet H) keeps the originals, so
   // a reader sees the note's real dates.
-  const notesInPeriod = period.length > 0
+  const typedNoteIds = new Set((input.noteRides ?? []).map(r => r.noteId));
+  const notesInPeriod = markNotesWithTypedRides(period.length > 0
     ? clipNotesToPeriod(input.driverNotesMap, period[0].day, period[period.length - 1].day)
-    : input.driverNotesMap;
+    : input.driverNotesMap, typedNoteIds) as Map<string, StructuredNote[]>;
   const accepted: ShiftDecision[] = [];
   const scheduling: SchedulingRecord[] = [];
   const month: GeneratedMonth = { shifts: [], rides: [], droppedShifts: 0 };
@@ -928,7 +931,6 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const rangeIncome = new Set(range ? input.drivers.filter(d => hasRangeIncome(input.uber, d)).map(d => d.id) : []);
   // Must-include notes (owner, 26.12.2026): the stops of the stopping ones, and the days each note needs worked.
   // A note carrying typed rides keeps today's behaviour completely. With none of either, nothing below is added.
-  const typedNoteIds = new Set((input.noteRides ?? []).map(r => r.noteId));
   const noteDayEnv = {
     notes: notesInPeriod,
     period: { firstDay: period[0]?.day ?? '', lastDay: period[period.length - 1]?.day ?? '' },
@@ -942,6 +944,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     : new Map<string, Map<string, NoteStop[]>>();
   const requiredOf = period.length > 0 ? buildRequiredDays({ ...noteDayEnv, stops: stopsOf }) : new Map();
   const driverPlans = input.drivers.map(d => planDriverMonth(planConfigOf(d), {
+    ...(stopsOf.has(d.id) ? { stopSpans: stopsOf.get(d.id) } : {}),
     seed: input.seed,
     year: input.year,
     month: input.month,
@@ -1102,6 +1105,9 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     // take that car first. The shuffle above has already consumed the month's random
     // stream, and a stable partition consumes none: a month with no binding is the
     // month it was.
+    // A day holding his real rides is not a failure to plan: his rides stand in the book (the owner's case).
+    const hasRealTripsOn = (driverId: string, date: string): boolean =>
+      planByDriver.get(driverId)?.days.find(d => d.date === date)?.status === 'real_trips';
     const boundOf = (driverId: string): VehicleBinding | undefined => binds.bindings.get(driverId)?.get(day.day);
     if (planned.some(p => boundOf(p.driver.id))) {
       const bound = planned.filter(p => boundOf(p.driver.id));
@@ -1110,12 +1116,14 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     for (const [driverId, days] of binds.bindings) {
       const binding = days.get(day.day);
       if (!binding || planned.some(p => p.driver.id === driverId) || noteDrivers.has(driverId) || !driverById.has(driverId)) continue;
+      if (hasRealTripsOn(driverId, day.day)) continue;
       // His own plan gives him no duty today: a note never invents one.
       bindingReviews.push({ kind: 'vehicle_bound_no_duty', driverId, day: day.day, binding, cause: noDutyCause(driverId, day.day) });
     }
     for (const [driverId, days] of anchorsOf) {
       const list = days.get(day.day);
       if (!list || planned.some(p => p.driver.id === driverId) || noteDrivers.has(driverId) || !driverById.has(driverId)) continue;
+      if (hasRealTripsOn(driverId, day.day)) continue;
       // A time on the note's car is the binding's row above; a time on a note with no car is reported here.
       for (const anchor of list) {
         if (anchor.carId === null) timeReviews.push({ driverId, day: day.day, anchor, window: null, cause: noDutyCause(driverId, day.day) });
@@ -1165,7 +1173,9 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
         refusals,
         shiftId: `S${nextShift}`,
         anchors: anchors.map(a => a.at),
-        stops: (stopsOf.get(driver.id)?.get(day.day) ?? []).filter(x => x.carId === null || x.carId === binding?.carId),
+        // A stop is the driver's, not the car's: every stop of the driver and day, whatever car the notes name.
+        stops: stopsOf.get(driver.id)?.get(day.day) ?? [],
+        keepClear: stopsTouching(stopsOf.get(driver.id), plan.windowStartMs ?? 0, plan.windowEndMs ?? 0),
         nextInstantMs: nextRequiredInstant(requiredOf.get(driver.id), period[period.indexOf(day) + 1]?.day),
       });
       if (!placed.ok) {
@@ -1351,7 +1361,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const bindingRows = vehicleBindingRows(binds.conflicts, bindingReviews, driverById);
   const timeRows = noteTimeRows(timeReviews, driverById, clock);
   const noteRideRows = noteRideDecisionRows(noteMonth.report);
-  const mustNoteRows = [...noteStopRows(stopsOf, driverById), ...contradictoryTimeRows(notesInPeriod, noteDayEnv.period, driverById)];
+  const mustNoteRows = [...noteStopRows(stopsOf, driverById, noteDayEnv.period.firstDay), ...contradictoryTimeRows(notesInPeriod, noteDayEnv.period, driverById)];
   const constraints = [...eventRows, ...conflicts, ...bindingRows, ...timeRows, ...noteRideRows, ...mustNoteRows];
 
   const days = summariseDays(period, month, refusals, settings);
@@ -1669,11 +1679,14 @@ function vehicleBindingRows(
 function noteStopRows(
   stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>,
   drivers: ReadonlyMap<string, FullMonthDriver>,
+  firstDay: string,
 ): ConstraintDecision[] {
   const out: ConstraintDecision[] = [];
   for (const [driverId, days] of stops) {
     if (!drivers.has(driverId)) continue;
     for (const [day, list] of days) {
+      // A stop that began before the period is kept free inside it and has no row of its own.
+      if (day < firstDay) continue;
       for (const stop of list) {
         out.push(noteReviewRow(drivers, 'note_stop', 'Pflichtnotiz mit Uhrzeit: Halt', driverId, day, stop.noteId,
           'Pflichtnotiz: keine Fahrt in dieser Zeit, der Tag bleibt im Plan'));
@@ -1700,7 +1713,9 @@ function contradictoryTimeRows(
       const day = (note.start_date ?? note.note_date ?? '').slice(0, 10);
       if (day < period.firstDay || day > period.lastDay) continue;
       out.push(noteReviewRow(drivers, 'note_time_contradictory', 'Notiz mit widersprüchlicher Uhrzeit', driverId, day, note.id,
-        'Die Uhrzeit der Notiz ist widersprüchlich (Ende vor Beginn) und wurde nicht verwendet - die Notiz bindet nur Tag und Fahrzeug, bitte in der Notiz korrigieren'));
+        isMustNote(note)
+          ? 'Die Uhrzeit der Notiz ist widersprüchlich (Ende vor Beginn) und wurde nicht verwendet - die Notiz bindet nur Tag und Fahrzeug, bitte in der Notiz korrigieren'
+          : 'Die Uhrzeit der Notiz ist widersprüchlich (Beginn, Ende) und wurde nicht verwendet; die Notiz sperrt nichts.'));
     }
   }
   return out;
@@ -1891,7 +1906,10 @@ interface DriverShiftArgs {
    */
   anchors?: readonly number[];
   /** The driver's must-include stops today (26.12.2026): no ride and no empty drive runs inside one. */
+  /** The stops that begin on this operating day: the duty is placed to hold them. */
   stops?: readonly NoteStop[];
+  /** Every stop that touches the day's window, the own ones included: no ride or drive runs inside any of them. */
+  keepClear?: readonly NoteStop[];
   /** The earliest instant the driver's must-include notes name on the next operating day, if any. */
   nextInstantMs?: number;
 }
@@ -1958,62 +1976,73 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
   // The evening before a required instant or stop: first try to end early enough that the rest rule
   // leaves the note's time to him; when that leaves no room, place the duty as it always was.
   const pulledEnd = args.nextInstantMs === undefined ? Infinity : args.nextInstantMs - NEXT_DAY_LEAD_MS - restMs;
-  const latestEnd = pulledEnd < baseLatestEnd && earliest <= pulledEnd - lengthMs ? pulledEnd : baseLatestEnd;
-  const latestStart = latestEnd - lengthMs;
-  if (earliest > latestStart) return refuse('driver_resting');
-  const slots = Math.floor((latestStart - earliest) / QUARTER_MS);
+  const pulls = pulledEnd < baseLatestEnd && earliest <= pulledEnd - lengthMs;
   const vehicleGap = opts.minVehicleGapMinutes * 60_000;
-  // Empty without a note's time, and then every draw below is the one it always was.
-  const anchored = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? []);
 
-  let lastProblem: CapacityReason = 'no_vehicle_free';
-  let boundCause: BoundCarCause | undefined;
-  for (let attempt = 0; attempt < 12; attempt++) {
-    // The first draws hold the note's times; the last are free, so a time that cannot be met never costs the duty.
-    const slot = anchored.length > 0 && attempt < ANCHORED_ATTEMPTS ? anchored[rng.int(0, anchored.length - 1)] : rng.int(0, slots);
-    const startMs = earliest + slot * QUARTER_MS;
-    const endMs = startMs + lengthMs;
-    // The plan cut the window around every confirmed note already; asked again
-    // so a note the plan missed blocks here rather than in the read-back.
-    const verdict = noteVerdict(driver.id, startMs, endMs, args.notes);
-    if (verdict.blocking) {
-      refusals.push({
-        day: day.day, reason: 'driver_blocked_by_note', driverId: driver.id, noteType: verdict.blocking.note_type, noteId: verdict.blocking.id,
-      });
-      lastProblem = 'driver_blocked_by_note';
-      continue;
-    }
-    let free = args.vehicles.filter(v => (args.shiftsOn.get(v.plate) ?? 0) < args.shiftsPerVehicleDay
-      && !clash(args.vehicleBusy.get(v.plate), startMs, endMs, vehicleGap)
-      && !unavailableDuring(args.unavailability, v.id, startMs, endMs));
-    if (args.binding) {
-      // No silent fallback: the bound car or no shift at all.
-      free = free.filter(v => v.id === args.binding!.carId);
+  type Tried = { kind: 'resting' } | { kind: 'ok'; shift: DriverShift } | { kind: 'failed'; lastProblem: CapacityReason; boundCause?: BoundCarCause };
+  // The twelve draws of one window. A duty is never lost through the pull: when the pulled window has room but
+  // places nothing (the only car is out, every draw meets a clash), the same draws are made in the normal one.
+  const tryWindow = (latestEnd: number): Tried => {
+    const latestStart = latestEnd - lengthMs;
+    if (earliest > latestStart) return { kind: 'resting' };
+    const slots = Math.floor((latestStart - earliest) / QUARTER_MS);
+    // Empty without a note's time, and then every draw below is the one it always was.
+    const anchored = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? []);
+    let lastProblem: CapacityReason = 'no_vehicle_free';
+    let boundCause: BoundCarCause | undefined;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      // The first draws hold the note's times; the last are free, so a time that cannot be met never costs the duty.
+      const slot = anchored.length > 0 && attempt < ANCHORED_ATTEMPTS ? anchored[rng.int(0, anchored.length - 1)] : rng.int(0, slots);
+      const startMs = earliest + slot * QUARTER_MS;
+      const endMs = startMs + lengthMs;
+      // The plan cut the window around every confirmed note already; asked again
+      // so a note the plan missed blocks here rather than in the read-back.
+      const verdict = noteVerdict(driver.id, startMs, endMs, args.notes);
+      if (verdict.blocking) {
+        refusals.push({
+          day: day.day, reason: 'driver_blocked_by_note', driverId: driver.id, noteType: verdict.blocking.note_type, noteId: verdict.blocking.id,
+        });
+        lastProblem = 'driver_blocked_by_note';
+        continue;
+      }
+      let free = args.vehicles.filter(v => (args.shiftsOn.get(v.plate) ?? 0) < args.shiftsPerVehicleDay
+        && !clash(args.vehicleBusy.get(v.plate), startMs, endMs, vehicleGap)
+        && !unavailableDuring(args.unavailability, v.id, startMs, endMs));
+      if (args.binding) {
+        // No silent fallback: the bound car or no shift at all.
+        free = free.filter(v => v.id === args.binding!.carId);
+        if (free.length === 0) {
+          boundCause = boundCarCause(args, args.binding.carId, startMs, endMs, vehicleGap);
+          lastProblem = 'no_vehicle_free';
+          continue;
+        }
+      }
       if (free.length === 0) {
-        boundCause = boundCarCause(args, args.binding.carId, startMs, endMs, vehicleGap);
         lastProblem = 'no_vehicle_free';
         continue;
       }
+      const vehicle = rng.pick(free);
+      const parts = runDuty(args, vehicle, startMs, plan.plannedMinutes);
+      if (!parts) {
+        refusals.push({ day: day.day, reason: 'shift_produced_no_ride', plate: vehicle.plate, driverId: driver.id });
+        lastProblem = 'shift_produced_no_ride';
+        continue;
+      }
+      args.vehicleBusy.set(vehicle.plate, [...(args.vehicleBusy.get(vehicle.plate) ?? []), { start: startMs, end: endMs }]);
+      args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + 1);
+      args.driverLastEnd.set(driver.id, endMs);
+      return { kind: 'ok', shift: { ok: true, parts, vehicle, review: verdict.review } };
     }
-    if (free.length === 0) {
-      lastProblem = 'no_vehicle_free';
-      continue;
-    }
-    const vehicle = rng.pick(free);
-    const parts = runDuty(args, vehicle, startMs, plan.plannedMinutes);
-    if (!parts) {
-      refusals.push({ day: day.day, reason: 'shift_produced_no_ride', plate: vehicle.plate, driverId: driver.id });
-      lastProblem = 'shift_produced_no_ride';
-      continue;
-    }
-    args.vehicleBusy.set(vehicle.plate, [...(args.vehicleBusy.get(vehicle.plate) ?? []), { start: startMs, end: endMs }]);
-    args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + 1);
-    args.driverLastEnd.set(driver.id, endMs);
-    return { ok: true, parts, vehicle, review: verdict.review };
-  }
-  if (lastProblem !== 'no_vehicle_free') return { ok: false, reason: lastProblem };
+    return { kind: 'failed', lastProblem, ...(boundCause ? { boundCause } : {}) };
+  };
+
+  let tried: Tried = pulls ? tryWindow(pulledEnd) : { kind: 'failed', lastProblem: 'no_vehicle_free' };
+  if (tried.kind !== 'ok') tried = tryWindow(baseLatestEnd);
+  if (tried.kind === 'ok') return tried.shift;
+  if (tried.kind === 'resting') return refuse('driver_resting');
+  if (tried.lastProblem !== 'no_vehicle_free') return { ok: false, reason: tried.lastProblem };
   refuse('no_vehicle_free');
-  return boundCause ? { ok: false, reason: 'no_vehicle_free', boundCause } : { ok: false, reason: 'no_vehicle_free' };
+  return tried.boundCause ? { ok: false, reason: 'no_vehicle_free', boundCause: tried.boundCause } : { ok: false, reason: 'no_vehicle_free' };
 }
 
 /** Why the car a note names was not free for this window: a stable code for sheet H. */
@@ -2090,7 +2119,7 @@ function anchoredSlots(
  * the base), best score first: only the best ones are returned, empty when no start holds them all.
  */
 function stopSlots(stops: readonly NoteStop[], earliest: number, slots: number, minutes: number, returnToBase: boolean): number[] {
-  let best = 0;
+  let best = -1;
   let out: number[] = [];
   for (let k = 0; k <= slots; k++) {
     const parts = dutyParts(earliest + k * QUARTER_MS, minutes);
@@ -2103,7 +2132,7 @@ function stopSlots(stops: readonly NoteStop[], earliest: number, slots: number, 
     if (score > best) {
       best = score;
       out = [k];
-    } else if (score > 0 && score === best) {
+    } else if (score >= 0 && score === best) {
       out.push(k);
     }
   }
@@ -2120,7 +2149,7 @@ function runDuty(
   const { ctx, day, driver } = args;
   const place = (shiftId: string, from: number, until: number, extra: Partial<PlannedShift>, shiftExtra: Partial<SimShift>): PlacedPart | null => {
     const rideAtMs = (args.anchors ?? []).filter(at => from <= at && at <= until);
-    const inPart = (args.stops ?? []).filter(x => x.startMs < until && x.endMs > from).map(x => ({ startMs: x.startMs, endMs: x.endMs }));
+    const inPart = (args.keepClear ?? args.stops ?? []).filter(x => x.startMs < until && x.endMs > from).map(x => ({ startMs: x.startMs, endMs: x.endMs }));
     const planned: PlannedShift = {
       vehicle, startMs: from, plannedEndMs: until, operatingDay: day.day, ...extra,
       ...(rideAtMs.length > 0 ? { rideAtMs } : {}),

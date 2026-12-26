@@ -150,13 +150,24 @@ describe('placing a duty around a note\'s time', () => {
   });
 
   it('a time on a day the driver has no duty is reported, and no duty is made up', () => {
-    const saturday = blitzer('2026-09-05', '12:00');
-    const r = run(notesOf(saturday));
-    expect(shiftsOn(r, ID_A, '2026-09-05')).toEqual([]);
+    // A driver's sick note closes the day for good; a must-include note opens a closed weekday, never an absence.
+    const day = '2026-09-14';
+    const sick = blitzer(day, '12:00', { note_type: 'sick', note_planning_behavior: 'exclude_from_plan', is_full_day: true, ride_start_at: null });
+    const timed = blitzer(day, '12:00');
+    const r = run(notesOf(sick, timed));
+    expect(shiftsOn(r, ID_A, day)).toEqual([]);
     const rows = rowsOf(r, 'note_time_not_covered');
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ noteId: saturday.id, effect: 'human_review' });
+    expect(rows[0]).toMatchObject({ noteId: timed.id, effect: 'human_review' });
     expect(rows[0].reason).toContain('keine simulierte Schicht');
+  });
+
+  it('a one-day note on a closed weekday opens it, and its time is held (brief 26.12.2026)', () => {
+    const saturday = blitzer('2026-09-05', '12:00');
+    const r = run(notesOf(saturday));
+    expect(shiftsOn(r, ID_A, '2026-09-05').length).toBeGreaterThan(0);
+    expect(runsAt(r, ID_A, saturday.ride_start_at as string)).not.toHaveLength(0);
+    expect(rowsOf(r, 'note_time_not_covered')).toEqual([]);
   });
 });
 

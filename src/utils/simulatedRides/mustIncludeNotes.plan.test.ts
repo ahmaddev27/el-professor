@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { chooseDays, planDriverMonth, raiseStopDays, type DriverMonthInputs, type DriverPlanConfig, type RequiredDay } from './driverMonthPlan';
-import { blocksInSimulation, noteStops, noteVerdict, stopRunInto, noteTimeAnchors, vehicleBindings } from './simulationConstraints';
+import { blocksInSimulation, markNotesWithTypedRides, noteStops, noteVerdict, stopRunInto, noteTimeAnchors, vehicleBindings } from './simulationConstraints';
 
 const SETTINGS = { timeZone: 'Europe/Berlin', operatingDayStartHour: 4 };
 const ID = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -156,9 +156,48 @@ describe('must-include notes: the plan (owner, 26.12.2026)', () => {
 
   it('9: a ride typed on one note may not run into the must-include stop of another note', () => {
     const stop = note({ id: 'n-stop' });
-    const hit = stopRunInto(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notesOf(stop), SETTINGS, new Set(), 'n-typed');
+    const hit = stopRunInto(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notesOf(stop), SETTINGS, 'n-typed');
     expect(hit).toBe('n-stop');
-    expect(stopRunInto(ID, at('2026-09-09', 14, 0), at('2026-09-09', 15, 0), notesOf(stop), SETTINGS, new Set(), 'n-typed')).toBeNull();
-    expect(stopRunInto(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notesOf(stop), SETTINGS, new Set(['n-stop']), 'n-typed')).toBeNull();
+    expect(stopRunInto(ID, at('2026-09-09', 14, 0), at('2026-09-09', 15, 0), notesOf(stop), SETTINGS, 'n-typed')).toBeNull();
+    expect(stopRunInto(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notesOf(stop), SETTINGS, 'n-stop')).toBeNull(); // its own note
   });
 });
+
+describe('review of 26.12.2026, engine round 2 (points 3, 4, 8, 9)', () => {
+  it('3: a must-include stopping note that carries typed rides still blocks its driver; without typed rides it does not', () => {
+    const n = note({ id: 'n-typed' });
+    expect(blocksInSimulation(n)).toBe(false);
+    const marked = markNotesWithTypedRides(notesOf(n), new Set(['n-typed'])).get(ID)![0];
+    expect(blocksInSimulation(marked)).toBe(true);
+    // another note's typed ride inside the window is refused, the note's own is not
+    const notes = markNotesWithTypedRides(notesOf(n), new Set(['n-typed']));
+    expect(stopRunInto(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notes, SETTINGS, 'n-other')).toBe('n-typed');
+    expect(stopRunInto(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notes, SETTINGS, 'n-typed')).toBeNull();
+    expect(noteVerdict(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), notes).blocking?.id).toBe('n-typed');
+    expect(noteVerdict(ID, at('2026-09-09', 13, 30), at('2026-09-09', 14, 0), new Map([[ID, [{ ...n, id: 'x' } as StructuredNote]]])).blocking).toBeFalsy();
+  });
+
+  it('4: a stopping note over several days with a time gives one stop per day', () => {
+    const range = note({ id: 'n-range', start_date: '2026-09-09', end_date: '2026-09-11', start_time: '23:50', end_time: '00:20' });
+    const days = noteStops(notesOf(range), CARS, PERIOD, SETTINGS).get(ID)!;
+    expect([...days.keys()].sort()).toEqual(['2026-09-09', '2026-09-10', '2026-09-11']);
+    expect(days.get('2026-09-10')![0]).toMatchObject({ startMs: at('2026-09-10', 23, 50), endMs: at('2026-09-11', 0, 20) });
+    expect(stopRunInto(ID, at('2026-09-10', 23, 55), at('2026-09-11', 0, 5), notesOf(range), SETTINGS, 'n-other')).toBe('n-range');
+  });
+
+  it('8: a range of which one day lies in the month opens no closed weekday', () => {
+    const sat = '2026-09-05';
+    const cutRange = req({ days: [sat], oneDay: false, fromMs: null, toMs: null });
+    expect(dayOf(planDriverMonth(FEW, inputs({ requiredDays: requiredOf(cutRange) })), sat).status).toBe('weekday_not_allowed');
+    const single = req({ days: [sat], oneDay: true });
+    expect(dayOf(planDriverMonth(FEW, inputs({ requiredDays: requiredOf(single) })), sat).status).toBe('planned');
+  });
+
+  it('9: the hour that exists twice takes the earlier instant', () => {
+    const n = note({ id: 'n-dst', start_date: '2026-10-25', end_date: '2026-10-25', start_time: '02:30', end_time: '03:00' });
+    const m = noteStops(notesOf(n), CARS, { firstDay: '2026-10-01', lastDay: '2026-10-31' }, SETTINGS).get(ID)!;
+    const stop = [...m.values()][0][0];
+    expect(stop.startMs).toBe(Date.parse('2026-10-25T02:30:00+02:00'));
+  });
+});
+

@@ -384,8 +384,10 @@ describe('the month: what reaches the generator and what it does with it', () =>
   it('control: the same Blitzer with a time is no longer inert (owner, 18.12.2026): a ride of that duty runs at its minute', () => {
     const timed = run(notesOf(timedBlitzer));
     expect(shape(timed)).not.toEqual(shape(baseline));
+    // Inclusive at both ends, as the engine's own read-back (`rideRunsAt`) and the obligation read: a ride that ends
+    // exactly at the minute (seed 4726 draws one after the round-2 changes) is a ride that runs at it.
     const ten = at('2026-09-22', 10);
-    expect(timed.month.rides.some(x => x.driver.id === ID_A && x.vehicle.id === CAR_1 && x.startMs !== null && x.endMs !== null && x.startMs <= ten && x.endMs > ten)).toBe(true);
+    expect(timed.month.rides.some(x => x.driver.id === ID_A && x.vehicle.id === CAR_1 && x.startMs !== null && x.endMs !== null && x.startMs <= ten && x.endMs >= ten)).toBe(true);
   });
 
   it('the inspection event is a human-review row and moves no ride: no ride of that day sits on or near its time', () => {

@@ -71,12 +71,21 @@ function linkedTripsOf(note: StructuredNote, links: ReadonlyMap<string, readonly
   return (note.id ? links?.get(note.id) ?? [] : []).map(id => byId.get(id)).filter((t): t is RealTrip => t !== undefined && t.driverId === driverId);
 }
 
-function stopOf(stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>, driverId: string, noteId: string): NoteStop | null {
-  for (const list of stops.get(driverId)?.values() ?? []) {
-    const found = list.find(s => s.noteId === noteId);
-    if (found) return found;
-  }
-  return null;
+/** Every stop of one note, earliest first: one per day of a range (a range repeats its times on every day). */
+function stopsOfNote(stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>, driverId: string, noteId: string): NoteStop[] {
+  const found: NoteStop[] = [];
+  for (const list of stops.get(driverId)?.values() ?? []) found.push(...list.filter(s => s.noteId === noteId));
+  return found.sort((a, b) => a.startMs - b.startMs);
+}
+
+const stopOf = (stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>, driverId: string, noteId: string): NoteStop | null =>
+  stopsOfNote(stops, driverId, noteId)[0] ?? null;
+
+/** Whether the note's own dates name one day (read before any cut to the month). */
+function isOneDayNote(note: StructuredNote): boolean {
+  const from = (note.start_date ?? note.note_date ?? '').slice(0, 10);
+  const to = (note.end_date ?? note.start_date ?? note.note_date ?? '').slice(0, 10);
+  return from !== '' && from === to;
 }
 
 export interface RequiredDaysEnv {
@@ -99,10 +108,13 @@ export function buildRequiredDays(env: RequiredDaysEnv): Map<string, RequiredDay
       if (!isMustNote(note) || env.typedNoteIds.has(note.id)) continue;
       const { days, at } = noteDaysIn(note, env.period, env.settings, linkedTripsOf(note, env.links, byId, driverId));
       if (days.length === 0) continue;
-      const stop = days.length === 1 ? stopOf(env.stops, driverId, note.id) : null;
+      // One day by the note's OWN dates, not by what is left of them in the month: a range cut to one day opens no weekday.
+      const oneDay = isOneDayNote(note);
+      const stop = oneDay && days.length === 1 ? stopOf(env.stops, driverId, note.id) : null;
       const row: RequiredDay = {
         noteId: note.id,
         days,
+        oneDay,
         fromMs: stop ? stop.startMs : at,
         toMs: stop ? stop.endMs : at,
         stop: stop !== null,
@@ -153,11 +165,12 @@ function noDutyCause(env: ObligationEnv, driverId: string, days: readonly string
     const status = plan.days.find(d => d.date === day)?.status;
     const cause = status ? DAY_STATUS_CAUSE[status] : null;
     if (cause) return cause;
+    // The note's own car comes first: "no car free" would blame the fleet for what the note's car did.
+    const bound = env.boundReviews.find(r => r.driverId === driverId && r.day === day && BOUND_CAUSES.has(r.cause));
+    if (bound) return BOUND_CAR_CAUSE[bound.cause as BoundCarCause];
     const missedReason = env.missed.get(driverId)?.find(m => m.date === day)?.reason;
     const capacity = missedReason ? CAPACITY_CAUSE[missedReason] : null;
     if (capacity) return capacity;
-    const bound = env.boundReviews.find(r => r.driverId === driverId && r.day === day && BOUND_CAUSES.has(r.cause));
-    if (bound) return BOUND_CAR_CAUSE[bound.cause as BoundCarCause];
   }
   return null;
 }
@@ -216,16 +229,24 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
   const conflict = env.carConflicts.some(c => c.driverId === driverId && daySet.has(c.day) && c.noteIds.includes(note.id));
   const carMissing = carId !== null && plate === null;
   const carMet = !conflict && !carMissing && (carId === null || onCar.length > 0);
+  // One operating day only: the day whose shift holds the time, else the first day with a shift. Two parts of one duty stay joined.
+  const holdsTime = (s: SimShift): boolean => time !== null && s.startMs <= time.startMs && time.endMs <= (s.plannedEndMs ?? s.endMs);
+  const dutyDay = chosen.length === 0 ? null : (chosen.find(holdsTime) ?? [...chosen].sort((a, b) => (a.operatingDay < b.operatingDay ? -1 : a.operatingDay > b.operatingDay ? 1 : a.startMs - b.startMs))[0]).operatingDay;
+  const dutyShifts = chosen.filter(s => s.operatingDay === dutyDay);
   const duty = chosen.length === 0 ? null : {
-    plate: chosen[0].vehicle.plate,
-    startMs: Math.min(...chosen.map(s => s.startMs)),
-    endMs: Math.max(...chosen.map(s => s.plannedEndMs ?? s.endMs)),
+    plate: dutyShifts[0].vehicle.plate,
+    startMs: Math.min(...dutyShifts.map(s => s.startMs)),
+    endMs: Math.max(...dutyShifts.map(s => s.plannedEndMs ?? s.endMs)),
   };
+  const held = stopsOfNote(env.stops, driverId, note.id);
   const timeMet = time === null || (stop
-    ? chosen.some(s => s.startMs <= stop.startMs && stop.endMs <= (s.plannedEndMs ?? s.endMs))
+    ? held.some(h => chosen.some(s => s.startMs <= h.startMs && h.endMs <= (s.plannedEndMs ?? s.endMs)))
     : ridesOf(env, driverId, daySet).some(r => (r.startMs as number) <= time.startMs && time.startMs <= (r.endMs as number)));
   const shape = conflict ? 'car_conflict' : carMissing ? 'car_not_in_run' : null;
-  const cause = duty ? shape : onlyDeclined ? 'only_declined' : noDutyCause(env, driverId, days) ?? shape;
+  // Two drivers, one car, one time: another driver's shift on the note's plate holds the note's time.
+  const taken = duty !== null && plate !== null && time !== null && !timeMet
+    && env.shifts.some(s => s.driver.id !== driverId && s.vehicle.plate === plate && s.startMs <= time.endMs && time.startMs <= (s.plannedEndMs ?? s.endMs));
+  const cause = duty ? shape ?? (taken ? 'car_taken' : null) : onlyDeclined ? 'only_declined' : noDutyCause(env, driverId, days) ?? shape;
   const { outcome, cause: finalCause } = obligationOutcome({
     realRides: realIds.size,
     typedRides: { total: typed.length, placed: typed.filter(r => r.placed).length },

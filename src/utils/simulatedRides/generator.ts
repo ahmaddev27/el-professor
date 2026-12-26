@@ -90,6 +90,8 @@ export interface PlannedShift {
    * empty: one segment and the draws of a shift without stops.
    */
   stops?: readonly { startMs: number; endMs: number }[];
+  /** Set by `runShift` on a segment after a stop: the duty's own start, whose hour the first drive from the base is asked at. */
+  dutyStartMs?: number;
 }
 
 /** The shift ends with the car at the base: the company's rule, or the part's own. */
@@ -444,7 +446,8 @@ function chooseDropoff(
   return all.length === 0 ? null : picked(all.reduce((best, x) => (x.km < best.km ? x : best)));
 }
 
-interface PrevRide { pickup: PoolAddress; dropoff: PoolAddress; startMs: number; endMs: number }
+/** `hourMs`: set once a stop was waited out; the hour of an empty drive stays the one the ride before ended in, as every reader of the file asks it. */
+interface PrevRide { pickup: PoolAddress; dropoff: PoolAddress; startMs: number; endMs: number; hourMs?: number }
 
 /** Where a vehicle driving from the pickup to the drop-off is at an instant of its ride. */
 function positionDuring(ride: PrevRide, ms: number): GeoPoint {
@@ -568,7 +571,7 @@ const clampSeconds = (value: number, max: number): number => Math.min(max, Math.
  * room for the drive and one ride. Worked time still counts the planned duty.
  */
 function firstApproach(ctx: Context, plan: PlannedShift, targetMs?: number): Approach | null {
-  const chosen = choosePickup(ctx, ctx.base, localHour(plan.startMs));
+  const chosen = choosePickup(ctx, ctx.base, localHour(plan.dutyStartMs ?? plan.startMs));
   if (!chosen) return null;
   const drive = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
   const room = Math.max(0, Math.floor((plan.plannedEndMs - plan.startMs - JITTER_MARGIN_MS) / 1000 - drive - MIN_RIDE_BUDGET_SECONDS));
@@ -615,7 +618,7 @@ function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number,
 function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, targetMs?: number): Approach | null {
   const { rng } = ctx;
   const travel = travelOf(ctx);
-  const hour = localHour(prev.endMs);
+  const hour = localHour(prev.hourMs ?? prev.endMs);
   const stops = (ctx.addressUse ? nearestFree(ctx, prev.dropoff, STOP_CHOICES) : nearest(ctx.pool, prev.dropoff, STOP_CHOICES))
     .map(stop => ({ stop, leg: travel.drive(prev.dropoff, stop, hour) }))
     .filter((x): x is { stop: PoolAddress; leg: TravelLeg } => x.leg !== null);
@@ -740,13 +743,13 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
         const stop = stops[stopIdx++];
         const cursor = standing?.endMs ?? openMs;
         if (stop.endMs <= cursor) return;
-        if (standing) standing = { ...standing, endMs: stop.endMs };
+        if (standing) standing = { ...standing, endMs: stop.endMs, hourMs: standing.hourMs ?? standing.endMs };
         else openMs = stop.endMs;
         afterStop = true;
       };
       while (stopIdx < stops.length && (standing?.endMs ?? openMs) >= stops[stopIdx].startMs) cross();
       ahead = stops[stopIdx];
-      segPlan = { ...plan, startMs: standing ? plan.startMs : openMs, ...(ahead ? { plannedEndMs: ahead.startMs } : {}) };
+      segPlan = { ...plan, startMs: standing ? plan.startMs : openMs, dutyStartMs: plan.startMs, ...(ahead ? { plannedEndMs: ahead.startMs } : {}) };
     }
     let step: { approach: Approach; chosen: { dropoff: PoolAddress; leg: TravelLeg } } | null = null;
     for (let attempt = 0; attempt < STEP_TRIES && step === null; attempt++) {
@@ -777,7 +780,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
     if (step === null && ahead) {
       // Nothing more fits before the stop: the car waits it out and the next segment starts after it.
       const crossing = stops[stopIdx++];
-      if (standing) standing = { ...standing, endMs: Math.max(standing.endMs, crossing.endMs) };
+      if (standing) standing = { ...standing, endMs: Math.max(standing.endMs, crossing.endMs), hourMs: standing.hourMs ?? standing.endMs };
       else openMs = Math.max(openMs, crossing.endMs);
       afterStop = true;
       continue;

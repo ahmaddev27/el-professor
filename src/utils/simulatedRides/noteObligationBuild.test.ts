@@ -46,3 +46,56 @@ describe('the cause of a note whose driver has no plan', () => {
     expect(buildNoteObligations(env(null))[0].cause).toBe('no_open_day');
   });
 });
+
+/**
+ * Review of 26.12.2026, engine round 3, points 13 to 15. Invented data.
+ *
+ * Mutation controls, each seen to fail here:
+ * - 13: `noDutyCause` reading the capacity record before the bound-car review: "a note whose own car is out says so".
+ * - 14: the `taken` term left out of `cause`: "another driver holds the note's car at its time".
+ * - 15: `chosen` used for the duty instead of one operating day (the range note's three days): "a range note's duty is one day".
+ */
+describe('the cause and the duty of a note (engine round 3)', () => {
+  const car = { id: 'c-1', plate: 'XX-1' };
+  const carNote = (over: Record<string, unknown> = {}) => ({ ...(note as object), car_id: 'c-1', ride_start_at: null, start_time: '10:00', end_time: '10:10', ...over }) as never;
+  const at = (day: string, clock: string) => Date.parse(`${day}T${clock}:00+02:00`);
+  const shift = (id: string, driver: string, day: string, from: string, to: string, plate = 'XX-1') => ({
+    id, driver: { id: driver }, vehicle: { plate }, operatingDay: day, startMs: at(day, from), endMs: at(day, to), plannedEndMs: at(day, to),
+  });
+  const env = (over: Record<string, unknown>) => ({
+    notes: new Map([['d-1', [carNote()]]]), period: PERIOD, settings: SETTINGS, stops: new Map(), typedNoteIds: new Set<string>(),
+    realTrips: [], drivers: [{ id: 'd-1', name: 'Driver One' }, { id: 'd-2', name: 'Driver Two' }], vehicles: [car], poolIds: new Set(['d-1', 'd-2']),
+    plans: new Map([['d-1', { planned: true, days: [{ date: '2026-09-09', status: 'planned' }] }]]),
+    shifts: [], rides: [], typedRides: { rows: [] }, missed: new Map(), boundReviews: [], carConflicts: [], ...over,
+  }) as never;
+
+  it('13: a note whose own car is out says so, not "no car free"', () => {
+    const out = buildNoteObligations(env({
+      missed: new Map([['d-1', [{ date: '2026-09-09', reason: 'no_vehicle_free' }]]]),
+      boundReviews: [{ driverId: 'd-1', day: '2026-09-09', cause: 'unavailable' }],
+    }));
+    expect(out[0].cause).toBe('car_out');
+  });
+
+  it('14: another driver holds the note\'s car at its time: car_taken, not time_not_met', () => {
+    const out = buildNoteObligations(env({
+      shifts: [shift('s1', 'd-1', '2026-09-09', '14:00', '18:00', 'XX-1'), shift('s2', 'd-2', '2026-09-09', '08:00', '12:00', 'XX-1')],
+    }));
+    expect(out[0]).toMatchObject({ outcome: 'partly', cause: 'car_taken' });
+    const free = buildNoteObligations(env({ shifts: [shift('s1', 'd-1', '2026-09-09', '14:00', '18:00', 'XX-1')] }));
+    expect(free[0].cause).toBe('time_not_met');
+  });
+
+  it('15: a range note\'s duty is one operating day (the first with a shift), and both parts of that day stay joined', () => {
+    const range = carNote({ start_date: '2026-09-09', end_date: '2026-09-11', start_time: null, end_time: null });
+    const shifts = [
+      shift('a', 'd-1', '2026-09-09', '08:00', '12:00'),
+      shift('b.1', 'd-1', '2026-09-10', '08:00', '11:00'), shift('b.2', 'd-1', '2026-09-10', '11:30', '14:00'),
+      shift('c', 'd-1', '2026-09-11', '08:00', '12:00'),
+    ];
+    const out = buildNoteObligations(env({ notes: new Map([['d-1', [range]]]), shifts }));
+    expect(out[0].duty).toEqual({ plate: 'XX-1', startMs: at('2026-09-09', '08:00'), endMs: at('2026-09-09', '12:00') });
+    const later = buildNoteObligations(env({ notes: new Map([['d-1', [range]]]), shifts: shifts.slice(1, 3) }));
+    expect(later[0].duty).toEqual({ plate: 'XX-1', startMs: at('2026-09-10', '08:00'), endMs: at('2026-09-10', '14:00') });
+  });
+});

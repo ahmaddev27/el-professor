@@ -96,7 +96,23 @@ function hasStoppingShape(note: StructuredNote): boolean {
  * blocks nor steers) is a block.
  */
 function isTimedStoppingEvent(note: StructuredNote): boolean {
-  return hasStoppingShape(note) && !isMustInclude(note) && noteClockWindow(note)?.contradictory !== true;
+  if (!hasStoppingShape(note) || noteClockWindow(note)?.contradictory === true) return false;
+  return !isMustInclude(note) || (note as { carriesTypedRides?: true }).carriesTypedRides === true;
+}
+
+/**
+ * A must-include stopping note that carries typed rides in this run keeps today's behaviour completely
+ * (brief 3.3): it blocks its driver in its own time. The run marks its own copy of such a note once; the
+ * note's own typed ride is planned without it (`notesWithout`), so only another ride is kept out.
+ */
+export function markNotesWithTypedRides(
+  notes: ReadonlyMap<string, readonly StructuredNote[]>,
+  typedNoteIds: ReadonlySet<string>,
+): ReadonlyMap<string, readonly StructuredNote[]> {
+  if (typedNoteIds.size === 0) return notes;
+  const out = new Map<string, readonly StructuredNote[]>();
+  for (const [key, list] of notes) out.set(key, list.map(n => (typedNoteIds.has(n.id) ? { ...n, carriesTypedRides: true } : n)));
+  return out;
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
@@ -370,45 +386,85 @@ export function noteStops(
   for (const [driverId, list] of notes) {
     for (const note of list as readonly BindingNote[]) {
       if (!isMustInclude(note) || isRejectedNote(note) || !hasStoppingShape(note) || withTypedRides?.has(note.id)) continue;
-      const stop = stopOf(note, settings);
-      if (!stop || stop.day < period.firstDay || stop.day > period.lastDay) continue;
       const carId = note.car_id && carIds.has(note.car_id) ? note.car_id : null;
-      const perDay = out.get(driverId) ?? new Map<string, NoteStop[]>();
-      perDay.set(stop.day, [...(perDay.get(stop.day) ?? []), { startMs: stop.startMs, endMs: stop.endMs, noteId: note.id, carId }]);
-      out.set(driverId, perDay);
+      for (const stop of stopsOfNote(note, settings)) {
+        if (stop.day > period.lastDay) continue;
+        // A stop that began before the period and reaches into it is kept (filed under its own start day):
+        // whatever a stop touches is kept free, on every operating day (review 26.12.2026, point 16).
+        const reachesIn = operatingDayIn(Math.max(stop.endMs, stop.startMs + 1) - 1, settings.timeZone, settings.operatingDayStartHour) >= period.firstDay;
+        if (stop.day < period.firstDay && !reachesIn) continue;
+        const perDay = out.get(driverId) ?? new Map<string, NoteStop[]>();
+        perDay.set(stop.day, [...(perDay.get(stop.day) ?? []), { startMs: stop.startMs, endMs: stop.endMs, noteId: note.id, carId }]);
+        out.set(driverId, perDay);
+      }
     }
   }
   for (const perDay of out.values()) for (const list of perDay.values()) list.sort((x, y) => x.startMs - y.startMs || x.noteId.localeCompare(y.noteId));
   return out;
 }
 
+/** Every stop of one driver, whichever day it is filed under, that overlaps the span, by start. */
+export function stopsTouching(
+  perDay: ReadonlyMap<string, readonly NoteStop[]> | undefined,
+  fromMs: number,
+  toMs: number,
+): NoteStop[] {
+  const out: NoteStop[] = [];
+  for (const list of perDay?.values() ?? []) for (const stop of list) if (stop.startMs < toMs && Math.max(stop.endMs, stop.startMs + 1) > fromMs) out.push(stop);
+  return out.sort((x, y) => x.startMs - y.startMs || x.noteId.localeCompare(y.noteId));
+}
+
 /**
  * The must-include stop of another note that a span of one driver's runs into, or null.
- * A typed ride may not run into it (owner, 26.12.2026); a note that carries typed rides
- * gives no stop (`typedNotes`), and a zero-minute stop counts as one millisecond.
+ * A typed ride may not run into it (owner, 26.12.2026); a zero-minute stop counts as one millisecond.
  */
 export function stopRunInto(
   driverId: string, startMs: number, endMs: number,
   notes: ReadonlyMap<string, readonly StructuredNote[]>, settings: BindingSettings,
-  typedNotes: ReadonlySet<string>, ownNoteId: string,
+  ownNoteId: string,
 ): NoteStop['noteId'] | null {
   for (const note of (notes.get(driverId) ?? []) as readonly BindingNote[]) {
-    if (note.id === ownNoteId || typedNotes.has(note.id) || !isMustInclude(note) || isRejectedNote(note) || !hasStoppingShape(note)) continue;
-    const stop = stopOf(note, settings);
-    if (stop && startMs < Math.max(stop.endMs, stop.startMs + 1) && endMs > stop.startMs) return note.id;
+    if (note.id === ownNoteId || !isMustInclude(note) || isRejectedNote(note) || !hasStoppingShape(note)) continue;
+    for (const stop of stopsOfNote(note, settings)) {
+      if (startMs < Math.max(stop.endMs, stop.startMs + 1) && endMs > stop.startMs) return note.id;
+    }
   }
   return null;
 }
 
-/** The stop of a one-day stopping note by its own clock times (never `ride_start_at`), or null when unreadable or contradictory. */
-function stopOf(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number } | null {
+/** The offset of a zone at an instant, in ms (wall clock read as UTC, less the instant). */
+function zoneOffsetMs(ms: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms));
+  const n = (t: string): number => +(parts.find(x => x.type === t)?.value ?? 0);
+  return Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second')) - Math.floor(ms / 1000) * 1000;
+}
+
+/** A wall time as an instant. The hour that exists twice (October) takes the earlier instant; one the clocks skip gives none. */
+function instantOf(wall: { year: number; month: number; day: number; hour: number; minute: number; second: number }, zone: string): number | null {
+  const r = wallTimeToInstant(wall, zone);
+  if (r.kind === 'ok') return r.ms;
+  if (r.kind === 'nonexistent') return null;
+  const asUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+  const day = 86_400_000;
+  const offsets = new Set([asUtc - day, asUtc + day].map(p => zoneOffsetMs(p, zone)));
+  return Math.min(...[...offsets].map(o => asUtc - o));
+}
+
+/**
+ * The stops of a stopping note by its own clock times (never `ride_start_at`), one per day of its dates:
+ * a range repeats its times on every day (`noteClockWindow`). Empty when unreadable or contradictory.
+ */
+function stopsOfNote(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number }[] {
   const s = span(note);
   const w = noteClockWindow(note);
-  if (!s || s.from !== s.to || !w || w.contradictory) return null;
-  const date = s.from;
-  const r = wallTimeToInstant({ year: +date.slice(0, 4), month: +date.slice(5, 7), day: +date.slice(8, 10), hour: Math.floor(w.startMinute / 60), minute: w.startMinute % 60, second: 0 }, settings.timeZone);
-  if (r.kind !== 'ok') return null;
-  return { day: operatingDayIn(r.ms, settings.timeZone, settings.operatingDayStartHour), startMs: r.ms, endMs: r.ms + w.minutes * 60_000 };
+  if (!s || !w || w.contradictory) return [];
+  const out: { day: string; startMs: number; endMs: number }[] = [];
+  for (let date = s.from, n = 0; date <= s.to && n < 366; date = addDays(date, 1), n++) {
+    const ms = instantOf({ year: +date.slice(0, 4), month: +date.slice(5, 7), day: +date.slice(8, 10), hour: Math.floor(w.startMinute / 60), minute: w.startMinute % 60, second: 0 }, settings.timeZone);
+    if (ms === null) continue;
+    out.push({ day: operatingDayIn(ms, settings.timeZone, settings.operatingDayStartHour), startMs: ms, endMs: ms + w.minutes * 60_000 });
+  }
+  return out;
 }
 
 export interface VehicleFacts {

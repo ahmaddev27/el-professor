@@ -6,10 +6,10 @@ import { DEFAULT_OPTIONS } from './generator';
 
 /**
  * Review of 26.12.2026, cause 1: an empty drive never runs into a note's stop. The car waits the stop out where it
- * stood, so the legs after it leave at the stop's end and ask the route at that instant's hour. Invented data.
+ * stood, so the legs after it leave at the stop's end and ask the route at the hour in which the ride before ended (the hour every checker reads). Invented data.
  *
  * Mutation controls (seen to fail): `leaveAfterStops` returning `fromMs` fails the first three tests;
- * `legStopOverlaps` returning [] fails the read-back test; using the ride's end for `hourMs` fails the hour test.
+ * `legStopOverlaps` returning [] fails the read-back test; using the stop's end for `hourMs` fails the hour test.
  */
 const at = (hhmmss: string): number => Date.parse(`2026-09-08T${hhmmss}+02:00`);
 const place = (lat: number, lon: number, label: string) => ({ lat, lon, label });
@@ -59,15 +59,18 @@ describe('empty drives and a stop', () => {
     expect(legs.find(l => l.purpose === 'to_base')!.departMs).toBe(late.endMs);
   });
 
-  it('a stop across a full hour asks the route at the hour the car leaves', () => {
+  it('a stop across a full hour leaves at its end but asks the route at the hour the ride before ended (review 26.12, point 1)', () => {
     hours.length = 0;
     const across = { startMs: at('13:40:00'), endMs: at('14:10:00'), noteId: 'n4', carId: null };
     const m = new Map([['d1', new Map([['2026-09-08', [across]]])]]);
     const late = ride('r2', A, B, at('14:15:00'), at('14:20:00'), at('15:30:00'));
-    buildRepositioningLegs([shift], [first, late], { ...ctx(true, spyTravel), stops: m });
-    expect(hours).toContain(14);
+    const withStop = buildRepositioningLegs([shift], [first, late], { ...ctx(true, spyTravel), stops: m });
+    const hoursWithStop = [...hours];
     hours.length = 0;
     buildRepositioningLegs([shift], [first, late], ctx(false, spyTravel));
-    expect(hours).not.toContain(14);
+    // The hours are the ones the checkers read: the same with and without the stop ...
+    expect(hoursWithStop).toEqual([...hours]);
+    // ... while the car still leaves only when the stop is over.
+    expect(withStop.find(l => l.previousTripId === 'r1')!.departMs).toBe(across.endMs);
   });
 });
