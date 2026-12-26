@@ -7857,4 +7857,12 @@ export const ar: PartialDictionary = {
   'inc.export.hint.running': 'الفترة ما زالت جارية. تتم طباعة الأيام حتى آخر يوم منتهٍ فقط: {range}.',
   'inc.export.split.single': 'مجموع واحد للفترة',
   'inc.export.split.weekly': 'صف لكل أسبوع',
+  'inc.export.error.noResponse': 'لا رد من الخادم. يرجى المحاولة مرة أخرى.',
+  'inc.export.hint.cutStretch': 'غير مشمول: الحجوزات من {from} إلى {to} تمتد خارج الفترة.',
+  'inc.export.warn.daysWithoutUber.one': 'لا توجد أرقام Uber لعدد {count} يوم.',
+  'inc.export.warn.daysWithoutUber.other': 'لا توجد أرقام Uber لعدد {count} من الأيام.',
+  'inc.export.warn.handExcluded.one': 'الإدخال اليدوي ({count}) بمبلغ ({amount}) غير مشمول.',
+  'inc.export.warn.handExcluded.other': 'الإدخالات اليدوية ({count}) بمبلغ ({amount}) غير مشمولة.',
+  'inc.export.warn.unmatched.one': 'يشمل {count} إدخال Uber بدون سائق مرتبط.',
+  'inc.export.warn.unmatched.other': 'تشمل {count} من إدخالات Uber بدون سائق مرتبط.',
 };

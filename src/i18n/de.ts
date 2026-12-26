@@ -8366,4 +8366,14 @@ export const de = {
   'inc.export.hint.running':              'Der Zeitraum läuft noch. Gedruckt wird nur bis zum letzten abgeschlossenen Tag: {range}.',
   'inc.export.split.single':              'Eine Summe für den Zeitraum',
   'inc.export.split.weekly':              'Eine Zeile je Woche',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.export.error.noResponse':           'Keine Antwort vom Server. Bitte noch einmal versuchen.',
+  'inc.export.hint.cutStretch':            'Nicht enthalten: Buchungen vom {from} bis {to}, sie reichen über den Zeitraum hinaus.',
+  'inc.export.warn.daysWithoutUber.one':   'Für {count} Tag gibt es keine Uber-Zahlen.',
+  'inc.export.warn.daysWithoutUber.other': 'Für {count} Tage gibt es keine Uber-Zahlen.',
+  'inc.export.warn.handExcluded.one':      '{count} von Hand erfasster Eintrag ({amount}) ist nicht enthalten.',
+  'inc.export.warn.handExcluded.other':    '{count} von Hand erfasste Einträge ({amount}) sind nicht enthalten.',
+  'inc.export.warn.unmatched.one':         '{count} Uber-Eintrag ohne zugeordneten Fahrer ist enthalten.',
+  'inc.export.warn.unmatched.other':       '{count} Uber-Einträge ohne zugeordneten Fahrer sind enthalten.',
 } as const;
