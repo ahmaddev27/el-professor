@@ -20,6 +20,7 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 ## Waiting on the owner
 
 - Whether the one pulled trip left on production goes too (a ride of 06.12.2026 a driver note protects), and whether the uncalled trip writer is dropped or reused by the list of Reidey's exported trips that replaces the scheduled trips pull, cancelled on 24.12.2026 (details in [HANDOFF.md](HANDOFF.md)).
+- The trip exports cron line (hourly at :47), and merging Reidey's ring (ridy PR #648) once the load fixes and the ring receiver are live on production (details in [HANDOFF.md](HANDOFF.md), 26.12.2026).
 - Two flags on the host's nightly backup, so the simulator's shared cache rows stay out of the dump (PR #541; the exact line is in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - Switching on the simulator cache pre-warmer on staging: copy the script to the host, set the flag, install the one-line cron (the steps are in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
 - The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).
