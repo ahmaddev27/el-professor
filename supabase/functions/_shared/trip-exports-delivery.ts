@@ -17,16 +17,18 @@ import {
   CALL_TIMEOUT_MS, MAX_PAGES, PAGE_SIZE, loadCandidates, openToken, partnerContextOf,
   type PartnerContext,
 } from './uber-pull-delivery.ts';
-import { getWithinTimeout, mayReachNextCompany } from './uber-trips-core.ts';
+import { MAX_UNAVAILABLE, getWithinTimeout } from './uber-trips-core.ts';
 import {
-  feedUrl, orderByStaleness, readApplyAnswer, readFeedAnswer, syncCompany,
-  type CompanyResult, type FeedCursor, type FeedError, type FeedPorts,
+  callTimeoutMs, feedUrl, inErrorBackoff, mayStartMore, orderByStaleness, readApplyAnswer, readClaimAnswer,
+  readFeedAnswer, remainingMs, runRing, startDeadlineMs, syncCompany,
+  type ClaimAnswer, type CompanyResult, type CursorRow, type FeedError, type FeedPorts, type RingOutcome,
 } from './trip-exports-core.ts';
 
 const FN = 'notify-expiries';
 const LOG_CONTEXT = { purpose: 'trip_exports' };
 const PARTNER = 'reidey';
 const ID_CHUNK = 100;
+const OPEN_PROBLEMS: readonly FeedError[] = ['not_connected', 'seal_unreadable', 'token_rejected', 'partner_unavailable'];
 
 export type TripExportsRunMode = 'dry_run' | 'send';
 
@@ -42,34 +44,52 @@ export interface TripExportsRunReport {
   /** Companies the run did not reach (budget or Reidey unavailable). */
   deferred: number;
   entries: number;
+  /** Companies the cron left alone: a fetch running, one just done, not a candidate, or an error under an hour old. */
+  skipped: Record<string, number>;
   /** Outcome code to count of rows, over every company. */
   outcomes: Record<string, number>;
   items: TripExportsRunItem[];
 }
 
+/**
+ * When this worker booted: evaluated once per worker, shared by every request
+ * it serves. The runtime ends a worker 60 s after its boot, so every question
+ * about the time left counts from here, never from a request's start.
+ */
+const WORKER_BOOTED_AT = Date.now();
+
 export async function runTripExportsJob(
   admin: SupabaseClient, mode: TripExportsRunMode,
 ): Promise<TripExportsRunReport> {
-  const startedAt = Date.now();
   const report: TripExportsRunReport = {
     mode, companies_scanned: 0, companies_read: 0, failed: 0, deferred: 0,
-    entries: 0, outcomes: {}, items: [],
+    entries: 0, skipped: {}, outcomes: {}, items: [],
   };
-  const companies = await listCompanies(admin);
-  report.companies_scanned = companies.length;
+  const { ids: scanned, cursors } = await listCompanies(admin);
+  report.companies_scanned = scanned.length;
   if (mode === 'dry_run') return report;
 
   const ctx = partnerContextOf(admin);
+  const companies = scanned.filter((id) => {
+    if (!inErrorBackoff(cursors.get(id), Date.now())) return true;
+    report.skipped.backoff = (report.skipped.backoff ?? 0) + 1;
+    return false;
+  });
   let unavailable = 0;
   for (let i = 0; i < companies.length; i++) {
-    const mayContinue = () => mayReachNextCompany(startedAt, Date.now(), unavailable);
-    if (!mayContinue()) {
+    if (unavailable >= MAX_UNAVAILABLE || !mayStartMore(WORKER_BOOTED_AT, Date.now())) {
       report.deferred = companies.length - i;
       break;
     }
     const companyId = companies[i];
     try {
-      const result = await runCompany(ctx, companyId, mayContinue);
+      const claim = await claimFetch(admin, companyId, false, null);
+      if (claim.state !== 'claimed') {
+        report.skipped[claim.state] = (report.skipped[claim.state] ?? 0) + 1;
+        continue;
+      }
+      const result = await runClaimed(admin, companyId, claim.token, () =>
+        runCompany(ctx, companyId, cursors.get(companyId), () => pagesAllowed(unavailable)));
       if (result.stopped === 'partner_unavailable') unavailable += 1;
       addResult(report, companyId, result);
     } catch (err) {
@@ -80,6 +100,66 @@ export async function runTripExportsJob(
   return report;
 }
 
+function pagesAllowed(unavailable: number): boolean {
+  return unavailable < MAX_UNAVAILABLE && mayStartMore(WORKER_BOOTED_AT, Date.now());
+}
+
+async function claimFetch(
+  admin: SupabaseClient, companyId: string, ring: boolean, waiter: string | null,
+): Promise<ClaimAnswer> {
+  const { data, error } = await admin.rpc('partner_trip_exports_fetch_claim', {
+    p_company_id: companyId, p_ring: ring, p_waiter_token: waiter,
+  });
+  if (error) throw error;
+  return readClaimAnswer(data);
+}
+
+/** The claim is given back whatever the fetch did. */
+async function runClaimed<T>(
+  admin: SupabaseClient, companyId: string, token: string, run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } finally {
+    await releaseFetch(admin, companyId, token);
+  }
+}
+
+async function releaseFetch(admin: SupabaseClient, companyId: string, token: string): Promise<void> {
+  const { error } = await admin.rpc('partner_trip_exports_fetch_release', { p_company_id: companyId, p_token: token });
+  if (error) logFailure(FN, 'release', { ...LOG_CONTEXT, company_id: companyId }, error);
+}
+
+/**
+ * A ring from Reidey, after its commit. The same claim, the same `runCompany`
+ * and the same writer as the cron; the ring only decides when to ask.
+ */
+export async function runTripExportsRing(admin: SupabaseClient, companyId: string): Promise<RingOutcome> {
+  const ctx = partnerContextOf(admin);
+  try {
+    const outcome = await runRing({
+      claim: (waiter) => claimFetch(admin, companyId, true, waiter),
+      release: (token) => releaseFetch(admin, companyId, token),
+      async fetchCompany() {
+        const cursor = (await loadCursors(admin, [companyId])).get(companyId);
+        const result = await runCompany(ctx, companyId, cursor, () => mayStartMore(WORKER_BOOTED_AT, Date.now()));
+        console.log(JSON.stringify({
+          level: 'info', fn: FN, step: 'ring', job: 'trip_exports', company_id: companyId,
+          pages: result.pages, entries: result.entries, stopped: result.stopped,
+        }));
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+    }, startDeadlineMs(WORKER_BOOTED_AT));
+    console.log(JSON.stringify({ level: 'info', fn: FN, step: 'ring_outcome', job: 'trip_exports', company_id: companyId, outcome }));
+    return outcome;
+  } catch (err) {
+    logFailure(FN, 'ring', { ...LOG_CONTEXT, company_id: companyId }, err);
+    console.log(JSON.stringify({ level: 'info', fn: FN, step: 'ring_outcome', job: 'trip_exports', company_id: companyId, outcome: 'budget' }));
+    return 'budget';
+  }
+}
+
 function addResult(report: TripExportsRunReport, companyId: string, result: CompanyResult): void {
   report.companies_read += 1;
   report.entries += result.entries;
@@ -87,7 +167,7 @@ function addResult(report: TripExportsRunReport, companyId: string, result: Comp
   report.items.push({ company_id: companyId, ...result });
 }
 
-async function listCompanies(admin: SupabaseClient): Promise<string[]> {
+async function listCompanies(admin: SupabaseClient): Promise<{ ids: string[]; cursors: Map<string, CursorRow> }> {
   const ids: string[] = [];
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -97,41 +177,44 @@ async function listCompanies(admin: SupabaseClient): Promise<string[]> {
     for (const row of rows) ids.push(row.company_id);
     if (rows.length < PAGE_SIZE) break;
   }
-  return orderByStaleness(ids, await loadLastOk(admin, ids));
+  const cursors = await loadCursors(admin, ids);
+  return { ids: orderByStaleness(ids, cursors), cursors };
 }
 
-/** Read in chunks: one answer is capped at 1000 rows and the filter travels in the URL. */
-async function loadLastOk(admin: SupabaseClient, ids: string[]): Promise<Map<string, string | null>> {
-  const lastOk = new Map<string, string | null>();
+/** One read for the cursor state: chunked, because an answer is capped at 1000 rows and the filter travels in the URL. */
+async function loadCursors(admin: SupabaseClient, ids: string[]): Promise<Map<string, CursorRow>> {
+  const cursors = new Map<string, CursorRow>();
   for (let from = 0; from < ids.length; from += ID_CHUNK) {
     const { data, error } = await admin.from('partner_trip_export_cursors')
-      .select('company_id, last_ok_at').in('company_id', ids.slice(from, from + ID_CHUNK));
+      .select('company_id, last_ok_at, last_error, last_error_at, ledger_uuid, last_seq')
+      .in('company_id', ids.slice(from, from + ID_CHUNK));
     if (error) throw error;
-    for (const row of data ?? []) lastOk.set(row.company_id, row.last_ok_at);
+    for (const row of data ?? []) {
+      cursors.set(row.company_id, {
+        ledgerUuid: row.ledger_uuid ?? null, lastSeq: Number(row.last_seq ?? 0),
+        lastOkAt: row.last_ok_at ?? null, lastErrorAt: row.last_error_at ?? null,
+      });
+    }
   }
-  return lastOk;
+  return cursors;
 }
 
 async function runCompany(
-  ctx: PartnerContext, companyId: string, mayContinue: () => boolean,
+  ctx: PartnerContext, companyId: string, cursor: CursorRow | undefined,
+  mayContinue: () => boolean,
 ): Promise<CompanyResult> {
   const token = await openToken(ctx, companyId);
   if (token.value === null) {
     const problem = token.problem ?? 'failed';
     // Our own fault (no key, RPC or cipher error): thrown so the run counts and logs it.
     if (problem === 'failed') throw new Error('the partner token could not be opened');
-    await recordError(ctx.admin, companyId, problem);
-    return { pages: 0, entries: 0, outcomes: {}, stopped: problem };
+    if (!OPEN_PROBLEMS.includes(problem as FeedError)) throw new Error('the partner token could not be opened');
+    const code = problem as FeedError;
+    await recordError(ctx.admin, companyId, code);
+    return { pages: 0, entries: 0, outcomes: {}, stopped: code };
   }
-  const cursor = await loadCursor(ctx.admin, companyId);
-  return syncCompany(portsOf(ctx, companyId, token.value, mayContinue), cursor);
-}
-
-async function loadCursor(admin: SupabaseClient, companyId: string): Promise<FeedCursor> {
-  const { data, error } = await admin.from('partner_trip_export_cursors')
-    .select('ledger_uuid, last_seq').eq('company_id', companyId).maybeSingle();
-  if (error) throw error;
-  return { ledgerUuid: data?.ledger_uuid ?? null, lastSeq: Number(data?.last_seq ?? 0) };
+  const start = { ledgerUuid: cursor?.ledgerUuid ?? null, lastSeq: cursor?.lastSeq ?? 0 };
+  return syncCompany(portsOf(ctx, companyId, token.value, mayContinue), start);
 }
 
 async function recordError(admin: SupabaseClient, companyId: string, code: FeedError): Promise<void> {
@@ -149,12 +232,12 @@ function portsOf(
     mayContinue,
     async fetchPage(after) {
       const url = feedUrl(ctx.endpointOrigin, after);
-      return readFeedAnswer(await getWithinTimeout(url, { headers }, CALL_TIMEOUT_MS), after);
+      return readFeedAnswer(await getWithinTimeout(url, { headers }, callTimeoutMs(CALL_TIMEOUT_MS, WORKER_BOOTED_AT, Date.now())), after);
     },
     async apply(ledgerUuid, after, entries) {
       const { data, error } = await ctx.admin.rpc('partner_trip_exports_apply', {
         p_company_id: companyId, p_ledger_uuid: ledgerUuid, p_after: after, p_entries: entries,
-      });
+      }).abortSignal(AbortSignal.timeout(remainingMs(WORKER_BOOTED_AT, Date.now())));
       if (!error) return readApplyAnswer(data);
       logFailure(FN, 'apply', { ...LOG_CONTEXT, company_id: companyId }, error);
       return { kind: 'failed' };

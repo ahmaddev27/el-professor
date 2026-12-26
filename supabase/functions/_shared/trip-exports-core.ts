@@ -195,16 +195,129 @@ export async function syncCompany(ports: FeedPorts, start: FeedCursor): Promise<
   }
 }
 
+/** What the cursor table says about one company, read in one chunked query. */
+export interface CursorRow {
+  ledgerUuid: string | null;
+  lastSeq: number;
+  lastOkAt: string | null;
+  lastErrorAt: string | null;
+}
+
+/** Main router's `workerTimeoutMs`; a test reads that file and compares. */
+export const WORKER_LIFETIME_MS = 60_000;
+/** Left for the answer and the last record after the run's own work. */
+export const SAFETY_MARGIN_MS = 5_000;
 /**
- * Never read first, then the longest since a good run: a run that stops at its
- * budget must not leave the same companies out every tick.
+ * A company or a page starts only while at least this much of the worker is
+ * left (a worker age of 43 s at the latest). The clock is the worker's boot:
+ * the runtime kills a worker 60 s after it booted, not after a request began,
+ * and shares one worker between requests while it is under 30 s old.
  */
-export function orderByStaleness(ids: string[], lastOk: ReadonlyMap<string, string | null>): string[] {
-  const age = (id: string): number => {
-    const at = lastOk.get(id);
-    return at ? Date.parse(at) : 0;
-  };
-  return [...ids].sort((a, b) => age(a) - age(b) || a.localeCompare(b));
+export const MIN_START_MS = 12_000;
+/** The GET leaves this much of the worker's time to the apply that follows it. */
+export const APPLY_RESERVE_MS = 5_000;
+/** `c_wait` in 20261225110000, how long the database keeps a waiter; a test compares. Not a limit of the ring's own. */
+export const RING_WAIT_MS = 35_000;
+/** The cron leaves a company alone this long after an error (the cron runs hourly). */
+export const ERROR_BACKOFF_MS = 55 * 60_000;
+
+/** Time left before the worker's own limit, counted from its boot, never negative. */
+export function remainingMs(bootedAtMs: number, nowMs: number): number {
+  return Math.max(0, WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - (nowMs - bootedAtMs));
+}
+
+/** Whether a new company or page may still be started: the one rule of the cron and the ring. */
+export function mayStartMore(bootedAtMs: number, nowMs: number): boolean {
+  return remainingMs(bootedAtMs, nowMs) >= MIN_START_MS;
+}
+
+/** The first instant `mayStartMore` is false: a ring's waiting ends there (`budget`). */
+export function startDeadlineMs(bootedAtMs: number): number {
+  return bootedAtMs + WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - MIN_START_MS + 1;
+}
+
+/** The GET's timeout: its own ceiling, or what the worker has left less the apply's reserve. */
+export function callTimeoutMs(callCeilingMs: number, bootedAtMs: number, nowMs: number): number {
+  return Math.min(callCeilingMs, Math.max(0, remainingMs(bootedAtMs, nowMs) - APPLY_RESERVE_MS));
+}
+
+const at = (iso: string | null): number => (iso ? Date.parse(iso) : 0);
+
+/** The later of the last good run and the last error: when this company was last tried. */
+function lastTried(row: CursorRow | undefined): number {
+  return row ? Math.max(at(row.lastOkAt), at(row.lastErrorAt)) : 0;
+}
+
+/**
+ * Never read first, then the longest since the last try, a good run or an
+ * error alike: a company whose reads keep failing must not sit at the front
+ * of every tick and starve the others.
+ */
+export function orderByStaleness(ids: string[], cursors: ReadonlyMap<string, CursorRow>): string[] {
+  return [...ids].sort((a, b) => lastTried(cursors.get(a)) - lastTried(cursors.get(b)) || a.localeCompare(b));
+}
+
+/** The cron's backoff: an error younger than `ERROR_BACKOFF_MS` is not retried yet. */
+export function inErrorBackoff(row: CursorRow | undefined, nowMs: number): boolean {
+  return !!row?.lastErrorAt && nowMs - at(row.lastErrorAt) < ERROR_BACKOFF_MS;
+}
+
+/** What `partner_trip_exports_fetch_claim` answers. */
+export type ClaimAnswer =
+  | { state: 'claimed'; token: string }
+  | { state: 'wait'; waiterToken: string; retryAfterMs: number }
+  | { state: 'busy' | 'recent' | 'coalesced' | 'covered' | 'superseded' | 'expired' | 'not_candidate' };
+
+const CLAIM_STATES = ['busy', 'recent', 'coalesced', 'covered', 'superseded', 'expired', 'not_candidate'] as const;
+
+/** The RPC's jsonb answer; anything unexpected reads as `not_candidate`, so nothing is fetched. */
+export function readClaimAnswer(data: unknown): ClaimAnswer {
+  if (!isObject(data)) return { state: 'not_candidate' };
+  if (data.state === 'claimed' && typeof data.token === 'string') return { state: 'claimed', token: data.token };
+  if (data.state === 'wait' && typeof data.waiter_token === 'string' && typeof data.retry_after_ms === 'number') {
+    return { state: 'wait', waiterToken: data.waiter_token, retryAfterMs: data.retry_after_ms };
+  }
+  const found = CLAIM_STATES.find((s) => s === data.state);
+  return { state: found ?? 'not_candidate' };
+}
+
+export interface RingPorts {
+  /** `partner_trip_exports_fetch_claim` with p_ring true; the token only after a `wait`. */
+  claim(waiterToken: string | null): Promise<ClaimAnswer>;
+  release(token: string): Promise<void>;
+  fetchCompany(): Promise<void>;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+}
+
+export type RingOutcome = 'fetched' | 'budget' | Exclude<ClaimAnswer['state'], 'claimed' | 'wait'>;
+
+/**
+ * One ring. The first claim is counted by the database; when a fetch is
+ * running or the window is shut it becomes the one waiter and polls with its
+ * token until it may fetch (that fetch is the trailing one, started after the
+ * running one ended, so it sees what rang meanwhile). Every other ring in that
+ * time is `coalesced`, and a waiter a later fetch has covered stops. Never two
+ * fetches of one company at once, because every fetch holds a claim.
+ */
+export async function runRing(ports: RingPorts, deadlineMs: number): Promise<RingOutcome> {
+  let waiter: string | null = null;
+  for (;;) {
+    if (ports.now() >= deadlineMs) return 'budget';
+    const answer = await ports.claim(waiter);
+    if (answer.state === 'wait') {
+      waiter = answer.waiterToken;
+      await ports.sleep(Math.min(answer.retryAfterMs, Math.max(0, deadlineMs - ports.now())));
+      continue;
+    }
+    if (answer.state !== 'claimed') return answer.state;
+    try {
+      await ports.fetchCompany();
+    } finally {
+      await ports.release(answer.token);
+    }
+    return 'fetched';
+  }
 }
 
 /** The RPC's jsonb answer. Anything unexpected is a failed apply. */
