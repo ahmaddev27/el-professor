@@ -596,7 +596,7 @@ class Run:
         pool = city.load_pool() if progress['status'] == 'warming' else None
         if pool is None:
             answer = self.ask({'step': 'pool', 'city': city.name}, city,
-                              handled=('too_few_addresses', 'city_not_found', 'pool_unavailable'))
+                              handled=('too_few_addresses', 'city_not_found', 'pool_unavailable', 'pool_too_large'))
             if answer['ok'] is not True:
                 reason = reason_of(answer)
                 found = answer.get('found') if is_int(answer.get('found')) else None

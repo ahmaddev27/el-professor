@@ -31,6 +31,7 @@ import { chosenForRung, rungsUpTo, type PrewarmPoint } from '../../supabase/func
  *   - a refused city asked again on the next run          -> "a city the browser refuses is not asked again"
  *   - routing on after sim_lane_off                       -> "geocodes the rest of the pool when the sim lane is off"
  *   - the deadline ignored                                -> "stops at the run's deadline"
+ *   - pool_too_large left out of the handled reasons      -> "a city whose answer is too large is parked like a refused one"
  *   - the rung growth written as 1.5                      -> "computes the browser's rungs"
  */
 
@@ -404,6 +405,22 @@ describe('sim-cache-prewarm.py: what it does', () => {
     const h = host(edge.url);
     expect((await run(h)).code).toBe(0);
     expect(steps(edge)).toEqual(['plan', 'pool']);
+    edge.calls.length = 0;
+    expect((await run(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan']);
+  }, 30_000);
+
+  it('a city whose answer is too large is parked like a refused one, and the log names no city', async () => {
+    const ok = happy();
+    const edge = await fakeEdge((body, i) => (body.step === 'pool'
+      ? { status: 200, json: { job: 'sim_cache_prewarm', ok: false, reason: 'pool_too_large' } }
+      : ok(body, i)));
+    const h = host(edge.url);
+    const first = await run(h);
+    expect(first.code).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool']);
+    expect(first.stdout + first.stderr).toContain('refused=pool_too_large');
+    expect(first.stdout + first.stderr).not.toContain('Teststadt');
     edge.calls.length = 0;
     expect((await run(h)).code).toBe(0);
     expect(steps(edge)).toEqual(['plan']);

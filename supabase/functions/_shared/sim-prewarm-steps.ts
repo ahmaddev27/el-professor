@@ -13,6 +13,7 @@ import { createSimGeocodeCache } from './sim-geocode-cache.ts';
 import { parseStoreAnswer } from './sim-route-cache-core.ts';
 import { routeSimWithCache, type RpcCall } from './sim-route-cache-flow.ts';
 import { parseRouteBody, routePairsWithFallback, type FallbackOutcome, type RoutePair } from './travel-route-core.ts';
+import { readElementStream } from './sim-prewarm-stream.ts';
 import {
   chosenForRung,
   judge,
@@ -20,7 +21,7 @@ import {
   orderCandidates,
   overpassUrl,
   parseCityBox,
-  parseOverpassElements,
+  addressOfElement,
   poolPairs,
   PREWARM_MAX_ROUTE_SOURCES,
   PREWARM_MIN_POOL,
@@ -212,7 +213,7 @@ const OVERPASS_TIMEOUT_MS = 40_000;
 
 export type PoolStepAnswer =
   | { readonly ok: true; readonly pool: PrewarmAddress[]; readonly found: number }
-  | { readonly ok: false; readonly reason: 'city_not_found' | 'pool_unavailable' }
+  | { readonly ok: false; readonly reason: 'city_not_found' | 'pool_unavailable' | 'pool_too_large' }
   | { readonly ok: false; readonly reason: 'too_few_addresses'; readonly found: number };
 
 /** The JSON a public service answered, or undefined when it did not answer usably. */
@@ -234,6 +235,34 @@ async function publicJson(fetchFn: typeof fetch, url: string, timeoutMs: number)
 }
 
 /**
+ * The addressed places of the city's Overpass answer, read as a stream (deduped by label,
+ * first one wins, as `parseOverpassElements`), never the body in one piece. `undefined`
+ * when the service did not answer usably; `'too_large'` past OVERPASS_MAX_BYTES.
+ */
+async function overpassAddresses(fetchFn: typeof fetch, url: string, city: string): Promise<PrewarmAddress[] | 'too_large' | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OVERPASS_TIMEOUT_MS);
+  try {
+    const response = await fetchFn(url, {
+      headers: { 'User-Agent': PREWARM_USER_AGENT, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok || response.body === null) return undefined;
+    const seen = new Map<string, PrewarmAddress>();
+    const read = await readElementStream(response.body, (element) => {
+      const address = addressOfElement(element, city);
+      if (address !== null && !seen.has(address.label)) seen.set(address.label, address);
+    });
+    if (read.tooLarge) return 'too_large';
+    return read.complete && read.remark === undefined ? [...seen.values()] : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * One city's address pool, as the browser builds it (one Nominatim search for the box, one
  * Overpass query for every addressed place in it) and in the order the browser verifies it,
  * so every label the pre-warmer hashes is one a simulator run hashes. Never throws: a
@@ -247,11 +276,9 @@ export async function poolStep(city: string, deps: Pick<PrewarmStepDeps, 'fetchF
     return { ok: false, reason: 'city_not_found' };
   }
 
-  const answer = await publicJson(deps.fetchFn, overpassUrl(box), OVERPASS_TIMEOUT_MS);
-  if (typeof answer !== 'object' || answer === null) return { ok: false, reason: 'pool_unavailable' };
-  const body = answer as { elements?: unknown; remark?: unknown };
-  if (typeof body.remark === 'string') return { ok: false, reason: 'pool_unavailable' };
-  const addresses = parseOverpassElements(Array.isArray(body.elements) ? body.elements : [], city);
+  const addresses = await overpassAddresses(deps.fetchFn, overpassUrl(box), city);
+  if (addresses === undefined) return { ok: false, reason: 'pool_unavailable' };
+  if (addresses === 'too_large') return { ok: false, reason: 'pool_too_large' };
   if (addresses.length < PREWARM_MIN_POOL) return { ok: false, reason: 'too_few_addresses', found: addresses.length };
   return { ok: true, pool: orderCandidates(addresses), found: addresses.length };
 }

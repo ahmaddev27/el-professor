@@ -2,6 +2,18 @@
 
 Last updated: **26.12.2026**
 
+- **26.12.2026: the pre-warmer's `pool` step no longer kills the edge worker** (branch `fix/sim-prewarm-pool-stream`, PR into `staging`; no migration, no `SCHEMA_EPOCH` bump, nothing on the browser's path, no golden or generator version moved).
+  - **Cause:** `poolStep` read the whole Overpass answer with `response.json()`; for a large city the body, its parsed objects and the pool together passed the worker's 256 MB (`memoryLimitMb`) and every hour the worker was killed, which stops every function for some seconds.
+  - **Fix:** `_shared/sim-prewarm-stream.ts` (pure, no Deno import) reads the answer as a stream and hands each element to `addressOfElement`, keeping label and point only. An answer over `OVERPASS_MAX_BYTES` (64 MiB, reason beside the constant) is refused as `pool_too_large`; the wrapper parks that city like `refused` (re-asked after `RECHECK_DAYS`), and the log line says `refused=pool_too_large` with the city tag and no name. Measured on 300 000 invented addresses (a 54 MiB answer), outside the test runner: peak RSS 564 MiB with `response.json()`, 355 MiB streamed (the pool itself is about 190 MiB of heap).
+  - **`deploy/sim-cache-prewarm.py` changed, and it is a HOST file: a release does not ship it.** Install the new copy again by hand, as root, the command of the 19.12.2026 pre-warmer entry (staging; production uses `/srv/PRO/deploy`):
+
+    ```
+    curl -fsSL https://raw.githubusercontent.com/ahmaddev27/el-professor/staging/deploy/sim-cache-prewarm.py -o /srv/PRO-staging/deploy/sim-cache-prewarm.py && chown root:root /srv/PRO-staging/deploy/sim-cache-prewarm.py && chmod 0755 /srv/PRO-staging/deploy/sim-cache-prewarm.py
+    ```
+
+    Until it is installed, a city answering `pool_too_large` makes the old wrapper fail the run on an unhandled reason (it never parks), so install it in the same window as the release. The cron line stays as it is.
+  - **The switch `SIM_PREWARM_ENABLED` in `deploy/.env` is the steerer's step after release**, not ours; nothing was changed on any host.
+
 - **26.12.2026: trip exports under load, and Reidey's ring** (branch `fix/trip-exports-load-and-ring`, PR into `staging`; migration `20261225110000`, additive, no `SCHEMA_EPOCH` bump; briefs `design-inputs/briefs/trip-exports-load-fixes-and-ring-2026-12-25.md`, `trip-exports-ring-addendum-2026-12-26.md` and `trip-exports-worker-clock-2026-12-26.md`, owner's yes 25.12.2026). The owner's condition: no load on the server, no re-import, no pressure with many trips and many companies. **The cron line is still NOT installed.**
   - **An idle apply reads no history.** Three partial indexes (pending days, unprocessed withdrawals, `processed_at`) bound the `not_storable` pass, the day loop and the withdraw loop, and the counts read only this call's rows. Outputs are unchanged. `tests/rls/partner-trip-exports-load.sql` seeds about 20,000 entries, checks the plans with EXPLAIN and prints the idle and the 200-entry timings as NOTICEs.
   - **A failed day is retried at most every 55 minutes, 24 times** (`attempts`, `next_try_at`), then it gets the tenth outcome `retries_exhausted`, which the Fahrtenbuch page's notice shows for a person.
