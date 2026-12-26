@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buttonsLabelled, press, settle, textOf } from '../../test-utils/tree';
+import { buildIncomeExportDocument } from '../../utils/incomeExport/documentModel';
+import type { InvoicePreview } from '../../utils/incomeExport/types';
 
 /**
  * The income export screen. Only the Supabase client is faked, so every RPC the
@@ -19,6 +21,8 @@ const world = vi.hoisted(() => ({
   onKind: null as null | ((kind: string) => void),
   translation: {
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}(${JSON.stringify(vars)})` : key),
+    tPlural: (keys: { one: string; other: string }, count: number, vars?: Record<string, unknown>) =>
+      `${count === 1 ? keys.one : keys.other}(${JSON.stringify({ count, ...vars })})`,
   },
 }));
 
@@ -124,7 +128,7 @@ describe('the dialog downloads whatever the preview shows', () => {
     expect(excelButton(tree).props.disabled).toBe(false);
     expect(textOf(tree)).toContain('inc.export.hint.correctionWindow');
     expect(textOf(tree)).toContain('inc.export.hint.historyOpen');
-    expect(textOf(tree)).toContain('inc.export.hint.cut({"from":"30.01.2026","to":"03.02.2026"})');
+    expect(textOf(tree)).toContain('inc.export.hint.cutStretch({"from":"30.01.2026","to":"03.02.2026"})');
     expect(textOf(tree)).toContain('inc.export.hint.letterheadIncomplete');
     await press(pdfButton(tree));
     await press(excelButton(tree));
@@ -162,6 +166,40 @@ describe('a running period', () => {
     expect(textOf(tree)).toContain('01.02.2026');
     await press(pdfButton(tree));
     expect(world.pdfs.at(-1)![1]).toEqual({ start: '2026-02-01', end: '2026-02-14' });
+    await press(excelButton(tree));
+    const [preview, printed, createdAt] = world.excels.at(-1)! as [InvoicePreview, { start: string; end: string }, Date];
+    const model = buildIncomeExportDocument(preview, printed, createdAt);
+    expect(model.pdfFileName).toBe('Umsatzuebersicht_Muster_Fahrdienst_GmbH_2026-02-01_2026-02-14.pdf');
+    expect(model.excelFileName).toBe('Umsatzuebersicht_Muster_Fahrdienst_GmbH_2026-02-01_2026-02-14.xlsx');
+  });
+
+  it('downloads the running week with an overlapping issued document, a bare letterhead and no start number', async () => {
+    world.answer = answer({
+      segments: [{ start: '2026-02-09', end: '2026-02-14', ...FIGURES, uber_rows: 6, hand_rows_excluded: 0, days_without_uber: 0 }],
+      overlapping: [{ number: 7, period_start: '2026-02-09', period_end: '2026-02-15' }],
+      letterhead_complete: false, letterhead: { name: 'Muster Fahrdienst GmbH' }, next_number: null,
+      latest_issuable_day: '2026-02-06',
+    });
+    const tree = await render(dialog());
+    await press(stepForward(tree));
+    await settle();
+    expect(previewCalls().at(-1)!.args).toMatchObject({ p_from: '2026-02-09', p_to: '2026-02-14' });
+    expect(pdfButton(tree).props.disabled).toBe(false);
+    expect(excelButton(tree).props.disabled).toBe(false);
+    await press(pdfButton(tree));
+    await press(excelButton(tree));
+    expect(world.pdfs).toHaveLength(1);
+    expect(world.excels).toHaveLength(1);
+    expect(world.rpcs.every(call => call.name === 'income_invoice_preview')).toBe(true);
+  });
+
+  it('says the cut end in the hint, not the chosen end, while the answer is loading', async () => {
+    const tree = await render(dialog());
+    await act(async () => { world.onKind?.('month'); });
+    await press(stepForward(tree));
+    const hint = /inc\.export\.hint\.running\(([^)]*)\)/.exec(textOf(tree))?.[1] ?? '';
+    expect(hint).toContain('14.02.2026');
+    expect(hint).not.toContain('28.02.2026');
   });
 
   it('does not step past the running period', async () => {

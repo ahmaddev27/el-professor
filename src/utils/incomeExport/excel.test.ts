@@ -50,7 +50,7 @@ describe('the Umsatzübersicht workbook', () => {
     expect(sheet.subtitle).toBeUndefined();
     expect(sheet.meta).toEqual([model.periodLine]);
     expect(sheet.notes).toEqual([
-      'Nicht enthalten: Buchung vom 02.01.2026 bis 06.01.2026, sie reicht über den Zeitraum hinaus.',
+      'Nicht enthalten: Buchungen vom 02.01.2026 bis 06.01.2026, sie reichen über den Zeitraum hinaus.',
     ]);
     expect(sheet.columns).toHaveLength(6);
     expect(JSON.stringify(payload)).not.toMatch(/Dashboard|Rechnungsnummer|Erstellt am|Ein Tag umfasst/);

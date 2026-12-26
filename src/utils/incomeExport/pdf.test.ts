@@ -61,8 +61,8 @@ describe('the Umsatzübersicht PDF', () => {
 
   it('says in the document which booking was left out, one line for each', async () => {
     const text = await render(2, { cutRows: [{ start: '2026-01-30', end: '2026-02-03' }, { start: '2026-02-20', end: '2026-02-24' }] });
-    expect(text).toContain('Nicht enthalten: Buchung vom 30.01.2026 bis 03.02.2026, sie reicht über den Zeitraum hinaus.');
-    expect(text).toContain('Nicht enthalten: Buchung vom 20.02.2026 bis 24.02.2026');
+    expect(text).toContain('Nicht enthalten: Buchungen vom 30.01.2026 bis 03.02.2026, sie reichen über den Zeitraum hinaus.');
+    expect(text).toContain('Nicht enthalten: Buchungen vom 20.02.2026 bis 24.02.2026');
   });
 
   it('prints no such line when nothing is cut', async () => {

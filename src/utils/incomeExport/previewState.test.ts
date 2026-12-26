@@ -4,6 +4,14 @@ import { samplePreview, sampleSegments } from './samplePreview';
 
 const RANGE = { start: '2026-01-05', end: '2026-01-11' };
 
+describe('a booked stretch several drivers hold', () => {
+  it('gives one cut hint', () => {
+    const stretch = { start: '2026-01-01', end: '2026-01-06' };
+    const hints = previewHints(samplePreview({ cutRows: [stretch, { ...stretch }] }), { start: '2026-01-05', end: '2026-01-25' });
+    expect(hints.filter(hint => hint.kind === 'cut')).toHaveLength(1);
+  });
+});
+
 describe('what blocks the download', () => {
   it('is nothing for a clean preview', () => {
     expect(previewBlocks(samplePreview())).toEqual([]);

@@ -66,14 +66,20 @@ describe('the Umsatzübersicht model', () => {
     expect(JSON.stringify(model)).not.toMatch(/professor/i);
   });
 
+  it('has one note for a stretch several drivers hold', () => {
+    const stretch = { start: '2026-01-02', end: '2026-01-06' };
+    const doc = buildIncomeExportDocument(samplePreview({ cutRows: [stretch, { ...stretch }] }), { start: '2026-01-05', end: '2026-01-25' }, new Date('2026-02-01T10:00:00Z'));
+    expect(doc.notes).toHaveLength(1);
+  });
+
   it('has one note for each booking the period cuts through, and none otherwise', () => {
     expect(model.notes).toEqual([]);
     const cut = buildIncomeExportDocument(samplePreview({
       cutRows: [{ start: '2026-01-02', end: '2026-01-06' }, { start: '2026-01-24', end: '2026-01-27' }],
     }), WEEKS, CREATED);
     expect(cut.notes).toEqual([
-      'Nicht enthalten: Buchung vom 02.01.2026 bis 06.01.2026, sie reicht über den Zeitraum hinaus.',
-      'Nicht enthalten: Buchung vom 24.01.2026 bis 27.01.2026, sie reicht über den Zeitraum hinaus.',
+      'Nicht enthalten: Buchungen vom 02.01.2026 bis 06.01.2026, sie reichen über den Zeitraum hinaus.',
+      'Nicht enthalten: Buchungen vom 24.01.2026 bis 27.01.2026, sie reichen über den Zeitraum hinaus.',
     ]);
   });
 });

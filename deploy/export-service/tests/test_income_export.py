@@ -53,7 +53,7 @@ def test_rows_totals_and_nothing_below():
         assert not any(gone in value for value in shown), gone
     assert not any(str(c.value).startswith("=") for r in ws.iter_rows() for c in r if c.value is not None)
     assert ws.page_setup.orientation == "landscape"
-    assert any("Nicht enthalten: Buchung vom 02.01.2026" in value for value in shown)
+    assert any("Nicht enthalten: Buchungen vom 02.01.2026" in value for value in shown)
 
 
 def test_the_file_names_the_company_and_nobody_else():

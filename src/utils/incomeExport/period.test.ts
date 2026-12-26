@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completedDay, exportRangeProblem, printedRange, runningDay } from './period';
+import { completedDay, distinctRanges, exportRangeProblem, printedRange, runningDay } from './period';
 
 describe('the last completed operating day (04:00 to 04:00, Berlin)', () => {
   it.each([
@@ -37,6 +37,16 @@ describe('what makes a range unusable', () => {
 });
 
 describe('the printed range', () => {
+  it('returns a start after the last completed day as it is, not cut', () => {
+    expect(printedRange({ start: '2026-02-16', end: '2026-02-22' }, '2026-02-14'))
+      .toEqual({ range: { start: '2026-02-16', end: '2026-02-22' }, cut: false });
+  });
+
+  it('names a booked stretch once, however many drivers hold it', () => {
+    const stretch = { start: '2026-01-30', end: '2026-02-03' };
+    expect(distinctRanges([stretch, { ...stretch }, { start: '2026-02-20', end: '2026-02-24' }])).toHaveLength(2);
+  });
+
   it('cuts a running end back to the completed day and says so', () => {
     expect(printedRange({ start: '2026-02-09', end: '2026-02-15' }, '2026-02-14'))
       .toEqual({ range: { start: '2026-02-09', end: '2026-02-14' }, cut: true });
