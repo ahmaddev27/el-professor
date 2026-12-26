@@ -217,7 +217,7 @@ function noteInstant(note: BindingNote, date: string, settings: BindingSettings)
  * that is the day the driver's duty that night is on. A note with no time, and
  * every day of a range, is the operating day of its calendar date.
  */
-function bindingDays(note: BindingNote, settings: BindingSettings): { day: string; at: number | null }[] {
+export function bindingDays(note: BindingNote, settings: BindingSettings): { day: string; at: number | null }[] {
   const s = span(note);
   if (!s) return [];
   if (s.from === s.to) {
