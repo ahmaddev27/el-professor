@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   ERROR_BACKOFF_MS, MIN_FETCH_MS, RING_WAIT_MS, SAFETY_MARGIN_MS, START_BUDGET_MS, WORKER_LIFETIME_MS, callTimeoutMs,
-  inErrorBackoff, mayStartMore, readClaimAnswer, remainingMs, ringWaitDeadline, runRing,
+  inErrorBackoff, mayStartMore, readClaimAnswer, remainingMs, ringMayContinue, ringWaitDeadline, runRing,
   type ClaimAnswer, type CursorRow, type RingPorts,
   FEED_LIMIT, feedUrl, orderByStaleness, parseFeedBody, readApplyAnswer, readFeedAnswer, syncCompany,
   type ApplyAnswer, type FeedAnswer, type FeedCursor, type FeedEntry, type FeedPorts,
@@ -445,9 +445,11 @@ function simulateRings(opts: { deadline: (start: number) => number; budgetFrom: 
       },
       fetchCompany: async () => {
         const claimedAt = clock;
-        const from = opts.budgetFrom === 'claim' ? claimedAt : startedAt;
+        const more = () => (opts.budgetFrom === 'claim'
+          ? ringMayContinue(claimedAt, startedAt, clock)
+          : mayStartMore(startedAt, clock));
         let pages = 0;
-        do { clock += opts.fetchMs; pages += 1; } while (pages < 5 && mayStartMore(from, clock));
+        do { clock += opts.fetchMs; pages += 1; } while (pages < 3 && more());
         fetches.push({ startedAt: claimedAt, pages });
         runningUntil = clock;
       },
@@ -486,6 +488,16 @@ describe('the ring waiter against the claim door, with the real constants', () =
 
   it('ringWaitDeadline counts from the ring\'s request', () => {
     expect(ringWaitDeadline(1_000)).toBe(1_000 + RING_WAIT_MS);
+  });
+
+  it('a ring fetch begun at the end of a wait stops while a page still has time to finish', () => {
+    // claimed at 30 s, the ring's request at 0 s: the claim's own budget runs to 50 s
+    expect(ringMayContinue(30 * SEC, 0, 44 * SEC)).toBe(true);
+    expect(ringMayContinue(30 * SEC, 0, 46 * SEC)).toBe(false);
+    expect(ringMayContinue(30 * SEC, 0, 50 * SEC)).toBe(false);
+    // mutation control: the claim's budget alone would start a page with 9 s left
+    expect(mayStartMore(30 * SEC, 46 * SEC)).toBe(true);
+    expect(remainingMs(0, 46 * SEC)).toBeLessThan(MIN_FETCH_MS);
   });
 });
 

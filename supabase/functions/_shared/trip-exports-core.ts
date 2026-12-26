@@ -214,7 +214,7 @@ export const SAFETY_MARGIN_MS = 5_000;
 export const START_BUDGET_MS = 20_000;
 /** How long a ring waits for its turn: the database's waiter, `c_wait` in 20261225110000 (a test compares). */
 export const RING_WAIT_MS = 35_000;
-/** The least time left, at the end of a wait, that still makes starting a fetch worth it. */
+/** The least time left, at the end of a wait or before a ring's next page, that still makes starting it worth it. */
 export const MIN_FETCH_MS = 10_000;
 
 /** A ring's waiting ends with the waiter, counted from the ring's request. */
@@ -227,6 +227,17 @@ export const ERROR_BACKOFF_MS = 55 * 60_000;
 /** Time left before the worker's own limit, never negative. */
 export function remainingMs(startedAtMs: number, nowMs: number): number {
   return Math.max(0, WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - (nowMs - startedAtMs));
+}
+
+/**
+ * Whether a ring's fetch may start another page. Its start budget counts from
+ * the claim, but the worker ends counted from the request, so a fetch begun at
+ * the end of a wait also stops while a page still has time to finish: a page
+ * cut by the worker's end would be recorded as an error and put the company
+ * into the cron's error backoff.
+ */
+export function ringMayContinue(claimedAtMs: number, requestStartedMs: number, nowMs: number): boolean {
+  return mayStartMore(claimedAtMs, nowMs) && remainingMs(requestStartedMs, nowMs) >= MIN_FETCH_MS;
 }
 
 /** Whether a new company or page may still be started. */
