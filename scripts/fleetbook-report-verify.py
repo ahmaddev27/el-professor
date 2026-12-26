@@ -181,7 +181,7 @@ def check_book(check, report, rides):
     check(len(tail) == want_tail and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
           and all(c is None for c in tail[1][1:])
           and (not real or (str(tail[2][0]).startswith(REAL_NOTICE_START) and all(c is None for c in tail[2][1:]))),
-          "report: one empty row, then the notice (and the IMPORTIERT notice exactly when real rows exist) in column A and nothing after but the study-mode notice")
+          "report: one empty row, then the notice in column A and nothing after but the study-mode notice")
     mismatched = []
     for ride, row in zip(rides, data):
         want = ride["Fahrpreis (EUR)"] if ride["Status"] == "abgeschlossen" else ride["Stornogebuehr (EUR)"]

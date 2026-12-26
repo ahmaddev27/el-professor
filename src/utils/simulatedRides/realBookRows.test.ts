@@ -128,6 +128,16 @@ describe('test 12: what the book leaves out and how it writes odd cells', () => 
     for (const i of [0, 2, 5, 9, 13, 14, 17]) expect(real[i], FAHRTENBUCH_ORIGINAL_COLUMNS[i]).toBe(FAHRTENBUCH_NO_VALUE);
   });
 
+  it('writes an unknown tip and fare as the null marker while the totals keep their 0', async () => {
+    const result = await monthWith([tripRow('unknown', { raw_data_json: null, tip_amount: null, price_amount: null })]);
+    const [trip] = result.realTrips!.trips;
+    expect([trip.tipCents, trip.fareCents]).toEqual([0, 0]);
+    expect([trip.tipStoredCents, trip.fareStoredCents]).toEqual([null, null]);
+    const [real] = imported(bookRows(result));
+    expect(real[11]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[12]).toBe(FAHRTENBUCH_NO_VALUE);
+  });
+
   it('takes a name the stored row lacks from the typed column and the rest from the stored row', async () => {
     const partial = storedRow();
     delete partial.Kennzeichen;

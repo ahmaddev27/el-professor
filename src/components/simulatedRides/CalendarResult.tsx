@@ -258,7 +258,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.review')} value={String(decisions.review)} />
           <KpiCard label={t('simrides.cal.result.excluded')} value={String(decisions.excluded)} />
         </div>
-        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHint')}</p>
+        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHintReal')}</p>
         <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipAllHint')}</p>
         <div className="flex flex-wrap gap-3">
           <Button onClick={onDownload} disabled={broken}>
