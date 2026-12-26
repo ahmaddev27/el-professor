@@ -1409,6 +1409,7 @@ export function NotesPage() {
         } : null}
         companyId={companyId ?? ''}
         mayEdit={mayEdit}
+        reideyConnected={partnerConnection !== null}
         onClose={() => setTripsNote(null)}
         proposals={tripsNote ? proposals?.get(tripsNote.id) ?? [] : []}
         onChanged={() => { void (async () => loadProposals(notes, await loadLinkCounts()))(); }}

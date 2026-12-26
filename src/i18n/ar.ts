@@ -7838,4 +7838,9 @@ export const ar: PartialDictionary = {
   'tripExport.notice.reason.notStorable': 'رحلات ببيانات ناقصة أو غير مقروءة',
   'tripExport.notice.reason.simulatedWeek': 'رحلات في أسابيع فيها رحلات محاكاة',
   'tripExport.notice.reason.retriesExhausted': 'لم تُكتب بعد 24 محاولة – يرجى المراجعة',
+  'noteTrips.empty.reideyHint': 'لا توجد رحلات من Reidey للسائق {driver} من {from} إلى {to}. افتح في Reidey صفحة «رحلات El-Professor» واختر الرحلات وصدّرها، ثم تظهر هنا. تتوفر رحلات كل يوم هناك ابتداءً من صباح اليوم التالي. إذا لم تظهر رحلة مصدَّرة، فصفحة دفتر الرحلات (Fahrtenbuch) تذكر السبب.',
+  'noteTrips.empty.reideyTitle': 'لا توجد رحلات مصدَّرة',
+  'noteTrips.reidey.asking': 'جارٍ سؤال Reidey عن الرحلات المصدَّرة حديثًا …',
+  'noteTrips.reidey.done': 'تمت المزامنة مع Reidey الآن.',
+  'noteTrips.reidey.unavailable': 'تعذّر سؤال Reidey الآن. تعرض القائمة آخر حالة معروفة.',
 };
