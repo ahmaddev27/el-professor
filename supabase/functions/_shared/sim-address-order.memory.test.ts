@@ -31,7 +31,7 @@ const encoder = new TextEncoder();
 let peak = 0;
 const sample = () => { peak = Math.max(peak, process.memoryUsage().heapUsed); };
 async function* answer() {
-  yield encoder.encode('count\\t\\t\\t\\t\\t\\t\\t' + n + '\\n');
+  yield encoder.encode('count,,,,,,,' + n + '\\n');
   let text = '';
   for (let i = 0; i < n; i++) {
     const street = 'Musterstraße ' + (i % 4000);
@@ -39,7 +39,7 @@ async function* answer() {
     const postcode = String(99000 + (i % 7));
     const lat = (50 + (i % 4000) * 0.0001).toFixed(7);
     const lon = (8 + Math.floor(i / 4000) * 0.0001).toFixed(7);
-    text += (i % 2 ? 'node' : 'way') + '\\t' + lat + '\\t' + lon + '\\t' + street + '\\t' + number + '\\t' + postcode + '\\tMusterstadt\\t\\n';
+    text += (i % 2 ? 'node' : 'way') + ',' + lat + ',' + lon + ',' + street + ',' + number + ',' + postcode + ',Musterstadt,\\n';
     if (text.length > 65536) { yield encoder.encode(text); text = ''; sample(); }
   }
   if (text) yield encoder.encode(text);

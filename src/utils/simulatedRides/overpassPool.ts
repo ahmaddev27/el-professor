@@ -87,7 +87,8 @@ export async function buildOverpassPool(city: string, options: BuildOverpassOpti
  * full `localStorage` also starves the verification cache that lives there. Its
  * prefix is outside `simulatedRides.matrix.`, so the matrix cache's own sweep
  * never takes it for a matrix. A store that refuses the write means only that the
- * list is fetched again next time.
+ * list is fetched again next time. A list that is stale or cannot be read is removed
+ * when the page meets it, so a large city's megabytes do not stay for ever.
  */
 const CACHE_PREFIX = 'simulatedRides.pool.overpass.v2:';
 /** Where the list lived until 26.12.2026; an entry there is removed when the page meets it. */
@@ -99,6 +100,7 @@ export const overpassCacheKey = (city: string): string => `${CACHE_PREFIX}${city
 export interface PoolStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
+  remove(key: string): Promise<void>;
 }
 
 type LegacyStorage = Pick<Storage, 'key' | 'removeItem'> & { readonly length: number };
@@ -118,6 +120,16 @@ export function forgetLegacyOverpassPools(storage: LegacyStorage | null): void {
   }
 }
 
+/** The kept list when it is whole and fresh, else null. */
+function usableOverpassPool(raw: string, now: Date): AddressPool | null {
+  try {
+    const pool = JSON.parse(raw) as AddressPool;
+    return Array.isArray(pool.addresses) && pool.addresses.length >= MIN_OVERPASS_POOL && isFresh(pool, now) ? pool : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readCachedOverpassPool(
   city: string,
   store: PoolStore | null,
@@ -125,14 +137,23 @@ export async function readCachedOverpassPool(
   now: Date = new Date(),
 ): Promise<AddressPool | null> {
   forgetLegacyOverpassPools(legacy);
+  if (!store) return null;
+  const key = overpassCacheKey(city);
+  let raw: string | null;
   try {
-    const raw = await store?.get(overpassCacheKey(city));
-    if (!raw) return null;
-    const pool = JSON.parse(raw) as AddressPool;
-    return Array.isArray(pool.addresses) && pool.addresses.length >= MIN_OVERPASS_POOL && isFresh(pool, now) ? pool : null;
+    raw = await store.get(key);
   } catch {
     return null;
   }
+  if (!raw) return null;
+  const pool = usableOverpassPool(raw, now);
+  if (pool) return pool;
+  try {
+    await store.remove(key);
+  } catch {
+    // Not removed: the list is fetched again either way, and the next visit tries the removal again.
+  }
+  return null;
 }
 
 /** Whether the list was kept; false only means it is fetched again next time. */

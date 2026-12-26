@@ -40,7 +40,7 @@ function rng(seed: number): () => number {
 /** An invented city as Overpass answers it in CSV, with the oddities the page must survive. */
 function cityCsv(n: number, step: number, seed = 11): string {
   const next = rng(seed);
-  const lines = [['count', '', '', '', '', '', '', String(n)].join('\t')];
+  const lines = [['count', '', '', '', '', '', '', String(n)].join(',')];
   for (let i = 0; i < n; i++) {
     const street = i % 3 === 0 ? ' Teststraße ' : 'Testweg';
     const number = i % 17 === 0 ? `${1 + i * step}a` : String(1 + i * step);
@@ -50,7 +50,7 @@ function cityCsv(n: number, step: number, seed = 11): string {
       (50.9 + next() * 0.2).toFixed(7),
       (6.9 + next() * 0.3).toFixed(7),
       street, number, String(10000 + (i % 5)), city, '',
-    ].join('\t'));
+    ].join(','));
   }
   return `${lines.join('\n')}\n`;
 }

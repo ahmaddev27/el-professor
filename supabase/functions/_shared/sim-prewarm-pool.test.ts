@@ -42,11 +42,11 @@ function cityLines(n: number, step = 1): string[] {
     i % 2 === 0 ? '10000' : '10001',
     i % 5 === 0 ? '' : 'Teststadt',
     '',
-  ].join('\t'));
+  ].join(','));
 }
 
 function csv(lines: readonly string[], count: number | null = lines.length): string {
-  const head = count === null ? [] : [['count', '', '', '', '', '', '', String(count)].join('\t')];
+  const head = count === null ? [] : [['count', '', '', '', '', '', '', String(count)].join(',')];
   return `${[...head, ...lines].join('\n')}\n`;
 }
 
@@ -138,10 +138,10 @@ describe('poolStep', () => {
 
   it('leaves out a label the geocode step would refuse, so one odd address cannot stop a city', async () => {
     const odd = cityLines(400).map((line, i) => {
-      const fields = line.split('\t');
+      const fields = line.split(',');
       if (i === 7) fields[3] = `Test${'x'.repeat(220)}straße`;
       if (i === 8) fields[3] = 'Test\u0007weg';
-      return fields.join('\t');
+      return fields.join(',');
     });
     const text = csv(odd);
     const page = await pageList(text);

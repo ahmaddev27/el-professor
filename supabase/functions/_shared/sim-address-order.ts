@@ -52,12 +52,19 @@ const COLUMN = { type: 0, lat: 1, lon: 2, street: 3, number: 4, postcode: 5, cit
 const CSV_COLUMN_COUNT = 8;
 
 /**
- * Every addressed node and way inside the box, as tab-separated lines with no header:
+ * The field separator: a comma, not a tab. Overpass puts a field in quotes only when it holds a comma,
+ * a quote or a line break (`escape_csv` in its `output_csv.cc`), so a tab inside a street would be
+ * written bare and split the line in the wrong place; a comma inside one is always quoted.
+ */
+const SEPARATOR = ',';
+
+/**
+ * Every addressed node and way inside the box, as comma-separated lines with no header:
  * first one count line, then one line per element (a way at its centre).
  */
 export function overpassCsvQuery(box: CityBounds): string {
   const area = `(${box.south},${box.west},${box.north},${box.east})`;
-  return `[out:csv(${CSV_COLUMNS};false;"\\t")][timeout:${OVERPASS_TIMEOUT_SECONDS}];`
+  return `[out:csv(${CSV_COLUMNS};false;"${SEPARATOR}")][timeout:${OVERPASS_TIMEOUT_SECONDS}];`
     + `(node${ADDRESS_FILTER}${area};way${ADDRESS_FILTER}${area};);`
     + 'out count;out center tags;';
 }
@@ -79,12 +86,73 @@ export function addressLabel(street: string, number: string, postcode: string, p
 }
 
 /**
- * Overpass puts double quotes around a field holding a comma or a quote, and doubles
- * the quotes inside it. A field that starts and ends with a quote is always such a field.
+ * Joins the answer's lines into records of fields. Overpass puts a field holding a comma, a quote
+ * or a line break in double quotes, doubles the quotes inside and writes the line break as it is;
+ * every other field is bare. A line with no quote, while no record is open, is split as it is
+ * (almost every line); any other line is read character by character, and a line ending inside
+ * a quoted field is joined with the next one, the line break kept in the field.
  */
-export function unquoteField(field: string): string {
-  if (field.length < 2 || field[0] !== '"' || field[field.length - 1] !== '"') return field;
-  return field.slice(1, -1).replace(/""/g, '"');
+export class CsvRecords {
+  private fields: string[] = [];
+  private field = '';
+  private inQuotes = false;
+
+  /** Whether the lines so far end inside a quoted field. */
+  get open(): boolean {
+    return this.inQuotes;
+  }
+
+  /** The fields of the record this line ends, or null when it ends inside a quoted field. */
+  push(line: string): string[] | null {
+    if (!this.inQuotes && !line.includes('"')) return line.split(SEPARATOR);
+    let at = 0;
+    if (this.inQuotes || line[0] === '"') {
+      at = this.quoted(line, this.inQuotes ? 0 : 1);
+      if (at < 0) return null;
+    }
+    for (;;) {
+      const next = line.indexOf(SEPARATOR, at);
+      if (next < 0) {
+        this.field += line.slice(at);
+        const fields = this.fields;
+        fields.push(this.field);
+        this.fields = [];
+        this.field = '';
+        return fields;
+      }
+      this.field += line.slice(at, next);
+      this.fields.push(this.field);
+      this.field = '';
+      at = next + 1;
+      if (line[at] === '"') {
+        at = this.quoted(line, at + 1);
+        if (at < 0) return null;
+      }
+    }
+  }
+
+  /**
+   * Reads a quoted field from `at` to its closing quote and answers where it closed, or -1 when the
+   * line ends inside it. What a broken answer puts between a closing quote and the separator stays in the field.
+   */
+  private quoted(line: string, at: number): number {
+    for (;;) {
+      const quote = line.indexOf('"', at);
+      if (quote < 0) {
+        this.field += `${line.slice(at)}\n`;
+        this.inQuotes = true;
+        return -1;
+      }
+      this.field += line.slice(at, quote);
+      if (line[quote + 1] === '"') {
+        this.field += '"';
+        at = quote + 2;
+        continue;
+      }
+      this.inQuotes = false;
+      return quote + 1;
+    }
+  }
 }
 
 function numericField(field: string | undefined): number {
@@ -92,21 +160,23 @@ function numericField(field: string | undefined): number {
   return text === '' ? NaN : Number(text);
 }
 
-/** What one line of the answer is. */
+/** What one record of the answer is. */
 export type OverpassLine =
   | { kind: 'blank' }
   | { kind: 'count'; total: number }
   /** A node or a way; `address` is null when it lacks a field or a readable point. */
   | { kind: 'element'; address: AddressPoint | null }
+  /** A node or a way without exactly one field per column, which only a broken answer holds. */
+  | { kind: 'broken' }
   | { kind: 'other' };
 
-/** One line of the CSV answer. `place` stands in for a missing `addr:city`. */
-export function readOverpassLine(line: string, place: string): OverpassLine {
-  if (line === '') return { kind: 'blank' };
-  const fields = line.split('\t').map(unquoteField);
+/** One record of the CSV answer. `place` stands in for a missing `addr:city`. */
+export function readOverpassRecord(fields: readonly string[], place: string): OverpassLine {
+  if (fields.length === 1 && fields[0] === '') return { kind: 'blank' };
   const type = fields[COLUMN.type];
   if (type === 'count') return { kind: 'count', total: numericField(fields[COLUMN.count]) };
   if (type !== 'node' && type !== 'way') return { kind: 'other' };
+  if (fields.length !== CSV_COLUMN_COUNT) return { kind: 'broken' };
   const street = (fields[COLUMN.street] ?? '').trim();
   const number = (fields[COLUMN.number] ?? '').trim();
   const postcode = (fields[COLUMN.postcode] ?? '').trim();
@@ -119,9 +189,16 @@ export function readOverpassLine(line: string, place: string): OverpassLine {
   return { kind: 'element', address: { label: addressLabel(street, number, postcode, city), lat, lon } };
 }
 
+/** One line holding one whole record; a line ending inside a quoted field is broken. */
+export function readOverpassLine(line: string, place: string): OverpassLine {
+  const fields = new CsvRecords().push(line);
+  return fields ? readOverpassRecord(fields, place) : { kind: 'broken' };
+}
+
 /**
- * Why an answer is not used. `missing_count`: no single count line before the first element.
- * `cut_answer`: more or fewer element lines than the count, or an answer ending inside a line.
+ * Why an answer is not used. `missing_count`: no single count line, holding a number, before the
+ * first element. `cut_answer`: more or fewer element lines than the count, an element line without
+ * exactly one field per column, or an answer ending inside a line or inside a quoted field.
  * A partial list is never used:
  * it would be a different order.
  */
@@ -154,17 +231,12 @@ export async function forEachLine(
 }
 
 /**
- * Whether a line holds every column. Only the last piece of an answer can lack some
- * (a line cut short): it would still count as an element, so the count alone misses it.
- */
-function holdsEveryColumn(line: string): boolean {
-  return line.split('\t').length >= CSV_COLUMN_COUNT;
-}
-
-/**
  * Reads the whole answer, handing every complete address to `visit` in the answer's
  * order. The count line must come before the first element, exactly once; the number
- * of element lines must equal it; and the answer must not end inside a line.
+ * of element lines must equal it; every element line must hold every column; and the
+ * answer must not end inside a line or inside a quoted field. The last piece of an
+ * answer (what followed its last line break) is checked for every column whatever it is,
+ * because a line cut short there still looks like a line.
  */
 export async function readOverpassCsv(
   chunks: AsyncIterable<Uint8Array>,
@@ -173,27 +245,33 @@ export async function readOverpassCsv(
 ): Promise<OverpassCsvResult> {
   let count: number | null = null;
   let countMisplaced = false;
-  let endsInsideLine = false;
+  let broken = false;
   let elements = 0;
   let other = 0;
+  const records = new CsvRecords();
   await forEachLine(chunks, (text, terminated) => {
-    if (!terminated && text !== '' && !holdsEveryColumn(text)) {
-      endsInsideLine = true;
+    const fields = records.push(text);
+    if (fields === null) return;
+    const line = readOverpassRecord(fields, place);
+    if (!terminated && line.kind !== 'blank' && fields.length < CSV_COLUMN_COUNT) {
+      broken = true;
       return;
     }
-    const line = readOverpassLine(text, place);
     if (line.kind === 'count') {
       if (count !== null || elements > 0 || !Number.isSafeInteger(line.total)) countMisplaced = true;
       count = line.total;
     } else if (line.kind === 'element') {
       elements += 1;
       if (line.address) visit(line.address);
+    } else if (line.kind === 'broken') {
+      broken = true;
     } else if (line.kind === 'other') {
       other += 1;
     }
   });
+  if (records.open) broken = true;
   if (count === null || countMisplaced) return { ok: false, reason: 'missing_count', elements, count };
-  if (endsInsideLine || elements !== count) return { ok: false, reason: 'cut_answer', elements, count };
+  if (broken || elements !== count) return { ok: false, reason: 'cut_answer', elements, count };
   return { ok: true, elements, other };
 }
 

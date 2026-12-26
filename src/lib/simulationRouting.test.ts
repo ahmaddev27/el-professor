@@ -615,16 +615,16 @@ describe('the pre-warmer prepares exactly the labels the page asks about (26.12.
       for (let k = 0; k < 5; k++) {
         const n = 1 + Math.floor(random() * 150);
         const at = streetPoint(s, postcode, n);
-        lines.push(['node', at.lat.toFixed(7), at.lon.toFixed(7), `Testweg${s}`, String(n), postcode, PLACE, ''].join('\t'));
+        lines.push(['node', at.lat.toFixed(7), at.lon.toFixed(7), `Testweg${s}`, String(n), postcode, PLACE, ''].join(','));
       }
       if (s % 9 === 0) {
         const odd = ODD[s % ODD.length];
         const at = streetPoint(s, postcode, 200);
         const field = odd.includes(',') ? `"${odd}"` : odd;
-        lines.push(['way', at.lat.toFixed(7), (at.lon + 0.0004).toFixed(7), `Testweg${s}`, field, postcode, '', ''].join('\t'));
+        lines.push(['way', at.lat.toFixed(7), (at.lon + 0.0004).toFixed(7), `Testweg${s}`, field, postcode, '', ''].join(','));
       }
     }
-    return `${['count', '', '', '', '', '', '', String(lines.length)].join('\t')}\n${lines.join('\n')}\n`;
+    return `${['count', '', '', '', '', '', '', String(lines.length)].join(',')}\n${lines.join('\n')}\n`;
   }
 
   function recordingGeocoder(real: Map<string, { lat: number; lon: number }>) {

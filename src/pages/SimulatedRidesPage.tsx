@@ -421,7 +421,9 @@ export default function SimulatedRidesPage() {
       }
       if (events.simulation) setSimulationSettings(events.simulation);
       setPhase('pool');
-      // Paint the status line first: the expansion below runs without a pause.
+      // Yield once, so React can commit the status line before the expansion below runs
+      // without a pause. A zero timeout only gives the browser the chance to paint, it
+      // promises none; requestAnimationFrame would never fire in a hidden tab and stop here.
       await nextTick();
       const { pool: rawPool } = await ensurePool();
       // More distinct addresses for a month that repeats none (15.12.2026): the house

@@ -4,7 +4,7 @@ import { createFakeIndexedDb } from '../../test-utils/fakeIndexedDb';
 import { overpassCsvQuery } from '../../../supabase/functions/_shared/sim-address-order';
 import {
   MIN_OVERPASS_POOL, OVERPASS_URL, buildOverpassPool, forgetLegacyOverpassPools, overpassCacheKey, overpassQuery,
-  readCachedOverpassPool, writeCachedOverpassPool, type StreamFetchLike,
+  readCachedOverpassPool, writeCachedOverpassPool, type PoolStore, type StreamFetchLike,
 } from './overpassPool';
 
 /*
@@ -14,15 +14,19 @@ import {
  *   - the sweep's prefix widened to `simulatedRides.pool.` -> "removes the list ... and nothing else"
  *   - the write's catch removed                     -> "a store that refuses the write ..."
  *   - a cut answer used instead of refused          -> "refuses an answer Overpass cut short"
+ *   - the removal of a stale or unreadable list left out -> "removes a stale list and one it cannot read ..."
+ *   - every list removed when read, a fresh one too  -> "removes a stale list and one it cannot read ..."
+ *   - the removal's catch left out                   -> "removes a stale list and one it cannot read ..."
+ *   - the reader's throw passed on, not turned into request_failed -> "turns a body that breaks off ..."
  */
 
 // Everything is invented: a synthetic town, no real street or coordinate.
-const TAB = '\t';
+const SEP = ',';
 const row = (i: number, over: Partial<Record<'street' | 'number' | 'postcode' | 'city', string>> = {}) => {
   const f = { street: `Teststraße ${i % 50}`, number: String(i), postcode: '99999', city: 'Testburg', ...over };
-  return [i % 2 ? 'node' : 'way', (50 + i * 0.0001).toFixed(7), (8 + i * 0.0001).toFixed(7), f.street, f.number, f.postcode, f.city, ''].join(TAB);
+  return [i % 2 ? 'node' : 'way', (50 + i * 0.0001).toFixed(7), (8 + i * 0.0001).toFixed(7), f.street, f.number, f.postcode, f.city, ''].join(SEP);
 };
-const countLine = (n: number) => ['count', '', '', '', '', '', '', String(n)].join(TAB);
+const countLine = (n: number) => ['count', '', '', '', '', '', '', String(n)].join(SEP);
 const csv = (lines: string[], count = lines.length) => `${countLine(count)}\n${lines.join('\n')}\n`;
 const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i));
 
@@ -89,6 +93,21 @@ describe('buildOverpassPool', () => {
       .rejects.toMatchObject({ reason: 'request_failed' });
   });
 
+  it('turns a body that breaks off in the middle into request_failed, the page\'s way to the other source', async () => {
+    // Until 26.12.2026 such an answer ended on the error screen; now it falls back to Nominatim like a refused call.
+    const bytes = new TextEncoder().encode(csv(rows(MIN_OVERPASS_POOL + 40)));
+    const fetchFn: StreamFetchLike = async url => {
+      if (!url.startsWith(OVERPASS_URL)) return new Response(JSON.stringify(NOMINATIM));
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, Math.floor(bytes.length / 2)));
+          controller.error(new TypeError('network error'));
+        },
+      }));
+    };
+    await expect(buildOverpassPool('Testburg', { fetchFn })).rejects.toMatchObject({ name: 'PoolError', reason: 'request_failed' });
+  });
+
   it('keeps every address of the city: there is no cap on the pool', async () => {
     const pool = await buildOverpassPool('Testburg', server(csv(rows(6000))));
     expect(pool.addresses).toHaveLength(6000);
@@ -124,6 +143,32 @@ describe('the cache', () => {
     expect(await readCachedOverpassPool('Testburg', reloaded, null, at('2027-06-01T00:00:00Z'))).toBeNull();
     await writeCachedOverpassPool({ ...pool, addresses: pool.addresses.slice(0, 3) }, reloaded);
     expect(await readCachedOverpassPool('Testburg', reloaded, null, at('2026-12-20T00:00:00Z'))).toBeNull();
+  });
+
+  it('removes a stale list and one it cannot read when it meets them, and a removal that fails changes nothing', async () => {
+    const pool = await built();
+    const store = createIndexedDbMatrixStore(createFakeIndexedDb());
+    const key = overpassCacheKey('Testburg');
+    const other = overpassCacheKey('Anderstadt');
+    await store.set(other, '{not json');
+    expect(await writeCachedOverpassPool(pool, store)).toBe(true);
+    expect(await readCachedOverpassPool('Testburg', store, null, at('2026-12-20T00:00:00Z'))).not.toBeNull();
+    expect(await store.get(key)).not.toBeNull(); // a fresh list stays
+    expect(await readCachedOverpassPool('Testburg', store, null, at('2027-06-01T00:00:00Z'))).toBeNull();
+    expect(await store.get(key)).toBeNull(); // a stale one is removed
+    const small = JSON.stringify({ ...pool, addresses: pool.addresses.slice(0, 3) });
+    for (const unreadable of ['{not json', 'null', '{"addresses":"x"}', small]) {
+      await store.set(key, unreadable);
+      expect(await readCachedOverpassPool('Testburg', store, null, at('2026-12-20T00:00:00Z'))).toBeNull();
+      expect(await store.get(key)).toBeNull();
+    }
+    expect(await store.get(other)).toBe('{not json'); // only the city asked for
+    const refusing: PoolStore = {
+      get: async () => '{not json',
+      set: async () => {},
+      remove: async () => { throw new Error('refused'); },
+    };
+    expect(await readCachedOverpassPool('Testburg', refusing, null)).toBeNull();
   });
 
   it('removes the list localStorage held before 26.12.2026 when it meets one, and nothing else', async () => {

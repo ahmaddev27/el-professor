@@ -13,6 +13,15 @@
  *   - reader: quotes not undone -> "undoes Overpass' quoting", "reads the same whatever the chunking"
  *   - reader: the decoder without `stream: true` -> "reads the same whatever the chunking", "is the slice ..."
  *   - reader: the count compared with `<` instead of `!==` -> "refuses a cut answer, ..."
+ *   - reader: the count compared with `>` instead of `!==` -> "refuses a complete answer with one element line fewer ..."
+ *   - reader: a line break inside a quoted field read as the end of the record (no join)
+ *       -> "reads a tab or a line break inside a quoted field ...", for both readers
+ *   - reader: every line split on the separator, quotes ignored (the old order: split, then unquote)
+ *       -> "reads a tab or a line break inside a quoted field ..."
+ *   - reader: an answer ending inside a quoted field accepted -> "refuses an answer ending inside a quoted field"
+ *   - reader: an element record of the wrong width read as an element -> "refuses a terminated element line ..."
+ *   - reader: the safe-integer test of the count removed -> "refuses a count line whose number is not a number"
+ *   - top-k: a label of the ceiling's own hash refused (`<` instead of `<=`) -> "keeps a label of the ceiling's own hash ..."
  *   - reader: a missing count line accepted -> "refuses an answer with no count line, ...", "refuses what the full reader refuses"
  *   - reader: a last line cut short not checked -> "refuses a cut answer, ...", "refuses what the full reader refuses"
  *   - top-k: the ceiling taken from the first kept label -> "is the slice of the full order, ..."
@@ -22,7 +31,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MIN_MAPPED_ADDRESSES, NEIGHBOUR_REACH, expandWithNeighbours, firstLabelsInOrder, labelHash, orderForVerification,
-  overpassCsvQuery, readOverpassCsv, readOverpassLine, readOverpassPool, streamChunks, unquoteField,
+  forEachLine, overpassCsvQuery, readOverpassCsv, readOverpassLine, readOverpassPool, streamChunks,
   type AddressPoint,
 } from './sim-address-order.ts';
 
@@ -80,6 +89,38 @@ function oldOrderForVerification<T extends { label: string }>(pool: readonly T[]
     .map(a => ({ a, h: oldLabelHash(a.label) }))
     .sort((x, y) => x.h - y.h || x.a.label.localeCompare(y.a.label))
     .map(x => x.a);
+}
+
+/** The JSON reader `overpassPool.ts` had on 3a3ce1f9, the reference for a label read out of the CSV. */
+interface OverpassElement {
+  type?: string;
+  lat?: unknown;
+  lon?: unknown;
+  center?: { lat?: unknown; lon?: unknown };
+  tags?: Record<string, string | undefined>;
+}
+const text = (v: string | undefined): string => (v ?? '').trim();
+
+function position(e: OverpassElement): { lat: number; lon: number } | null {
+  const lat = Number(e.type === 'way' ? e.center?.lat : e.lat);
+  const lon = Number(e.type === 'way' ? e.center?.lon : e.lon);
+  const present = e.type === 'way' ? e.center?.lat !== undefined && e.center?.lon !== undefined : e.lat !== undefined && e.lon !== undefined;
+  return present && Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+}
+
+function oldParseOverpassElements(elements: readonly OverpassElement[], fallbackPlace: string): AddressPoint[] {
+  const seen = new Map<string, AddressPoint>();
+  for (const e of elements) {
+    const street = text(e.tags?.['addr:street']);
+    const number = text(e.tags?.['addr:housenumber']);
+    const postcode = text(e.tags?.['addr:postcode']);
+    const place = text(e.tags?.['addr:city']) || fallbackPlace.trim();
+    const at = position(e);
+    if (!street || !number || !postcode || !place || !at) continue;
+    const label = `${street} ${number}, ${postcode} ${place}, Deutschland`;
+    if (!seen.has(label)) seen.set(label, { label, ...at });
+  }
+  return [...seen.values()];
 }
 
 // ── Invented pools ──
@@ -169,10 +210,10 @@ describe('orderForVerification', () => {
 // ── The Overpass CSV ──
 
 const enc = new TextEncoder();
-const TAB = '\t';
+const SEP = ',';
 
 function csvLine(type: string, lat: string, lon: string, street: string, number: string, postcode: string, city: string, count = ''): string {
-  return [type, lat, lon, street, number, postcode, city, count].join(TAB);
+  return [type, lat, lon, street, number, postcode, city, count].join(SEP);
 }
 
 /** One element of an Overpass answer, as its tags hold it. */
@@ -185,13 +226,16 @@ interface Row {
   city: string;
 }
 
-/** Overpass' quoting: a field holding a comma or a quote goes in quotes, inner quotes doubled. */
+/**
+ * Overpass' quoting (`escape_csv` in its `output_csv.cc`): a field holding a comma, a quote or a
+ * line break goes in quotes, inner quotes doubled, the line break written as it is. A tab is not quoted.
+ */
 function quoted(field: string): string {
-  return /[",]/.test(field) ? `"${field.replace(/"/g, '""')}"` : field;
+  return /[",\n]/.test(field) ? `"${field.replace(/"/g, '""')}"` : field;
 }
 
 const ODD_NUMBERS = ['25a', '07', '25-27', '73,75,77', '3 b', '0', '12345678901234567890'];
-const ODD_STREETS = ['Am  Testplatz', 'Am "Alten" Tor', ' Teststraße ', 'Teststraße, Hof'];
+const ODD_STREETS = ['Am  Testplatz', 'Am "Alten" Tor', ' Teststraße ', 'Teststraße, Hof', 'Test\tgasse', 'Am Test-\nplatz'];
 
 /** Invented elements with every oddity the reader and the expansion must survive. */
 function randomRows(seed: number, size: number): Row[] {
@@ -228,10 +272,10 @@ async function* chunked(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Ar
 }
 
 describe('overpassCsvQuery', () => {
-  it('asks for addressed nodes and ways in the box, counted, then at their centres, as tab-separated lines', () => {
+  it('asks for addressed nodes and ways in the box, counted, then at their centres, as comma-separated lines', () => {
     const query = overpassCsvQuery({ south: 50, west: 7, north: 51, east: 8 });
     expect(query).toBe(
-      '[out:csv(::type,::lat,::lon,"addr:street","addr:housenumber","addr:postcode","addr:city",::count;false;"\\t")][timeout:120];'
+      '[out:csv(::type,::lat,::lon,"addr:street","addr:housenumber","addr:postcode","addr:city",::count;false;",")][timeout:120];'
       + '(node["addr:housenumber"]["addr:street"]["addr:postcode"](50,7,51,8);'
       + 'way["addr:housenumber"]["addr:street"]["addr:postcode"](50,7,51,8););'
       + 'out count;out center tags;',
@@ -241,12 +285,15 @@ describe('overpassCsvQuery', () => {
 
 describe('the CSV reader', () => {
   it('undoes Overpass\' quoting', () => {
-    expect(unquoteField('"Teststraße, Hof"')).toBe('Teststraße, Hof');
-    expect(unquoteField('"Am ""Alten"" Tor"')).toBe('Am "Alten" Tor');
-    expect(unquoteField('"')).toBe('"');
-    expect(unquoteField('Teststraße')).toBe('Teststraße');
     const line = readOverpassLine(csvLine('node', '50.1', '7.2', '"Am ""Alten"" Tor"', '"25,27"', '99001', 'Musterstadt'), 'X');
     expect(line).toEqual({ kind: 'element', address: { label: 'Am "Alten" Tor 25,27, 99001 Musterstadt, Deutschland', lat: 50.1, lon: 7.2 } });
+    expect(readOverpassLine(csvLine('way', '50', '7', '"Teststraße, Hof"', '1', '99001', '"Muster,stadt"'), 'X')).toEqual({
+      kind: 'element', address: { label: 'Teststraße, Hof 1, 99001 Muster,stadt, Deutschland', lat: 50, lon: 7 },
+    });
+    // A tab is plain data in a comma-separated answer: Overpass writes it bare.
+    expect(readOverpassLine(csvLine('node', '50', '7', 'Test\tgasse', '1', '99001', 'M'), 'X')).toEqual({
+      kind: 'element', address: { label: 'Test\tgasse 1, 99001 M, Deutschland', lat: 50, lon: 7 },
+    });
   });
 
   it('trims every field and falls back to the searched place', () => {
@@ -259,11 +306,15 @@ describe('the CSV reader', () => {
     for (const line of [
       csvLine('node', '50', '7', '', '3', '99001', 'M'), csvLine('node', '50', '7', 'S', '', '99001', 'M'),
       csvLine('node', '50', '7', 'S', '3', '', 'M'), csvLine('node', '', '7', 'S', '3', '99001', 'M'),
-      csvLine('way', '50', 'x', 'S', '3', '99001', 'M'), 'node',
+      csvLine('way', '50', 'x', 'S', '3', '99001', 'M'),
     ]) expect(readOverpassLine(line, 'M')).toEqual({ kind: 'element', address: null });
     expect(readOverpassLine(csvLine('node', '50', '7', 'S', '3', '99001', ''), ' ')).toEqual({ kind: 'element', address: null });
     expect(readOverpassLine('', 'M')).toEqual({ kind: 'blank' });
-    expect(readOverpassLine('relation\t1', 'M')).toEqual({ kind: 'other' });
+    expect(readOverpassLine('relation,1', 'M')).toEqual({ kind: 'other' });
+    // A node or a way without exactly one field per column is a broken answer, not an element.
+    for (const line of ['node', 'way,50,7,S,3,99001,M', 'node,50,7,S,3,99001,M,,', 'node,50,7,"S,3,99001,M,']) {
+      expect(readOverpassLine(line, 'M')).toEqual({ kind: 'broken' });
+    }
     expect(readOverpassLine(csvLine('count', '', '', '', '', '', '', '42'), 'M')).toEqual({ kind: 'count', total: 42 });
   });
 
@@ -287,9 +338,71 @@ describe('the CSV reader', () => {
     // Every border position, so each lands once inside a line, a quoted field and the two bytes of a letter.
     for (let size = 1; size <= 9; size++) {
       expect(await readOverpassPool(chunked(bytes, size), 'Fallstadt')).toEqual(whole);
+      const lines: string[] = [];
+      await forEachLine(chunked(bytes, size), line => { lines.push(line); });
+      expect(lines.join('\n')).toBe(text);
     }
-    const twoByte = text.indexOf('Ü');
-    expect(enc.encode(text.slice(0, twoByte)).length).toBeGreaterThan(0);
+  });
+
+  it('reads a tab or a line break inside a quoted field as part of it, with the label the JSON reader gave', async () => {
+    const tags = (street: string, number: string, city?: string) => ({
+      'addr:street': street, 'addr:housenumber': number, 'addr:postcode': '99001', ...(city === undefined ? {} : { 'addr:city': city }),
+    });
+    const elements: OverpassElement[] = [
+      { type: 'node', lat: 50.1, lon: 7.1, tags: tags('Am Test-\nplatz', '1', 'Musterstadt') },
+      { type: 'way', center: { lat: 50.2, lon: 7.2 }, tags: tags('Test\tweg, Hof', '2', 'Musterstadt') },
+      { type: 'node', lat: 50.3, lon: 7.3, tags: tags('Am "Neuen"\nTor', '3\n5') },
+      { type: 'node', lat: 50.4, lon: 7.4, tags: tags('Test\tgasse', '4', 'Musterstadt') },
+      { type: 'way', center: { lat: 50.5, lon: 7.5 }, tags: tags('Teststraße', '5', 'Muster\n\nstadt') },
+    ];
+    const rows: Row[] = elements.map(e => ({
+      lat: Number(e.lat ?? e.center?.lat), lon: Number(e.lon ?? e.center?.lon),
+      street: e.tags!['addr:street']!, number: e.tags!['addr:housenumber']!, postcode: e.tags!['addr:postcode']!, city: e.tags!['addr:city'] ?? '',
+    }));
+    const csv = csvOf(rows);
+    const expected = oldParseOverpassElements(elements, 'Fallstadt');
+    expect(expected.map(a => a.label)).toEqual([
+      'Am Test-\nplatz 1, 99001 Musterstadt, Deutschland',
+      'Test\tweg, Hof 2, 99001 Musterstadt, Deutschland',
+      'Am "Neuen"\nTor 3\n5, 99001 Fallstadt, Deutschland',
+      'Test\tgasse 4, 99001 Musterstadt, Deutschland',
+      'Teststraße 5, 99001 Muster\n\nstadt, Deutschland',
+    ]);
+    const bytes = enc.encode(csv);
+    // Every border position, the ones inside the quoted fields and right after a line break inside one included.
+    for (let size = 1; size <= bytes.length; size++) {
+      expect(await readOverpassPool(chunked(bytes, size), 'Fallstadt')).toEqual({ ok: true, addresses: expected });
+    }
+    const order = orderForVerification(expandWithNeighbours(expected)).map(a => a.label);
+    for (const size of [1, 3, 7, 64, bytes.length]) {
+      const first = await firstLabelsInOrder(chunked(bytes, size), 'Fallstadt', 10_000);
+      expect(first).toMatchObject({ ok: true, elements: elements.length, addresses: elements.length });
+      expect(first.ok && first.labels).toEqual(order);
+    }
+  });
+
+  it('refuses an answer ending inside a quoted field, wherever it ends there', async () => {
+    const head = csvLine('count', '', '', '', '', '', '', '1');
+    const whole = `${head}\n${csvLine('node', '50', '7', 'Teststraße', '1', '99001', 'M')}\n`;
+    expect(await readOverpassPool(chunked(enc.encode(whole), 64), 'M')).toMatchObject({ ok: true });
+    // One element as counted, then a line opening a quoted field that never closes.
+    for (const tail of ['node,50,7,"Am Test-', 'node,50,7,"Am Test-\n', 'node,50,7,"Am Test-\nplatz",1,99001,M,\n"', '"']) {
+      const bytes = enc.encode(whole + tail);
+      for (const size of [1, 5, 64]) {
+        expect(await readOverpassPool(chunked(bytes, size), 'M')).toMatchObject({ ok: false, reason: 'cut_answer' });
+        expect(await firstLabelsInOrder(chunked(bytes, size), 'M', 10)).toMatchObject({ ok: false, reason: 'cut_answer' });
+      }
+    }
+  });
+
+  it('refuses a terminated element line with a column missing or one too many, rather than count it as an element', async () => {
+    const head = csvLine('count', '', '', '', '', '', '', '2');
+    const good = csvLine('node', '50', '7', 'Teststraße', '1', '99001', 'M');
+    for (const odd of ['way,50,7,Teststraße,2,99001,M', 'way,50,7,Teststraße,2,99001,M,,', 'node']) {
+      const bytes = enc.encode(`${head}\n${good}\n${odd}\n`);
+      expect(await readOverpassPool(chunked(bytes, 64), 'M')).toMatchObject({ ok: false, reason: 'cut_answer' });
+      expect(await firstLabelsInOrder(chunked(bytes, 64), 'M', 10)).toMatchObject({ ok: false, reason: 'cut_answer' });
+    }
   });
 
   it('reads the body of a stream through its reader', async () => {
@@ -313,6 +426,22 @@ describe('the CSV reader', () => {
     expect(await readOverpassPool(chunked(full.slice(0, full.length - 1), 64), 'M')).toMatchObject({ ok: true });
     const extra = enc.encode(csvOf(rows, { count: rows.length - 1 }));
     expect(await readOverpassPool(chunked(extra, 64), 'M')).toMatchObject({ ok: false, reason: 'cut_answer' });
+  });
+
+  it('refuses a complete answer with one element line fewer than its count, ending at a line break', async () => {
+    const rows = randomRows(3, 30);
+    const fewer = enc.encode(csvOf(rows, { count: rows.length + 1 }));
+    expect(new TextDecoder().decode(fewer).endsWith('\n')).toBe(true);
+    expect(await readOverpassPool(chunked(fewer, 64), 'M')).toMatchObject({ ok: false, reason: 'cut_answer', elements: rows.length, count: rows.length + 1 });
+    expect(await firstLabelsInOrder(chunked(fewer, 64), 'M', 10)).toMatchObject({ ok: false, reason: 'cut_answer' });
+  });
+
+  it('refuses a count line whose number is not a number', async () => {
+    for (const total of ['abc', '', '1.5', '-1e400', '9007199254740993']) {
+      const bytes = enc.encode(`${csvLine('count', '', '', '', '', '', '', total)}\n${csvLine('node', '50', '7', 'S', '1', '99001', 'M')}\n`);
+      expect(await readOverpassPool(chunked(bytes, 64), 'M')).toMatchObject({ ok: false, reason: 'missing_count' });
+      expect(await firstLabelsInOrder(chunked(bytes, 64), 'M', 10)).toMatchObject({ ok: false, reason: 'missing_count' });
+    }
   });
 
   it('refuses an answer with no count line, a second one, or one after the first element', async () => {
@@ -350,6 +479,29 @@ describe('firstLabelsInOrder', () => {
         expect(first.ok && first.labels).toEqual(order.slice(0, limit));
       }
       expect(await firstLabelsInOrder(chunked(text, 1000), 'Musterstadt', 0)).toMatchObject({ ok: true, labels: [] });
+    }
+  });
+
+  it('keeps a label of the ceiling\'s own hash that comes after the ceiling was set, at the limit', async () => {
+    // Two invented labels FNV-1a puts on one hash, found by a search; "1-3" gives neither a neighbour.
+    const LATER = 'Testogfzuhfweg'; // sorts after its twin, and comes first in the answer
+    const EARLIER = 'Testhkwioneweg'; // sorts before it, and comes last
+    const label = (street: string) => `${street} 1-3, 99001 Musterstadt, Deutschland`;
+    const tie = labelHash(label(LATER));
+    expect(labelHash(label(EARLIER))).toBe(tie);
+    expect(label(EARLIER).localeCompare(label(LATER))).toBeLessThan(0);
+    // Two labels below that hash and three above, so the first prune of a top 3 ends on LATER.
+    const fillers = Array.from({ length: 200 }, (_, i) => `Testweg ${i + 1}-1`);
+    const below = fillers.filter(s => labelHash(label(s)) < tie).slice(0, 2);
+    const above = fillers.filter(s => labelHash(label(s)) > tie).slice(0, 3);
+    expect([below.length, above.length]).toEqual([2, 3]);
+    const row = (street: string) => ({ ...ONE_ROW[0], street, number: '1-3' });
+    const text = enc.encode(csvOf([LATER, ...below, ...above, EARLIER].map(row)));
+    const order = await fullOrder(text);
+    expect(order.slice(2, 4)).toEqual([label(EARLIER), label(LATER)]);
+    for (const limit of [3, 4]) {
+      const first = await firstLabelsInOrder(chunked(text, 64), 'Musterstadt', limit);
+      expect(first.ok && first.labels).toEqual(order.slice(0, limit));
     }
   });
 
