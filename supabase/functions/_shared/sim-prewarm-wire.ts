@@ -24,7 +24,7 @@ export function prewarmWire<S extends PrewarmStepName>(step: S, answer: PrewarmA
   if (!answer.ok) return { ...answer };
   if (step === 'pool') {
     const pool = answer as Extract<PoolStepAnswer, { ok: true }>;
-    return { ok: true, found: pool.found, labels: [...pool.labels] };
+    return { ok: true, found: pool.found, labels: pool.labels };
   }
   return { ...answer };
 }

@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as core from '../../supabase/functions/_shared/sim-prewarm-core';
 import { poolStep } from '../../supabase/functions/_shared/sim-prewarm-steps';
 import { MIN_MAPPED_ADDRESSES } from '../../supabase/functions/_shared/sim-address-order';
-import { expandWithNeighbours } from './simulatedRides/addressNeighbours';
+import { poolWithNeighbours } from './simulatedRides/addressNeighbours';
 import { NOMINATIM_URL } from './simulatedRides/addressPool';
 import { MIN_OVERPASS_POOL, OVERPASS_URL, buildOverpassPool } from './simulatedRides/overpassPool';
 import { orderForVerification } from './simulatedRides/travelModel';
@@ -68,10 +70,17 @@ function publicServices(csv: string) {
 
 async function pageList(csv: string): Promise<string[]> {
   const page = await buildOverpassPool('Teststadt', { fetchFn: publicServices(csv).fetchFn });
-  return orderForVerification(expandWithNeighbours(page.addresses)).map((a) => a.label);
+  return orderForVerification(poolWithNeighbours(page).addresses).map((a) => a.label);
 }
 
 describe('the pre-warmer asks for what the page asks for', () => {
+  it('checks the page\'s own expansion: the page builds its pool with poolWithNeighbours, once, and expands nothing itself', () => {
+    const page = readFileSync(path.resolve(__dirname, '../pages/SimulatedRidesPage.tsx'), 'utf8');
+    expect(page.match(/poolWithNeighbours\(/g)).toHaveLength(1);
+    expect(page).toMatch(/const pool = poolWithNeighbours\(rawPool\);/);
+    expect(page).not.toMatch(/expandWithNeighbours|orderForVerification/);
+  });
+
   it('sends the page\'s two requests', async () => {
     expect(core.NOMINATIM_SEARCH_URL).toBe(NOMINATIM_URL);
     const csv = cityCsv(400, 3);
