@@ -10,18 +10,17 @@ import type { LogoImage } from './logoImage';
 
 const PAGE_W = 297;
 const MARGIN = 10;
-const CONTENT_W = PAGE_W - 2 * MARGIN;
-/** The last y a table row may reach; the footnote and footer sit below. */
+export const CONTENT_W = PAGE_W - 2 * MARGIN;
+/** The last y a table row may reach; the footer sits below. */
 const BOTTOM = 190;
-const FOOTNOTE_Y = 196;
 const FOOTER_Y = 202;
 /** Column widths in mm, in header order; they add up to `CONTENT_W`. */
-const COLUMN_W = [52, 36, 36, 40, 36, 42, 35];
+export const COLUMN_W = [62, 43, 43, 43, 43, 43];
 const LOGO_W = 45;
 const LOGO_H = 22;
 const ROW_H = 6.8;
 const HEAD_LINE_H = 4;
-const PAD = 1.6;
+export const PAD = 1.6;
 const FILL_HEAD = 235;
 const GREY_LINE = 153;
 const GREY_TEXT = 120;
@@ -67,10 +66,7 @@ function drawTop(pdf: Pdf, model: InvoiceDocumentModel, logo: LogoImage | null):
   y += 6.5;
   setFont(pdf, 11, 'bold');
   pdf.text(model.periodLine, MARGIN, y);
-  y += 5.5;
-  setFont(pdf, 10, 'italic');
-  pdf.text(model.subtitle, MARGIN, y);
-  return y + 4;
+  return y + 5.5;
 }
 
 function box(pdf: Pdf, x: number, y: number, w: number, h: number, fill: boolean): void {
@@ -92,7 +88,7 @@ function drawTableHeader(pdf: Pdf, model: InvoiceDocumentModel, y: number): numb
   return y + height;
 }
 
-/** Date left, money right, number centred. */
+/** Date left, every amount right. */
 function drawCells(pdf: Pdf, cells: readonly string[], y: number, style: 'normal' | 'bold', grey: boolean): void {
   cells.forEach((cell, i) => {
     box(pdf, columnX(i), y, COLUMN_W[i], ROW_H, false);
@@ -100,7 +96,6 @@ function drawCells(pdf: Pdf, cells: readonly string[], y: number, style: 'normal
     if (grey) pdf.setTextColor(GREY_TEXT);
     const baseline = y + ROW_H / 2 + 1.2;
     if (i === 0) pdf.text(cell, columnX(i) + PAD, baseline);
-    else if (i === cells.length - 1) pdf.text(cell, columnX(i) + COLUMN_W[i] / 2, baseline, { align: 'center' });
     else pdf.text(cell, columnX(i) + COLUMN_W[i] - PAD, baseline, { align: 'right' });
   });
 }
@@ -125,7 +120,7 @@ function drawTotals(pdf: Pdf, model: InvoiceDocumentModel, start: number): void 
   pdf.setDrawColor(BLACK);
   pdf.setLineWidth(0.3);
   pdf.line(MARGIN, y + 0.1, MARGIN + CONTENT_W, y + 0.1);
-  drawCells(pdf, [INVOICE_TOTALS_LABEL, ...model.totals, ''], y + 0.8, 'bold', false);
+  drawCells(pdf, [INVOICE_TOTALS_LABEL, ...model.totals], y + 0.8, 'bold', false);
 }
 
 function drawFooters(pdf: Pdf, model: InvoiceDocumentModel): void {
@@ -133,9 +128,7 @@ function drawFooters(pdf: Pdf, model: InvoiceDocumentModel): void {
   for (let page = 1; page <= pages; page += 1) {
     pdf.setPage(page);
     setFont(pdf, 8);
-    pdf.text(model.footnote, MARGIN, FOOTNOTE_Y);
     pdf.text(model.companyName, MARGIN, FOOTER_Y);
-    pdf.text(model.issuedLine, PAGE_W / 2, FOOTER_Y, { align: 'center' });
     pdf.text(pageLine(page, pages), PAGE_W - MARGIN, FOOTER_Y, { align: 'right' });
   }
 }

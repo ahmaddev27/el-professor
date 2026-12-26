@@ -27,7 +27,7 @@ import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
 import { selectableDrivers } from '../utils/driverStatus';
 import { buildOverpassPool, readCachedOverpassPool, writeCachedOverpassPool } from '../utils/simulatedRides/overpassPool';
 import { PoolError, buildAddressPool, readCachedPool, writeCachedPool, type AddressPool } from '../utils/simulatedRides/addressPool';
-import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
+import { poolWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
 import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
@@ -429,7 +429,7 @@ export default function SimulatedRidesPage() {
       // More distinct addresses for a month that repeats none (15.12.2026): the house
       // numbers next to the mapped ones, offered to the same geocoder check and kept
       // only where it confirms a real house — up to the city's own building count.
-      const pool: AddressPool = { ...rawPool, addresses: expandWithNeighbours(rawPool.addresses) };
+      const pool = poolWithNeighbours(rawPool);
       const origin = located.base;
       // No fixed ceiling on the month (owner, 14.12.2026): route as many addresses as the month
       // uses, and when it used them all up route more, until it fits or the city has no more.

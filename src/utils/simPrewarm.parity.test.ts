@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as core from '../../supabase/functions/_shared/sim-prewarm-core';
 import { poolStep } from '../../supabase/functions/_shared/sim-prewarm-steps';
 import { MIN_MAPPED_ADDRESSES } from '../../supabase/functions/_shared/sim-address-order';
-import { expandWithNeighbours } from './simulatedRides/addressNeighbours';
+import { poolWithNeighbours } from './simulatedRides/addressNeighbours';
 import { NOMINATIM_URL } from './simulatedRides/addressPool';
 import { MIN_OVERPASS_POOL, OVERPASS_URL, buildOverpassPool } from './simulatedRides/overpassPool';
 import { orderForVerification } from './simulatedRides/travelModel';
@@ -24,6 +26,8 @@ import { orderForVerification } from './simulatedRides/travelModel';
  *   - the job's Nominatim search without countrycodes        -> "sends the page's two requests"
  *   - the job's list cut at 9,999 labels                      -> "answers the first labels of the page's own list"
  *   - the job refusing a city at 301 addresses               -> "refuses the cities the page refuses"
+ *   - the page routing rawPool instead of the grown pool     -> "checks the page's own expansion"
+ *   - the page reading rawPool again after it is grown       -> "checks the page's own expansion"
  */
 
 const BOX = { boundingbox: ['50.9000000', '51.1000000', '6.9000000', '7.2000000'], lat: '51.0', lon: '7.05' };
@@ -68,10 +72,23 @@ function publicServices(csv: string) {
 
 async function pageList(csv: string): Promise<string[]> {
   const page = await buildOverpassPool('Teststadt', { fetchFn: publicServices(csv).fetchFn });
-  return orderForVerification(expandWithNeighbours(page.addresses)).map((a) => a.label);
+  return orderForVerification(poolWithNeighbours(page).addresses).map((a) => a.label);
 }
 
 describe('the pre-warmer asks for what the page asks for', () => {
+  it('checks the page\'s own expansion: the page builds its pool with poolWithNeighbours, once, routes that pool, and expands nothing itself', () => {
+    const page = readFileSync(path.resolve(__dirname, '../pages/SimulatedRidesPage.tsx'), 'utf8');
+    const built = 'const pool = poolWithNeighbours(rawPool);';
+    expect(page.match(/poolWithNeighbours\(/g)).toHaveLength(1);
+    expect(page).toContain(built);
+    expect(page).not.toMatch(/expandWithNeighbours|orderForVerification/);
+    // The routing call takes the grown pool, and the raw one is never read again after it is grown.
+    const calls = page.match(/sourcePoints\([^,)]*/g) ?? [];
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls).toEqual(calls.map(() => 'sourcePoints(pool'));
+    expect(page.slice(page.indexOf(built) + built.length)).not.toMatch(/\brawPool\b/);
+  });
+
   it('sends the page\'s two requests', async () => {
     expect(core.NOMINATIM_SEARCH_URL).toBe(NOMINATIM_URL);
     const csv = cityCsv(400, 3);

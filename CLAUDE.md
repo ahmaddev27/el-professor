@@ -124,7 +124,7 @@ Each rule has its reason and its exceptions in the topic file.
 
 **Languages**
 
-- German (`src/i18n/de.ts`) is the source and the fallback; English and Arabic stand beside it. A new key goes into all three through `node scripts/i18n-merge.mjs <file>`.
+- German (`src/i18n/de.ts`) is the source and the fallback; English and Arabic stand beside it. A new key goes into all three through `node scripts/i18n-merge.mjs <dir>`.
 - Numbers, money and dates keep the German format and Latin digits in every language.
 - Write layout classes logically (`ms-`, `pe-`, `start-`, `text-start`), because Arabic runs right to left. `src/rtlClasses.test.ts` fails a physical one.
 - The pure engines under `src/utils/` never call `t(...)`: a message keeps its German text and carries a `messageKey` beside it.

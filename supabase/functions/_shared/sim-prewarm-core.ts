@@ -31,7 +31,7 @@ export const PREWARM_LABELS = 10_000;
 
 export const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search';
 
-export interface PrewarmPoint {
+interface PrewarmPoint {
   readonly lat: number;
   readonly lon: number;
 }

@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { type AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +44,33 @@ import { afterEach, describe, expect, it } from 'vitest';
  *   - pool_unavailable treated as a refusal               -> "a public service that does not answer defers the city"
  *   - a list holding a label twice accepted               -> "counts a list it cannot use"
  *   - a geocode answer for another number of labels taken -> "counts an HTTP error and an unreadable answer"
- * The wrapper as it was before 26.12.2026 fails this file (it reads the list as `pool`).
+ *   - http.client.HTTPException left out of the transport errors -> "counts a reply cut short or not HTTP at all"
+ *   - the length the reply declared and did not send not checked -> "counts a reply cut short or not HTTP at all"
+ *   - the list written before its fresh progress (the old order) -> "asks every label of a list fetched again ..."
+ *     (run 3 then asks 110 of the 260 labels: the new list's first three batches are skipped)
+ *   - a .env that is not UTF-8 left to raise                -> "refuses a .env that is not UTF-8"
+ *   - a default changed (PAUSE 2, REWARM 90, FAILURE_LIMIT 4, MAX_CITIES 2, MIN_MEM 2048) -> "starts from the defaults"
+ *   - RecursionError left out of the parse errors ('[' 200 000 times) -> "counts a body nested past Python's recursion limit"
+ *   - urlsplit left to raise on 'https://[abc'               -> "refuses a PUBLIC_URL it cannot even split"
+ *   - `>=` read as `>`, the limit a day late, or a minute early, for REWARM_DAYS and for RECHECK_DAYS
+ *                                                           -> "a city due again" (time.time() is pinned, so the limit is met to the second)
+ *   - a finished city due again resumed at an old batch      -> "warms a finished city again from the start at 91 days"
+ *   - the fresh progress not written after forget()          -> "starts the city from the beginning when the run was stopped after forget()"
+ *     (the old write order is not a control there: at the first move neither order has written anything,
+ *     so both leave the same state; that order fails "asks every label of a list fetched again ...")
+ * The wrapper as it was before 26.12.2026 (14a80696, run against this file once on 26.12.2026)
+ * passes 5 of the 27 tests the file then held: the switch off, the defaults, the lock, the deadline and a refused city
+ * not asked again. It fails the other 22:
+ *   - `--rungs` is still taken (exit 0, not 2);
+ *   - a .env that is not UTF-8 ends in a traceback;
+ *   - it reads the list as `pool` and the answer's `labels` as nothing, so every run that gets a list
+ *     ends 1 (the busy box, the swap, every label checked, the ten thousand, the right batch after a
+ *     refusal, a kill or three failures, the list fetched again, the busy geocoder, the success that
+ *     resets the count, a pool too large, a service that does not answer, the cache off);
+ *   - the four tests of a state file of the old rule (it keeps no `next_batch` and resets nothing);
+ *   - an HTTP error and an unreadable answer, and a list it cannot use (it times out after 60 s);
+ *   - a reply cut short (the whole JSON under a longer Content-Length is taken, and the cut chunk is
+ *     a traceback).
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -86,14 +112,14 @@ function happy(opts: { cities?: string[]; labels?: number } = {}): Answer {
 
 interface Edge { url: string; calls: Call[]; answered: Call[]; maxInFlight: number }
 
-const servers: Server[] = [];
+const servers: Array<Server | TcpServer> = [];
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
 
 afterEach(async () => {
   for (const child of children.splice(0)) child.kill('SIGKILL');
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((done) => {
-    s.closeAllConnections();
+    if ('closeAllConnections' in s) s.closeAllConnections();
     s.close(() => done());
   })));
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -125,6 +151,41 @@ async function fakeEdge(answer: Answer): Promise<Edge> {
       if (reply.status === 200 && reply.json.ok === true) edge.answered.push(call);
       res.writeHead(reply.status, { 'content-type': 'application/json' }).end(JSON.stringify(reply.json));
     });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()));
+  servers.push(server);
+  edge.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return edge;
+}
+
+/** A reply as the job's gateway would write it, whole. */
+const wholeReply = (reply: Reply) => {
+  const body = Buffer.from(JSON.stringify(reply.json));
+  return Buffer.concat([Buffer.from(`HTTP/1.1 ${reply.status} X\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`), body]);
+};
+
+/**
+ * The fake job over a bare socket, for the replies Node's own server will not write: a body
+ * shorter than its Content-Length, a chunk cut short, a status line that is not HTTP. It reads
+ * each request whole before it answers, so the wrapper never meets a reset instead.
+ */
+async function rawEdge(reply: (body: Json, index: number) => Buffer): Promise<Edge> {
+  const edge: Edge = { url: '', calls: [], answered: [], maxInFlight: 0 };
+  const server = createTcpServer((socket) => {
+    let raw = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => {
+      raw = Buffer.concat([raw, chunk]);
+      const end = raw.indexOf('\r\n\r\n');
+      if (end < 0) return;
+      const head = raw.subarray(0, end).toString('latin1');
+      const length = Number(/content-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
+      if (raw.length < end + 4 + length) return;
+      const body = JSON.parse(raw.subarray(end + 4, end + 4 + length).toString('utf8')) as Json;
+      const auth = /authorization:\s*([^\r\n]*)/i.exec(head)?.[1];
+      edge.calls.push({ step: String(body.step), body, auth });
+      socket.end(reply(body, edge.calls.length - 1));
+    });
+    socket.on('error', () => {});
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()));
   servers.push(server);
@@ -233,6 +294,68 @@ describe('sim-cache-prewarm.py: what it never does', () => {
     rmSync(join(noEnv.deploy, '.env'));
     expect((await run(noEnv)).code).toBe(2);
     expect(edge.calls).toEqual([]);
+  }, 30_000);
+
+  it('refuses a PUBLIC_URL it cannot even split with its refusal line, not a traceback', async () => {
+    const edge = await fakeEdge(happy());
+    // urlsplit raises on an unclosed IPv6 bracket before the wrapper can look at the host.
+    const result = await run(host(edge.url, { PUBLIC_URL: 'https://[abc' }));
+    expect(result.code, result.stderr).toBe(2);
+    expect(result.stderr).toMatch(/^sim-prewarm staging refused=public_url$/m);
+    expect(result.stderr).not.toMatch(/Traceback/);
+    expect(edge.calls).toEqual([]);
+  }, 30_000);
+
+  it('refuses a .env that is not UTF-8 with its refusal line, not a traceback', async () => {
+    const edge = await fakeEdge(happy());
+    const h = host(edge.url);
+    writeFileSync(join(h.deploy, '.env'), Buffer.concat([
+      Buffer.from('PROJECT_NAME=ya-mobility-staging\nSIM_PREWARM_ENABLED=true\nSIM_PREWARM_NOTE='),
+      Buffer.from([0xff, 0xfe, 0x41]),
+      Buffer.from('\n'),
+    ]));
+    const result = await run(h);
+    expect(result.code, result.stderr).toBe(2);
+    expect(result.stderr).toMatch(/^sim-prewarm staging refused=env_unreadable$/m);
+    expect(result.stderr).not.toMatch(/Traceback/);
+    expect(edge.calls).toEqual([]);
+  }, 30_000);
+
+  it('starts from the defaults that spare the box when the .env names none', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sim-prewarm-'));
+    dirs.push(root);
+    writeFileSync(join(root, '.env'), '');
+    // The wrapper's own reading of an empty .env: its own functions, nothing restated here.
+    const probe = [
+      'import importlib.util, json, sys',
+      "spec = importlib.util.spec_from_file_location('prewarm', sys.argv[1])",
+      'module = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(module)',
+      'settings = module.read_settings(module.read_env_file(sys.argv[2]))',
+      'print(json.dumps(dict(settings, FAILURE_LIMIT=module.FAILURE_LIMIT)))',
+    ].join('\n');
+    const printed = await new Promise<string>((done, fail) => {
+      execFile('python3', ['-I', '-B', '-c', probe, SCRIPT, join(root, '.env')], { encoding: 'utf8', timeout: 30_000 },
+        (error, stdout, stderr) => (error ? fail(new Error(stderr)) : done(stdout)));
+    });
+    expect(JSON.parse(printed)).toEqual({
+      PAUSE_SECONDS: 3,
+      CITY_PAUSE_SECONDS: 60,
+      BUSY_WAIT_SECONDS: 120,
+      BUSY_RETRIES: 3,
+      MAX_LOAD_PER_CPU: 0.6,
+      MIN_MEM_AVAILABLE_MB: 4096,
+      MIN_SWAP_FREE_MB: 2048,
+      SWAP_SAMPLE_SECONDS: 5,
+      MAX_SWAP_PAGES_PER_SECOND: 256,
+      MIN_DISK_FREE_GB: 50,
+      MAX_RUN_MINUTES: 50,
+      MAX_CITIES_PER_RUN: 1,
+      RECHECK_DAYS: 30,
+      REWARM_DAYS: 91,
+      DISK_PATH: '/',
+      FAILURE_LIMIT: 3,
+    });
   }, 30_000);
 
   it('defers without a single call while the box is busy', async () => {
@@ -440,9 +563,152 @@ describe('sim-cache-prewarm.py: it continues where it stopped', () => {
     expect(checked(edge)).toEqual(given);
   }, 60_000);
 
+  /**
+   * Run 1 stops at batch 3 and leaves its list unreadable; run 2 fetches a new list and is
+   * killed just before its `move`-th file move into the state, through an audit hook in a
+   * launcher of the test's own. Run 3 is the test's.
+   */
+  async function refetchKilledAtMove(move: number) {
+    const fresh = labelsOf('Neustadt', 260);
+    const working = happy();
+    let phase: 'first' | 'second' = 'first';
+    const edge = await fakeEdge((body, i) => {
+      if (phase === 'first' && body.step === 'geocode' && (body.labels as string[])[0] === given[150]) return refusal('geocoder_failed');
+      if (phase === 'second' && body.step === 'pool') return ok({ found: 260, labels: fresh });
+      return working(body, i);
+    });
+    const h = host(edge.url);
+    expect((await run(h)).code).toBe(0);
+    expect(batchesAsked(edge, given)).toEqual([0, 1, 2, 3]);
+    const key = cityKey('Teststadt');
+    writeFileSync(join(h.state, `${key}.labels.json`), '{"found": 1, "labels": [');
+
+    phase = 'second';
+    edge.calls.length = 0;
+    const launcher = [
+      'import os, runpy, sys',
+      'key, script, move = sys.argv[1], sys.argv[2], int(sys.argv[3])',
+      'moves = [0]',
+      'def hook(event, args):',
+      "    if event == 'os.rename' and os.path.basename(str(args[1])).startswith(key):",
+      '        moves[0] += 1',
+      '        if moves[0] == move:',
+      '            os._exit(137)',
+      'sys.addaudithook(hook)',
+      'sys.argv = [script] + sys.argv[4:]',
+      "runpy.run_path(script, run_name='__main__')",
+    ].join('\n');
+    const killed = await new Promise<number>((done) => {
+      execFile('python3', ['-I', '-c', launcher, key, SCRIPT, String(move), 'staging'], { timeout: 60_000, env: childEnv(h) },
+        (error) => done(error ? Number(error.code) : 0));
+    });
+    expect(killed).toBe(137);
+    expect(steps(edge)).toEqual(['plan', 'pool']);
+    edge.calls.length = 0;
+    edge.answered.length = 0;
+    return { edge, h, key, fresh };
+  }
+
+  it('asks every label of a list fetched again when the run was stopped between writing the list and its progress', async () => {
+    // Killed at the second move, between the two writes that keep the new list, whatever
+    // their order: run 3 must ask every label of the list, from the first batch.
+    const { edge, h, fresh } = await refetchKilledAtMove(2);
+    const third = await run(h);
+    expect(third.code, third.stderr).toBe(0);
+    expect(checked(edge)).toEqual(fresh);
+  }, 60_000);
+
+  it('starts the city from the beginning when the run was stopped after forget() and before the fresh progress was written', async () => {
+    // Killed at the first move: forget() has removed the kept list, and the state still holds
+    // run 1's batch index. Run 3 must fetch the list again and ask it from the first batch.
+    const { edge, h, key, fresh } = await refetchKilledAtMove(1);
+    expect(existsSync(join(h.state, `${key}.labels.json`))).toBe(false);
+    expect((JSON.parse(readFileSync(join(h.state, `${key}.json`), 'utf8')) as Json).next_batch).toBe(3);
+    const third = await run(h);
+    expect(third.code, third.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+    expect(batchesAsked(edge, fresh)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(checked(edge)).toEqual(fresh);
+  }, 60_000);
+
   it('gives way at once when the geocoder is busy: the batch is asked once in that run', async () => {
     const r = await interruptedAtBatch3('geocoder_failed');
     expect(r.firstBatches.filter((b) => b === 3)).toHaveLength(1);
+  }, 60_000);
+});
+
+describe('sim-cache-prewarm.py: a city due again', () => {
+  const DAY = 86_400;
+  // A whole second, so the state file's stamp and the pinned clock subtract exactly.
+  const NOW = Math.floor(Date.now() / 1000);
+
+  /** Writes a city's time stamp `secondsAgo` before NOW into the state file itself. */
+  function stamp(h: Host, city: string, field: 'done_at' | 'refused_at', secondsAgo: number) {
+    const file = join(h.state, `${cityKey(city)}.json`);
+    const progress = JSON.parse(readFileSync(file, 'utf8')) as Json;
+    expect(typeof progress[field]).toBe('number');
+    progress[field] = NOW - secondsAgo;
+    writeFileSync(file, JSON.stringify(progress));
+  }
+
+  /** One run with time.time() pinned to NOW (a launcher of the test's own); deadlines and pauses keep time.monotonic(). */
+  function runAtNow(h: Host): Promise<Run> {
+    const launcher = [
+      'import runpy, sys, time',
+      'now, script = int(sys.argv[1]), sys.argv[2]',
+      'time.time = lambda: now',
+      'sys.argv = [script] + sys.argv[3:]',
+      "runpy.run_path(script, run_name='__main__')",
+    ].join('\n');
+    return new Promise((done) => {
+      execFile('python3', ['-I', '-c', launcher, String(NOW), SCRIPT, 'staging'], { encoding: 'utf8', timeout: 60_000, env: childEnv(h) },
+        (error, stdout, stderr) => done({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, stdout, stderr }));
+    });
+  }
+
+  it('warms a finished city again from the start at 91 days, and not a minute before', async () => {
+    const edge = await fakeEdge(happy());
+    const h = host(edge.url);
+    expect((await run(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+
+    stamp(h, 'Teststadt', 'done_at', 91 * DAY - 60);
+    edge.calls.length = 0;
+    expect((await runAtNow(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan']);
+
+    // At the limit to the second: the kept list is dropped, fetched again and asked from the first batch.
+    stamp(h, 'Teststadt', 'done_at', 91 * DAY);
+    edge.calls.length = 0;
+    edge.answered.length = 0;
+    const due = await runAtNow(h);
+    expect(due.code, due.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+    expect(checked(edge)).toEqual(labelsOf('Teststadt', 260));
+  }, 60_000);
+
+  it('asks a refused city again from the start at 30 days, and not a minute before', async () => {
+    let refusing = true;
+    const working = happy();
+    const edge = await fakeEdge((body, i) => (refusing && body.step === 'pool' ? refusal('too_few_addresses', { found: 12 }) : working(body, i)));
+    const h = host(edge.url);
+    expect((await run(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool']);
+
+    // The job would answer now, so a city chosen a minute early would show its pool step.
+    refusing = false;
+    stamp(h, 'Teststadt', 'refused_at', 30 * DAY - 60);
+    edge.calls.length = 0;
+    expect((await runAtNow(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan']);
+
+    stamp(h, 'Teststadt', 'refused_at', 30 * DAY);
+    edge.calls.length = 0;
+    edge.answered.length = 0;
+    const due = await runAtNow(h);
+    expect(due.code, due.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+    expect(checked(edge)).toEqual(labelsOf('Teststadt', 260));
   }, 60_000);
 });
 
@@ -564,6 +830,50 @@ describe('sim-cache-prewarm.py: answers it cannot use', () => {
       expect(steps(edge)).toEqual(['plan', ...times('pool', 3)]);
     }
   }, 60_000);
+
+  it('counts a reply cut short or not HTTP at all as a failed call, never a traceback', async () => {
+    const working = happy();
+    const answer = Buffer.from(JSON.stringify(working({ step: 'pool', city: 'Teststadt' }, 1).json));
+    const cut = answer.subarray(0, Math.floor(answer.length / 2));
+    const broken: Array<[string, Buffer, string]> = [
+      // A whole JSON document, and the reply declared more: read(n) gives it back quietly.
+      ['a body shorter than its Content-Length, whole JSON', Buffer.concat([
+        Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.length + 16}\r\n\r\n`), answer]), 'incomplete'],
+      ['a body shorter than its Content-Length, cut JSON', Buffer.concat([
+        Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.length}\r\n\r\n`), cut]), 'incomplete'],
+      // IncompleteRead and BadStatusLine: http.client's own errors, neither OSError nor ValueError.
+      ['a chunk cut short', Buffer.concat([
+        Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n${answer.length.toString(16)}\r\n`), cut]), 'unreachable'],
+      ['a status line that is not HTTP', Buffer.from('NOT HTTP AT ALL\r\n\r\n'), 'unreachable'],
+    ];
+    for (const [name, bytes, reason] of broken) {
+      const edge = await rawEdge((body, i) => (body.step === 'pool' ? bytes : wholeReply(working(body, i) as Reply)));
+      const result = await run(host(edge.url));
+      expect(result.stderr, name).not.toMatch(/Traceback/);
+      expect(result.code, name).toBe(1);
+      expect(steps(edge), name).toEqual(['plan', ...times('pool', 3)]);
+      expect(result.stdout, name).toMatch(new RegExp(`outcome=failed step=pool reason=${reason}\\b`));
+    }
+    // The control: the same socket with whole replies runs the city through.
+    const edge = await rawEdge((body, i) => wholeReply(working(body, i) as Reply));
+    const whole = await run(host(edge.url));
+    expect(whole.code, whole.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+  }, 60_000);
+
+  it('counts a body nested past Python\'s recursion limit as an unreadable answer, never a traceback', async () => {
+    // json.loads raises RecursionError there, which is not a ValueError.
+    const working = happy();
+    const nested = Buffer.from('['.repeat(200_000));
+    const reply = Buffer.concat([
+      Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${nested.length}\r\nConnection: close\r\n\r\n`), nested]);
+    const edge = await rawEdge((body, i) => (body.step === 'pool' ? reply : wholeReply(working(body, i) as Reply)));
+    const result = await run(host(edge.url));
+    expect(result.stderr).not.toMatch(/Traceback/);
+    expect(result.code).toBe(1);
+    expect(steps(edge)).toEqual(['plan', ...times('pool', 3)]);
+    expect(result.stdout).toMatch(/outcome=failed step=pool reason=unreadable\b/);
+  }, 30_000);
 
   it('a success in between resets the count', async () => {
     const working = happy();

@@ -8150,7 +8150,7 @@ export const en: PartialDictionary = {
   'inc.invoice.block.seriesNotSetAdmin':   'An administrator must set the first invoice number first.',
   'inc.invoice.cancel.action':             'Cancel invoice',
   'inc.invoice.cancel.confirm':            'Cancel invoice',
-  'inc.invoice.cancel.description':        'The number is kept and printed as cancelled.',
+  'inc.invoice.cancel.description':        'The number stays taken. The document shows the period as cancelled.',
   'inc.invoice.cancel.reason':             'Reason',
   'inc.invoice.cancel.title':              'Cancel invoice',
   'inc.invoice.col.cash':                  'Cash',
@@ -8269,4 +8269,11 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'tripExport.notice.reason.retriesExhausted': 'Not written after 24 attempts – please check',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.reideyHint':   'There is no trip from Reidey for {driver} from {from} to {to}. In Reidey, open “El-Professor trips”, select the trips and export them; they then appear here. A day\'s trips are available there from the next morning. If an exported trip is missing, the Fahrtenbuch page gives the reason.',
+  'noteTrips.empty.reideyTitle':  'No exported trips',
+  'noteTrips.reidey.asking':      'Asking Reidey for newly exported trips …',
+  'noteTrips.reidey.done':        'Just synchronised with Reidey.',
+  'noteTrips.reidey.unavailable': 'Reidey could not be asked just now. The list shows the last known state.',
 };

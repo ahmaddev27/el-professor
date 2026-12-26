@@ -8224,7 +8224,7 @@ export const de = {
   'inc.invoice.block.seriesNotSetAdmin':   'Ein Administrator muss zuerst die erste Rechnungsnummer festlegen.',
   'inc.invoice.cancel.action':             'Stornieren',
   'inc.invoice.cancel.confirm':            'Stornieren',
-  'inc.invoice.cancel.description':        'Die Nummer bleibt bestehen und wird als storniert gedruckt.',
+  'inc.invoice.cancel.description':        'Die Nummer bleibt vergeben. Das Dokument zeigt den Zeitraum als storniert.',
   'inc.invoice.cancel.reason':             'Grund',
   'inc.invoice.cancel.title':              'Rechnung stornieren',
   'inc.invoice.col.cash':                  'Bar',
@@ -8343,4 +8343,11 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'tripExport.notice.reason.retriesExhausted': 'Nach 24 Versuchen nicht geschrieben – bitte prüfen',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.reideyHint':   'Für {driver} ist vom {from} bis {to} keine Fahrt aus Reidey hier. In Reidey unter „El-Professor-Fahrten“ die Fahrten auswählen und exportieren, danach erscheinen sie hier. Die Fahrten eines Tages stehen dort ab dem nächsten Morgen bereit. Fehlt eine exportierte Fahrt, nennt die Seite Fahrtenbuch den Grund.',
+  'noteTrips.empty.reideyTitle':  'Keine exportierten Fahrten',
+  'noteTrips.reidey.asking':      'Reidey wird nach neu exportierten Fahrten gefragt …',
+  'noteTrips.reidey.done':        'Gerade mit Reidey abgeglichen.',
+  'noteTrips.reidey.unavailable': 'Reidey konnte gerade nicht abgefragt werden. Die Liste zeigt den letzten Stand.',
 } as const;

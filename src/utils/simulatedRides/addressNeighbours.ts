@@ -35,6 +35,19 @@
  * house numbers per street instead of one string per try (about 2 s instead of 40 s
  * for a large city), and a house number too large to count from gets no neighbours.
  */
+import { expandWithNeighbours } from '../../../supabase/functions/_shared/sim-address-order';
+import type { AddressPool } from './addressPool';
+
+/**
+ * The pool the page routes from: the city's pool with its house-number neighbours, the
+ * one call the page makes (26.12.2026). The two tests that hold the page to the pre-warmer
+ * (`simulationRouting.test.ts`, `simPrewarm.parity.test.ts`) call it too, so the page's
+ * expansion and the one they check are the same line; the page is held to calling it.
+ */
+export function poolWithNeighbours(pool: AddressPool): AddressPool {
+  return { ...pool, addresses: expandWithNeighbours(pool.addresses) };
+}
+
 export {
   NEIGHBOUR_BASE_METERS,
   NEIGHBOUR_MAX_METERS,

@@ -27,10 +27,15 @@
  *   - top-k: the ceiling taken from the first kept label -> "is the slice of the full order, ..."
  *   - top-k: a neighbour's hash built without the space after the street -> both top-k order tests
  *   - top-k: the distinct count replaced by the address count -> "counts distinct labels exactly below ..."
+ *   - reader: a line still waiting for its line break never measured -> "stops reading at a line past the limit ..."
+ *   - reader: a terminated line never measured in forEachLine -> "hands every line up to the limit to the visitor ..."
+ *   - reader: a record's lines inside a quoted field not added up -> "takes a line of MAX_LINE_LENGTH ...", "stops reading ..."
+ *   - reader: the limit 32 Ki, or a line of exactly the limit refused (`>=`) -> "takes a line of MAX_LINE_LENGTH ..."
+ *   - reader: the body left running when the reader stops early (no cancel) -> "stops reading at a line past the limit ..."
  */
 import { describe, expect, it } from 'vitest';
 import {
-  MIN_MAPPED_ADDRESSES, NEIGHBOUR_REACH, expandWithNeighbours, firstLabelsInOrder, labelHash, orderForVerification,
+  MAX_LINE_LENGTH, MIN_MAPPED_ADDRESSES, NEIGHBOUR_REACH, expandWithNeighbours, firstLabelsInOrder, labelHash, orderForVerification,
   forEachLine, overpassCsvQuery, readOverpassCsv, readOverpassLine, readOverpassPool, streamChunks,
   type AddressPoint,
 } from './sim-address-order.ts';
@@ -403,6 +408,73 @@ describe('the CSV reader', () => {
       expect(await readOverpassPool(chunked(bytes, 64), 'M')).toMatchObject({ ok: false, reason: 'cut_answer' });
       expect(await firstLabelsInOrder(chunked(bytes, 64), 'M', 10)).toMatchObject({ ok: false, reason: 'cut_answer' });
     }
+  });
+
+  it('takes a line of MAX_LINE_LENGTH characters and refuses a longer one, a quoted field over several lines counted whole', async () => {
+    expect(MAX_LINE_LENGTH).toBe(64 * 1024);
+    const head = csvLine('count', '', '', '', '', '', '', '1');
+    const bare = (pad: number) => csvLine('node', '50', '7', `Teststraße ${'a'.repeat(pad)}`, '1', '99001', 'M');
+    const multi = (pad: number) => csvLine('node', '50', '7', quoted(`Am Test-\n${'b'.repeat(pad)}`), '1', '99001', 'M');
+    for (const record of [bare, multi]) {
+      const exact = MAX_LINE_LENGTH - record(0).length;
+      expect(record(exact)).toHaveLength(MAX_LINE_LENGTH);
+      for (const end of ['\n', '']) {
+        const fits = enc.encode(`${head}\n${record(exact)}${end}`);
+        const over = enc.encode(`${head}\n${record(exact + 1)}${end}`);
+        for (const size of [4096, fits.length]) {
+          expect(await readOverpassPool(chunked(fits, size), 'M')).toMatchObject({ ok: true, addresses: [{ lat: 50 }] });
+          expect(await firstLabelsInOrder(chunked(fits, size), 'M', 1)).toMatchObject({ ok: true, addresses: 1 });
+          expect(await readOverpassPool(chunked(over, size), 'M')).toMatchObject({ ok: false, reason: 'cut_answer' });
+          expect(await firstLabelsInOrder(chunked(over, size), 'M', 1)).toMatchObject({ ok: false, reason: 'cut_answer' });
+        }
+      }
+    }
+  });
+
+  it('stops reading at a line past the limit, and ends the download: no line break, or a quoted field that never closes', async () => {
+    const head = `${csvLine('count', '', '', '', '', '', '', '1')}\n`;
+    // 2000 pieces of 1 KiB each: a reader without the limit would ask for every one.
+    const answers: Array<[string, (i: number) => string]> = [
+      ['no line break', (i) => (i === 0 ? `${head}node,50,7,` : 'x'.repeat(1024))],
+      ['an open quoted field', (i) => (i === 0 ? `${head}node,50,7,"Am Test-` : `${'y'.repeat(1023)}\n`)],
+    ];
+    for (const [name, piece] of answers) {
+      for (const read of [
+        (body: ReadableStream<Uint8Array>) => readOverpassPool(streamChunks(body), 'M'),
+        (body: ReadableStream<Uint8Array>) => firstLabelsInOrder(streamChunks(body), 'M', 10),
+      ]) {
+        let pulls = 0;
+        let cancelled = false;
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulls === 2000) controller.enqueue(enc.encode(',1,99001,M\n'));
+            else if (pulls > 2000) controller.close();
+            else controller.enqueue(enc.encode(piece(pulls)));
+            pulls += 1;
+          },
+          cancel() { cancelled = true; },
+        });
+        expect(await read(body), name).toMatchObject({ ok: false, reason: 'cut_answer' });
+        await new Promise((done) => setTimeout(done, 0));
+        expect(pulls, name).toBeLessThan(80);
+        expect(cancelled, name).toBe(true);
+      }
+    }
+  });
+
+  it('hands every line up to the limit to the visitor, and says why it stopped', async () => {
+    const lines = (text: string, maxLine: number, stopAt?: string) => {
+      const seen: string[] = [];
+      const bytes = enc.encode(text);
+      return forEachLine(chunked(bytes, bytes.length), (line) => {
+        seen.push(line);
+        return line !== stopAt;
+      }, maxLine).then((end) => ({ end, seen }));
+    };
+    expect(await lines('abc\n0123456789\nxy', 10)).toEqual({ end: 'end', seen: ['abc', '0123456789', 'xy'] });
+    expect(await lines('abc\n0123456789a\nxy', 10)).toEqual({ end: 'too_long', seen: ['abc'] });
+    expect(await lines('abc\n0123456789a', 10)).toEqual({ end: 'too_long', seen: ['abc'] });
+    expect(await lines('abc\nde\nxy', 10, 'de')).toEqual({ end: 'stopped', seen: ['abc', 'de'] });
   });
 
   it('reads the body of a stream through its reader', async () => {

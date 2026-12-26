@@ -198,7 +198,8 @@ export function readOverpassLine(line: string, place: string): OverpassLine {
 /**
  * Why an answer is not used. `missing_count`: no single count line, holding a number, before the
  * first element. `cut_answer`: more or fewer element lines than the count, an element line without
- * exactly one field per column, or an answer ending inside a line or inside a quoted field.
+ * exactly one field per column, an answer ending inside a line or inside a quoted field, or a line
+ * longer than `MAX_LINE_LENGTH`.
  * A partial list is never used:
  * it would be a different order.
  */
@@ -209,25 +210,42 @@ export type OverpassCsvResult =
   | { ok: false; reason: OverpassCsvFailure; elements: number; count: number | null };
 
 /**
+ * The longest line the readers take, in characters, a quoted field that runs over several
+ * lines counted as one line with its line breaks (26.12.2026). A real line is under 300
+ * characters. Without a limit a broken answer with no line break grows one string up to the
+ * byte ceiling, and that string was searched again from its start for every chunk.
+ */
+export const MAX_LINE_LENGTH = 64 * 1024;
+
+/** How `forEachLine` ended: the whole stream read, `visit` asked to stop, or a line past the limit. */
+export type LineReadEnd = 'end' | 'stopped' | 'too_long';
+
+/**
  * Splits a byte stream into lines, decoding UTF-8 across chunk borders. The last
  * piece is handed over with `terminated` false: it is what followed the last line break.
+ * Reading stops when `visit` answers false or a line is longer than `maxLine`.
  */
 export async function forEachLine(
   chunks: AsyncIterable<Uint8Array>,
-  visit: (line: string, terminated: boolean) => void,
-): Promise<void> {
+  visit: (line: string, terminated: boolean) => boolean | void,
+  maxLine: number = MAX_LINE_LENGTH,
+): Promise<LineReadEnd> {
   const decoder = new TextDecoder();
   let pending = '';
   for await (const bytes of chunks) {
     pending += decoder.decode(bytes, { stream: true });
     let from = 0;
     for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n', from)) {
-      visit(pending.slice(from, end), true);
+      if (end - from > maxLine) return 'too_long';
+      if (visit(pending.slice(from, end), true) === false) return 'stopped';
       from = end + 1;
     }
     pending = pending.slice(from);
+    if (pending.length > maxLine) return 'too_long';
   }
-  visit(pending + decoder.decode(), false);
+  const last = pending + decoder.decode();
+  if (last.length > maxLine) return 'too_long';
+  return visit(last, false) === false ? 'stopped' : 'end';
 }
 
 /**
@@ -236,7 +254,9 @@ export async function forEachLine(
  * of element lines must equal it; every element line must hold every column; and the
  * answer must not end inside a line or inside a quoted field. The last piece of an
  * answer (what followed its last line break) is checked for every column whatever it is,
- * because a line cut short there still looks like a line.
+ * because a line cut short there still looks like a line. A line, or a record whose quoted
+ * field runs over several lines, longer than `MAX_LINE_LENGTH` is a cut answer, and reading
+ * stops there.
  */
 export async function readOverpassCsv(
   chunks: AsyncIterable<Uint8Array>,
@@ -249,9 +269,16 @@ export async function readOverpassCsv(
   let elements = 0;
   let other = 0;
   const records = new CsvRecords();
-  await forEachLine(chunks, (text, terminated) => {
+  // The length of the record so far, while one of its quoted fields is still open.
+  let openLength = 0;
+  const end = await forEachLine(chunks, (text, terminated) => {
+    const length = records.open ? openLength + 1 + text.length : text.length;
+    if (length > MAX_LINE_LENGTH) return false;
     const fields = records.push(text);
-    if (fields === null) return;
+    if (fields === null) {
+      openLength = length;
+      return;
+    }
     const line = readOverpassRecord(fields, place);
     if (!terminated && line.kind !== 'blank' && fields.length < CSV_COLUMN_COUNT) {
       broken = true;
@@ -269,6 +296,7 @@ export async function readOverpassCsv(
       other += 1;
     }
   });
+  if (end !== 'end') return { ok: false, reason: 'cut_answer', elements, count };
   if (records.open) broken = true;
   if (count === null || countMisplaced) return { ok: false, reason: 'missing_count', elements, count };
   if (broken || elements !== count) return { ok: false, reason: 'cut_answer', elements, count };
@@ -292,13 +320,19 @@ export async function readOverpassPool(chunks: AsyncIterable<Uint8Array>, place:
 /** A response body read chunk by chunk, through `getReader` (not every browser iterates a stream). */
 export async function* streamChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
+  let finished = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return;
+      if (done) {
+        finished = true;
+        return;
+      }
       yield value;
     }
   } finally {
+    // A reader that stopped early (a line past the limit, a cut answer) ends the download too.
+    if (!finished) reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
