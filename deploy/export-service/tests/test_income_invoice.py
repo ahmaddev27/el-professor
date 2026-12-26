@@ -28,24 +28,29 @@ def test_the_sheet_reads_top_to_bottom_like_the_document():
     above = [ws.cell(row, 1).value for row in range(1, header) if ws.cell(row, 1).value]
     assert ws.title == "Rechnung"
     assert above[0] == "Muster Fahrdienst GmbH"
-    assert above[-4:] == [
-        "Rechnung",
-        "( Die Rechnung wurde laut dem Dashboard erstellt )",
-        "Zeitraum: 05.01.2026 bis 25.01.2026",
-        "Erstellt am 03.02.2026",
-    ]
-    assert ws.cell(header, 7).value == "Rechnungsnummer"
+    assert above[-2:] == ["Rechnung", "Zeitraum: 05.01.2026 bis 25.01.2026"]
+    assert ws.cell(header, 6).value == "Gesamtbetrag ohne Trinkgeld (Versteuert)"
+    assert ws.cell(header, 7).value is None
 
 
-def test_rows_totals_and_footnote():
+def test_rows_totals_and_nothing_below():
     ws = load_workbook(io.BytesIO(build(document()))).active
     header = row_of(ws, "Datum (von ... bis ...)")
-    assert [ws.cell(header + n, 7).value for n in (1, 2, 3)] == ["100", "101 (storniert)", "102"]
+    assert [ws.cell(header + n, 1).value for n in (1, 2, 3)] == [
+        "05.01.2026 bis 11.01.2026",
+        "12.01.2026 bis 18.01.2026 (storniert)",
+        "19.01.2026 bis 25.01.2026",
+    ]
+    last = ws.cell(header + 1, 6)
+    assert last.value == 664.19 and last.number_format == '#,##0.00\\ "€"'
     money = ws.cell(header + 1, 2)
     assert money.value == 226.26 and money.number_format == '#,##0.00\\ "€"'
     total = row_of(ws, "Summe")
-    assert ws.cell(total, 2).value == 452.52 and ws.cell(total, 7).value in (None, "")
-    assert ws.cell(ws.max_row, 1).value.startswith("Ein Tag umfasst")
+    assert ws.cell(total, 2).value == 452.52 and ws.cell(total, 6).value == 1328.38
+    assert ws.cell(total, 7).value in (None, "")
+    shown = [str(c.value) for r in ws.iter_rows() for c in r if c.value is not None]
+    for gone in ("Dashboard", "Rechnungsnummer", "Erstellt am", "Ein Tag umfasst", "04:00"):
+        assert not any(gone in value for value in shown), gone
     assert not any(str(c.value).startswith("=") for r in ws.iter_rows() for c in r if c.value is not None)
     assert ws.page_setup.orientation == "landscape"
 

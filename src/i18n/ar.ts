@@ -7735,7 +7735,7 @@ export const ar: PartialDictionary = {
   'inc.invoice.block.seriesNotSetAdmin': 'يجب أن يحدد مدير النظام أولًا رقم الفاتورة الأول.',
   'inc.invoice.cancel.action': 'إلغاء الفاتورة',
   'inc.invoice.cancel.confirm': 'تأكيد الإلغاء',
-  'inc.invoice.cancel.description': 'يبقى الرقم محفوظًا ويُطبع على أنه ملغى.',
+  'inc.invoice.cancel.description': 'يبقى الرقم محجوزًا، ويُظهر المستند الفترة على أنها ملغاة.',
   'inc.invoice.cancel.reason': 'السبب',
   'inc.invoice.cancel.title': 'إلغاء الفاتورة',
   'inc.invoice.col.cash': 'نقدًا',
