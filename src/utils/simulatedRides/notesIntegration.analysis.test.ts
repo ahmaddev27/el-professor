@@ -277,7 +277,9 @@ describe('case 7: constraints that contradict each other', () => {
     expect(noteVerdict(ID_A, at('2026-09-22', 9), at('2026-09-22', 12), notesOf(kontrolle, pin))).toEqual({ blocking: null, review: [] });
     expect(planDriverMonth(ANNA, planInputs({ notes: notesOf(kontrolle, pin) }))).toEqual(PLAN_WITHOUT_NOTES());
     expect(effectOfNote(kontrolle)).toMatchObject({ effect: 'human_review', certainty: 'reported' });
-    const control = { ...kontrolle, note_type: 'kontrolle' };
+    const control = { ...kontrolle, note_type: 'kontrolle', note_planning_behavior: 'neutral' as const };
+    // A must-include control no longer blocks (26.12.2026); the 14.12. block is pinned for notes that are not must-include.
+    expect(noteVerdict(ID_A, at('2026-09-22', 9), at('2026-09-22', 12), notesOf({ ...kontrolle, note_type: 'kontrolle' })).blocking).toBeNull();
     expect(noteVerdict(ID_A, at('2026-09-22', 9), at('2026-09-22', 12), notesOf(control)).blocking?.id).toBe('n-k');
     expect(effectOfNote(control)).toMatchObject({ effect: 'human_review', certainty: 'reported' });
   });

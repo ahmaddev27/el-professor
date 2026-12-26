@@ -5,7 +5,7 @@ import {
 } from './driverMonthPlan';
 import { operatingDayIn, type PeriodDay } from './period';
 import { pickupDriveSeconds } from './repositioning';
-import { noteVerdict, vehicleVerdict } from './simulationConstraints';
+import { noteVerdict, stopRunInto, vehicleVerdict } from './simulationConstraints';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import type { SimDriver, SimRide, SimShift, SimVehicle } from './types';
 
@@ -176,7 +176,7 @@ interface Group { driverId: string; day: string; rides: NoteRide[] }
 const compareRides = (a: NoteRide, b: NoteRide): number => a.startMs - b.startMs || (a.id < b.id ? -1 : 1);
 
 /** The reason one ride cannot be placed on its own, or null. Everything here reads the ride and the month, never another ride. */
-function standaloneReason(ride: NoteRide, env: NoteRideEnv): { day: string | null; reason: NoteRideNotPlacedReason | null } {
+function standaloneReason(ride: NoteRide, env: NoteRideEnv, typedNotes: ReadonlySet<string>): { day: string | null; reason: NoteRideNotPlacedReason | null } {
   const day = operatingDayIn(ride.startMs, env.timeZone, env.operatingDayStartHour);
   if (!env.period.some(p => p.day === day)) return { day, reason: 'outside_month' };
   const vehicle = ride.carId === null ? null : env.vehicles.find(v => v.id === ride.carId);
@@ -187,6 +187,7 @@ function standaloneReason(ride: NoteRide, env: NoteRideEnv): { day: string | nul
   if (env.realDays.get(ride.driverId)?.has(day)) return refuse('imported_trip_on_day');
   const other = noteVerdict(ride.driverId, ride.startMs, ride.endMs, env.notes).blocking;
   if (other && other.id !== ride.noteId) return refuse('blocked_by_other_note');
+  if (stopRunInto(ride.driverId, ride.startMs, ride.endMs, env.notes, env, typedNotes, ride.noteId)) return refuse('blocked_by_other_note');
   if (vehicleVerdict(vehicle, day).kind === 'blocked'
     || unavailableDuring(env.unavailability, vehicle.id, ride.startMs, ride.endMs)) return refuse('vehicle_unavailable');
   if ((ride.endMs - ride.startMs) / MINUTE > MAX_DAY_WORK_MINUTES) return refuse('ride_exceeds_caps');
@@ -211,8 +212,9 @@ interface Tally {
 function classify(rides: readonly NoteRide[], env: NoteRideEnv): Tally {
   const t: Tally = { placed: [], reasons: new Map(), days: new Map(), plans: [], weekMinutes: new Map(), vehiclePlan: new Map() };
   const groups = new Map<string, Group>();
+  const typedNotes = new Set(rides.map(r => r.noteId));
   for (const ride of [...rides].sort(compareRides)) {
-    const { day, reason } = standaloneReason(ride, env);
+    const { day, reason } = standaloneReason(ride, env, typedNotes);
     t.days.set(ride.id, day);
     if (reason || day === null) { t.reasons.set(ride.id, reason ?? 'outside_month'); continue; }
     const key = `${day}|${ride.driverId}`;
