@@ -5,6 +5,8 @@ import type { TextPicture, TextPictureDrawer } from './textPicture';
 
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const WIDTHS = [30, 30, 30, 117, 35, 35];
+/** A4 landscape. */
+const PAGE_HEIGHT_MM = 210;
 const HEADERS = ['Datum', 'Art', 'Fahrer', 'Beschreibung', 'Einnahme', 'Ausgabe'];
 
 const model = (rows: PdfRow[], more: Partial<PdfTableModel> = {}): PdfTableModel => ({
@@ -94,16 +96,23 @@ describe('the shared period PDF frame', () => {
     expect(asked.filter(a => a === 'Şahin Taksi')).toHaveLength(2);
   });
 
-  it('places a picture at the baseline spot of the text it replaces', () => {
-    const spy = vi.spyOn(jsPDF.API, 'addImage');
-    renderTablePdf(model([row('x', 'Łukasz')]), null, recorder().drawer);
-    const [, , x, y, w, h] = spy.mock.calls.find(call => call[4] === 20)!;
-    spy.mockRestore();
+  it('places a picture at the baseline spot of the text it replaces', async () => {
+    const imageSpy = vi.spyOn(jsPDF.API, 'addImage');
+    const blob = renderTablePdf(model([row('x', 'Łukasz')]), null, recorder().drawer);
+    const images = imageSpy.mock.calls as unknown as unknown[][];
+    imageSpy.mockRestore();
+    const picture = images.find(call => call[4] === 20);
+    if (!picture) throw new Error('no picture was drawn');
+    const [x, y, w, h] = [picture[2], picture[3], picture[4], picture[5]] as number[];
+    // a text cell of the same row: its baseline is where the picture's own baseline (3 mm below its top) must land
+    const pdfText = await bytes(blob);
+    const found = /([\d.]+) ([\d.]+) Td\s*\(x\) Tj/.exec(pdfText);
+    if (!found) throw new Error('no text cell in the row');
+    const textBaselineMm = PAGE_HEIGHT_MM - (Number(found[2]) * 25.4) / 72;
     expect(x).toBeCloseTo(10 + WIDTHS[0] + WIDTHS[1] + 1.6, 5);
     expect(w).toBe(20);
     expect(h).toBeCloseTo(4.2, 5);
-    // the first row's baseline is 4.6 below its top, the picture's own baseline is 3 below its top
-    expect(typeof y).toBe('number');
+    expect(y + 3).toBeCloseTo(textBaselineMm, 2);
   });
 
   it('draws the summary block and the notes under the table', async () => {
