@@ -20,11 +20,14 @@ import {
 import { MAX_UNAVAILABLE, getWithinTimeout } from './uber-trips-core.ts';
 import {
   callTimeoutMs, feedUrl, inErrorBackoff, mayStartMore, orderByStaleness, readApplyAnswer, readClaimAnswer,
-  readFeedAnswer, remainingMs, runRing, startDeadlineMs, syncCompany,
-  type ClaimAnswer, type CompanyResult, type CursorRow, type FeedError, type FeedPorts, type RingOutcome,
+  readFeedAnswer, remainingMs, runOnDemand, runRing, startDeadlineMs, syncCompany,
+  type ClaimAnswer, type CompanyResult, type CursorRow, type FeedError, type FeedPorts, type OnDemandAnswer,
+  type RingOutcome,
 } from './trip-exports-core.ts';
 
 const FN = 'notify-expiries';
+/** The browser's door logs under its own name, never as the cron. */
+const ON_DEMAND_FN = 'trip-exports-fetch';
 const LOG_CONTEXT = { purpose: 'trip_exports' };
 const PARTNER = 'reidey';
 const ID_CHUNK = 100;
@@ -116,18 +119,18 @@ async function claimFetch(
 
 /** The claim is given back whatever the fetch did. */
 async function runClaimed<T>(
-  admin: SupabaseClient, companyId: string, token: string, run: () => Promise<T>,
+  admin: SupabaseClient, companyId: string, token: string, run: () => Promise<T>, fn = FN,
 ): Promise<T> {
   try {
     return await run();
   } finally {
-    await releaseFetch(admin, companyId, token);
+    await releaseFetch(admin, companyId, token, fn);
   }
 }
 
-async function releaseFetch(admin: SupabaseClient, companyId: string, token: string): Promise<void> {
+async function releaseFetch(admin: SupabaseClient, companyId: string, token: string, fn = FN): Promise<void> {
   const { error } = await admin.rpc('partner_trip_exports_fetch_release', { p_company_id: companyId, p_token: token });
-  if (error) logFailure(FN, 'release', { ...LOG_CONTEXT, company_id: companyId }, error);
+  if (error) logFailure(fn, 'release', { ...LOG_CONTEXT, company_id: companyId }, error);
 }
 
 /**
@@ -158,6 +161,33 @@ export async function runTripExportsRing(admin: SupabaseClient, companyId: strin
     console.log(JSON.stringify({ level: 'info', fn: FN, step: 'ring_outcome', job: 'trip_exports', company_id: companyId, outcome: 'budget' }));
     return 'budget';
   }
+}
+
+/**
+ * A person opened a note's trips and none of ours fits (the browser decided
+ * that). The same claim, cursor, `runCompany` and writer as the cron and the
+ * ring; what is new here is only the pause of `onDemandPause` and the answer.
+ * Never throws: whatever fails is logged and answered `unavailable`.
+ */
+export async function runTripExportsOnDemand(admin: SupabaseClient, companyId: string): Promise<OnDemandAnswer> {
+  const ctx = partnerContextOf(admin);
+  const pagesAllowed = () => mayStartMore(WORKER_BOOTED_AT, Date.now());
+  const run = await runOnDemand({
+    readCursor: async () => (await loadCursors(admin, [companyId])).get(companyId),
+    claim: () => claimFetch(admin, companyId, false, null),
+    runClaimed: (token, work) => runClaimed(admin, companyId, token, work, ON_DEMAND_FN),
+    runCompany: (cursor) => runCompany(ctx, companyId, cursor, pagesAllowed, ON_DEMAND_FN),
+    mayStartMore: pagesAllowed,
+    now: () => Date.now(),
+    logFailure: (step, err) => logFailure(ON_DEMAND_FN, step, { ...LOG_CONTEXT, company_id: companyId }, err),
+  });
+  if (run.result) {
+    console.log(JSON.stringify({
+      level: 'info', fn: ON_DEMAND_FN, step: 'fetch', job: 'trip_exports', company_id: companyId,
+      pages: run.result.pages, entries: run.result.entries, stopped: run.result.stopped,
+    }));
+  }
+  return run.answer;
 }
 
 function addResult(report: TripExportsRunReport, companyId: string, result: CompanyResult): void {
@@ -193,6 +223,7 @@ async function loadCursors(admin: SupabaseClient, ids: string[]): Promise<Map<st
       cursors.set(row.company_id, {
         ledgerUuid: row.ledger_uuid ?? null, lastSeq: Number(row.last_seq ?? 0),
         lastOkAt: row.last_ok_at ?? null, lastErrorAt: row.last_error_at ?? null,
+        lastError: (row.last_error ?? null) as FeedError | null,
       });
     }
   }
@@ -201,7 +232,7 @@ async function loadCursors(admin: SupabaseClient, ids: string[]): Promise<Map<st
 
 async function runCompany(
   ctx: PartnerContext, companyId: string, cursor: CursorRow | undefined,
-  mayContinue: () => boolean,
+  mayContinue: () => boolean, fn = FN,
 ): Promise<CompanyResult> {
   const token = await openToken(ctx, companyId);
   if (token.value === null) {
@@ -210,22 +241,22 @@ async function runCompany(
     if (problem === 'failed') throw new Error('the partner token could not be opened');
     if (!OPEN_PROBLEMS.includes(problem as FeedError)) throw new Error('the partner token could not be opened');
     const code = problem as FeedError;
-    await recordError(ctx.admin, companyId, code);
+    await recordError(ctx.admin, companyId, code, fn);
     return { pages: 0, entries: 0, outcomes: {}, stopped: code };
   }
   const start = { ledgerUuid: cursor?.ledgerUuid ?? null, lastSeq: cursor?.lastSeq ?? 0 };
-  return syncCompany(portsOf(ctx, companyId, token.value, mayContinue), start);
+  return syncCompany(portsOf(ctx, companyId, token.value, mayContinue, fn), start);
 }
 
-async function recordError(admin: SupabaseClient, companyId: string, code: FeedError): Promise<void> {
+async function recordError(admin: SupabaseClient, companyId: string, code: FeedError, fn = FN): Promise<void> {
   const { error } = await admin.rpc('partner_trip_exports_fetch_failed', {
     p_company_id: companyId, p_error: code,
   });
-  if (error) logFailure(FN, 'record_error', { ...LOG_CONTEXT, company_id: companyId }, error);
+  if (error) logFailure(fn, 'record_error', { ...LOG_CONTEXT, company_id: companyId }, error);
 }
 
 function portsOf(
-  ctx: PartnerContext, companyId: string, token: string, mayContinue: () => boolean,
+  ctx: PartnerContext, companyId: string, token: string, mayContinue: () => boolean, fn = FN,
 ): FeedPorts {
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
   return {
@@ -239,17 +270,17 @@ function portsOf(
         p_company_id: companyId, p_ledger_uuid: ledgerUuid, p_after: after, p_entries: entries,
       }).abortSignal(AbortSignal.timeout(remainingMs(WORKER_BOOTED_AT, Date.now())));
       if (!error) return readApplyAnswer(data);
-      logFailure(FN, 'apply', { ...LOG_CONTEXT, company_id: companyId }, error);
+      logFailure(fn, 'apply', { ...LOG_CONTEXT, company_id: companyId }, error);
       return { kind: 'failed' };
     },
     async recordError(code) {
-      await recordError(ctx.admin, companyId, code);
+      await recordError(ctx.admin, companyId, code, fn);
       // Only a 401 marks the stored token; a 403 is an allow-list, not the token.
       if (code !== 'token_rejected') return;
       const { error } = await ctx.admin.rpc('partner_pull_record', {
         p_company_id: companyId, p_partner: PARTNER, p_error: 'token_rejected',
       });
-      if (error) logFailure(FN, 'record', { ...LOG_CONTEXT, company_id: companyId }, error);
+      if (error) logFailure(fn, 'record', { ...LOG_CONTEXT, company_id: companyId }, error);
     },
   };
 }

@@ -80,6 +80,15 @@ export function createFakeSupabase(answer: (call: FakeCall) => FakeReply) {
       calls.push(call);
       return builder(call, { on: false });
     },
+    // An edge function call is recorded as the table `fn:<name>` with its options as the payload; the answer is
+    // what `functions.invoke` resolves to ({ data, error }).
+    functions: {
+      invoke: (name: string, options?: unknown): Promise<FakeAnswer> => {
+        const call: FakeCall = { table: `fn:${name}`, op: 'select', filters: [], payload: options };
+        calls.push(call);
+        return Promise.resolve(answer(call));
+      },
+    },
   };
 
   return { client, calls };

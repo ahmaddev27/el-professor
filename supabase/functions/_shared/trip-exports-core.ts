@@ -201,6 +201,8 @@ export interface CursorRow {
   lastSeq: number;
   lastOkAt: string | null;
   lastErrorAt: string | null;
+  /** The code of the last error (`last_error`), cleared by the next good page. */
+  lastError: FeedError | null;
 }
 
 /** Main router's `workerTimeoutMs`; a test reads that file and compares. */
@@ -260,6 +262,150 @@ export function orderByStaleness(ids: string[], cursors: ReadonlyMap<string, Cur
 /** The cron's backoff: an error younger than `ERROR_BACKOFF_MS` is not retried yet. */
 export function inErrorBackoff(row: CursorRow | undefined, nowMs: number): boolean {
   return !!row?.lastErrorAt && nowMs - at(row.lastErrorAt) < ERROR_BACKOFF_MS;
+}
+
+/**
+ * The browser's door (`trip-exports-fetch`, a person opening a note's trips)
+ * leaves a company alone this long after its last try, a good run or an error
+ * alike. However many people open lists, a company costs at most one question
+ * to Reidey a minute. Not the cron's `ERROR_BACKOFF_MS`.
+ */
+export const ON_DEMAND_PAUSE_MS = 60_000;
+
+/** All the browser's door answers: no outcome code, no id, no sentence of Reidey's. */
+export type OnDemandAnswer =
+  | { ok: true; state: 'fetched' | 'recent' | 'busy'; entries: number }
+  | { ok: false; reason: 'not_connected' | 'token_rejected' | 'seal_unreadable' | 'unavailable'; entries: number };
+
+/** Why a fetch stopped, as the browser's door says it; `entries` is what was applied. */
+export function onDemandAnswerOf(stopped: CompanyResult['stopped'], entries: number): OnDemandAnswer {
+  switch (stopped) {
+    case null:
+    case 'budget':
+      return { ok: true, state: 'fetched', entries };
+    case 'cursor_moved':
+      return { ok: true, state: 'busy', entries };
+    case 'not_connected':
+    case 'company_blocked':
+      return { ok: false, reason: 'not_connected', entries };
+    case 'token_rejected':
+    case 'seal_unreadable':
+      return { ok: false, reason: stopped, entries };
+    case 'partner_forbidden':
+    case 'route_missing':
+    case 'cursor_ahead':
+    case 'partner_refused':
+    case 'partner_unavailable':
+    case 'partner_malformed':
+    case 'apply_failed':
+      return { ok: false, reason: 'unavailable', entries };
+    default: {
+      const unknown: never = stopped;
+      return unknown;
+    }
+  }
+}
+
+/**
+ * Null when the browser's door may ask; otherwise its answer without asking:
+ * `recent` when the last try was a good run, that error's reason when it was
+ * an error. A stamped error without its code reads as a good run.
+ */
+export function onDemandPause(row: CursorRow | undefined, nowMs: number): OnDemandAnswer | null {
+  const tried = lastTried(row);
+  if (!row || tried === 0 || nowMs - tried >= ON_DEMAND_PAUSE_MS) return null;
+  const errorLast = at(row.lastErrorAt) > at(row.lastOkAt) && row.lastError !== null;
+  return errorLast ? onDemandAnswerOf(row.lastError, 0) : { ok: true, state: 'recent', entries: 0 };
+}
+
+export interface OnDemandPorts {
+  readCursor(): Promise<CursorRow | undefined>;
+  /** `partner_trip_exports_fetch_claim` with p_ring false. */
+  claim(): Promise<ClaimAnswer>;
+  /** The delivery's `runClaimed`: the claim is given back whatever `run` did. */
+  runClaimed(token: string, run: () => Promise<CompanyResult>): Promise<CompanyResult>;
+  runCompany(cursor: CursorRow | undefined): Promise<CompanyResult>;
+  mayStartMore(): boolean;
+  now(): number;
+  logFailure(step: 'cursor' | 'claim' | 'fetch', err: unknown): void;
+}
+
+/** The answer, and the fetch's result when Reidey was asked (the only case that is logged). */
+export interface OnDemandRun {
+  answer: OnDemandAnswer;
+  result: CompanyResult | null;
+}
+
+const UNAVAILABLE: OnDemandRun = { answer: { ok: false, reason: 'unavailable', entries: 0 }, result: null };
+
+function claimAnswerOf(claim: Exclude<ClaimAnswer, { state: 'claimed' }>): OnDemandAnswer {
+  switch (claim.state) {
+    case 'recent':
+      return { ok: true, state: 'recent', entries: 0 };
+    case 'not_candidate':
+      return { ok: false, reason: 'not_connected', entries: 0 };
+    // Without a ring or a waiter token the claim answers none of the last five; nothing was fetched.
+    case 'busy':
+    case 'wait':
+    case 'coalesced':
+    case 'covered':
+    case 'superseded':
+    case 'expired':
+      return { ok: true, state: 'busy', entries: 0 };
+    default: {
+      const unknown: never = claim;
+      return unknown;
+    }
+  }
+}
+
+/** Thrown inside the claim to leave it (the claim is released) with the pause's answer. */
+class PausedAfterClaim extends Error {
+  constructor(readonly answer: OnDemandAnswer) { super('paused_after_claim'); }
+}
+
+/**
+ * One question from the browser: the pause first, then the worker's time,
+ * then the same claim, cursor and `runCompany` as the cron. The cursor is read
+ * again once claimed, because a ring may have moved it in between, and the
+ * pause is checked once more on that row. Nothing
+ * thrown leaves: it is logged and answered `unavailable`.
+ */
+export async function runOnDemand(ports: OnDemandPorts): Promise<OnDemandRun> {
+  let row: CursorRow | undefined;
+  try {
+    row = await ports.readCursor();
+  } catch (err) {
+    ports.logFailure('cursor', err);
+    return UNAVAILABLE;
+  }
+  const paused = onDemandPause(row, ports.now());
+  if (paused) return { answer: paused, result: null };
+  if (!ports.mayStartMore()) return { answer: { ok: true, state: 'busy', entries: 0 }, result: null };
+  let claim: ClaimAnswer;
+  try {
+    claim = await ports.claim();
+  } catch (err) {
+    ports.logFailure('claim', err);
+    return UNAVAILABLE;
+  }
+  if (claim.state !== 'claimed') return { answer: claimAnswerOf(claim), result: null };
+  try {
+    const result = await ports.runClaimed(claim.token, async () => {
+      const claimed = await ports.readCursor();
+      // A try that ended between the first read and the claim: its pause counts. Only `last_ok_at` and
+      // `last_error_at` are read, never the claim's own `last_started_at`, which the claim has just stamped.
+      const pausedNow = onDemandPause(claimed, ports.now());
+      if (pausedNow) throw new PausedAfterClaim(pausedNow);
+      return ports.runCompany(claimed);
+    });
+    return { answer: onDemandAnswerOf(result.stopped, result.entries), result };
+  } catch (err) {
+    // `runClaimed` has already given the claim back.
+    if (err instanceof PausedAfterClaim) return { answer: err.answer, result: null };
+    ports.logFailure('fetch', err);
+    return UNAVAILABLE;
+  }
 }
 
 /** What `partner_trip_exports_fetch_claim` answers. */

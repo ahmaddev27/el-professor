@@ -8271,6 +8271,13 @@ export const en: PartialDictionary = {
   'tripExport.notice.reason.retriesExhausted': 'Not written after 24 attempts – please check',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'noteTrips.empty.reideyHint':   'There is no trip from Reidey for {driver} from {from} to {to}. In Reidey, open “El-Professor trips”, select the trips and export them; they then appear here. A day\'s trips are available there from the next morning. If an exported trip is missing, the Fahrtenbuch page gives the reason.',
+  'noteTrips.empty.reideyTitle':  'No exported trips',
+  'noteTrips.reidey.asking':      'Asking Reidey for newly exported trips …',
+  'noteTrips.reidey.done':        'Just synchronised with Reidey.',
+  'noteTrips.reidey.unavailable': 'Reidey could not be asked just now. The list shows the last known state.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'cashBook.export.button':               'Export for the accountant',
   'cashBook.export.description':          'Every cash movement in the chosen period as PDF or Excel. The document is always in German.',
   'cashBook.export.title':                'Cash book for the accountant',
