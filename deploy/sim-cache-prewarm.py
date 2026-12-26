@@ -3,9 +3,10 @@
 The simulator cache pre-warmer's host half.
 
 It drives notify-expiries' `sim_cache_prewarm` job one step at a time, city by city, so a
-city's first simulator run already finds its geocodes and its pool-to-pool legs in the
-shared cache (app_private.sim_geocode_answers and app_private.sim_route_legs). The job
-is stateless; this wrapper keeps the state between steps and paces them.
+city's first simulator run already finds the geocoder's answers for its addresses in the
+shared cache (app_private.sim_geocode_answers). Checking addresses is what makes a first
+run slow; routing legs is not (since /table), so no leg is prepared here (26.12.2026). The
+job is stateless; this wrapper keeps the state between steps and paces them.
 
 The owner's one worry is the box, so this file is mostly about what it does NOT do:
 
@@ -18,10 +19,11 @@ The owner's one worry is the box, so this file is mostly about what it does NOT 
   - a pause between calls and between cities, and a deadline per run;
   - a stop after three failed calls in a row.
 
-It asks the job's steps in the browser's order (sim-prewarm-core.ts is the twin of the
-browser's routing): the pool, then the pool's chunks of 100 in geocode batches of 50 until
-a rung's size is verified, then that rung's legs in slices of 40 route sources, then the
-next rung, until a rung takes the whole pool. There is no ceiling on purpose.
+Per city it asks the job for the city's list (the first labels the page asks about, in
+the page's own order: sim-address-order.ts, shared with the browser), keeps it, then asks
+the job to check it in batches of 50, one batch per call, from the first to the last. The
+state is the list and the index of the next batch, written after every batch, so a run
+that ends early continues at that batch. A city is done when its last batch is.
 
 Only counts and codes reach the log: a city is the first eight hex digits of its hash.
 
@@ -29,13 +31,15 @@ Installed and scheduled on the host by hand, like otp-housekeeping (HANDOFF.md).
 does not ship this file. The cron entry is ONE line in /etc/cron.d/el-professor-sim-prewarm,
 because cron does not join a line ending in a backslash:
 
-  17 * * * * root nice -n 19 ionice -c3 /usr/bin/python3 -I /srv/PRO-staging/deploy/sim-cache-prewarm.py staging 2>&1 | logger -t el-professor-sim-prewarm
+  17 20-23,0-5 * * * root nice -n 19 ionice -c3 /usr/bin/python3 -I /srv/PRO/deploy/sim-cache-prewarm.py production 2>&1 | logger -t el-professor-sim-prewarm
+
+At night only: a batch the geocoder refuses (rate limited, slow) ends the run, so a person
+using the simulator always comes first, but the night is when nobody is.
 
 Exit codes: 0 ran, was off, deferred, already running, reached its deadline or found
 nothing to do; 1 three failed calls in a row; 2 a configuration it refuses.
 
-Python 3 standard library only. `--rungs N...` prints the browser's rungs for each size
-(the test compares them with rungsUpTo) and reads nothing else.
+Python 3 standard library only.
 """
 
 import fcntl
@@ -60,19 +64,16 @@ JOB = 'sim_cache_prewarm'
 FUNCTION_PATH = '/functions/v1/notify-expiries'
 USER_AGENT = 'el-professor-sim-prewarm'
 
-# The browser's numbers (sim-prewarm-core.ts, simulationRouting.ts).
-CHUNK = 100
+# The geocode function's own limits for one call (geocode-core.ts).
 GEOCODE_BATCH = 50
-ROUTE_SOURCES = 40
-START_POINTS = 1200
-GROWTH = 1.6
-MIN_ROUTED = 8
-MAX_LABEL = 300
+MAX_LABEL = 200
 
 FAILURE_LIMIT = 3
 HTTP_TIMEOUT_SECONDS = 90
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
-PROGRESS_VERSION = 1
+# 2 since 26.12.2026: the state is the list and the next batch. Version 1 (the rungs) marked
+# a city done after its first size, so every version 1 file is read as a reset.
+PROGRESS_VERSION = 2
 STATUSES = ('warming', 'done', 'refused', 'deferred')
 
 # name: (default, kind). Every one is read from the environment's .env, prefixed SIM_PREWARM_.
@@ -97,6 +98,7 @@ SETTINGS = {
 NUMBER = re.compile(r'^\d+(\.\d+)?$')
 COUNT = re.compile(r'^\d+$')
 REASON = re.compile(r'^[a-z_]{1,40}$')
+CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 
 
 class Refused(Exception):
@@ -119,19 +121,6 @@ class CallFailed(Exception):
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason
-
-
-# ---------------------------------------------------------------------------- the browser's rungs
-
-def next_routing_points(want):
-    return math.ceil((want * GROWTH) / CHUNK) * CHUNK
-
-
-def rungs_up_to(pool_size):
-    rungs = [START_POINTS]
-    while rungs[-1] < pool_size:
-        rungs.append(next_routing_points(rungs[-1]))
-    return rungs
 
 
 # ---------------------------------------------------------------------------- configuration
@@ -284,16 +273,19 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def is_flat_points(value):
-    return isinstance(value, list) and len(value) % 2 == 0 and all(is_number(v) for v in value)
+def is_label(value):
+    """A label the geocode step takes, as the job says it answers only those."""
+    return (isinstance(value, str) and value.strip() != '' and len(value) <= MAX_LABEL
+            and not CONTROL.search(value))
 
 
-def is_pool(value):
-    return isinstance(value, list) and len(value) > 0 and all(
-        isinstance(e, list) and len(e) == 3 and isinstance(e[0], str) and 0 < len(e[0]) <= MAX_LABEL
-        and is_number(e[1]) and is_number(e[2])
-        for e in value
-    )
+def is_labels(value):
+    """A city's list: at least one label, each once."""
+    return (isinstance(value, list) and len(value) > 0 and all(is_label(v) for v in value)
+            and len(set(value)) == len(value))
+
+
+GEOCODE_COUNTS = ('asked', 'cached', 'located', 'unlocated', 'stored')
 
 
 def readable(step, answer, sent):
@@ -302,16 +294,10 @@ def readable(step, answer, sent):
         cities = answer.get('cities')
         return isinstance(cities, list) and all(isinstance(c, str) and c for c in cities)
     if step == 'pool':
-        return is_int(answer.get('found')) and is_pool(answer.get('pool'))
+        return is_int(answer.get('found')) and is_labels(answer.get('labels'))
     if step == 'geocode':
-        kept = answer.get('kept')
-        return is_flat_points(kept) and len(kept) // 2 <= len(sent['addresses']) and is_int(answer.get('dropped'))
-    if step == 'route':
-        counts = ('pairs', 'cached', 'stored', 'unavailable', 'sourcesTotal', 'chosen')
-        nxt = answer.get('nextSource')
-        return (all(is_int(answer.get(k)) for k in counts)
-                and (nxt is None or is_int(nxt, sent['fromSource'] + 1))
-                and isinstance(answer.get('full'), bool))
+        return (all(is_int(answer.get(k)) for k in GEOCODE_COUNTS)
+                and answer['asked'] == len(sent['labels']))
     return False
 
 
@@ -360,7 +346,7 @@ def read_json(path):
 def valid_progress(p):
     if not isinstance(p, dict) or p.get('v') != PROGRESS_VERSION or p.get('status') not in STATUSES:
         return False
-    if not is_int(p.get('rung')) or not is_int(p.get('next_source')):
+    if not is_int(p.get('next_batch')):
         return False
     for key in ('done_at', 'refused_at', 'deferred_at', 'failed_at'):
         if p.get(key) is not None and not is_number(p.get(key)):
@@ -369,12 +355,12 @@ def valid_progress(p):
 
 
 def fresh_progress():
-    return {'v': PROGRESS_VERSION, 'status': 'warming', 'rung': 0, 'next_source': 0,
+    return {'v': PROGRESS_VERSION, 'status': 'warming', 'next_batch': 0,
             'done_at': None, 'refused_at': None, 'deferred_at': None, 'failed_at': None}
 
 
 class City:
-    """One city's files: progress, the pool once fetched, and one line per geocoded batch."""
+    """One city's files: progress, and its list once fetched."""
 
     def __init__(self, state_dir, name):
         self.dir = state_dir
@@ -382,8 +368,9 @@ class City:
         self.key = hashlib.sha256(name.encode('utf-8')).hexdigest()
         self.tag = self.key[:8]
         self.progress_file = self.key + '.json'
-        self.pool_file = self.key + '.pool.json'
-        self.kept_path = os.path.join(state_dir, self.key + '.kept.jsonl')
+        self.labels_file = self.key + '.labels.json'
+        # What version 1 kept (the pool with its points, one line per geocoded batch).
+        self.old_files = (self.key + '.pool.json', self.key + '.kept.jsonl')
 
     def load_progress(self):
         """(progress or None, whether the file was there but could not be used)."""
@@ -397,58 +384,21 @@ class City:
     def save_progress(self, progress):
         write_json_atomically(self.dir, self.progress_file, progress)
 
-    def load_pool(self):
-        p = read_json(os.path.join(self.dir, self.pool_file))
-        if isinstance(p, dict) and is_int(p.get('found')) and is_pool(p.get('pool')):
-            return p['pool']
+    def load_labels(self):
+        p = read_json(os.path.join(self.dir, self.labels_file))
+        if isinstance(p, dict) and is_int(p.get('found')) and is_labels(p.get('labels')):
+            return p['labels']
         return None
 
-    def save_pool(self, found, pool):
-        write_json_atomically(self.dir, self.pool_file, {'found': found, 'pool': pool})
+    def save_labels(self, found, labels):
+        write_json_atomically(self.dir, self.labels_file, {'found': found, 'labels': labels})
 
     def forget(self):
-        for path in (os.path.join(self.dir, self.pool_file), self.kept_path):
+        for name in (self.labels_file,) + self.old_files:
             try:
-                os.unlink(path)
+                os.unlink(os.path.join(self.dir, name))
             except FileNotFoundError:
                 pass
-
-    def load_kept(self):
-        """The geocoded batches in order. A torn or broken tail is cut off and rewritten."""
-        try:
-            with open(self.kept_path, 'r', encoding='utf-8') as handle:
-                lines = handle.read().split('\n')
-        except FileNotFoundError:
-            return []
-        if lines and lines[-1] == '':
-            lines.pop()
-        batches = []
-        for line in lines:
-            try:
-                entry = json.loads(line, parse_constant=_refuse_constant)
-            except ValueError:
-                break
-            if not isinstance(entry, dict) or entry.get('b') != len(batches) or not is_flat_points(entry.get('kept')):
-                break
-            batches.append(entry['kept'])
-        if len(batches) != len(lines):
-            text = ''.join(json.dumps({'b': i, 'kept': k}, separators=(',', ':')) + '\n' for i, k in enumerate(batches))
-            fd, tmp = tempfile.mkstemp(dir=self.dir, prefix='.tmp-', suffix='.part')
-            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-                handle.write(text)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self.kept_path)
-        return batches
-
-    def append_kept(self, index, kept):
-        line = json.dumps({'b': index, 'kept': kept}, separators=(',', ':')) + '\n'
-        fd = os.open(self.kept_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            os.write(fd, line.encode('utf-8'))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
 
 
 # ---------------------------------------------------------------------------- the run
@@ -593,109 +543,67 @@ class Run:
             raise
 
     def _warm(self, city, progress):
-        pool = city.load_pool() if progress['status'] == 'warming' else None
-        if pool is None:
-            answer = self.ask({'step': 'pool', 'city': city.name}, city,
-                              handled=('too_few_addresses', 'city_not_found', 'pool_unavailable'))
-            if answer['ok'] is not True:
-                reason = reason_of(answer)
-                found = answer.get('found') if is_int(answer.get('found')) else None
-                if reason == 'pool_unavailable':
-                    progress.update(status='deferred', deferred_at=time.time())
-                else:
-                    progress.update(status='refused', refused_at=time.time())
-                city.save_progress(progress)
-                fields = {'city': city.tag, 'step': 'pool', 'refused': reason}
-                if found is not None:
-                    fields['found'] = found
-                self.log(**fields)
+        labels = city.load_labels()
+        if labels is None:
+            labels = self._fetch_list(city, progress)
+            if labels is None:
                 return
-            pool = answer['pool']
-            city.forget()
-            city.save_pool(answer['found'], pool)
-            progress.clear()
-            progress.update(fresh_progress())
-            city.save_progress(progress)
-            self.log(city=city.tag, step='pool', found=answer['found'], pool=len(pool))
-
-        chunks = [pool[i:i + CHUNK] for i in range(0, len(pool), CHUNK)]
-        batches = []  # (chunk index, addresses)
-        for c, chunk in enumerate(chunks):
-            for j in range(0, len(chunk), GEOCODE_BATCH):
-                batches.append((c, chunk[j:j + GEOCODE_BATCH]))
-        kept = city.load_kept()
-        rungs = rungs_up_to(len(pool))
-
-        def verified_chunks():
-            done = len(kept)
-            count = 0
-            for c in range(len(chunks)):
-                last = max(i for i, (bc, _) in enumerate(batches) if bc == c)
-                if last >= done:
-                    break
-                count += 1
-            return count
-
-        def kept_by_chunk(count):
-            flat = [[] for _ in range(count)]
-            for i in range(len(kept)):
-                c = batches[i][0]
-                if c < count:
-                    flat[c].extend(kept[i])
-            return flat
-
-        def geocode_next():
-            index = len(kept)
-            addresses = batches[index][1]
-            answer = self.ask({'mode': 'send', 'step': 'geocode', 'addresses': addresses}, city,
-                              handled=('cache_off',))
-            if answer['ok'] is not True:
-                raise Stop('cache_off')
-            city.append_kept(index, answer['kept'])
-            kept.append(answer['kept'])
-            self.log(city=city.tag, step='geocode', batch='%d/%d' % (index + 1, len(batches)),
-                     kept=len(answer['kept']) // 2, dropped=answer['dropped'])
-
-        while progress['rung'] < len(rungs):
-            want = rungs[progress['rung']]
-            target = max(MIN_ROUTED, want)
-            while True:
-                count = verified_chunks()
-                if count == len(chunks) or sum(len(f) // 2 for f in kept_by_chunk(count)) >= target:
-                    break
-                geocode_next()
-            chunk_points = kept_by_chunk(verified_chunks())
-            while True:
-                body = {'mode': 'send', 'step': 'route', 'chunks': chunk_points, 'want': want,
-                        'fromSource': progress['next_source'], 'sourceCount': ROUTE_SOURCES}
-                answer = self.ask(body, city, handled=('cache_off', 'sim_lane_off'))
-                if answer['ok'] is not True:
-                    if reason_of(answer) == 'cache_off':
-                        raise Stop('cache_off')
-                    # The sim lane is off: the geocodes still help every later run.
-                    self.log(city=city.tag, step='route', refused='sim_lane_off')
-                    while len(kept) < len(batches):
-                        geocode_next()
-                    raise Stop('lane_off')
-                self.log(city=city.tag, step='route', rung=want, **{'from': body['fromSource']},
-                         pairs=answer['pairs'], cached=answer['cached'], stored=answer['stored'],
-                         unavailable=answer['unavailable'], next=answer['nextSource'],
-                         chosen=answer['chosen'], full=str(answer['full']).lower())
-                if answer['nextSource'] is not None:
-                    progress['next_source'] = answer['nextSource']
-                    city.save_progress(progress)
-                    continue
-                if answer['full']:
-                    progress['rung'] = len(rungs)
-                else:
-                    progress['rung'] += 1
-                    progress['next_source'] = 0
-                    if progress['rung'] < len(rungs):
-                        city.save_progress(progress)
-                break
-        progress.update(status='done', done_at=time.time(), next_source=0)
+        batches = [labels[i:i + GEOCODE_BATCH] for i in range(0, len(labels), GEOCODE_BATCH)]
+        if progress['next_batch'] > len(batches):
+            # A state that does not belong to this list: check it again from the start.
+            progress['next_batch'] = 0
+        while progress['next_batch'] < len(batches):
+            self._check_batch(city, progress, batches)
+        progress.update(status='done', done_at=time.time(), deferred_at=None)
         city.save_progress(progress)
-        self.log(city=city.tag, status='done')
+        self.log(city=city.tag, status='done', labels=len(labels), batches=len(batches))
+
+    def _fetch_list(self, city, progress):
+        """The city's list from the job, kept for the next runs; None when the city is parked."""
+        answer = self.ask({'step': 'pool', 'city': city.name}, city,
+                          handled=('too_few_addresses', 'city_not_found', 'pool_unavailable', 'pool_too_large'))
+        if answer['ok'] is not True:
+            reason = reason_of(answer)
+            found = answer.get('found') if is_int(answer.get('found')) else None
+            if reason == 'pool_unavailable':
+                progress.update(status='deferred', deferred_at=time.time())
+            else:
+                progress.update(status='refused', refused_at=time.time())
+            city.save_progress(progress)
+            fields = {'city': city.tag, 'step': 'pool', 'refused': reason}
+            if found is not None:
+                fields['found'] = found
+            self.log(**fields)
+            return None
+        labels = answer['labels']
+        city.forget()
+        city.save_labels(answer['found'], labels)
+        progress.clear()
+        progress.update(fresh_progress())
+        city.save_progress(progress)
+        self.log(city=city.tag, step='pool', found=answer['found'], labels=len(labels))
+        return labels
+
+    def _check_batch(self, city, progress, batches):
+        """One batch, then the index of the next one written down before anything else."""
+        index = progress['next_batch']
+        answer = self.ask({'mode': 'send', 'step': 'geocode', 'labels': batches[index]}, city,
+                          handled=('cache_off', 'geocoder_failed', 'store_failed'))
+        position = '%d/%d' % (index + 1, len(batches))
+        if answer['ok'] is not True:
+            reason = reason_of(answer)
+            if reason == 'cache_off':
+                raise Stop('cache_off')
+            # The geocoder is busy (a person may be using the simulator) or the cache could
+            # not keep the answers: give way now and ask this batch again next run.
+            progress.update(status='deferred', deferred_at=time.time())
+            city.save_progress(progress)
+            self.log(city=city.tag, step='geocode', batch=position, refused=reason)
+            raise Stop('deferred', reason=reason)
+        progress['next_batch'] = index + 1
+        city.save_progress(progress)
+        self.log(city=city.tag, step='geocode', batch=position,
+                 **{k: answer[k] for k in GEOCODE_COUNTS})
 
     def main(self):
         answer = self.ask({'step': 'plan'})
@@ -728,15 +636,6 @@ def open_state(env_name):
 
 
 def main(argv):
-    if len(argv) >= 1 and argv[0] == '--rungs':
-        try:
-            sizes = [int(n) for n in argv[1:]]
-        except ValueError:
-            print('sim-prewarm: --rungs takes whole numbers', file=sys.stderr)
-            return 2
-        print(json.dumps([rungs_up_to(n) for n in sizes]))
-        return 0
-
     if len(argv) != 1 or argv[0] not in ENVIRONMENTS:
         print('sim-prewarm: usage: sim-cache-prewarm.py staging|production', file=sys.stderr)
         return 2
