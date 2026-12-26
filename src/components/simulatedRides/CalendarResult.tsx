@@ -170,8 +170,7 @@ function NoteRidesNotPlaced({ result }: { result: FullMonthResult }) {
       <ul className="mt-2 grid grid-cols-1 gap-1">
         {rows.map(r => (
           <li key={r.ride.id}>
-            {t('simrides.cal.noteRide.row', {
-              note: r.ride.noteId,
+            {t('simrides.cal.noteRide.rowDayDriver', {
               day: r.day === null ? '—' : formatDate(r.day),
               driver: r.driverName || '—',
               reason: engineText(t, NOTE_RIDE_REASON_TEXT[r.reason as keyof typeof NOTE_RIDE_REASON_TEXT], `simrides.cal.noteRide.reason.${r.reason}`),
@@ -263,7 +262,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           <KpiCard label={t('simrides.cal.result.review')} value={String(decisions.review)} />
           <KpiCard label={t('simrides.cal.result.excluded')} value={String(decisions.excluded)} />
         </div>
-        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHint')}</p>
+        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHintReal')}</p>
         <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipAllHint')}</p>
         <div className="flex flex-wrap gap-3">
           <Button onClick={onDownload} disabled={broken}>

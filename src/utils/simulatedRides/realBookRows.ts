@@ -1,7 +1,8 @@
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import { classifyTimestampCell, formatWall, parseDate, parseTime } from '../fahrtenbuchImportParser';
 import { bookRealTrips } from './realTrips';
-import { FAHRTENBUCH_NO_VALUE, STATUS_WORD, dayOfRide, type Cell, type Row } from './monthWorkbook';
+import { FAHRTENBUCH_NO_VALUE, STATUS_WORD, dayOfRide } from './bookLeaf';
+import type { Cell, Row } from './monthWorkbook';
 import type { RealTrip } from './realTrips';
 import { formatStamp } from './time';
 import type { FullMonthResult } from './fullMonth';
@@ -67,8 +68,8 @@ function typedCells(t: RealTrip): Record<string, Cell> {
     'Uhrzeit des Fahrtendes': t.endMs !== null ? msOrNothing(t.endMs, false) : textOrNothing(t.endTime),
     Kennzeichen: textOrNothing(t.plate),
     Fahrername: textOrNothing(t.driverName),
-    Fahrpreis: centsOrNothing(t.fareCents),
-    Trinkgeld: centsOrNothing(t.tipCents),
+    Fahrpreis: centsOrNothing(t.fareStoredCents),
+    Trinkgeld: centsOrNothing(t.tipStoredCents),
     Abholort: textOrNothing(t.pickup),
     Zielort: textOrNothing(t.destination),
   };

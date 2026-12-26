@@ -92,6 +92,9 @@ export interface RealTrip {
   /** Integer cents, exactly as stored; null when the stored value is not an amount. */
   fareCents: number | null;
   tipCents: number | null;
+  /** The same two amounts as stored, with no 0 for an absent value: null when the row holds none or an unreadable one. The book reads these. */
+  fareStoredCents: number | null;
+  tipStoredCents: number | null;
   cashCents: number | null;
   onlineCents: number | null;
   actionCents: number | null;
@@ -125,6 +128,16 @@ export interface RealTripsRead {
 }
 
 type AmountColumn = 'price_amount' | 'tip_amount' | 'cash_amount' | 'online_amount' | 'action_amount';
+
+function storedCents(row: RealTripRow, column: AmountColumn): number | null {
+  const value = row[column];
+  if (value === null || value === undefined) return null;
+  try {
+    return toCents(value);
+  } catch {
+    return null;
+  }
+}
 
 function cents(row: RealTripRow, column: AmountColumn, bad: RealTripsRead['unreadableAmounts']): number | null {
   const value = row[column];
@@ -206,6 +219,8 @@ export function readRealTrips(args: {
       destination: row.route_end,
       fareCents: cents(row, 'price_amount', unreadableAmounts),
       tipCents: cents(row, 'tip_amount', unreadableAmounts),
+      fareStoredCents: storedCents(row, 'price_amount'),
+      tipStoredCents: storedCents(row, 'tip_amount'),
       cashCents: cents(row, 'cash_amount', unreadableAmounts),
       onlineCents: cents(row, 'online_amount', unreadableAmounts),
       actionCents: cents(row, 'action_amount', unreadableAmounts),

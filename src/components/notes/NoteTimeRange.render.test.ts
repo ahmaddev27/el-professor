@@ -88,4 +88,18 @@ describe('NoteTimeHint', () => {
     const tree = draw(createElement(NoteTimeHint, { fields: { ...fields, start_time: '22:00', end_time: '03:00' } }), 'ar');
     expect(textOf(tree.root)).toContain('⁦28.11. 22:00⁩');
   });
+
+  it('under an hour says minutes, not "0 Std."', () => {
+    const tree = draw(createElement(NoteTimeHint, { fields: { ...fields, start_time: '23:50', end_time: '00:20' } }));
+    expect(textOf(tree.root)).toContain('(30 Min.)');
+    expect(textOf(tree.root)).not.toContain('Std.');
+  });
+
+  it('Arabic: 2 to 10 whole hours take the plural noun, 1, 11 and decimals the singular', () => {
+    const hint = (a: string, b: string) => textOf(draw(createElement(NoteTimeHint, { fields: { ...fields, start_time: a, end_time: b } }), 'ar').root);
+    expect(hint('22:00', '03:00')).toContain('5 ساعات');
+    expect(hint('22:00', '09:00')).toContain('11 ساعة');
+    expect(hint('23:00', '00:00')).toContain('1 ساعة');
+    expect(hint('23:00', '03:30')).toContain('4,5 ساعة');
+  });
 });
