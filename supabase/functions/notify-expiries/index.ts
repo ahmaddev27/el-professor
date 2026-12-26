@@ -18,13 +18,12 @@
  * two lists.
  *
  * `{"job":"sim_cache_prewarm","step":…}` is one step of the simulator cache
- * pre-warmer (`_shared/sim-prewarm-delivery.ts`): `plan`, `pool`, `geocode` or
- * `route`, asked one at a time by the host wrapper `deploy/sim-cache-prewarm.py`,
- * which keeps the state and paces the steps against the box's load. The two
- * writing steps (`geocode`, `route`) fill only the shared simulator cache, through
- * the same service-role RPCs geocode-address and travel-route use, on our geocoder
- * and osrm-sim; outside `send` they answer `dry_run` and write nothing. That is why
- * this function's environment names OSRM_SIM_ORIGIN in `main/index.ts`.
+ * pre-warmer (`_shared/sim-prewarm-delivery.ts`): `plan`, `pool` or `geocode`,
+ * asked one at a time by the host wrapper `deploy/sim-cache-prewarm.py`, which
+ * keeps the state and paces the steps against the box's load. The writing step
+ * (`geocode`) fills only the shared simulator cache of geocoder answers, through
+ * the same service-role RPCs geocode-address uses; outside `send` it answers
+ * `dry_run` and writes nothing. No leg is routed (26.12.2026).
  *
  * ─── Three jobs, one door ────────────────────────────────────────────────────
  *

@@ -1,41 +1,39 @@
 /**
- * The simulator cache pre-warmer's two steps: verify a batch of a city's addresses, and
- * route one slice of a routed set's pool-to-pool pairs. Each step is the on-demand edge
- * call it warms for (geocode-address, travel-route on the sim lane), composed from the
- * same functions in the same way, so what lands in the shared cache is byte for byte what
- * a simulator run would have stored. Only the pace differs: one request at a time, every
- * store awaited before the step answers, and never ridy's gateway.
+ * The simulator cache pre-warmer's two working steps: read a city's address list, and
+ * check one batch of it with our geocoder.
+ *
+ * The list is the page's own (`firstLabelsInOrder` over the same Overpass answer), read as
+ * a stream so a large city fits the worker. The check is the on-demand edge call it warms
+ * for (geocode-address on the sim lane), composed from the same functions in the same way,
+ * so what lands in the shared cache is byte for byte what a simulator run would have
+ * stored. Only the pace differs: one request at a time, every store awaited before the step
+ * answers.
  *
  * No Deno, npm: or jsr: import, so vitest runs it (sim-prewarm-steps.test.ts).
  */
-import { geocodeAddresses, MAX_ADDRESSES_PER_CALL, parseGeocodeBody } from './geocode-core.ts';
+import { geocodeAddresses, INFRASTRUCTURE_REASONS, MAX_ADDRESS_CHARS, MAX_ADDRESSES_PER_CALL, parseGeocodeBody, type GeocodeResult } from './geocode-core.ts';
+import { firstLabelsInOrder, streamChunks } from './sim-address-order.ts';
 import { createSimGeocodeCache } from './sim-geocode-cache.ts';
 import { parseStoreAnswer } from './sim-route-cache-core.ts';
-import { routeSimWithCache, type RpcCall } from './sim-route-cache-flow.ts';
-import { parseRouteBody, routePairsWithFallback, type FallbackOutcome, type RoutePair } from './travel-route-core.ts';
-import { PREWARM_MAX_POOL_ADDRESSES, readElementStream } from './sim-prewarm-stream.ts';
-import {
-  chosenForRung,
-  judge,
-  nominatimSearchUrl,
-  orderCandidates,
-  overpassUrl,
-  parseCityBox,
-  addressOfElement,
-  poolPairs,
-  PREWARM_MAX_ROUTE_SOURCES,
-  PREWARM_MIN_POOL,
-  routeRequestBody,
-  type PrewarmAddress,
-  type PrewarmPoint,
-} from './sim-prewarm-core.ts';
+import type { RpcCall } from './sim-route-cache-flow.ts';
+import { nominatimSearchUrl, overpassUrl, parseCityBox, PREWARM_LABELS } from './sim-prewarm-core.ts';
 
 /** One geocode step is one browser batch: the most the function takes in a call. */
 export const PREWARM_GEOCODE_BATCH = MAX_ADDRESSES_PER_CALL;
 
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Whether the geocode step takes this label: not blank, at most the function's own length,
+ * no control character. The pool step answers only such labels, because one the step
+ * refuses would fail its whole batch on every run and stop the city there for good.
+ */
+export function prewarmLabelReadable(label: string): boolean {
+  return label.trim() !== '' && label.length <= MAX_ADDRESS_CHARS && !CONTROL.test(label);
+}
+
 /** The function's own limits for one request; only the concurrency is the pre-warmer's. */
-const ROUTE_TIMEOUT_MS = 3_000;
-const ROUTE_DEADLINE_MS = 25_000;
 const GEOCODE_TIMEOUT_MS = 8_000;
 const GEOCODE_DEADLINE_MS = 35_000;
 const GEOCODE_MAX_CONSECUTIVE_FAILURES = 3;
@@ -46,133 +44,61 @@ export interface PrewarmStepDeps {
   readonly fetchFn: typeof fetch;
   /** The service-role call to the cache RPCs; null when the cache is not configured. */
   readonly rpc: RpcCall | null;
-  /** OSRM_SIM_ORIGIN; empty when the sim lane is off. */
-  readonly simOrigin: string;
   readonly geocoderOrigin: string;
   readonly now: () => number;
   readonly log: (entry: Record<string, unknown>) => void;
 }
 
-export type PrewarmRefusal = 'cache_off' | 'sim_lane_off' | 'too_many' | 'sim_unavailable' | 'store_failed' | 'geocoder_failed';
+export type GeocodeRefusal = 'cache_off' | 'too_many' | 'invalid_batch' | 'store_failed' | 'geocoder_failed';
 
-export type RouteSliceAnswer =
+export type GeocodeBatchAnswer =
   | {
       readonly ok: true;
-      /** Pool-to-pool pairs in this slice. */
-      readonly pairs: number;
-      /** Answered from the cache, not asked. */
+      /** Labels in the batch. */
+      readonly asked: number;
+      /** Answered from the shared cache, not asked. */
       readonly cached: number;
-      /** New legs the store kept. */
+      /** The geocoder placed the house. */
+      readonly located: number;
+      /** The geocoder could not place it (a verdict the cache keeps too). */
+      readonly unlocated: number;
+      /** New answers the store kept. */
       readonly stored: number;
-      /** Pairs osrm-sim could not route; never stored. */
-      readonly unavailable: number;
-      /** Sources in the routed set. */
-      readonly sourcesTotal: number;
-      /** Where the next slice starts; null after the last. */
-      readonly nextSource: number | null;
-      /** Points in the routed set. */
-      readonly chosen: number;
-      /** The routed set took every verified chunk. */
-      readonly full: boolean;
     }
-  | { readonly ok: false; readonly reason: PrewarmRefusal };
+  | { readonly ok: false; readonly reason: GeocodeRefusal };
 
-export interface RouteSliceInput {
-  /** The kept addresses of each verified chunk, in the browser's order. */
-  readonly keptByChunk: readonly (readonly PrewarmPoint[])[];
-  /** The rung: how many routed points the browser asks for. */
-  readonly want: number;
-  readonly fromSource: number;
-  readonly sourceCount: number;
-}
-
-/** Every pair answered unavailable, without asking: what a step routes when its leg could not be stored. */
-function notAsked(pairs: readonly RoutePair[]): FallbackOutcome {
-  return {
-    results: pairs.map((p) => ({ id: p.id, kind: 'unavailable' as const, reason: 'unreachable' as const })),
-    dataVersion: null,
-    fallbackAsked: 0,
-    primaryDataVersion: null,
-    fallbackAnsweredIds: new Set(),
-  };
+/** Whether an answer is the service failing rather than a verdict on the address. */
+function serviceFailed(result: GeocodeResult | undefined): boolean {
+  return result === undefined || (result.kind === 'unlocated' && INFRASTRUCTURE_REASONS.has(result.reason));
 }
 
 /**
- * Routes one slice of the routed set's pool-to-pool pairs on the sim lane and stores the
- * legs. The pairs travel through the browser's body and the function's parser, so they
- * are the points a simulator run sends. When osrm-sim's data_version cannot be read the
- * cache cannot key a leg, and the slice is refused without routing anything.
+ * Checks one batch of a city's labels as the browser does: the body it sends, the
+ * function's parser, its geocoder call and its cache. A failure of the service (no
+ * answer, rate limited, a timeout) fails the whole batch, so it is asked again next time;
+ * only the answers the cache accepts were stored. Counts only: the shared cache is the
+ * product, and the wrapper needs nothing back.
  */
-export async function routeSlice(input: RouteSliceInput, deps: PrewarmStepDeps): Promise<RouteSliceAnswer> {
+export async function geocodeBatch(labels: readonly string[], deps: PrewarmStepDeps): Promise<GeocodeBatchAnswer> {
   const rpc = deps.rpc;
   if (rpc === null) return { ok: false, reason: 'cache_off' };
-  if (deps.simOrigin === '') return { ok: false, reason: 'sim_lane_off' };
-  if (input.sourceCount > PREWARM_MAX_ROUTE_SOURCES || input.sourceCount < 1) return { ok: false, reason: 'too_many' };
+  if (labels.length > PREWARM_GEOCODE_BATCH) return { ok: false, reason: 'too_many' };
+  if (labels.length === 0) return { ok: true, asked: 0, cached: 0, located: 0, unlocated: 0, stored: 0 };
 
-  const { chosen, full } = chosenForRung(input.keptByChunk, input.want);
-  const { pairs, sourcesTotal } = poolPairs(chosen, input.fromSource, input.sourceCount);
-  const end = input.fromSource + input.sourceCount;
-  const nextSource = end < sourcesTotal ? end : null;
-  const answer = (cached: number, stored: number, unavailable: number): RouteSliceAnswer => ({
-    ok: true, pairs: pairs.length, cached, stored, unavailable, sourcesTotal, nextSource, chosen: chosen.length, full,
-  });
-  if (pairs.length === 0) return answer(0, 0, 0);
+  const body = JSON.stringify({ addresses: labels.map((text, n) => ({ id: String(n), text })), lane: 'sim' });
+  const parsed = parseGeocodeBody(body);
+  // The request parser already holds a label to the function's own rules; this is the second wall.
+  if (!parsed.ok) return { ok: false, reason: 'invalid_batch' };
 
-  const parsed = parseRouteBody(routeRequestBody(pairs), { simEnabled: true });
-  if (!parsed.ok) return { ok: false, reason: 'too_many' };
-
-  let lookedUp = false;
-  let stored = 0;
   let storeFailed = false;
+  let stored = 0;
   const watched: RpcCall = async (name, args, timeoutMs) => {
-    if (name === 'sim_route_legs_lookup') lookedUp = true;
     const reply = await rpc(name, args, timeoutMs);
-    if (name === 'sim_route_legs_store') {
+    if (name === 'sim_geocode_store') {
       const receipt = reply.error ? null : parseStoreAnswer(reply.data);
       if (receipt === null) storeFailed = true;
       else stored += receipt.stored;
     }
-    return reply;
-  };
-  const route = (missing: readonly RoutePair[]) => (lookedUp
-    ? routePairsWithFallback(missing, {
-      fetchFn: deps.fetchFn, baseUrl: deps.simOrigin, primary: 'table',
-      timeoutMs: ROUTE_TIMEOUT_MS, concurrency: PREWARM_CONCURRENCY, deadlineMs: ROUTE_DEADLINE_MS, now: deps.now,
-    })
-    : Promise.resolve(notAsked(missing)));
-
-  const outcome = await routeSimWithCache(parsed.pairs, route, { fetchFn: deps.fetchFn, simOrigin: deps.simOrigin, rpc: watched, log: deps.log });
-  if (!lookedUp) return { ok: false, reason: 'sim_unavailable' };
-  if (outcome.afterResponse) await outcome.afterResponse();
-  if (storeFailed) return { ok: false, reason: 'store_failed' };
-  const unavailable = outcome.results.filter((r) => r.kind !== 'route').length;
-  return answer(outcome.cached, stored, unavailable);
-}
-
-export type GeocodeBatchAnswer =
-  | { readonly ok: true; readonly kept: PrewarmAddress[]; readonly dropped: number }
-  | { readonly ok: false; readonly reason: PrewarmRefusal };
-
-/**
- * Verifies one batch of a city's addresses as the browser does: the body it sends, the
- * function's parser and geocoder call, the browser's verdict on each answer. The kept
- * addresses come back in order at the geocoder's point; a failure of the service stops
- * the city, and only the answers the cache accepts were stored.
- */
-export async function geocodeBatch(addresses: readonly PrewarmAddress[], deps: PrewarmStepDeps): Promise<GeocodeBatchAnswer> {
-  const rpc = deps.rpc;
-  if (rpc === null) return { ok: false, reason: 'cache_off' };
-  if (addresses.length > PREWARM_GEOCODE_BATCH) return { ok: false, reason: 'too_many' };
-  if (addresses.length === 0) return { ok: true, kept: [], dropped: 0 };
-
-  const body = JSON.stringify({ addresses: addresses.map((a, n) => ({ id: String(n), text: a.label })), lane: 'sim' });
-  const parsed = parseGeocodeBody(body);
-  if (!parsed.ok) return { ok: false, reason: 'too_many' };
-
-  let storeFailed = false;
-  const watched: RpcCall = async (name, args, timeoutMs) => {
-    const reply = await rpc(name, args, timeoutMs);
-    if (name === 'sim_geocode_store' && (reply.error || parseStoreAnswer(reply.data) === null)) storeFailed = true;
     return reply;
   };
   const pending: Promise<unknown>[] = [];
@@ -185,19 +111,17 @@ export async function geocodeBatch(addresses: readonly PrewarmAddress[], deps: P
   await Promise.all(pending);
 
   const byId = new Map(outcome.results.map((r) => [r.id, r]));
-  const kept: PrewarmAddress[] = [];
-  let dropped = 0;
-  for (const [n, address] of addresses.entries()) {
-    const verdict = judge(address, byId.get(String(n)));
-    if ('failure' in verdict) return { ok: false, reason: 'geocoder_failed' };
-    if ('kept' in verdict) kept.push(verdict.kept);
-    else dropped += 1;
+  let located = 0;
+  for (const n of labels.keys()) {
+    const result = byId.get(String(n));
+    if (serviceFailed(result)) return { ok: false, reason: 'geocoder_failed' };
+    if (result?.kind === 'located') located += 1;
   }
   if (storeFailed) return { ok: false, reason: 'store_failed' };
-  return { ok: true, kept, dropped };
+  return { ok: true, asked: labels.length, cached: outcome.cached ?? 0, located, unlocated: labels.length - located, stored };
 }
 
-// -- The city's pool -----------------------------------------------------------
+// -- The city's list ------------------------------------------------------------
 
 /**
  * How the pre-warmer names itself to the two public services it asks (Nominatim's usage
@@ -206,13 +130,29 @@ export async function geocodeBatch(addresses: readonly PrewarmAddress[], deps: P
 export const PREWARM_USER_AGENT = 'el-professor-simulator-prewarm';
 const NOMINATIM_TIMEOUT_MS = 15_000;
 /**
- * The query keeps the browser's own `[timeout:120]`, so it is byte for byte the browser's;
- * the step gives up sooner, inside the worker's 60 s, and the city waits for the next run.
+ * The query keeps the page's own `[timeout:120]`, so it is byte for byte the page's; the
+ * step gives up sooner, inside the worker's 60 s, and the city waits for the next run.
+ * The clock covers the download and the reading, which run together.
  */
 const OVERPASS_TIMEOUT_MS = 40_000;
+/**
+ * A guard, not a limit on a city: a large city's answer is about 10.5 MB as CSV, and the
+ * reader holds the list's first labels and one entry per street, never the answer. Past
+ * this the city is refused, rechecked a month later.
+ */
+export const OVERPASS_MAX_BYTES = 96 * 1024 * 1024;
 
 export type PoolStepAnswer =
-  | { readonly ok: true; readonly pool: PrewarmAddress[]; readonly found: number }
+  | {
+      readonly ok: true;
+      /** Address lines in the answer (a label repeated counts each time). */
+      readonly found: number;
+      /**
+       * The first `PREWARM_LABELS` labels the page asks about, in its order, less any the
+       * geocode step would refuse (`prewarmLabelReadable`; none in a real city so far).
+       */
+      readonly labels: string[];
+    }
   | { readonly ok: false; readonly reason: 'city_not_found' | 'pool_unavailable' | 'pool_too_large' }
   | { readonly ok: false; readonly reason: 'too_few_addresses'; readonly found: number };
 
@@ -234,42 +174,63 @@ async function publicJson(fetchFn: typeof fetch, url: string, timeoutMs: number)
   }
 }
 
+/** The chunks of a stream until `maxBytes`; past it the stream ends early and `over` says so. */
+async function* upTo(chunks: AsyncIterable<Uint8Array>, maxBytes: number, over: { hit: boolean }): AsyncGenerator<Uint8Array> {
+  let total = 0;
+  for await (const chunk of chunks) {
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      over.hit = true;
+      return;
+    }
+    yield chunk;
+  }
+}
+
+type ListRead =
+  | { readonly kind: 'labels'; readonly found: number; readonly labels: string[] }
+  | { readonly kind: 'too_few'; readonly found: number }
+  | { readonly kind: 'too_large' }
+  | { readonly kind: 'unavailable' };
+
 /**
- * The addressed places of the city's Overpass answer, read as a stream (deduped by label,
- * first one wins, as `parseOverpassElements`), never the body in one piece. `undefined`
- * when the service did not answer usably; `'too_large'` past OVERPASS_MAX_BYTES or PREWARM_MAX_POOL_ADDRESSES distinct addresses.
+ * The first labels of the city's Overpass answer in the page's order, read as a stream.
+ * A failed request, a cut answer or one without its count line is `unavailable`: a
+ * partial list is never used.
  */
-async function overpassAddresses(fetchFn: typeof fetch, url: string, city: string): Promise<PrewarmAddress[] | 'too_large' | undefined> {
+async function overpassLabels(fetchFn: typeof fetch, url: string, city: string, maxBytes: number): Promise<ListRead> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OVERPASS_TIMEOUT_MS);
   try {
     const response = await fetchFn(url, {
-      headers: { 'User-Agent': PREWARM_USER_AGENT, Accept: 'application/json' },
+      headers: { 'User-Agent': PREWARM_USER_AGENT, Accept: 'text/csv' },
       signal: controller.signal,
     });
-    if (!response.ok || response.body === null) return undefined;
-    const seen = new Map<string, PrewarmAddress>();
-    const read = await readElementStream(response.body, (element) => {
-      const address = addressOfElement(element, city);
-      if (address !== null && !seen.has(address.label)) seen.set(address.label, address);
-      return seen.size > PREWARM_MAX_POOL_ADDRESSES;
-    });
-    if (read.tooLarge) return 'too_large';
-    return read.complete && read.remark === undefined ? [...seen.values()] : undefined;
+    if (!response.ok || response.body === null) return { kind: 'unavailable' };
+    const over = { hit: false };
+    const read = await firstLabelsInOrder(upTo(streamChunks(response.body), maxBytes, over), city, PREWARM_LABELS);
+    if (over.hit) return { kind: 'too_large' };
+    if (!read.ok) return { kind: 'unavailable' };
+    if (read.distinctBelowMinimum !== null) return { kind: 'too_few', found: read.distinctBelowMinimum };
+    return { kind: 'labels', found: read.addresses, labels: read.labels.filter(prewarmLabelReadable) };
   } catch {
-    return undefined;
+    return { kind: 'unavailable' };
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
 }
 
 /**
- * One city's address pool, as the browser builds it (one Nominatim search for the box, one
- * Overpass query for every addressed place in it) and in the order the browser verifies it,
- * so every label the pre-warmer hashes is one a simulator run hashes. Never throws: a
- * service that does not answer defers the city to the next run.
+ * One city's list, as the page builds it (one Nominatim search for the box, one Overpass
+ * query for every addressed place in it, then the neighbours and the order), and only its
+ * first `PREWARM_LABELS` labels. Never throws: a service that does not answer defers the
+ * city to the next run.
  */
-export async function poolStep(city: string, deps: Pick<PrewarmStepDeps, 'fetchFn'>): Promise<PoolStepAnswer> {
+export async function poolStep(
+  city: string,
+  deps: Pick<PrewarmStepDeps, 'fetchFn'> & { readonly maxBytes?: number },
+): Promise<PoolStepAnswer> {
   const found = await publicJson(deps.fetchFn, nominatimSearchUrl(city), NOMINATIM_TIMEOUT_MS);
   if (found === undefined) return { ok: false, reason: 'pool_unavailable' };
   const box = parseCityBox(found);
@@ -277,9 +238,15 @@ export async function poolStep(city: string, deps: Pick<PrewarmStepDeps, 'fetchF
     return { ok: false, reason: 'city_not_found' };
   }
 
-  const addresses = await overpassAddresses(deps.fetchFn, overpassUrl(box), city);
-  if (addresses === undefined) return { ok: false, reason: 'pool_unavailable' };
-  if (addresses === 'too_large') return { ok: false, reason: 'pool_too_large' };
-  if (addresses.length < PREWARM_MIN_POOL) return { ok: false, reason: 'too_few_addresses', found: addresses.length };
-  return { ok: true, pool: orderCandidates(addresses), found: addresses.length };
+  const list = await overpassLabels(deps.fetchFn, overpassUrl(box), city, deps.maxBytes ?? OVERPASS_MAX_BYTES);
+  switch (list.kind) {
+    case 'unavailable':
+      return { ok: false, reason: 'pool_unavailable' };
+    case 'too_large':
+      return { ok: false, reason: 'pool_too_large' };
+    case 'too_few':
+      return { ok: false, reason: 'too_few_addresses', found: list.found };
+    default:
+      return { ok: true, found: list.found, labels: list.labels };
+  }
 }
