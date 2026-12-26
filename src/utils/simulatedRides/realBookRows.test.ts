@@ -7,7 +7,7 @@ import { REAL_ROWS_NOTICE, SIMULATED_NOTICE, findSimulationMarker } from './mark
 import { FAHRTENBUCH_NO_VALUE, assembleBookPayload, bookRows, buildMonthReport, type Row } from './monthWorkbook';
 import { monthTotals } from './monthTotals';
 import { verifyMonth } from './monthVerification';
-import { realBookRow } from './realBookRows';
+import { mergeBookRows, realBookRow } from './realBookRows';
 import { readRealTrips, type RealTripRow } from './realTrips';
 import { formatStamp } from './time';
 
@@ -215,5 +215,17 @@ describe('test 13: the real import refuses the file', () => {
     expect(refused(noLabel)).toBe('notice_text');
     expect(refused(noLabel.filter(r => r[0] !== SIMULATED_NOTICE))).toBe('notice_text');
     expect(refused(noLabel.filter(r => r[0] !== REAL_ROWS_NOTICE))).toBe('notice_text');
+  });
+});
+
+describe('review 13: the generated rows keep their own order', () => {
+  it('never re-sorts generated rows given out of start order, and places the real row once among them', async () => {
+    const result = await monthWith([tripRow('real-a')]);
+    const picked = result.month.rides.slice(0, 6).map((ride, i) => ({ ride, row: [`gen-${i}`] as Row }));
+    const swapped = [picked[1], picked[0], picked[3], picked[2], picked[5], picked[4]];
+    const merged = mergeBookRows(swapped, result);
+    expect(merged.filter(r => r[0] !== undefined && String(r[0]).startsWith('gen-'))).toEqual(swapped.map(g => g.row));
+    expect(merged.filter(r => r[18] === 'IMPORTIERT')).toHaveLength(1);
+    expect(merged).toHaveLength(swapped.length + 1);
   });
 });

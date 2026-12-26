@@ -1,4 +1,5 @@
 import { toCents } from '../money';
+import type { FullMonthResult } from './fullMonth';
 import { operatingDayIn, dayInRange, type DayRange } from './period';
 
 /**
@@ -272,3 +273,12 @@ export function realTripsInRange(read: RealTripsRead, range: DayRange | undefine
     unreadableAmounts: read.unreadableAmounts.filter(u => kept.has(u.tripId)),
   };
 }
+
+/** A real trip that is no ride of the book: a declined order (spec section 10, sheet 1). */
+export const isRealDeclined = (t: RealTrip): boolean => t.status === 'declined';
+
+/**
+ * The real trips a book carries: every real trip of the read except declined orders. The one rule for the
+ * Monatsabschluss, the downloaded Fahrtenbuch (IMPORTIERT rows) and the screen's count (brief 26.12.2026, D1).
+ */
+export const bookRealTrips = (result: FullMonthResult): RealTrip[] => (result.realTrips?.trips ?? []).filter(t => !isRealDeclined(t));
