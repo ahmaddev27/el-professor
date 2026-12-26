@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Search, Trash2, Pencil as Edit2, StickyNote, Calendar, ChevronLeft, ChevronRight, Download, DownloadCloud, Loader2, Paperclip } from 'lucide-react';
 import {
   Alert, Badge, Button, ConfirmDialog, Dialog, DialogContent, DialogHeader, DialogTitle, EmptyState, Field, Input,
-  NativeSelect, PageHeader, cn, ltrFigureText,
+  LtrFigure, NativeSelect, PageHeader, cn, ltrFigureText,
 } from '../components/ui';
 import { controlFrameClass } from '../components/ui/Input';
 import { usePartnerCatchUp } from '../hooks/usePartnerCatchUp';
@@ -35,6 +35,8 @@ import { NOTE_TYPE_LABEL_KEYS } from '../utils/noteTypeLabelKeys';
 import { NoteProvenanceFields } from '../components/notes/NoteProvenanceFields';
 import { NoteReviewPanel } from '../components/notes/NoteReviewPanel';
 import { NoteTripsDialog } from '../components/notes/NoteTripsDialog';
+import { NoteTimeRange } from '../components/notes/NoteTimeRange';
+import { NoteTimeHint } from '../components/notes/NoteTimeHint';
 import { NoteRidesSection } from '../components/notes/NoteRidesSection';
 import { loadNoteRideCounts } from '../lib/noteRidesClient';
 import { loadProtectedTripLinks } from '../lib/protectedTripLinks';
@@ -259,16 +261,19 @@ function noteDisplayLabel(note: Note, t: (k: TranslationKey) => string): string 
   return nt ? t(nt.label) : t('notes.one');
 }
 
-function noteDateLabel(note: Note, t: (k: TranslationKey, vars?: Record<string, string | number>) => string): string {
+function NoteDateLabel({ note }: { note: Note }) {
+  const { t } = useTranslation();
   const sd = note.start_date;
   const ed = note.end_date;
   if (sd && ed && sd !== ed) {
-    return `${format(new Date(sd), 'dd.MM.yyyy')} – ${format(new Date(ed), 'dd.MM.yyyy')}`;
+    return <>{format(new Date(sd), 'dd.MM.yyyy')} – {format(new Date(ed), 'dd.MM.yyyy')}</>;
   }
   const base = sd ? format(new Date(sd), 'dd.MM.yyyy') : format(new Date(note.note_date), 'dd.MM.yyyy');
-  if (note.is_full_day) return t('notes.fullDaySuffix', { date: base });
-  if (note.start_time) return `${base} · ${note.start_time}${note.end_time ? '–'+note.end_time : ''}`;
-  return base;
+  if (note.is_full_day) return <>{t('notes.fullDaySuffix', { date: base })}</>;
+  if (note.start_time) {
+    return <>{base} · {note.end_time ? <NoteTimeRange start={note.start_time} end={note.end_time} /> : <LtrFigure>{note.start_time}</LtrFigure>}</>;
+  }
+  return <>{base}</>;
 }
 
 export function NotesPage() {
@@ -1150,7 +1155,7 @@ export function NotesPage() {
                       <Badge tone="brand"><Paperclip aria-hidden />{t('notes.prov.chip.evidence')}</Badge>
                     )}
                   </div>
-                  <p className="text-xs tabular-nums text-fg-subtle">{noteDateLabel(note, t)}</p>
+                  <p className="text-xs tabular-nums text-fg-subtle"><NoteDateLabel note={note} /></p>
                   {note.occurred_at && (
                     <p className="text-xs tabular-nums text-fg-subtle">
                       {t('notes.prov.occurredLine', { date: momentLabel(note.occurred_at) })}
@@ -1326,6 +1331,7 @@ export function NotesPage() {
                       <Input type="time" value={formData.end_time}
                         onChange={e => setFormData(p => ({ ...p, end_time: e.target.value }))} />
                     </Field>
+                    <NoteTimeHint className="sm:col-span-2" fields={{ start_date: formData.start_date, end_date: formData.end_date, note_date: formData.note_date, start_time: formData.start_time, end_time: formData.end_time, is_full_day: formData.is_full_day }} />
                   </div>
                 )}
               </div>

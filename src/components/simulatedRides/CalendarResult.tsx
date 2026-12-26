@@ -9,6 +9,8 @@ import type { FareTariffRecord, StandardTariffReason } from '../../utils/simulat
 import type { FullMonthResult } from '../../utils/simulatedRides/fullMonth';
 import { verifyMonth, type CheckOutcome, type ExportVerdict, type VerificationCheck } from '../../utils/simulatedRides/monthVerification';
 import type { FinancialReason, FinancialStatus } from '../../utils/simulatedRides/reconciliation';
+import { bookRealTrips } from '../../utils/simulatedRides/monthClosing';
+import { NoteObligationsPanel } from './NoteObligationsPanel';
 import { SimulatedBadge } from './SimulatedBadge';
 import { RoutingSummary } from './RoutingSummary';
 
@@ -220,6 +222,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
   const km = result.days.reduce((sum, d) => sum + d.km, 0);
   const decisions = decisionCounts(result);
   const broken = result.violations.length > 0;
+  const realInBook = useMemo(() => bookRealTrips(result).length, [result]);
   return (
     <Card>
       <CardHeader>
@@ -236,12 +239,14 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
           </Alert>
         ) : null}
         <VerificationBlock result={result} />
+        <NoteObligationsPanel result={result} />
         <NoteRidesNotPlaced result={result} />
         <FinancialBlock result={result} />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <KpiCard label={t('simrides.cal.result.days')} value={String(result.days.length)}
             caption={t('simrides.cal.result.zeroDays', { count: result.days.filter(d => d.zeroRideDay).length })} />
           <KpiCard label={t('simrides.cal.result.rides')} value={String(counts.completed + counts.cancelled)} />
+          {realInBook > 0 ? <KpiCard label={t('simrides.cal.result.realTrips')} value={String(realInBook)} /> : null}
           <KpiCard label={t('simrides.cal.result.completed')} value={String(counts.completed)} />
           <KpiCard label={t('simrides.cal.result.cancelled')} value={String(counts.cancelled)}
             caption={t('simrides.cal.result.cancellationFees', { amount: formatEuroCents(result.revenue.cancelledFeeCents) })} />

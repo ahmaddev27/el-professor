@@ -48,6 +48,7 @@ import { buildOperationalReport } from '../utils/simulatedRides/operationalRepor
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
 import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
+import { loadNoteTripLinks } from '../utils/simulatedRides/noteTripLinksLoader';
 import { ExportServiceError, fetchWorkbook } from '../lib/exportService';
 import { reportExportFailure } from '../lib/exportFeedback';
 import { triggerDownload } from '../utils/browserDownload';
@@ -338,7 +339,7 @@ export default function SimulatedRidesPage() {
     const first = days?.from ?? bounds.first;
     const last = days?.to ?? bounds.last;
     try {
-      const [notes, facts, checks, unavailability, uber, realTrips, noteRideRead, tariffTrips, simulation] = await Promise.all([
+      const [notes, facts, checks, unavailability, uber, realTrips, noteRideRead, tariffTrips, simulation, noteTripLinks] = await Promise.all([
         loadDriverNotes(companyId, addDays(first, -7)),
         loadDriverPlanningFacts(companyId),
         calendar ? loadWerkstattChecks(companyId, first, last) : Promise.resolve([] as WerkstattCheckRow[]),
@@ -351,13 +352,14 @@ export default function SimulatedRidesPage() {
         // Read again for the run rather than taken from the panel: a month runs
         // on what is stored now, never on an unsaved draft or a stale copy.
         calendar ? loadSimulationSettings(companyId, supabase) : Promise.resolve(null),
+        calendar ? loadNoteTripLinks(companyId, supabase) : Promise.resolve(null),
       ]);
       // A ride typed on a note that cannot be read stops the run: a month without it looks like one that had none.
       // The sentences themselves reach the screen (in the UI language): the operator can fix a note, not a "reading failed".
       if (noteRideRead && noteRideRead.problems.length > 0) {
         throw new NoteRideReadStop(noteRideRead.problems.map(p => engineText(t, p.text, p.key, p.vars)).join(' '));
       }
-      return { notes, facts, checks, unavailability, uber, realTrips, noteRides: noteRideRead?.rides ?? null, tariffTrips, simulation };
+      return { notes, facts, checks, unavailability, uber, realTrips, noteRides: noteRideRead?.rides ?? null, noteTripLinks, tariffTrips, simulation };
     } catch (err) {
       if (err instanceof NoteRideReadStop) throw new Error(err.message);
       console.error('Fahrten simulieren: reading notes, vehicle facts, Uber figures, real trips, the tariff trips or the simulation settings failed', err);
