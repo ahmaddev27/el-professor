@@ -1,7 +1,6 @@
-/** `Rechnung_<Firma>_<from>_<to>_Nr_<first>-<last>.pdf`. */
-const fileNamePart = (text: string): string =>
-  text.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_');
+import { fileNamePart } from '../periodExport/fileName';
 
+/** `Rechnung_<Firma>_<from>_<to>_Nr_<first>-<last>.pdf`. */
 export function invoiceFileName(
   company: string, from: string, to: string, numbers: readonly number[],
 ): string {
@@ -11,5 +10,4 @@ export function invoiceFileName(
   return ['Rechnung', fileNamePart(company), from, to, 'Nr', range].filter(Boolean).join('_') + '.pdf';
 }
 
-/** The Excel of the same document carries the same name. */
-export const excelFileName = (pdfName: string): string => pdfName.replace(/\.pdf$/, '.xlsx');
+export { excelFileName } from '../periodExport/fileName';

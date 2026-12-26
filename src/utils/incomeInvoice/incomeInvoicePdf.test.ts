@@ -2,7 +2,6 @@ import jsPDF from 'jspdf';
 import { describe, expect, it } from 'vitest';
 import { buildIncomeInvoiceDocument } from './documentModel';
 import { COLUMN_W, CONTENT_W, PAD, renderIncomeInvoicePdf } from './incomeInvoicePdf';
-import { loadLogo } from './logoImage';
 import { sampleInvoice } from './sampleInvoice';
 import type { IssuedInvoice } from './types';
 
@@ -90,22 +89,5 @@ describe('the Umsatzrechnung PDF', () => {
     const model = buildIncomeInvoiceDocument(sampleInvoice(1));
     const blob = renderIncomeInvoicePdf(model, { dataUrl: PIXEL, width: 1, height: 1 });
     expect(await pdfText(blob)).toContain('/Subtype /Image');
-  });
-});
-
-describe('the logo', () => {
-  const answer = (ok: boolean) => (async () => ({ ok, blob: async () => new Blob() })) as unknown as typeof fetch;
-  const drawn = { dataUrl: PIXEL, width: 1, height: 1 };
-
-  it('is drawn when it can be fetched', async () => {
-    expect(await loadLogo('https://example.com/logo.png', async () => drawn, answer(true))).toEqual(drawn);
-  });
-
-  it('is nothing, never an exception, when it cannot', async () => {
-    const failing = (async () => { throw new Error('offline'); }) as unknown as typeof fetch;
-    expect(await loadLogo(null, async () => drawn, answer(true))).toBeNull();
-    expect(await loadLogo('x', async () => drawn, answer(false))).toBeNull();
-    expect(await loadLogo('x', async () => drawn, failing)).toBeNull();
-    expect(await loadLogo('x', async () => { throw new Error('not an image'); }, answer(true))).toBeNull();
   });
 });

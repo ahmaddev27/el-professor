@@ -15,14 +15,8 @@ export const INVOICE_HEADERS = [
   'Überweisungssumme',
   'Gesamtbetrag ohne Trinkgeld (Versteuert)',
 ] as const;
-export const INVOICE_TOTALS_LABEL = 'Summe';
 
-export const periodText = (from: string, to: string): string => `${from} bis ${to}`;
-export const periodLine = (from: string, to: string): string => `Zeitraum: ${periodText(from, to)}`;
-export const vatLine = (vatId: string): string => `USt-IdNr.: ${vatId}`;
-export const emailLine = (email: string): string => `E-Mail: ${email}`;
-export const pageLine = (page: number, pages: number): string => `Seite ${page} / ${pages}`;
-/** The service fills both placeholders with the workbook's own page fields. */
-export const INVOICE_PAGE_LABEL = 'Seite {page} / {pages}';
+export { emailLine, pageLine, periodLine, periodText, vatLine } from '../periodExport/text';
+export { PAGE_LABEL as INVOICE_PAGE_LABEL, TOTALS_LABEL as INVOICE_TOTALS_LABEL } from '../periodExport/text';
 /** A cancelled row says so behind its period: the sum leaves it out. */
 export const cancelledPeriod = (period: string): string => `${period} (storniert)`;

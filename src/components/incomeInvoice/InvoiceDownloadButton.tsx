@@ -8,7 +8,7 @@ import { deliverStyledWorkbook } from '../../utils/serviceWorkbookDownload';
 import { buildIncomeInvoiceDocument, hasUnprintableLetterhead } from '../../utils/incomeInvoice/documentModel';
 import { incomeInvoiceWorkbook } from '../../utils/incomeInvoice/excelPayload';
 import { excelFileName } from '../../utils/incomeInvoice/fileName';
-import { loadLogo } from '../../utils/incomeInvoice/logoImage';
+import { loadLogo } from '../../utils/periodExport/logoImage';
 import type { IssuedInvoice } from '../../utils/incomeInvoice/types';
 import type { TranslationKey } from '../../i18n';
 import { Button } from '../ui';
