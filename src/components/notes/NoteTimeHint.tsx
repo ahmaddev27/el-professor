@@ -13,7 +13,7 @@ export function NoteTimeHint({ fields, className }: { fields: NoteClockFields; c
   const { t } = useTranslation();
   const hint = noteTimeHint(fields);
   if (!hint) return null;
-  const vars = { from: ltrFigureText(hint.from), to: ltrFigureText(hint.to), hours: ltrFigureText(hint.hours) };
+  const vars = { from: ltrFigureText(hint.from), to: ltrFigureText(hint.to), hours: hint.hours };
   return (
     <p role="status" className={cn('text-xs', hint.contradictory ? 'text-caution' : 'text-fg-muted', className)}>
       {t('notes.time.hintNextDay', vars)}
