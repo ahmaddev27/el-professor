@@ -19,6 +19,8 @@ const world = vi.hoisted(() => ({
   isAdmin: false,
   scope: { companyId: 'company-1', kind: 'own' as string, mayView: true },
   onKind: null as null | ((kind: string) => void),
+  gate: null as null | Promise<void>,
+  hideClose: false,
   translation: {
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}(${JSON.stringify(vars)})` : key),
     tPlural: (keys: { one: string; other: string }, count: number, vars?: Record<string, unknown>) =>
@@ -30,7 +32,7 @@ vi.mock('../../lib/supabase', () => ({
   supabase: {
     rpc: (name: string, args: Record<string, unknown>) => {
       world.rpcs.push({ name, args });
-      return Promise.resolve({ data: world.answer, error: null });
+      return Promise.resolve(world.gate).then(() => ({ data: world.answer, error: null }));
     },
   },
 }));
@@ -54,7 +56,11 @@ vi.mock('../ui', async importOriginal => {
     // Radix portals and tab triggers cannot be drawn by react-test-renderer.
     Dialog: ({ open, children }: { open: boolean; children?: unknown }) =>
       open ? createElement('div', null, children as never) : null,
-    DialogContent: pass, DialogHeader: pass, DialogFooter: pass, DialogTitle: pass, DialogDescription: pass,
+    DialogContent: ({ hideClose, children }: { hideClose?: boolean; children?: unknown }) => {
+      world.hideClose = !!hideClose;
+      return createElement('div', null, children as never);
+    },
+    DialogHeader: pass, DialogFooter: pass, DialogTitle: pass, DialogDescription: pass,
     Tabs: ({ onValueChange, children }: { onValueChange: (kind: string) => void; children?: unknown }) => {
       world.onKind = onValueChange;
       return createElement('div', null, children as never);
@@ -110,6 +116,7 @@ beforeEach(() => {
   // Sunday 15.02.2026 at noon in Berlin: the last completed operating day is Saturday the 14th.
   vi.setSystemTime(new Date('2026-02-15T11:00:00Z'));
   world.rpcs = [];
+  world.gate = null;
   world.answer = answer();
   world.pdfs = [];
   world.excels = [];
@@ -215,6 +222,22 @@ describe('a running period', () => {
   it('starts on the last complete week', async () => {
     await render(dialog());
     expect(previewCalls()[0].args).toMatchObject({ p_from: '2026-02-02', p_to: '2026-02-08', p_split: 'weekly' });
+  });
+});
+
+describe('while the preview or a file is under way', () => {
+  it('turns the picker, the split and every way of closing off until the answer is in', async () => {
+    let release!: () => void;
+    world.gate = new Promise<void>(resolve => { release = resolve; });
+    const tree = await render(dialog());
+    expect(world.hideClose).toBe(true);
+    expect(stepForward(tree).props.disabled).toBe(true);
+    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBe(true);
+    await act(async () => { release(); });
+    await settle();
+    expect(world.hideClose).toBe(false);
+    expect(stepForward(tree).props.disabled).toBe(false);
+    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBe(false);
   });
 });
 

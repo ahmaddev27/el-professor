@@ -129,24 +129,20 @@ describe('a running period', () => {
     const tree = await open();
     await press(forward(tree));
     expect(textOf(tree)).toContain('inc.export.hint.running');
-    expect(textOf(tree)).toContain('16.11.2026');
-    expect(textOf(tree)).toContain('18.11.2026');
-    expect(textOf(tree)).not.toContain('22.11.2026 ');
+    expect(textOf(tree)).toMatch(/inc\.export\.hint\.running\(.*16\.11\.2026 – 18\.11\.2026/);
     expect(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0].props.disabled).toBe(false);
     await press(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0]);
-    expect(world.files[0]).toMatch(/16\.11\.2026.*18\.11\.2026|2026-11-16.*2026-11-18/);
-    expect(world.files[0]).not.toMatch(/22/);
+    expect(world.files[0]).toMatch(/16\.11\.2026_18\.11\.2026\.pdf$/);
   });
 
   it('prints the running month up to today', async () => {
     const tree = await open();
     await act(async () => { world.onKind?.('month'); });
     await press(forward(tree));
-    expect(textOf(tree)).toContain('inc.export.hint.running');
-    expect(textOf(tree)).toContain('18.11.2026');
+    expect(textOf(tree)).toMatch(/inc\.export\.hint\.running\(.*01\.11\.2026 – 18\.11\.2026/);
     expect(buttonsLabelled(tree, 'inc.invoice.download.excel')[0].props.disabled).toBe(false);
     await press(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0]);
-    expect(world.files[0]).not.toMatch(/30/);
+    expect(world.files[0]).toMatch(/01\.11\.2026_18\.11\.2026\.pdf$/);
   });
 
   it('says why a period that begins tomorrow cannot be printed', async () => {
