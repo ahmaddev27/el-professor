@@ -162,8 +162,12 @@ def read_settings(env):
 
 def endpoint(public_url):
     """The job's URL. The service key never travels in the clear to another machine."""
-    parts = urllib.parse.urlsplit(public_url.strip())
-    host = parts.hostname or ''
+    try:
+        # urlsplit itself refuses some values (an unclosed IPv6 bracket: 'https://[abc').
+        parts = urllib.parse.urlsplit(public_url.strip())
+        host = parts.hostname or ''
+    except ValueError:
+        raise Refused('public_url')
     if parts.username or parts.password or parts.query or parts.fragment or not host:
         raise Refused('public_url')
     if parts.scheme == 'https':
@@ -477,7 +481,8 @@ class Run:
             raise CallFailed('incomplete')
         try:
             answer = json.loads(raw.decode('utf-8'), parse_constant=_refuse_constant)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # RecursionError: a body nested past Python's limit ('[' 200 000 times). It is not a ValueError.
             raise CallFailed('unreadable')
         if not isinstance(answer, dict) or not isinstance(answer.get('ok'), bool):
             raise CallFailed('unreadable')

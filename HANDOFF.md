@@ -2,6 +2,12 @@
 
 Last updated: **26.12.2026**
 
+- **26.12.2026: the third review of the address pre-warmer, as the last commit of the note branch** (branch `feat/note-trips-fetch-on-open`, the same PR; `design-inputs/briefs/sim-address-preparation-2026-12-26/REVIEW-3.md`; no migration, no host step; the job stays off on production).
+  - **Two more ends without a traceback.** A body nested past Python's recursion limit (`[` 200 000 times) is an unreadable answer (`json.loads` raises `RecursionError`, which is not a `ValueError`), and a `PUBLIC_URL` that `urlsplit` itself refuses (`https://[abc`) is `refused=public_url`, exit 2.
+  - **The two limits are tested to the second.** A finished city is not chosen a minute before `REWARM_DAYS` (91) and is chosen at it, from the first batch; the same for a refused city and `RECHECK_DAYS` (30). The test pins `time.time()` with a launcher of its own; deadlines and pauses keep `time.monotonic()`.
+  - **A second crash point.** A run stopped after `forget()` and before the fresh progress is written leaves no list and the old batch index; the next run fetches the list again and asks it from the first batch.
+  - **The parity test reads the page's routing call** (`sourcePoints(pool,`) and fails a read of `rawPool` after the pool is grown.
+  - **Every schedule file in `/etc/cron.d/` is listed**, one line each, in "Installed on the host by hand, not by CI".
 - **26.12.2026: a note's trip list looks in our own trips first and asks Reidey only when none answers the note** (branch `feat/note-trips-fetch-on-open`, PR into `staging`; brief `design-inputs/briefs/note-trips-fetch-on-open-2026-12-26/BRIEF.md`; no migration, no table, no environment variable, no compose line, no cron change, nothing on ridy). The owner's rule: no load, never a fetch on every opening, nothing fetched twice.
   - **A third door to the same path.** The edge function `trip-exports-fetch` (session, company from `get_active_company_id()` only, `current_role_permits('notes', true)`) runs the hourly job's `runCompany` for that one company. One pause of 60 s after the last try, good or bad (`ON_DEMAND_PAUSE_MS`): inside it nobody is asked and the answer is `recent` or the stored error. A claimed fetch reads the cursor again before it starts. The answer is `{ok, state | reason, entries}` only.
   - **The dialog decides from our own trips.** A live link, an offered proposal, or an offered trip of the note's own days passing the note's own time and plate filter answers the note, and Reidey is not asked, neither at the opening nor on a return to the tab. Otherwise it asks once, and only for a connected company and a person who may edit notes. A return to the tab always reads our list silently and asks only while the note is still unanswered. A quiet status line says what happened; no toast, no button.
@@ -4218,6 +4224,19 @@ SQL
 - `/srv/PRO-staging/deploy/set-staging-password.sh`, `set-mailpit-password.sh` and `set-staging-mail-relay.sh`.
 - `/srv/PRO-staging/deploy/otp-housekeeping.sh`, scheduled by `/etc/cron.d/el-professor-otp` to run hourly and daily on staging. The production lines are added at 0.6.
 - Previous versions are kept in `/root/el-professor-caddy-backups/` and `/root/el-professor-release.before-rollback-*`.
+
+Every schedule file in `/etc/cron.d/`, one line each (read on the host on 26.12.2026: all root, mode 0644; nothing secret in this table):
+
+| file in `/etc/cron.d/` | schedule | what | stacks |
+|---|---|---|---|
+| `el-professor-abrechnung` | `*/10 * * * *` | job `abrechnung` | both |
+| `el-professor-audit-retention` | `20 2`, `50 2` daily | audit log retention | both |
+| `el-professor-notifications` | `10 7 * * *` | the daily notifications | both |
+| `el-professor-otp` | `17`, `23` hourly; 03:47, 03:53 | one-time code housekeeping | both |
+| `el-professor-sim-prewarm` | `17 * * * *` (night hours when it is switched on) | the pre-warmer, off | production |
+| `el-professor-trip-exports` | `47 0-2,4-23 * * *` | job `trip_exports`, since 26.12.2026 | production |
+| `el-professor-uber` | `5 * * * *` | job `uber_pull` | both |
+| `el-professor-uber-history` | `15,25,35,45,55 * * * *` | job `uber_history` | production |
 
 Secrets never enter git:
 

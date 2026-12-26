@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -50,8 +50,16 @@ import { afterEach, describe, expect, it } from 'vitest';
  *     (run 3 then asks 110 of the 260 labels: the new list's first three batches are skipped)
  *   - a .env that is not UTF-8 left to raise                -> "refuses a .env that is not UTF-8"
  *   - a default changed (PAUSE 2, REWARM 90, FAILURE_LIMIT 4, MAX_CITIES 2, MIN_MEM 2048) -> "starts from the defaults"
+ *   - RecursionError left out of the parse errors ('[' 200 000 times) -> "counts a body nested past Python's recursion limit"
+ *   - urlsplit left to raise on 'https://[abc'               -> "refuses a PUBLIC_URL it cannot even split"
+ *   - `>=` read as `>`, the limit a day late, or a minute early, for REWARM_DAYS and for RECHECK_DAYS
+ *                                                           -> "a city due again" (time.time() is pinned, so the limit is met to the second)
+ *   - a finished city due again resumed at an old batch      -> "warms a finished city again from the start at 91 days"
+ *   - the fresh progress not written after forget()          -> "starts the city from the beginning when the run was stopped after forget()"
+ *     (the old write order is not a control there: at the first move neither order has written anything,
+ *     so both leave the same state; that order fails "asks every label of a list fetched again ...")
  * The wrapper as it was before 26.12.2026 (14a80696, run against this file once on 26.12.2026)
- * passes 5 of the 27 tests: the switch off, the defaults, the lock, the deadline and a refused city
+ * passes 5 of the 27 tests the file then held: the switch off, the defaults, the lock, the deadline and a refused city
  * not asked again. It fails the other 22:
  *   - `--rungs` is still taken (exit 0, not 2);
  *   - a .env that is not UTF-8 ends in a traceback;
@@ -285,6 +293,16 @@ describe('sim-cache-prewarm.py: what it never does', () => {
     const noEnv = host(edge.url);
     rmSync(join(noEnv.deploy, '.env'));
     expect((await run(noEnv)).code).toBe(2);
+    expect(edge.calls).toEqual([]);
+  }, 30_000);
+
+  it('refuses a PUBLIC_URL it cannot even split with its refusal line, not a traceback', async () => {
+    const edge = await fakeEdge(happy());
+    // urlsplit raises on an unclosed IPv6 bracket before the wrapper can look at the host.
+    const result = await run(host(edge.url, { PUBLIC_URL: 'https://[abc' }));
+    expect(result.code, result.stderr).toBe(2);
+    expect(result.stderr).toMatch(/^sim-prewarm staging refused=public_url$/m);
+    expect(result.stderr).not.toMatch(/Traceback/);
     expect(edge.calls).toEqual([]);
   }, 30_000);
 
@@ -545,11 +563,12 @@ describe('sim-cache-prewarm.py: it continues where it stopped', () => {
     expect(checked(edge)).toEqual(given);
   }, 60_000);
 
-  it('asks every label of a list fetched again when the run was stopped between writing the list and its progress', async () => {
-    // Run 1 stops at batch 3 and leaves its list unreadable; run 2 fetches a new list and is
-    // killed between the two writes that keep it, whatever their order (at the second file
-    // move into the state, through an audit hook in a launcher of the test's own); run 3
-    // must ask every label of the list, from the first batch.
+  /**
+   * Run 1 stops at batch 3 and leaves its list unreadable; run 2 fetches a new list and is
+   * killed just before its `move`-th file move into the state, through an audit hook in a
+   * launcher of the test's own. Run 3 is the test's.
+   */
+  async function refetchKilledAtMove(move: number) {
     const fresh = labelsOf('Neustadt', 260);
     const working = happy();
     let phase: 'first' | 'second' = 'first';
@@ -568,34 +587,128 @@ describe('sim-cache-prewarm.py: it continues where it stopped', () => {
     edge.calls.length = 0;
     const launcher = [
       'import os, runpy, sys',
-      'key, script = sys.argv[1], sys.argv[2]',
+      'key, script, move = sys.argv[1], sys.argv[2], int(sys.argv[3])',
       'moves = [0]',
       'def hook(event, args):',
       "    if event == 'os.rename' and os.path.basename(str(args[1])).startswith(key):",
       '        moves[0] += 1',
-      '        if moves[0] == 2:',
+      '        if moves[0] == move:',
       '            os._exit(137)',
       'sys.addaudithook(hook)',
-      'sys.argv = [script] + sys.argv[3:]',
+      'sys.argv = [script] + sys.argv[4:]',
       "runpy.run_path(script, run_name='__main__')",
     ].join('\n');
     const killed = await new Promise<number>((done) => {
-      execFile('python3', ['-I', '-c', launcher, key, SCRIPT, 'staging'], { timeout: 60_000, env: childEnv(h) },
+      execFile('python3', ['-I', '-c', launcher, key, SCRIPT, String(move), 'staging'], { timeout: 60_000, env: childEnv(h) },
         (error) => done(error ? Number(error.code) : 0));
     });
     expect(killed).toBe(137);
     expect(steps(edge)).toEqual(['plan', 'pool']);
-
     edge.calls.length = 0;
     edge.answered.length = 0;
+    return { edge, h, key, fresh };
+  }
+
+  it('asks every label of a list fetched again when the run was stopped between writing the list and its progress', async () => {
+    // Killed at the second move, between the two writes that keep the new list, whatever
+    // their order: run 3 must ask every label of the list, from the first batch.
+    const { edge, h, fresh } = await refetchKilledAtMove(2);
     const third = await run(h);
     expect(third.code, third.stderr).toBe(0);
+    expect(checked(edge)).toEqual(fresh);
+  }, 60_000);
+
+  it('starts the city from the beginning when the run was stopped after forget() and before the fresh progress was written', async () => {
+    // Killed at the first move: forget() has removed the kept list, and the state still holds
+    // run 1's batch index. Run 3 must fetch the list again and ask it from the first batch.
+    const { edge, h, key, fresh } = await refetchKilledAtMove(1);
+    expect(existsSync(join(h.state, `${key}.labels.json`))).toBe(false);
+    expect((JSON.parse(readFileSync(join(h.state, `${key}.json`), 'utf8')) as Json).next_batch).toBe(3);
+    const third = await run(h);
+    expect(third.code, third.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+    expect(batchesAsked(edge, fresh)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(checked(edge)).toEqual(fresh);
   }, 60_000);
 
   it('gives way at once when the geocoder is busy: the batch is asked once in that run', async () => {
     const r = await interruptedAtBatch3('geocoder_failed');
     expect(r.firstBatches.filter((b) => b === 3)).toHaveLength(1);
+  }, 60_000);
+});
+
+describe('sim-cache-prewarm.py: a city due again', () => {
+  const DAY = 86_400;
+  // A whole second, so the state file's stamp and the pinned clock subtract exactly.
+  const NOW = Math.floor(Date.now() / 1000);
+
+  /** Writes a city's time stamp `secondsAgo` before NOW into the state file itself. */
+  function stamp(h: Host, city: string, field: 'done_at' | 'refused_at', secondsAgo: number) {
+    const file = join(h.state, `${cityKey(city)}.json`);
+    const progress = JSON.parse(readFileSync(file, 'utf8')) as Json;
+    expect(typeof progress[field]).toBe('number');
+    progress[field] = NOW - secondsAgo;
+    writeFileSync(file, JSON.stringify(progress));
+  }
+
+  /** One run with time.time() pinned to NOW (a launcher of the test's own); deadlines and pauses keep time.monotonic(). */
+  function runAtNow(h: Host): Promise<Run> {
+    const launcher = [
+      'import runpy, sys, time',
+      'now, script = int(sys.argv[1]), sys.argv[2]',
+      'time.time = lambda: now',
+      'sys.argv = [script] + sys.argv[3:]',
+      "runpy.run_path(script, run_name='__main__')",
+    ].join('\n');
+    return new Promise((done) => {
+      execFile('python3', ['-I', '-c', launcher, String(NOW), SCRIPT, 'staging'], { encoding: 'utf8', timeout: 60_000, env: childEnv(h) },
+        (error, stdout, stderr) => done({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, stdout, stderr }));
+    });
+  }
+
+  it('warms a finished city again from the start at 91 days, and not a minute before', async () => {
+    const edge = await fakeEdge(happy());
+    const h = host(edge.url);
+    expect((await run(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+
+    stamp(h, 'Teststadt', 'done_at', 91 * DAY - 60);
+    edge.calls.length = 0;
+    expect((await runAtNow(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan']);
+
+    // At the limit to the second: the kept list is dropped, fetched again and asked from the first batch.
+    stamp(h, 'Teststadt', 'done_at', 91 * DAY);
+    edge.calls.length = 0;
+    edge.answered.length = 0;
+    const due = await runAtNow(h);
+    expect(due.code, due.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+    expect(checked(edge)).toEqual(labelsOf('Teststadt', 260));
+  }, 60_000);
+
+  it('asks a refused city again from the start at 30 days, and not a minute before', async () => {
+    let refusing = true;
+    const working = happy();
+    const edge = await fakeEdge((body, i) => (refusing && body.step === 'pool' ? refusal('too_few_addresses', { found: 12 }) : working(body, i)));
+    const h = host(edge.url);
+    expect((await run(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool']);
+
+    // The job would answer now, so a city chosen a minute early would show its pool step.
+    refusing = false;
+    stamp(h, 'Teststadt', 'refused_at', 30 * DAY - 60);
+    edge.calls.length = 0;
+    expect((await runAtNow(h)).code).toBe(0);
+    expect(steps(edge)).toEqual(['plan']);
+
+    stamp(h, 'Teststadt', 'refused_at', 30 * DAY);
+    edge.calls.length = 0;
+    edge.answered.length = 0;
+    const due = await runAtNow(h);
+    expect(due.code, due.stderr).toBe(0);
+    expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
+    expect(checked(edge)).toEqual(labelsOf('Teststadt', 260));
   }, 60_000);
 });
 
@@ -747,6 +860,20 @@ describe('sim-cache-prewarm.py: answers it cannot use', () => {
     expect(whole.code, whole.stderr).toBe(0);
     expect(steps(edge)).toEqual(['plan', 'pool', ...times('geocode', 6)]);
   }, 60_000);
+
+  it('counts a body nested past Python\'s recursion limit as an unreadable answer, never a traceback', async () => {
+    // json.loads raises RecursionError there, which is not a ValueError.
+    const working = happy();
+    const nested = Buffer.from('['.repeat(200_000));
+    const reply = Buffer.concat([
+      Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${nested.length}\r\nConnection: close\r\n\r\n`), nested]);
+    const edge = await rawEdge((body, i) => (body.step === 'pool' ? reply : wholeReply(working(body, i) as Reply)));
+    const result = await run(host(edge.url));
+    expect(result.stderr).not.toMatch(/Traceback/);
+    expect(result.code).toBe(1);
+    expect(steps(edge)).toEqual(['plan', ...times('pool', 3)]);
+    expect(result.stdout).toMatch(/outcome=failed step=pool reason=unreadable\b/);
+  }, 30_000);
 
   it('a success in between resets the count', async () => {
     const working = happy();
