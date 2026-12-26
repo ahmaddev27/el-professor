@@ -17,7 +17,6 @@ import { formatStamp } from './time';
  */
 const YEAR = 2026;
 const MONTH = 10;
-const FIRST_DRIVER = FIXTURE_DRIVERS[0];
 const REAL_DRIVER = FIXTURE_DRIVERS[2];
 
 const baseMonth = () => buildFixtureMonth({ year: YEAR, month: MONTH, seed: 4711 });
