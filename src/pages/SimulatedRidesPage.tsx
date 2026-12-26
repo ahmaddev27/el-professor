@@ -303,11 +303,13 @@ export default function SimulatedRidesPage() {
     const storage = typeof window === 'undefined' ? null : window.localStorage;
     // Overpass first: thousands of real addresses, enough for a month that never repeats one.
     // Nominatim's sixty or so are the fallback when Overpass is away or the city has too few.
-    const cachedOverpass = readCachedOverpassPool(city, storage);
+    // The list lives in IndexedDB (26.12.2026): a large city's does not fit localStorage.
+    const poolStore = defaultMatrixStore();
+    const cachedOverpass = await readCachedOverpassPool(city, poolStore, storage);
     if (cachedOverpass) return { pool: cachedOverpass, cached: true };
     try {
       const pool = await buildOverpassPool(city.trim(), { fetchFn: fetchJson });
-      writeCachedOverpassPool(pool, storage);
+      await writeCachedOverpassPool(pool, poolStore);
       return { pool, cached: false };
     } catch (err) {
       if (!(err instanceof PoolError)) throw err;
@@ -419,6 +421,8 @@ export default function SimulatedRidesPage() {
       }
       if (events.simulation) setSimulationSettings(events.simulation);
       setPhase('pool');
+      // Paint the status line first: the expansion below runs without a pause.
+      await nextTick();
       const { pool: rawPool } = await ensurePool();
       // More distinct addresses for a month that repeats none (15.12.2026): the house
       // numbers next to the mapped ones, offered to the same geocoder check and kept

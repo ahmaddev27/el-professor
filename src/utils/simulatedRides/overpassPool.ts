@@ -1,4 +1,11 @@
-import { PoolError, cityBoundingBox, isFresh, type AddressPool, type CityBox, type FetchLike } from './addressPool';
+import {
+  MIN_MAPPED_ADDRESSES,
+  OVERPASS_URL as SHARED_OVERPASS_URL,
+  overpassCsvQuery,
+  readOverpassPool,
+  streamChunks,
+} from '../../../supabase/functions/_shared/sim-address-order';
+import { PoolError, cityBoundingBox, isFresh, type AddressPool, type CityBox } from './addressPool';
 import type { PoolAddress } from './types';
 
 /**
@@ -11,74 +18,61 @@ import type { PoolAddress } from './types';
  * postcode: thousands, in one request. The label has the shape of the export's
  * Abholort, "Straße HN, PLZ Ort, Deutschland", so `verifyPool` checks it like
  * any other pool address; nothing here skips that check.
+ *
+ * Since 26.12.2026 the answer is CSV, read as a stream by the shared reader
+ * (`supabase/functions/_shared/sim-address-order.ts`, the one the pre-warmer job
+ * reads too): a large city is about 10 MB of CSV where it was 68 MB of JSON. An
+ * answer Overpass cut short is refused, never used in part (`request_failed`).
  */
-export const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
-export const MIN_OVERPASS_POOL = 300;
+export const OVERPASS_URL = SHARED_OVERPASS_URL;
+export const MIN_OVERPASS_POOL = MIN_MAPPED_ADDRESSES;
 // No cap on the pool (owner, 14.12.2026: no ceiling): every addressed place of the city is kept. Only the addresses the
 // month uses are verified and routed, a chunk at a time (`prepareRouting`), so the size of the list costs nothing.
-const OVERPASS_TIMEOUT_SECONDS = 120;
-
-interface OverpassElement {
-  type?: string;
-  lat?: unknown;
-  lon?: unknown;
-  center?: { lat?: unknown; lon?: unknown };
-  tags?: Record<string, string | undefined>;
-}
 
 export function overpassQuery(box: Pick<CityBox, 'south' | 'north' | 'west' | 'east'>): string {
-  const area = `(${box.south},${box.west},${box.north},${box.east})`;
-  const filter = '["addr:housenumber"]["addr:street"]["addr:postcode"]';
-  return `[out:json][timeout:${OVERPASS_TIMEOUT_SECONDS}];(node${filter}${area};way${filter}${area};);out center tags;`;
+  return overpassCsvQuery(box);
 }
 
-const text = (v: string | undefined): string => (v ?? '').trim();
-
-function position(e: OverpassElement): { lat: number; lon: number } | null {
-  const lat = Number(e.type === 'way' ? e.center?.lat : e.lat);
-  const lon = Number(e.type === 'way' ? e.center?.lon : e.lon);
-  const present = e.type === 'way' ? e.center?.lat !== undefined && e.center?.lon !== undefined : e.lat !== undefined && e.lon !== undefined;
-  return present && Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
-}
-
-/** The addressed places of an Overpass answer, labelled and deduped by label (the first one wins). */
-export function parseOverpassElements(elements: readonly OverpassElement[], fallbackPlace: string): PoolAddress[] {
-  const seen = new Map<string, PoolAddress>();
-  for (const e of elements) {
-    const street = text(e.tags?.['addr:street']);
-    const number = text(e.tags?.['addr:housenumber']);
-    const postcode = text(e.tags?.['addr:postcode']);
-    const place = text(e.tags?.['addr:city']) || fallbackPlace.trim();
-    const at = position(e);
-    if (!street || !number || !postcode || !place || !at) continue;
-    const label = `${street} ${number}, ${postcode} ${place}, Deutschland`;
-    if (!seen.has(label)) seen.set(label, { label, ...at });
-  }
-  return [...seen.values()];
-}
+/** A fetch that hands over the body as a stream (the Overpass answer) and as JSON (Nominatim's box). */
+export type StreamFetchLike = (url: string) => Promise<{
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+  body: ReadableStream<Uint8Array> | null;
+}>;
 
 export interface BuildOverpassOptions {
-  fetchFn: FetchLike;
+  fetchFn: StreamFetchLike;
   now?: () => Date;
 }
 
-async function overpassElements(fetchFn: FetchLike, box: CityBox): Promise<OverpassElement[]> {
+const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+async function overpassAddresses(fetchFn: StreamFetchLike, box: CityBox, place: string): Promise<PoolAddress[]> {
   const url = `${OVERPASS_URL}?data=${encodeURIComponent(overpassQuery(box))}`;
   let response;
   try {
     response = await fetchFn(url);
   } catch (err) {
-    throw new PoolError('request_failed', err instanceof Error ? err.message : String(err));
+    throw new PoolError('request_failed', failure(err));
   }
-  if (!response.ok) throw new PoolError('request_failed', `Overpass answered ${response.status}`);
-  const body = (await response.json()) as { elements?: unknown };
-  return Array.isArray(body.elements) ? (body.elements as OverpassElement[]) : [];
+  if (!response.ok || !response.body) throw new PoolError('request_failed', `Overpass answered ${response.status}`);
+  let read;
+  try {
+    read = await readOverpassPool(streamChunks(response.body), place);
+  } catch (err) {
+    throw new PoolError('request_failed', failure(err));
+  }
+  if (!read.ok) {
+    throw new PoolError('request_failed', `Overpass answer not used (${read.reason}: ${read.elements} of ${read.count ?? 'no'} elements)`);
+  }
+  return read.addresses;
 }
 
 /** One request for the city's box, one for every addressed place inside it. */
 export async function buildOverpassPool(city: string, options: BuildOverpassOptions): Promise<AddressPool> {
   const box = await cityBoundingBox(city, options.fetchFn);
-  const addresses = parseOverpassElements(await overpassElements(options.fetchFn, box), city);
+  const addresses = await overpassAddresses(options.fetchFn, box, city);
   if (addresses.length < MIN_OVERPASS_POOL) {
     throw new PoolError('too_few_addresses', `${addresses.length} addresses found for ${city}, ${MIN_OVERPASS_POOL} needed`);
   }
@@ -87,13 +81,52 @@ export async function buildOverpassPool(city: string, options: BuildOverpassOpti
 
 // ── The cache: its own key, so a pool of sixty never stands in for one of thousands ─────────────
 
-const CACHE_PREFIX = 'simulatedRides.pool.overpass.v1:';
+/**
+ * Kept in IndexedDB (26.12.2026), in the store the routed matrix uses: a large
+ * city's list does not fit the 5 MB `localStorage` gives the whole origin, and a
+ * full `localStorage` also starves the verification cache that lives there. Its
+ * prefix is outside `simulatedRides.matrix.`, so the matrix cache's own sweep
+ * never takes it for a matrix. A store that refuses the write means only that the
+ * list is fetched again next time.
+ */
+const CACHE_PREFIX = 'simulatedRides.pool.overpass.v2:';
+/** Where the list lived until 26.12.2026; an entry there is removed when the page meets it. */
+const LEGACY_PREFIX = 'simulatedRides.pool.overpass.v1:';
 
 export const overpassCacheKey = (city: string): string => `${CACHE_PREFIX}${city.trim().toLowerCase()}`;
 
-export function readCachedOverpassPool(city: string, storage: Pick<Storage, 'getItem'> | null, now: Date = new Date()): AddressPool | null {
+/** The part of the matrix store the list needs (`src/lib/matrixStore.ts`). */
+export interface PoolStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+}
+
+type LegacyStorage = Pick<Storage, 'key' | 'removeItem'> & { readonly length: number };
+
+/** Removes every list `localStorage` still holds from before 26.12.2026. */
+export function forgetLegacyOverpassPools(storage: LegacyStorage | null): void {
   try {
-    const raw = storage?.getItem(overpassCacheKey(city));
+    if (!storage) return;
+    const old: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(LEGACY_PREFIX)) old.push(key);
+    }
+    for (const key of old) storage.removeItem(key);
+  } catch {
+    // Storage refused: nothing to clean.
+  }
+}
+
+export async function readCachedOverpassPool(
+  city: string,
+  store: PoolStore | null,
+  legacy: LegacyStorage | null,
+  now: Date = new Date(),
+): Promise<AddressPool | null> {
+  forgetLegacyOverpassPools(legacy);
+  try {
+    const raw = await store?.get(overpassCacheKey(city));
     if (!raw) return null;
     const pool = JSON.parse(raw) as AddressPool;
     return Array.isArray(pool.addresses) && pool.addresses.length >= MIN_OVERPASS_POOL && isFresh(pool, now) ? pool : null;
@@ -102,10 +135,13 @@ export function readCachedOverpassPool(city: string, storage: Pick<Storage, 'get
   }
 }
 
-export function writeCachedOverpassPool(pool: AddressPool, storage: Pick<Storage, 'setItem'> | null): void {
+/** Whether the list was kept; false only means it is fetched again next time. */
+export async function writeCachedOverpassPool(pool: AddressPool, store: PoolStore | null): Promise<boolean> {
+  if (!store) return false;
   try {
-    storage?.setItem(overpassCacheKey(pool.city), JSON.stringify(pool));
+    await store.set(overpassCacheKey(pool.city), JSON.stringify(pool));
+    return true;
   } catch {
-    // Storage may be full or refused; the pool is just fetched again next time.
+    return false;
   }
 }
