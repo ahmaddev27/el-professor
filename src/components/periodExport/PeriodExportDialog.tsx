@@ -7,7 +7,7 @@ import {
 interface PeriodExportDialogProps {
   title: string;
   description: string;
-  /** A read or a download is under way: the dialog does not close. */
+  /** A read or a download is under way: no close button, no Escape, no outside click. */
   busy?: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -25,7 +25,12 @@ export default function PeriodExportDialog(
   const { t } = useTranslation();
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="max-w-4xl" onInteractOutside={event => { if (busy) event.preventDefault(); }}>
+      <DialogContent
+        className="max-w-4xl"
+        hideClose={busy}
+        onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
+        onInteractOutside={event => { if (busy) event.preventDefault(); }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

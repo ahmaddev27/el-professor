@@ -31,7 +31,9 @@ export default function IncomeExportDialog({ isAdmin, onClose }: IncomeExportDia
   const { t } = useTranslation();
   const draft = useExportDraft();
   const { state, period, problem } = draft;
-  const [busy, setBusy] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
+  // The preview read counts as work in flight, like a file being made.
+  const busy = fileBusy || state.step === 'loading';
 
   return (
     <PeriodExportDialog
@@ -44,13 +46,13 @@ export default function IncomeExportDialog({ isAdmin, onClose }: IncomeExportDia
           disabled={!draft.canDownload}
           makePdf={() => downloadPdf(state.preview, state.printed, draft.createdAt)}
           makeExcel={warn => downloadExcel(state.preview, state.printed, draft.createdAt, warn)}
-          onBusyChange={setBusy}
+          onBusyChange={setFileBusy}
         />
       ) : null}
     >
       <PeriodPicker
-        period={period} latest={draft.latest} stepLimit={draft.stepLimit} disabled={false} onChange={draft.change}
-        extra={<SplitField value={period.split} disabled={false} onChange={split => draft.change({ ...period, split })} />}
+        period={period} latest={draft.latest} stepLimit={draft.stepLimit} disabled={busy} onChange={draft.change}
+        extra={<SplitField value={period.split} disabled={busy} onChange={split => draft.change({ ...period, split })} />}
       />
       {draft.cut && !problem ? <Alert tone="neutral">{t('inc.export.hint.running', { range: ltrFigureText(rangeText(draft.printed)) })}</Alert> : null}
       {problem ? <Alert tone="critical">{t(PROBLEM_KEYS[problem])}</Alert> : null}

@@ -26,7 +26,7 @@ export default function CashBookExportButton({ companyId, ledgerInScope }: Props
         <FileText aria-hidden />
         {t('cashBook.export.button')}
       </Button>
-      {open && companyId ? <CashBookExportDialog companyId={companyId} onClose={() => setOpen(false)} /> : null}
+      {open && companyId ? <CashBookExportDialog companyId={companyId} ledgerInScope={ledgerInScope} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
