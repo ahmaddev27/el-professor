@@ -32,7 +32,7 @@ describe('the hand-over record stays out of the till', () => {
   });
 
   it('the cash ledger and the Bargeldbestand do not know the hand-over', () => {
-    for (const rel of ['utils/cashLedger.ts', 'pages/BargeldbestandPage.tsx', 'utils/salaryCashReceipt.ts']) {
+    for (const rel of ['utils/cashLedger.ts', 'pages/BargeldbestandPage.tsx', 'utils/cashBookExport/loadCashLedger.ts', 'utils/salaryCashReceipt.ts']) {
       expect(read(path.join(SRC, rel)), rel).not.toMatch(/abrechnungHandover|abrechnung_handovers/);
     }
   });

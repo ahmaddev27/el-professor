@@ -164,7 +164,7 @@ describe('void on a receipt that booked nothing', () => {
 
 describe('nothing on the reading side derives a payout from a receipt', () => {
   it('the Bargeldbestand reads receipts only for the driver behind a movement', () => {
-    const page = read('src/pages/BargeldbestandPage.tsx');
+    const page = read('src/utils/cashBookExport/loadCashLedger.ts');
     const reads = [...page.matchAll(/\.from\('salary_cash_receipts'\)\s*\.select\('([^']*)'\)/g)].map(m => m[1]);
     expect(reads).toEqual(['id, driver_id']);
   });

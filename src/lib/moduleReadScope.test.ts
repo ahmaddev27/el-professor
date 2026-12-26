@@ -131,7 +131,8 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // pages, whose module is their route's (App.tsx)
   'src/pages/OverviewPage.tsx':         'overview',
   'src/pages/AbrechnungPage.tsx':       'abrechnung',
-  'src/pages/BargeldbestandPage.tsx':   'bargeldbestand',
+  // The till's read, shared by the page and the accountant's Kassenbuch export (the dialog opens from this page).
+  'src/utils/cashBookExport/loadCashLedger.ts': 'bargeldbestand',
   'src/pages/FahrtenbuchPage.tsx':      'fahrtenbuch',
   'src/pages/MonthlyPlanPage.tsx':      'monatsplan',
   'src/pages/NotesPage.tsx':            'notes',
