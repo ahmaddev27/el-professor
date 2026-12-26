@@ -21,6 +21,6 @@ paths:
 
 - **Belegnummer is always system-generated** (`BEL-{timestamp}-{random}`, collision-checked). OCR output must never overwrite it.
 
-- **`extract-receipt` spends `ANTHROPIC_API_KEY` on any request with a valid token**, with no role/tenant check of its own. Called by nothing today; if ever wired up it needs its own checks and a spend limit first.
+- **`extract-receipt` spends `ANTHROPIC_API_KEY` only after `public.receipt_ocr_allow()` says yes** (`20261005110000`): a real subject, a company `get_active_company_id()` admits, the `receipts` page and an hourly budget per account, every call recorded. Nothing in `src/` calls it.
 
 - **Two OCR implementations, one live.** The UI uses client-side Tesseract (`utils/receiptOcr.ts` → `ReceiptModal.tsx`). The `extract-receipt` edge function (Claude vision) is called by nothing.

@@ -44,4 +44,4 @@ The `Fahrzeugwechsel zu kurz` check compares absolute millisecond timestamps and
 
 - **Two block-building pipelines disagree.** `monatsplanungPhase1.ts` chains rides across gaps up to `VEHICLE_BLOCK_GAP_MINUTES = 60`; `shiftBlockEngine.ts` (Brutto-Gehälter) uses `BLOCK_SEPARATOR_GAP_MINUTES = 90`. The same month produces different blocks depending on which mode processed it. No exported name is defined twice any more.
 - **Two holiday tables disagree**, pinned by the golden masters: `getGermanNationalHolidays` (clean engine) counts Ostersonntag as nationwide, `getHolidaysForYear` does not.
-- **Transfer application is not atomic.** `MonatsplanungStundennachweisPreview.tsx` (~line 3204) applies a multi-trip transfer by looping `reassign_fahrtenbuch_trip` once per trip; a mid-loop failure leaves it **partially applied** ("X von Y Fahrten wurden aktualisiert"). There is no rollback.
+- **Transfer application is not atomic.** `MonatsplanungStundennachweisPreview.tsx` applies a multi-trip transfer by looping `reassign_fahrtenbuch_trip` once per trip; a mid-loop failure leaves it **partially applied** ("X von Y Fahrten wurden aktualisiert"). There is no rollback.
