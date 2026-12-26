@@ -1420,6 +1420,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     seed: provenance.seed,
     runId: provenance.runId,
     returnToBase: provenance.returnToBase,
+    stops: stopsOf.size > 0 ? stopsOf : undefined,
   });
   const decisions = [...accepted, ...collapseDecisions(refusals.map(refusalDecision(input.vehicles)))];
 
@@ -1451,6 +1452,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       provenance,
       violations: [
         ...validateFullMonth(month, period, notesInPeriod, settings, input.vehicles, stopsOf),
+        ...legStopOverlaps(repositioning, month.shifts, stopsOf),
         ...checkDriverShifts(month.shifts, driverPlans, unavailability, opts.minDriverRestMinutes),
         ...validateRides(month, input.base, travel, opts, CALENDAR_SHIFT_LIMITS, provenance.returnToBase),
         ...checkRealTrips(month, input.realTrips ?? null, opts),
@@ -2385,6 +2387,28 @@ export function validateFullMonth(
 }
 
 /** A ride occupies its driver from the order's transmission (the empty drive) to its end. */
+/** Every empty drive of a driver, not only the one to the pickup, stays out of a stop. */
+export function legStopOverlaps(
+  legs: readonly { shiftId: string; departMs: number; arriveMs: number | null }[],
+  shifts: readonly SimShift[],
+  stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>,
+): string[] {
+  const out: string[] = [];
+  if (stops.size === 0) return out;
+  const byShift = new Map(shifts.map(s => [s.id, s] as const));
+  for (const leg of legs) {
+    const shift = byShift.get(leg.shiftId);
+    const id = shift?.driver.id;
+    if (!shift || shift.fromNote || typeof id !== 'string' || leg.arriveMs === null) continue;
+    for (const list of stops.get(id)?.values() ?? []) {
+      for (const stop of list) {
+        if (leg.departMs < stop.endMs && leg.arriveMs > stop.startMs) out.push(`an empty drive of shift ${leg.shiftId} overlaps the stop of note ${stop.noteId}`);
+      }
+    }
+  }
+  return out;
+}
+
 function stopOverlaps(month: GeneratedMonth, stops: ReadonlyMap<string, ReadonlyMap<string, readonly NoteStop[]>>): string[] {
   const out: string[] = [];
   if (stops.size === 0) return out;

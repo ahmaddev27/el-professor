@@ -131,11 +131,23 @@ export interface ObligationEnv extends RequiredDaysEnv {
 
 const BOUND_CAUSES = new Set(Object.keys(BOUND_CAR_CAUSE));
 
+function dayStatusCause(plan: DriverMonthPlan, days: readonly string[]): NoteObligationCause | null {
+  for (const day of days) {
+    const status = plan.days.find(d => d.date === day)?.status;
+    const cause = status ? DAY_STATUS_CAUSE[status] : null;
+    if (cause) return cause;
+  }
+  return null;
+}
+
 /** Why the driver has no duty on these days, from what the plan and the placement already recorded. */
 function noDutyCause(env: ObligationEnv, driverId: string, days: readonly string[]): NoteObligationCause | null {
   const plan = env.plans.get(driverId);
   if (!env.poolIds.has(driverId) || !plan?.planned) {
-    return plan?.notPlannedReason ? NOT_PLANNED_CAUSE[plan.notPlannedReason] : 'driver_not_planned';
+    if (!plan?.notPlannedReason) return 'driver_not_planned';
+    // "No open day" says nothing; the note's own days know why (e.g. no income in the range).
+    const own = plan.notPlannedReason === 'no_eligible_day' ? dayStatusCause(plan, days) : null;
+    return own ?? NOT_PLANNED_CAUSE[plan.notPlannedReason];
   }
   for (const day of days) {
     const status = plan.days.find(d => d.date === day)?.status;
