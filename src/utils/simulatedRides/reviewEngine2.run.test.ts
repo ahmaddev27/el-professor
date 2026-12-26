@@ -113,6 +113,12 @@ describe('point 2b: the stops of two different cars are both kept clear', () => 
     for (const seed of [11, 12, 13]) {
       const out = generateFullMonth(input({ seed }));
       expect(out.ok, `seed ${seed}`).toBe(true);
+      if (!out.ok) continue;
+      // Held, not only kept clear: a shift of the day covers each stop (a duty is placed to hold what it must).
+      const mine = out.result.month.shifts.filter(x => x.driver.id === ID_A && x.operatingDay === day);
+      for (const [a, b] of [['10:00', '10:30'], ['15:00', '15:30']]) {
+        expect(mine.some(x => x.startMs <= at(day, a) && at(day, b) <= (x.plannedEndMs ?? x.endMs)), `seed ${seed} ${a}`).toBe(true);
+      }
     }
     stopsNow.value = null;
   }, 240_000);
@@ -186,7 +192,9 @@ describe('point 16: a stop that reaches over 04:00 is kept free on the next oper
   const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
   const checked = (spans: [string, string], days: string[], seed: number, extra: Partial<FullMonthInput> = {}, more: unknown[] = []) => {
     const notes = days.map((d, k) => mustNote(`n16-${k}`, d, spans[0], spans[1]));
-    const out = generateFullMonth(input({ seed, driverNotesMap: new Map([[ID_A, [...notes, ...more]]]) as never, ...extra }));
+    // Short, daily duties with no weekday closed: a duty is likely to want the early hours the stop reaches into.
+    const LOOSE = [{ ...DRIVERS[0], planning_min_salary: 900, planning_max_salary: 1200, allowed_weekdays: undefined }];
+    const out = generateFullMonth(input({ seed, drivers: LOOSE, driverNotesMap: new Map([[ID_A, [...notes, ...more]]]) as never, ...extra }));
     expect(out.ok, `${spans} seed ${seed}`).toBe(true);
     if (!out.ok) return;
     expect(out.result.violations).toEqual([]);
@@ -202,7 +210,7 @@ describe('point 16: a stop that reaches over 04:00 is kept free on the next oper
   for (const spans of CASES) {
     it(`${spans[0]} to ${spans[1]}: no violation, no ride inside, 8 seeds`, () => {
       stopsNow.value = null;
-      for (const seed of SEEDS) checked(spans, ['2026-09-08', '2026-09-15', '2026-09-22'], seed);
+      for (const seed of SEEDS) checked(spans, ['2026-09-08', '2026-09-10', '2026-09-15', '2026-09-17', '2026-09-22', '2026-09-24'], seed);
     }, 480_000);
   }
   it('22:00 to 09:00 on the day before a range that starts mid-month, and a second note at midday of the next day is still held', () => {
