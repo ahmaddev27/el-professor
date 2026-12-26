@@ -8292,4 +8292,14 @@ export const en: PartialDictionary = {
   'inc.export.hint.running':              'This period is still running. Only the days up to the last completed one are printed: {range}.',
   'inc.export.split.single':              'One total for the period',
   'inc.export.split.weekly':              'One row per week',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'inc.export.error.noResponse':           'No answer from the server. Please try again.',
+  'inc.export.hint.cutStretch':            'Not included: bookings from {from} to {to}, they reach beyond the period.',
+  'inc.export.warn.daysWithoutUber.one':   'There are no Uber figures for {count} day.',
+  'inc.export.warn.daysWithoutUber.other': 'There are no Uber figures for {count} days.',
+  'inc.export.warn.handExcluded.one':      '{count} hand-typed entry ({amount}) is not included.',
+  'inc.export.warn.handExcluded.other':    '{count} hand-typed entries ({amount}) are not included.',
+  'inc.export.warn.unmatched.one':         '{count} Uber entry without an assigned driver is included.',
+  'inc.export.warn.unmatched.other':       '{count} Uber entries without an assigned driver are included.',
 };

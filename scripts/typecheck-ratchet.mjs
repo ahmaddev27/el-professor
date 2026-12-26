@@ -10,7 +10,7 @@
  *
  * Fixing all of them at once is not realistic, so this gate ratchets instead:
  *
- *   - more errors than the baseline  -> fail, and list the new ones
+ *   - more errors than the baseline  -> fail, list the worst files, then every error line
  *   - fewer errors than the baseline -> fail, and ask for the baseline to be lowered
  *   - exactly the baseline           -> pass
  *
@@ -77,7 +77,10 @@ if (count > maxErrors) {
   for (const [file, n] of [...byFile].sort((a, b) => b[1] - a[1]).slice(0, 15)) {
     console.error(`  ${String(n).padStart(4)}  ${file}`);
   }
-  console.error('\nFix them, or run `npm run typecheck` to see the full list.');
+  // Every line too: a CI log that names only the worst files cannot say which errors are new.
+  console.error(`\nAll ${count} errors:`);
+  for (const line of errorLines) console.error(`  ${line.trim()}`);
+  console.error('\nFix the new ones; the baseline only ever goes down.');
   process.exit(1);
 }
 
