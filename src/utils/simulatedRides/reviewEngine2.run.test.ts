@@ -57,6 +57,24 @@ describe('point 1: a stop that ends in another traffic hour', () => {
   }
 });
 
+describe('point 1b: a stop after which the drive is faster (rush hour into normal, normal into night)', () => {
+  // geo.ts bands: 7-9 and 16-19 at 21 km/h, 22-5 at 36, else 28. A ride ending in rush hour and a stop ending after it
+  // leave a drive that the read-back prices at the ride's hour; a generator pricing it at the stop's end is too fast.
+  const SPECS: [string, string][] = [['08:25', '09:20'], ['18:30', '19:20'], ['21:40', '22:20']];
+  const SEEDS = Array.from({ length: 12 }, (_, i) => 200 + i);
+  it('no month is refused for a violation', () => {
+    const stops = new Map([[ID_A, new Map(DAYS.map(d => [d, SPECS.map((x, i) => stop(d, x[0], x[1], `n-${d}-${i}`))]))]]);
+    stopsNow.value = stops;
+    const refused: string[] = [];
+    for (const seed of SEEDS) {
+      const out = generateFullMonth(input({ seed }));
+      if (!out.ok) refused.push(`${seed}: ${JSON.stringify(out.failure).slice(0, 160)}`);
+    }
+    stopsNow.value = null;
+    expect(refused).toEqual([]);
+  }, 480_000);
+});
+
 describe('point 2: two must-include notes, two cars, one day', () => {
   it('the stop stays the driver\'s whichever car the notes name', () => {
     const day = DAYS[1];
@@ -87,6 +105,18 @@ const OVER = (day: string) => `${day}`;
 void OVER;
 const shiftsOf = (r: { month: { shifts: { driver: { id: string }; operatingDay: string; startMs: number; plannedEndMs?: number; endMs: number }[] } }, day: string) =>
   r.month.shifts.filter(s => s.driver.id === ID_A && s.operatingDay === day);
+
+describe('point 2b: the stops of two different cars are both kept clear', () => {
+  it('a stop that names a car the day is not bound to is still the driver\'s', () => {
+    const day = DAYS[1];
+    stopsNow.value = new Map([[ID_A, new Map([[day, [stop(day, '10:00', '10:30', 'n-1', CAR1), stop(day, '15:00', '15:30', 'n-2', CAR2)]]])]]);
+    for (const seed of [11, 12, 13]) {
+      const out = generateFullMonth(input({ seed }));
+      expect(out.ok, `seed ${seed}`).toBe(true);
+    }
+    stopsNow.value = null;
+  }, 240_000);
+});
 
 describe('point 5: a day holding real rides is no failure of the bound car or the time', () => {
   const trip: RealTripRow = {
