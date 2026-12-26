@@ -60,13 +60,13 @@ describe('NoteObligationsPanel', () => {
     expect(draw([]).toJSON()).toBeNull();
   });
 
-  it('counts the notes that stand in the book: "{ok} von {total}"', () => {
+  it('counts the notes that stand in the book: "Im Fahrtenbuch: {ok} von {total}"', () => {
     const tree = draw([
       obligation({ noteId: 'a', outcome: 'simulated' }),
       obligation({ noteId: 'b', outcome: 'real_rides', realRides: 2, duty: null }),
       obligation({ noteId: 'c', outcome: 'missing', cause: 'absent', duty: null }),
     ]);
-    expect(textOf(tree.root)).toContain('2 von 3 stehen im Fahrtenbuch');
+    expect(textOf(tree.root)).toContain('Im Fahrtenbuch: 2 von 3');
   });
 
   it('shows the notes with something to do first and open, the others only behind the one control', () => {
@@ -107,6 +107,33 @@ describe('NoteObligationsPanel', () => {
     expect(text).toContain('Fehlen Fahrten dieses Tages? In Reidey nach Fahrer und Tag filtern, alle auswählen und exportieren.');
   });
 
+  it('the cause typed_rides_not_placed is not a line of the panel: the rides list says it', () => {
+    const tree = draw([obligation({ outcome: 'partly', cause: 'typed_rides_not_placed', duty: null })]);
+    const text = textOf(tree.root);
+    expect(text).toContain('Teilweise');
+    expect(text).not.toContain(NOTE_OBLIGATION_CAUSE_TEXT.typed_rides_not_placed.text);
+    expect(text).not.toContain(NOTE_OBLIGATION_CAUSE_TEXT.typed_rides_not_placed.nextStep);
+  });
+
+  it('a note over several days speaks of the period and claims nothing only on the days with real rides', () => {
+    const tree = draw([obligation({ outcome: 'real_rides', realRides: 4, duty: null, days: ['2026-11-26', '2026-11-27'] })]);
+    act(() => { showAllButton(tree).props.onClick(); });
+    const text = textOf(tree.root);
+    expect(text).toContain('4 echte Fahrten dieses Zeitraums stehen unverändert im Fahrtenbuch. An den Tagen mit echten Fahrten wird nichts simuliert.');
+    expect(text).not.toContain('An diesem Tag wird nichts simuliert');
+  });
+
+  it('one real ride has its own sentence, in Arabic too, without the count', () => {
+    for (const language of ['de', 'ar'] as const) {
+      const one = translate(language, 'simrides.cal.obligation.real.one' as never);
+      expect(one, language).not.toContain('{count}');
+      expect(one, language).not.toBe(translate(language, 'simrides.cal.obligation.real.other' as never, { count: 1 } as never));
+      const tree = draw([obligation({ outcome: 'real_rides', realRides: 1, duty: null })], language);
+      act(() => { showAllButton(tree).props.onClick(); });
+      expect(textOf(tree.root), language).toContain(one);
+    }
+  });
+
   it('a contradictory time gets its sentence and moves the note to the open ones', () => {
     const tree = draw([obligation({ outcome: 'simulated', timeContradictory: true })]);
     expect(tree.root.findAll(n => n.type === 'button')).toHaveLength(0);
@@ -130,6 +157,8 @@ describe('NoteObligationsPanel', () => {
         const text = textOf(draw([obligation({ outcome: 'missing', cause, duty: null })], language).root);
         expect(sentence, `${language} ${cause}`).not.toBe(keys.messageKey);
         expect(next, `${language} ${cause}`).not.toBe(keys.nextStepKey);
+        // Said by the list of rides not taken over, never twice (review point 7).
+        if (cause === 'typed_rides_not_placed') continue;
         expect(text, `${language} ${cause} sentence`).toContain(sentence);
         expect(text, `${language} ${cause} next`).toContain(next);
         if (language === 'ar') expect(sentence).toMatch(/[؀-ۿ]/);

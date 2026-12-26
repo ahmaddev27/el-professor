@@ -13,8 +13,11 @@ export interface NoteTimeHint {
   /** `DD.MM. HH:MM`, German in every language. */
   from: string;
   to: string;
-  /** Whole hours, or one decimal with a comma (4,5). */
-  hours: string;
+  /** Minutes under an hour, else whole hours or one decimal with a comma (4,5). */
+  unit: 'hours' | 'minutes';
+  value: string;
+  /** True when `value` is a whole number of hours from 2 to 10 (Arabic takes the plural noun). */
+  few: boolean;
 }
 
 const dayMonth = (isoDate: string, addDays: number): string | null => {
@@ -25,6 +28,12 @@ const dayMonth = (isoDate: string, addDays: number): string | null => {
 };
 
 const hoursText = (minutes: number): string => String(Math.round(minutes / 6) / 10).replace('.', ',');
+
+function duration(minutes: number): Pick<NoteTimeHint, 'unit' | 'value' | 'few'> {
+  if (minutes < 60) return { unit: 'minutes', value: String(minutes), few: false };
+  const hours = Math.round(minutes / 6) / 10;
+  return { unit: 'hours', value: hoursText(minutes), few: Number.isInteger(hours) && hours >= 2 && hours <= 10 };
+}
 
 export function noteTimeHint(fields: NoteClockFields): NoteTimeHint | null {
   const window = noteClockWindow(fields);
@@ -37,6 +46,6 @@ export function noteTimeHint(fields: NoteClockFields): NoteTimeHint | null {
     contradictory: window.contradictory,
     from: `${first} ${window.start}`,
     to: `${second} ${window.end}`,
-    hours: hoursText(window.minutes),
+    ...duration(window.minutes),
   };
 }
