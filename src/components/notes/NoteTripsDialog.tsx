@@ -26,6 +26,7 @@ import {
   type DataTableColumn,
 } from '../ui';
 import { controlFrameClass } from '../ui/Input';
+import { NoteTimeRange } from './NoteTimeRange';
 
 export interface NoteTripsDialogNote {
   id: string;
@@ -300,9 +301,7 @@ export function NoteTripsDialog({
       header: t('noteTrips.col.time'),
       className: 'whitespace-nowrap tabular-nums',
       cell: trip => (
-        <LtrFigure>
-          {trip.start_time ? trip.start_time.slice(0, 5) : '—'}–{trip.end_time ? trip.end_time.slice(0, 5) : '—'}
-        </LtrFigure>
+        <NoteTimeRange start={trip.start_time} end={trip.end_time} />
       ),
     },
     {
@@ -528,9 +527,7 @@ function ProposalDetails({ proposal, exported, reasonKey, t }: {
     <div className="grid gap-0.5 ps-[26px] text-xs text-fg-muted">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <LtrFigure>{germanDate(proposal.trip_date)}</LtrFigure>
-        <LtrFigure>
-          {proposal.start_time ? proposal.start_time.slice(0, 5) : '—'}–{proposal.end_time ? proposal.end_time.slice(0, 5) : '—'}
-        </LtrFigure>
+        <NoteTimeRange start={proposal.start_time} end={proposal.end_time} />
         {proposal.car_identifier && <LtrFigure>{proposal.car_identifier}</LtrFigure>}
         {driver && <span>{driver}</span>}
         <span>

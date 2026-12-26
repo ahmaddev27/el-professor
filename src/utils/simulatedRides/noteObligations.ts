@@ -40,7 +40,6 @@ export type NoteObligationCause =
   | 'weekday_closed'
   | 'work_window'
   | 'hours_too_few'
-  | 'hour_limits'
   | 'driver_resting'
   | 'car_not_in_run'
   | 'car_out'
@@ -51,6 +50,7 @@ export type NoteObligationCause =
   | 'time_not_met'
   | 'typed_rides_not_placed'
   | 'no_ride_produced'
+  | 'only_declined'
   | 'day_unreadable'
   | 'not_placed';
 
@@ -77,8 +77,8 @@ export interface NoteObligation {
 /** German, for sheet H and as the screen's fallback: what happened, and what the fleet manager can do. */
 export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: string; nextStep: string }> = {
   absent: {
-    text: 'An diesem Tag ist der Fahrer laut einer Abwesenheitsnotiz nicht im Dienst.',
-    nextStep: 'Stimmt die Abwesenheit nicht, die Notiz auf der Notizen-Seite ändern.',
+    text: 'Der Fahrer ist an diesem Tag laut einer anderen Notiz nicht im Einsatz.',
+    nextStep: 'Die andere Notiz dieses Tages prüfen.',
   },
   no_uber_activity: {
     text: 'Uber meldet für diesen Tag keine Aktivität des Fahrers.',
@@ -98,7 +98,7 @@ export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: str
   },
   driver_configuration: {
     text: 'Für den Fahrer fehlen die Angaben, aus denen seine Stunden berechnet werden.',
-    nextStep: 'Auf der Fahrer-Seite Gehaltsspanne und Stundenlohn eintragen.',
+    nextStep: 'Arbeitszeitfenster, Gehaltsspanne und Stundenlohn auf der Fahrerseite prüfen.',
   },
   no_open_day: {
     text: 'Kein Tag des Zeitraums ist für den Fahrer offen.',
@@ -116,16 +116,12 @@ export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: str
     text: 'Die Stunden des Fahrers reichen nicht für alle Tage, und dieser Tag konnte nicht vorgezogen werden.',
     nextStep: 'Die Gehaltsspanne des Fahrers auf der Fahrer-Seite prüfen.',
   },
-  hour_limits: {
-    text: 'Die Höchstarbeitszeit des Tages oder der Woche lässt an diesem Tag keine passende Schicht zu.',
-    nextStep: 'Die Uhrzeit der Notiz und die übrigen Tage des Fahrers prüfen.',
-  },
   driver_resting: {
     text: 'Die Ruhezeit nach der Schicht des Vortags lässt an diesem Tag keine passende Schicht zu.',
     nextStep: 'Die Uhrzeit der Notiz prüfen.',
   },
   car_not_in_run: {
-    text: 'Das Fahrzeug der Notiz gehört nicht zu den Fahrzeugen dieses Laufs.',
+    text: 'Das Fahrzeug der Notiz gehört nicht zu den Fahrzeugen, mit denen dieser Monat geplant wird.',
     nextStep: 'Das Fahrzeug auf der Fahrzeuge-Seite prüfen oder in der Notiz korrigieren.',
   },
   car_out: {
@@ -133,7 +129,7 @@ export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: str
     nextStep: 'TÜV und Verfügbarkeit des Fahrzeugs auf der Fahrzeuge-Seite prüfen.',
   },
   car_taken: {
-    text: 'Das Fahrzeug der Notiz ist zu dieser Zeit schon mit einer anderen Schicht belegt.',
+    text: 'Das Fahrzeug der Notiz ist an diesem Tag schon mit anderen Schichten belegt.',
     nextStep: 'Die Uhrzeit oder das Fahrzeug der Notiz prüfen.',
   },
   car_conflict: {
@@ -155,6 +151,10 @@ export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: str
   typed_rides_not_placed: {
     text: 'Nicht alle Fahrten, die auf der Notiz eingetragen sind, stehen im Fahrtenbuch.',
     nextStep: 'Die Liste der nicht übernommenen Fahrten nennt den Grund je Fahrt.',
+  },
+  only_declined: {
+    text: 'An diesem Tag stehen nur abgelehnte Aufträge. Sie kommen nicht ins Fahrtenbuch.',
+    nextStep: 'Die gefahrenen Fahrten dieses Tages in Reidey exportieren.',
   },
   no_ride_produced: {
     text: 'Die Schicht dieses Tages ergab keine Fahrt.',

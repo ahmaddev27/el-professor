@@ -54,6 +54,8 @@ export interface CalendarEvents {
   realTrips: { rows: RealTripRow[]; drivers: RealTripDriverRef[] } | null;
   /** The rides the office typed on notes for the month; absent or empty for a month with none. */
   noteRides?: NoteRide[] | null;
+  /** The live links of must-include notes (note id to trip ids); absent or empty: no note is linked. */
+  noteTripLinks?: ReadonlyMap<string, readonly string[]> | null;
   /**
    * The company's real, completed trips of the month and the five before it,
    * the only thing the fare tariff is measured from (`loadTariffTripRows`).
@@ -188,6 +190,7 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     vehicleUnavailability: readUnavailability(a.events.unavailability), uber: a.events.uber ?? undefined, realTrips,
     // Left out entirely when there are none, so a month without typed rides is the input it always was.
     ...(a.events.noteRides && a.events.noteRides.length > 0 ? { noteRides: a.events.noteRides } : {}),
+    ...(a.events.noteTripLinks && a.events.noteTripLinks.size > 0 ? { noteTripLinks: a.events.noteTripLinks } : {}),
     // The fare tariff reads the real trips' fares, kilometres and times and
     // nothing else: never the Uber figures above, never the share below.
     fareTariff: a.events.tariffTrips

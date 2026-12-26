@@ -94,6 +94,7 @@ BOOK_HEADER = [
     "Zahlungsart", "Abholort", "Zielort", "Vorreservierte Fahrt", "Kennzeichnung",
 ]
 BOOK_NOTICE_START = "SIMULIERT"
+REAL_NOTICE_START = "Zeilen mit IMPORTIERT"
 # The second notice row of a month whose fares were calibrated (marker.ts, STUDY_MODE_NOTICE): this text and no other.
 STUDY_MODE_NOTICE = "STUDIENMODUS – Fahrpreise auf Ziel-Umsatz kalibriert. Nicht für den Betrieb, nur fuer die Studie."
 STATUSES = {"ROUTE_VERIFIED", "ROUTE_CONFLICT", "UNVERIFIABLE", "ESTIMATE_ONLY"}
@@ -165,14 +166,22 @@ def check_book(check, report, rides):
     ws = report["Sheet1"]
     rows = list(ws.iter_rows(values_only=True))
     check(list(rows[0]) == BOOK_HEADER, "report: row 1 is Uber's 18 headers and Kennzeichnung")
-    data = rows[1:1 + len(rides)]
-    tail = rows[1 + len(rides):]
-    if len(tail) == 3 and tail[2][0] == STUDY_MODE_NOTICE and all(c is None for c in tail[2][1:]):
-        tail = tail[:2]
+    # The data block ends at the first empty row; IMPORTIERT rows are real rides carried unchanged (26.12.2026) and are not
+    # rides of A, so they are set aside before the rows are matched to sheet A.
+    end = next((i for i, r in enumerate(rows) if i > 0 and all(c is None for c in r)), len(rows))
+    block, tail = rows[1:end], rows[end:]
+    data = [r for r in block if r[18] != "IMPORTIERT"]
+    real = [r for r in block if r[18] == "IMPORTIERT"]
+    if len(tail) >= 3 and tail[-1][0] == STUDY_MODE_NOTICE and all(c is None for c in tail[-1][1:]):
+        tail = tail[:-1]
     check(len(data) == len(rides) and all(r[0] is not None for r in data), "report: one row per ride of A", f"{len(data)} rows")
     check(all(r[18] == "SIMULIERT" for r in data), "report: SIMULIERT in column S of every data row")
-    check(len(tail) == 2 and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
-          and all(c is None for c in tail[1][1:]), "report: one empty row, then the notice in column A and nothing after but the study-mode notice")
+    check(all(r[0] is not None for r in real), "report: an IMPORTIERT row carries stored cells", f"{len(real)} rows")
+    want_tail = 3 if real else 2
+    check(len(tail) == want_tail and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
+          and all(c is None for c in tail[1][1:])
+          and (not real or (str(tail[2][0]).startswith(REAL_NOTICE_START) and all(c is None for c in tail[2][1:]))),
+          "report: one empty row, then the notice in column A and nothing after but the study-mode notice")
     mismatched = []
     for ride, row in zip(rides, data):
         want = ride["Fahrpreis (EUR)"] if ride["Status"] == "abgeschlossen" else ride["Stornogebuehr (EUR)"]

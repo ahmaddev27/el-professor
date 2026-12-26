@@ -20,6 +20,7 @@ import { APPLAYOUT_ROUTES, applayoutInitialEntry } from './applayout/routes';
 import { R1_ROUTES, r1InitialEntry } from './r1/routes';
 import { R2_ROUTES, r2InitialEntry } from './r2/routes';
 import { R4_ROUTES, r4InitialEntry } from './r4/routes';
+import { NOTES_OBLIGATIONS_ROUTES, notesObligationsInitialEntry } from './notes-obligations/routes';
 import { RTL_ARROWS_APP_ROUTES, RTL_ARROWS_PUBLIC_ROUTES, rtlArrowsInitialEntry } from './rtl-arrows/routes';
 import { applyStoredPreferences, scenario } from './scenario';
 
@@ -50,7 +51,7 @@ createRoot(document.getElementById('root')!).render(
     <LanguageProvider>
       <ThemeProvider>
         <ToastProvider>
-          <MemoryRouter initialEntries={[rtlArrowsInitialEntry() ?? r4InitialEntry() ?? r2InitialEntry() ?? r1InitialEntry() ?? applayoutInitialEntry() ?? analysisInitialEntry() ?? batch3InitialEntry() ?? ROUTES[scenario.screen]]}>
+          <MemoryRouter initialEntries={[notesObligationsInitialEntry() ?? rtlArrowsInitialEntry() ?? r4InitialEntry() ?? r2InitialEntry() ?? r1InitialEntry() ?? applayoutInitialEntry() ?? analysisInitialEntry() ?? batch3InitialEntry() ?? ROUTES[scenario.screen]]}>
             <Routes>
               <Route path="/" element={<AppLayout isSupportAdmin={false} />}>
                 <Route path="cars" element={<CarsPage />} />
@@ -74,6 +75,7 @@ createRoot(document.getElementById('root')!).render(
                 {R2_ROUTES}
                 {/* Arrows in Arabic (01.12.2026): the generator's two back links. */}
                 {RTL_ARROWS_APP_ROUTES}
+                {NOTES_OBLIGATIONS_ROUTES}
               </Route>
               {/* Design remake R4: the platform panel, in its own frame (AdminLayout). */}
               {R4_ROUTES}

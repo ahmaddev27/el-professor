@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { toCents } from '../src/utils/money';
 import { generateFullMonth } from '../src/utils/simulatedRides/fullMonth';
-import { noRealTrips } from '../src/utils/simulatedRides/realTrips';
+import { noRealTrips, readRealTrips } from '../src/utils/simulatedRides/realTrips';
 import { verifyMonth } from '../src/utils/simulatedRides/monthVerification';
 import { buildMonthReport } from '../src/utils/simulatedRides/monthWorkbook';
 import { buildMonthClosing, FARE_GAP_GROSS_HEADER } from '../src/utils/simulatedRides/monthClosing';
@@ -544,4 +544,71 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a study-mode report', () => {
   it('fails a book whose SIMULIERT notice row is gone (mutation control)', () => {
     expect(fails(verifyStudyMonth('no_simuliert_row').out)).toContainEqual(expect.stringContaining(BOOK_CHECK));
   }, 300_000);
+});
+
+/**
+ * 26.12.2026: the downloaded Fahrtenbuch carries the month's real rides as IMPORTIERT rows. The verifier sets them aside
+ * when it matches the book to sheet A, still demands SIMULIERT on every other row, and wants the second notice row exactly
+ * when a real row exists. Invented driver, plates and addresses.
+ */
+function verifyBookWithRealRow(mode: 'plain' | 'foreign_label' | 'no_label'): { status: number | null; out: string } {
+  const driver = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...FULL_TIME };
+  const row = {
+    id: 'real-1', import_id: 'import-invented', trip_date: '2026-09-09', start_at: '2026-09-09T08:12:00Z', end_at: '2026-09-09T08:41:00Z',
+    start_time: '10:12', end_time: '10:41', original_driver_id: driver.id, original_driver_name: driver.name, car_identifier: 'XX-TB1',
+    route_start: 'Testweg 2, 40210 Demostadt', route_end: 'Testweg 9, 40210 Demostadt', price_amount: '21.50', tip_amount: null, cash_amount: '0.00',
+    online_amount: '21.50', action_amount: '0.00', is_canceled: false, trip_status: 'completed', declined_fee_cents: null, source_row_key: 'invented:1',
+    is_simulated: false, raw_data_json: null, order_transmitted_at: null,
+  };
+  const realTrips = readRealTrips({ year: 2026, month: 9, rows: [row], timeZone: 'Europe/Berlin', operatingDayStartHour: 4, drivers: [{ id: driver.id, name: driver.name }] });
+  const out = generateFullMonth({
+    year: 2026, month: 9, base: BASE, pool: POOL, drivers: [driver, { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Fahrer Beta', ...FULL_TIME }],
+    vehicles: [{ id: '11111111-1111-4111-8111-111111111111', plate: 'XX-TB1', type: 'Mietwagen' }, { id: '22222222-2222-4222-8222-222222222222', plate: 'XX-TB2', type: 'Mietwagen' }],
+    driverNotesMap: new Map(), seed: 4244, shiftsPerVehicleDay: 3, realTrips,
+  });
+  if (!out.ok) throw new Error('generation refused');
+  const verification = verifyMonth(out.result);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'verify-real-'));
+  try {
+    writeFileSync(path.join(dir, 'report.json'), JSON.stringify(buildMonthReport(out.result, verification).payload));
+    writeFileSync(path.join(dir, 'ops.json'), JSON.stringify(buildOperationalReport(out.result, verification).payload));
+    const tamper = mode === 'plain' ? '' : [
+      'wb = openpyxl.load_workbook(f"{d}/Monatsbericht-{v}.xlsx"); ws = wb["Sheet1"]',
+      'r = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, 19).value == "IMPORTIERT")',
+      mode === 'foreign_label' ? 'ws.cell(r, 19).value = "FREMD"' : 'ws.cell(r, 19).value = None',
+      'wb.save(f"{d}/Monatsbericht-{v}.xlsx")',
+    ].join('\n');
+    const script = [
+      'import sys', `sys.path.insert(0, ${JSON.stringify(SERVICE)})`, 'import openpyxl',
+      'from export_service.contract import parse_payload', 'from export_service.writer import build_xlsx',
+      `d = ${JSON.stringify(dir)}; v = ${JSON.stringify(verification.verdict)}`,
+      'for n, f in (("report", f"{d}/Monatsbericht-{v}.xlsx"), ("ops", f"{d}/Betriebsbericht-{v}.xlsx")):',
+      '    open(f, "wb").write(build_xlsx(parse_payload(open(f"{d}/{n}.json", "rb").read())))',
+      tamper, 'print(f"{d}/Monatsbericht-{v}.xlsx"); print(f"{d}/Betriebsbericht-{v}.xlsx")',
+    ].join('\n');
+    const made = spawnSync('nice', ['-n', '10', 'python3', '-I', '-c', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    expect(made.status, made.stderr).toBe(0);
+    const [report, ops] = lines(made.stdout);
+    const run = spawnSync('nice', ['-n', '10', 'python3', '-I', VERIFIER, report, ops], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return { status: run.status, out: run.stdout };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe.skipIf(!HAS_OPENPYXL)('the verifier reads a book that carries an IMPORTIERT row', () => {
+  it('passes a book with one IMPORTIERT row, skipping it against sheet A', () => {
+    const run = verifyBookWithRealRow('plain');
+    expect(lines(run.out).filter(l => l.includes('report:') && l.startsWith('FAIL'))).toEqual([]);
+    expect(run.out).toContain('report: an IMPORTIERT row carries stored cells');
+    expect(run.status, run.out).toBe(0);
+  }, 300_000);
+
+  it('fails a row whose label is neither SIMULIERT nor IMPORTIERT, and a row with no label', () => {
+    for (const mode of ['foreign_label', 'no_label'] as const) {
+      const run = verifyBookWithRealRow(mode);
+      expect(run.status, mode).toBe(1);
+      expect(run.out, mode).toContain('FAIL report:');
+    }
+  }, 600_000);
 });
