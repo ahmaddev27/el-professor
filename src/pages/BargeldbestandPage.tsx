@@ -9,6 +9,7 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import { cashLedgerInScope } from '../utils/salaryCashReceiptFlow';
 import { loadCashLedger } from '../utils/cashBookExport/loadCashLedger';
+import CashBookExportButton from '../components/cashBookExport/CashBookExportButton';
 import CashEntryDialog from '../components/CashEntryDialog';
 import type { CashEntryDirection } from '../utils/cashEntry';
 import {
@@ -402,6 +403,7 @@ export default function BargeldbestandPage() {
         title={t('nav.bargeldbestand')}
         actions={
           <>
+            <CashBookExportButton companyId={companyId} ledgerInScope={ledgerInScope} />
             {canBook && (
               <>
                 <Button onClick={() => setEntryDirection('in')} disabled={isLoading || loadFailed}>

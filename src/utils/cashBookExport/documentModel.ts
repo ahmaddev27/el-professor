@@ -5,6 +5,7 @@
  */
 import { formatDate, formatEuroCents } from '../../components/ui/format';
 import { summarizeCashLedger, type CashLedgerEntry } from '../cashLedger';
+import { periodLine } from '../periodExport/text';
 import * as text from './documentText';
 
 export interface CashBookRow {
@@ -98,7 +99,7 @@ export function buildCashBookDocument(input: CashBookInput): CashBookDocument {
     companyName: input.companyName,
     letterheadLines: [...input.letterheadLines],
     title: text.CASH_BOOK_TITLE,
-    periodLine: text.periodLine(formatDate(input.from), formatDate(input.to)),
+    periodLine: periodLine(formatDate(input.from), formatDate(input.to)),
     headers: text.CASH_BOOK_HEADERS,
     rows: entries.map(rowOf),
     totals: {

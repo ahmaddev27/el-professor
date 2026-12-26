@@ -10,7 +10,6 @@ import type { CashLedgerLabels, CashLedgerSource } from '../cashLedger';
 
 export const CASH_BOOK_TITLE = 'Kassenbuch';
 export const CASH_BOOK_HEADERS = ['Datum', 'Art', 'Fahrer', 'Beschreibung', 'Einnahme', 'Ausgabe'] as const;
-export const CASH_BOOK_TOTALS_LABEL = 'Summe';
 export const CASH_BOOK_SALDO_LABEL = 'Saldo des Zeitraums';
 
 /** The fallback description of an entry whose row carries none. */
@@ -46,10 +45,3 @@ export const CASH_BOOK_BLOCK_LABELS = {
   manualOut: 'Auszahlungen',
   other: 'Sonstige',
 } as const;
-
-export const periodText = (from: string, to: string): string => `${from} bis ${to}`;
-export const periodLine = (from: string, to: string): string => `Zeitraum: ${periodText(from, to)}`;
-export const vatLine = (vatId: string): string => `USt-IdNr.: ${vatId}`;
-export const pageLine = (page: number, pages: number): string => `Seite ${page} / ${pages}`;
-/** The export service fills both placeholders with the workbook's own page fields. */
-export const CASH_BOOK_PAGE_LABEL = 'Seite {page} / {pages}';

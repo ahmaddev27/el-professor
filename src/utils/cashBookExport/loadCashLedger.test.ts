@@ -37,16 +37,26 @@ describe('loadCashLedger', () => {
     expect(entries.find(e => e.id === 'i2')?.description).toBe('Bareinnahme');
   });
 
-  it('reads every page: more than 1000 rows of one table all arrive', async () => {
+  it('reads every page: more than 1000 rows of each paged table all arrive', async () => {
+    const id = (prefix: string, i: number) => `${prefix}${String(i).padStart(5, '0')}`;
     const many: LedgerData = {
       ...MONTH,
       income: Array.from({ length: 2300 }, (_, i) => ({
-        id: `i${String(i).padStart(5, '0')}`, amount: 1, type: 'bargeld', description: 'x', driver_name: 'A', date: '2026-11-03',
+        id: id('i', i), amount: 1, type: 'bargeld', description: 'x', driver_name: 'A', date: '2026-11-03',
+      })),
+      receipts: Array.from({ length: 2300 }, (_, i) => ({
+        id: id('r', i), expense: 1, description: 'x', driver_name: 'A', date: '2026-11-03', business_date: '2026-11-03',
+        payment_method: 'bar',
+      })),
+      movements: Array.from({ length: 2300 }, (_, i) => ({
+        id: id('m', i), direction: 'in', amount: 1, movement_date: '2026-11-03', source_type: 'manual_in',
+        source_id: null, description: 'x',
       })),
     };
-    const { client } = ledgerClient(many);
-    const entries = await loadCashLedger(params(client as never));
-    expect(entries.filter(e => e.source === 'bargeld_income')).toHaveLength(2300);
+    const entries = await loadCashLedger(params(ledgerClient(many).client as never));
+    for (const source of ['bargeld_income', 'beleg', 'manual_in'] as const) {
+      expect(entries.filter(e => e.source === source)).toHaveLength(2300);
+    }
   });
 
   it('asks for no movement while the ledger is out of scope', async () => {
