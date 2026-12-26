@@ -54,6 +54,9 @@ const textIn = (node: ReactTestInstance | string): string =>
 
 describe('BargeldbestandPage cards', () => {
   it('print the very figures the Kassenbuch document carries for the same entries', async () => {
+    // The page opens on today's month: pin it to the fixture's, or rows of other months would show.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-15T12:00:00'));
     world.fake = ledgerClient(MONTH).client;
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(createElement(BargeldbestandPage)); });
@@ -63,8 +66,12 @@ describe('BargeldbestandPage cards', () => {
       client: ledgerClient(MONTH).client as never, companyId: COMPANY, from: '2026-11-01', to: '2026-11-30',
       ledgerInScope: true, labels: CASH_BOOK_LABELS, loadLabels: { income: 'a', belege: 'b', movements: 'c' },
     });
+    // the fixture holds rows of the months around; the bounds must keep them out
+    expect(entries.map(e => e.id)).not.toContain('iOct');
+    expect(entries.map(e => e.id)).not.toContain('iDec');
     const doc = buildCashBookDocument({ entries, from: '2026-11-01', to: '2026-11-30', companyName: 'X', letterheadLines: [] });
     const cents = (label: string) => doc.block.find(b => b.label === label)!.cents;
+    vi.useRealTimers();
     const shown = (value: number) => formatEuroCents(value).replace(/\s/g, ' ');
 
     expect(page).toContain(shown(cents('Bareinnahmen')));

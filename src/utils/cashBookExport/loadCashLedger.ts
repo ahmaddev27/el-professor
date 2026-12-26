@@ -55,16 +55,22 @@ async function loadPayoutDriverNames(
   client: Pick<SupabaseClient, 'from'>,
   companyId: string | null,
   sourceIds: string[],
+  label: string,
 ): Promise<Record<string, string>> {
   if (sourceIds.length === 0) return {};
 
-  const { data: driverRows, error: driversError } = await client
-    .from('drivers')
-    .select('id, name')
-    .eq('company_id', companyId);
-  if (driversError) throw driversError;
+  // Paged like the three other reads: PostgREST cuts a response at 1000 rows and says nothing.
+  const driverRows = await fetchAllPaginated<{ id: string; name: string }>(
+    (from, to) => client
+      .from('drivers')
+      .select('id, name')
+      .eq('company_id', companyId)
+      .order('id', { ascending: true })
+      .range(from, to),
+    { label: label },
+  );
 
-  const nameByDriverId = new Map((driverRows ?? []).map(d => [d.id as string, d.name as string]));
+  const nameByDriverId = new Map(driverRows.map(d => [d.id as string, d.name as string]));
   const nameBySourceId: Record<string, string> = {};
 
   for (let i = 0; i < sourceIds.length; i += RECEIPT_LOOKUP_CHUNK) {
@@ -153,6 +159,7 @@ export async function loadCashLedger(params: LoadCashLedgerParams): Promise<Cash
     client,
     companyId,
     Array.from(new Set(movementRows.filter(m => m.source_id).map(m => m.source_id))),
+    loadLabels.movements,
   );
 
   return [

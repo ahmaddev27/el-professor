@@ -37,6 +37,15 @@ describe('loadCashLedger', () => {
     expect(entries.find(e => e.id === 'i2')?.description).toBe('Bareinnahme');
   });
 
+  it('pages the drivers too: a payout of the 1101st driver still carries a name', async () => {
+    const drivers = Array.from({ length: 1200 }, (_, i) => ({ id: `d${i}`, name: `Fahrer ${i}` }));
+    const data: LedgerData = {
+      ...MONTH, drivers, salaryReceipts: [{ id: 'q1', driver_id: 'd1100' }],
+    };
+    const entries = await loadCashLedger(params(ledgerClient(data).client as never));
+    expect(entries.find(e => e.id === 'm1')?.driverName).toBe('Fahrer 1100');
+  });
+
   it('reads every page: more than 1000 rows of each paged table all arrive', async () => {
     const id = (prefix: string, i: number) => `${prefix}${String(i).padStart(5, '0')}`;
     const many: LedgerData = {
