@@ -69,8 +69,9 @@ export function deliverWorkbookPayload(payload: WorkbookPayload, filename: strin
 export function deliverStyledWorkbook(
   build: () => StyledWorkbookPayload | Promise<StyledWorkbookPayload>,
   filename: string,
-): void {
-  void Promise.resolve()
+): Promise<void> {
+  // Answered when the file is handed over or its failure is reported, so a button can stay busy until then.
+  return Promise.resolve()
     .then(build)
     .then(payload => fetchWorkbook(payload))
     .then(blob => triggerDownload(blob, filename))
@@ -80,7 +81,7 @@ export function deliverStyledWorkbook(
       reportExportFailure({
         error: failure,
         filename,
-        retry: retryable ? () => deliverStyledWorkbook(build, filename) : undefined,
+        retry: retryable ? () => void deliverStyledWorkbook(build, filename) : undefined,
       });
     });
 }
