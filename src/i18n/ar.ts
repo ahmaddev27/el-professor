@@ -7837,4 +7837,5 @@ export const ar: PartialDictionary = {
   'tripExport.notice.reason.failed': 'فشل الحفظ، وستُعاد المحاولة',
   'tripExport.notice.reason.notStorable': 'رحلات ببيانات ناقصة أو غير مقروءة',
   'tripExport.notice.reason.simulatedWeek': 'رحلات في أسابيع فيها رحلات محاكاة',
+  'tripExport.notice.reason.retriesExhausted': 'لم تُكتب بعد 24 محاولة – يرجى المراجعة',
 };
