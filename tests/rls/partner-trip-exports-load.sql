@@ -177,12 +177,12 @@ LANGUAGE plpgsql AS $$
 DECLARE u constant uuid := gen_random_uuid(); v_ok boolean;
 BEGIN
   PERFORM _ptl_fail_once(u);
-  v_ok := _ptl_state(u).attempts = 1 AND _ptl_state(u).next_try_at > clock_timestamp();
+  v_ok := (_ptl_state(u)).attempts = 1 AND (_ptl_state(u)).next_try_at > clock_timestamp();
   PERFORM _ptl_idle();
-  v_ok := v_ok AND _ptl_state(u).attempts = 1 AND _ptl_state(u).outcome = 'failed';
+  v_ok := v_ok AND (_ptl_state(u)).attempts = 1 AND (_ptl_state(u)).outcome = 'failed';
   UPDATE partner_trip_exports SET next_try_at = now() - interval '1 second' WHERE uber_trip_uuid = u;
   PERFORM _ptl_idle();
-  v_ok := v_ok AND _ptl_state(u).attempts = 2 AND _ptl_state(u).next_try_at > clock_timestamp();
+  v_ok := v_ok AND (_ptl_state(u)).attempts = 2 AND (_ptl_state(u)).next_try_at > clock_timestamp();
   DROP TRIGGER _ptl_raise ON fahrtenbuch_trips;
   RETURN v_ok;
 END $$;
@@ -196,11 +196,11 @@ BEGIN
     UPDATE partner_trip_exports SET next_try_at = now() - interval '1 second' WHERE uber_trip_uuid = u;
     PERFORM _ptl_idle();
   END LOOP;
-  v_ok := _ptl_state(u).outcome = 'retries_exhausted' AND _ptl_state(u).attempts = 24
-          AND _ptl_state(u).next_try_at IS NULL AND _ptl_state(u).processed_at IS NOT NULL;
+  v_ok := (_ptl_state(u)).outcome = 'retries_exhausted' AND (_ptl_state(u)).attempts = 24
+          AND (_ptl_state(u)).next_try_at IS NULL AND (_ptl_state(u)).processed_at IS NOT NULL;
   DROP TRIGGER _ptl_raise ON fahrtenbuch_trips;
   PERFORM _ptl_idle();
-  RETURN v_ok AND _ptl_state(u).outcome = 'retries_exhausted' AND _ptl_trips(u) = 0;
+  RETURN v_ok AND (_ptl_state(u)).outcome = 'retries_exhausted' AND _ptl_trips(u) = 0;
 END $$;
 
 CREATE OR REPLACE FUNCTION _ptl_p_renewed() RETURNS boolean
@@ -210,10 +210,10 @@ BEGIN
   PERFORM _ptl_fail_once(u);
   UPDATE partner_trip_exports SET next_try_at = now() - interval '1 second' WHERE uber_trip_uuid = u;
   PERFORM _ptl_idle();
-  v_ok := _ptl_state(u).attempts = 2;
+  v_ok := (_ptl_state(u)).attempts = 2;
   -- The feed exports the trip again: its count starts over, and the day is tried at once.
   PERFORM _ptl_send(_ptl_exported(u, DATE '2026-11-03'));
-  v_ok := v_ok AND _ptl_state(u).attempts = 1;
+  v_ok := v_ok AND (_ptl_state(u)).attempts = 1;
   DROP TRIGGER _ptl_raise ON fahrtenbuch_trips;
   RETURN v_ok;
 END $$;
@@ -424,7 +424,7 @@ LANGUAGE plpgsql AS $$
 DECLARE u constant uuid := gen_random_uuid(); v_ok boolean; v_at timestamptz;
 BEGIN
   PERFORM _ptl_fail_once(u);
-  v_at := _ptl_state(u).next_try_at;
+  v_at := (_ptl_state(u)).next_try_at;
   v_ok := v_at > clock_timestamp() + interval '54 minutes' AND v_at <= clock_timestamp() + interval '55 minutes';
   DROP TRIGGER _ptl_raise ON fahrtenbuch_trips;
   RETURN v_ok;
