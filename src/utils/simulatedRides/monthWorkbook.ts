@@ -5,7 +5,7 @@ import type { FareTariffRecord, StandardTariffReason, TariffExclusions } from '.
 import type { CapacityReason, FullMonthResult, GrossUpMeanFareSource, GrossUpStatus } from './fullMonth';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import {
-  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
+  SIMULATED_LABEL_HEADER, SIMULATED_LABEL_VALUE, SIMULATED_NOTICE, REAL_ROWS_NOTICE, SIMULATED_SHEET_NAME, FAHRTENBUCH_REPORT_SHEET_NAME, STUDY_MODE_NOTICE, simulatedFileName,
 } from './marker';
 import {
   TOTAL_LABEL,
@@ -23,6 +23,7 @@ import { cancellationFeeOf } from './revenue';
 import type { RouteCheck } from './routeCheck';
 import type { ShiftDecision } from './simulationConstraints';
 import type { SimulationTenantSettings } from './tenantSettings';
+import { bookHasRealRows, mergeBookRows } from './realBookRows';
 import { formatStamp } from './time';
 import { startsDuty, type SimRide } from './types';
 
@@ -821,18 +822,23 @@ function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
   ];
 }
 
-/** Row 1 is the importer's own 18 headers (imported, never copied) and `Kennzeichnung` in column S. */
+/**
+ * Row 1 is the importer's own 18 headers (imported, never copied) and `Kennzeichnung` in column S.
+ * The month's real rides stand between the generated ones in time order as IMPORTIERT rows, unchanged
+ * (`realBookRows.ts`); the generated rows keep their order, and a month with no real ride is the old array.
+ */
 export function bookRows(result: FullMonthResult): Row[] {
   const s = result.provenance.settings;
   return [
     [...FAHRTENBUCH_ORIGINAL_COLUMNS, SIMULATED_LABEL_HEADER],
-    ...reportRides(result).map(r => bookRow(r, s)),
+    ...mergeBookRows(reportRides(result).map(ride => ({ ride, row: bookRow(ride, s) })), result),
   ];
 }
 
 /** The book's payload: the rows, one empty row, then the notice in column A. Checked against the contract. */
-export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = false): WorkbookPayload {
+export function assembleBookPayload(rows: Row[], studyModeEnabled: boolean = false, realRows: boolean = false): WorkbookPayload {
   const noticeRows: Row[] = [[SIMULATED_NOTICE]];
+  if (realRows) noticeRows.push([REAL_ROWS_NOTICE]);
   if (studyModeEnabled) {
     noticeRows.push([STUDY_MODE_NOTICE]);
   }
@@ -867,6 +873,6 @@ export function buildMonthReport(
 ): MonthReport {
   return {
     fileName: fahrtenbuchReportFileName(result, verification, naming),
-    payload: assembleBookPayload(bookRows(result), result.provenance.studyMode?.enabled ?? false),
+    payload: assembleBookPayload(bookRows(result), result.provenance.studyMode?.enabled ?? false, bookHasRealRows(result)),
   };
 }
