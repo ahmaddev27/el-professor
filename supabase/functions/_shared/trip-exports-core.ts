@@ -207,8 +207,20 @@ export interface CursorRow {
 export const WORKER_LIFETIME_MS = 60_000;
 /** Left for the answer and the last record after the run's own work. */
 export const SAFETY_MARGIN_MS = 5_000;
-/** No new company and no new page after this long from the job's start. */
+/**
+ * No new company and no new page after this long from the job's start. A ring
+ * counts it from its claim, not from its request: waiting is not working.
+ */
 export const START_BUDGET_MS = 20_000;
+/** How long a ring waits for its turn: the database's waiter, `c_wait` in 20261225110000 (a test compares). */
+export const RING_WAIT_MS = 35_000;
+/** The least time left, at the end of a wait, that still makes starting a fetch worth it. */
+export const MIN_FETCH_MS = 10_000;
+
+/** A ring's waiting ends with the waiter, counted from the ring's request. */
+export function ringWaitDeadline(requestStartedMs: number): number {
+  return requestStartedMs + RING_WAIT_MS;
+}
 /** The cron leaves a company alone this long after an error (the cron runs hourly). */
 export const ERROR_BACKOFF_MS = 55 * 60_000;
 

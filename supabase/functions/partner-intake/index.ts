@@ -374,6 +374,9 @@ Deno.serve(async (req: Request) => {
     const resolved = await admin.rpc('partner_doorbell_resolve', {
       p_partner: fleet.value.partner,
       p_external_company_id: fleet.value.fleet,
+      // The trip ring has its own rate count, so exporting many days cannot
+      // use up the budget a driver's Beleg or note ring needs.
+      p_kind: kind === 'trip_exports' ? 'trip_exports' : 'submission',
     })
     if (resolved.error) return respond({ ok: false, reason: 'server_error' }, 500)
     const plan = resolved.data as { ok?: boolean; reason?: string; company_id?: string }

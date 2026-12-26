@@ -376,6 +376,94 @@ BEGIN
   RETURN v_ok AND _ptl_claim(false) ->> 'state' = 'claimed';
 END $$;
 
+
+-- Every wait answer must reach the waiter before it ends: now + retry < waiter_until.
+CREATE OR REPLACE FUNCTION _ptl_bounded(p_answer jsonb) RETURNS boolean
+LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN p_answer ->> 'state' = 'wait'
+     AND (p_answer ->> 'retry_after_ms')::int >= 1
+     AND clock_timestamp() + ((p_answer ->> 'retry_after_ms')::int * interval '1 millisecond') < (
+           SELECT waiter_until FROM app_private.partner_trip_export_fetches WHERE company_id = _ptl_co());
+END $$;
+
+-- The sequence of the addendum, and every wait answer bounded: a fetch runs with a lease of
+-- a minute and the window of 30 seconds; the waiter is told the window, never the lease.
+CREATE OR REPLACE FUNCTION _ptl_p_retry() RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE a jsonb; w jsonb; p jsonb; q jsonb; r jsonb; v_ok boolean;
+BEGIN
+  DELETE FROM app_private.partner_trip_export_fetches;
+  a := _ptl_claim(true);
+  w := _ptl_claim(true);
+  v_ok := a ->> 'state' = 'claimed' AND _ptl_bounded(w) AND (w ->> 'retry_after_ms')::int <= 30000;
+  -- The window is open and the fetch still runs: one second, not the rest of the lease.
+  PERFORM _ptl_age(true, false, false);
+  p := _ptl_claim(true, (w ->> 'waiter_token')::uuid);
+  v_ok := v_ok AND _ptl_bounded(p) AND (p ->> 'retry_after_ms')::int = 1000;
+  -- A waiter close to its end is never sent past it, whatever the window says.
+  UPDATE app_private.partner_trip_export_fetches
+     SET last_started_at = clock_timestamp(), waiter_until = clock_timestamp() + interval '10 seconds'
+   WHERE company_id = _ptl_co();
+  q := _ptl_claim(true, (w ->> 'waiter_token')::uuid);
+  v_ok := v_ok AND _ptl_bounded(q) AND (q ->> 'retry_after_ms')::int < 10000;
+  -- The fetch ends; the waiter asks while the window is still shut, and is told when it opens.
+  PERFORM _ptl_release((a ->> 'token')::uuid);
+  UPDATE app_private.partner_trip_export_fetches SET waiter_until = clock_timestamp() + interval '35 seconds'
+   WHERE company_id = _ptl_co();
+  r := _ptl_claim(true, (w ->> 'waiter_token')::uuid);
+  v_ok := v_ok AND _ptl_bounded(r) AND (r ->> 'retry_after_ms')::int > 1000;
+  -- The window opens: claimed.
+  PERFORM _ptl_age(true, false, false);
+  RETURN v_ok AND _ptl_claim(true, (w ->> 'waiter_token')::uuid) ->> 'state' = 'claimed';
+END $$;
+
+-- A failed day is tried again after 55 minutes, a little under the hourly tick.
+CREATE OR REPLACE FUNCTION _ptl_p_delay() RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE u constant uuid := gen_random_uuid(); v_ok boolean; v_at timestamptz;
+BEGIN
+  PERFORM _ptl_fail_once(u);
+  v_at := _ptl_state(u).next_try_at;
+  v_ok := v_at > clock_timestamp() + interval '54 minutes' AND v_at <= clock_timestamp() + interval '55 minutes';
+  DROP TRIGGER _ptl_raise ON fahrtenbuch_trips;
+  RETURN v_ok;
+END $$;
+
+-- The doorbell counts each kind on its own: a full budget of one leaves the other open.
+CREATE OR REPLACE FUNCTION _ptl_ring_as(p_kind text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.partner_doorbell_resolve('reidey', 'fleet-muster', p_kind) ->> 'reason';
+END $$;
+
+CREATE OR REPLACE FUNCTION _ptl_p_kinds() RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE v_ok boolean;
+BEGIN
+  -- 120 trip rings in the hour (28 seconds apart, none in the last minute).
+  DELETE FROM app_private.partner_doorbell_events;
+  INSERT INTO app_private.partner_doorbell_events (partner, external_company_id, kind, rung_at)
+  SELECT 'reidey', 'fleet-muster', 'trip_exports', now() - interval '70 seconds' - (g * 28 || ' seconds')::interval
+    FROM generate_series(0, 119) g;
+  v_ok := _ptl_ring_as('trip_exports') = 'rate_limited'
+      AND _ptl_ring_as('submission') = 'not_connected'
+      AND public.partner_doorbell_resolve('reidey', 'fleet-muster') ->> 'reason' = 'not_connected';
+  -- 120 submission rings: the trip ring is still accepted.
+  DELETE FROM app_private.partner_doorbell_events;
+  INSERT INTO app_private.partner_doorbell_events (partner, external_company_id, kind, rung_at)
+  SELECT 'reidey', 'fleet-muster', 'submission', now() - interval '70 seconds' - (g * 28 || ' seconds')::interval
+    FROM generate_series(0, 119) g;
+  v_ok := v_ok AND _ptl_ring_as('submission') = 'rate_limited' AND _ptl_ring_as('trip_exports') = 'not_connected';
+  -- The overall count: 240 trip rings of invented fleets in the last minute.
+  DELETE FROM app_private.partner_doorbell_events;
+  INSERT INTO app_private.partner_doorbell_events (partner, external_company_id, kind, rung_at)
+  SELECT 'reidey', 'invented-' || g, 'trip_exports', now() FROM generate_series(1, 240) g;
+  v_ok := v_ok AND _ptl_ring_as('trip_exports') = 'rate_limited' AND _ptl_ring_as('submission') = 'not_connected';
+  DELETE FROM app_private.partner_doorbell_events;
+  RETURN v_ok;
+END $$;
+
 -- ─── probes as written ───────────────────────────────────────────────────────
 
 DO $$
@@ -383,7 +471,7 @@ DECLARE v_claim text; v_release text;
 BEGIN
   PERFORM _ptl_ok('rule idle: a run with nothing to do reads next to nothing of 20000 rows', _ptl_p_idle());
   PERFORM _ptl_ok('rule page: a page of 200 entries is written', _ptl_p_page());
-  PERFORM _ptl_ok('rule not due: a failed day waits for its hour', _ptl_p_notdue());
+  PERFORM _ptl_ok('rule not due: a failed day waits for its delay', _ptl_p_notdue());
   PERFORM _ptl_ok('rule limit: the 24th failure ends in retries_exhausted and stops', _ptl_p_exhaust());
   PERFORM _ptl_ok('rule renewed: a new export of a trip starts its count again', _ptl_p_renewed());
   PERFORM _ptl_ok('rule busy: a second cron claim finds the lease', _ptl_p_busy());
@@ -394,6 +482,12 @@ BEGIN
   PERFORM _ptl_ok('rule superseded: a stranger''s token is superseded', _ptl_p_superseded());
   PERFORM _ptl_ok('rule expired: a waiter past its time is expired', _ptl_p_expired());
   PERFORM _ptl_ok('rule candidate: a paused company is not claimed', _ptl_p_candidate());
+  PERFORM _ptl_ok('rule retry: every wait answer ends before its waiter, and the sequence claims when the window opens', _ptl_p_retry());
+  PERFORM _ptl_ok('rule delay: a failed day is due again in 55 minutes', _ptl_p_delay());
+  PERFORM _ptl_ok('rule kinds: trip rings and submission rings are counted apart', _ptl_p_kinds());
+  PERFORM _ptl_ok('the resolver rejects a kind outside the closed list', _ptl_as('service_role',
+    'SELECT public.partner_doorbell_resolve(''reidey'', ''fleet-muster'', ''other'')') = '22023');
+  PERFORM _ptl_ok('the two-argument resolver is gone', to_regprocedure('public.partner_doorbell_resolve(text, text)') IS NULL);
 
   v_claim := format('SELECT public.partner_trip_exports_fetch_claim(%L, false)', _ptl_co());
   v_release := format('SELECT public.partner_trip_exports_fetch_release(%L, %L)', _ptl_co(), gen_random_uuid());
@@ -471,6 +565,14 @@ SELECT _ptl_control('a waiter expires', ARRAY['public.partner_trip_exports_fetch
   'ELSIF v_row.waiter_until IS NULL OR v_row.waiter_until <= v_now THEN', 'ELSIF false THEN', '_ptl_p_expired');
 SELECT _ptl_control('only a candidate is claimed', ARRAY['public.partner_trip_exports_fetch_claim(uuid, boolean, uuid)'],
   'IF app_private.uber_history_eligible(p_company_id) IS NOT TRUE THEN', 'IF false THEN', '_ptl_p_candidate');
+SELECT _ptl_control('the retry is not the lease', ARRAY['public.partner_trip_exports_fetch_claim(uuid, boolean, uuid)'],
+  'v_ms := 1000;', 'v_ms := ceil(extract(epoch FROM v_row.running_until - v_now) * 1000)::integer;', '_ptl_p_retry');
+SELECT _ptl_control('a retry never passes its waiter', ARRAY['public.partner_trip_exports_fetch_claim(uuid, boolean, uuid)'],
+  'v_ms := greatest(1, least(greatest(200, v_ms), v_cap));', 'v_ms := greatest(200, v_ms);', '_ptl_p_retry');
+SELECT _ptl_control('the retry delay is 55 minutes', ARRAY['app_private.partner_trip_export_retry_delay()'],
+  'interval ''55 minutes''', 'interval ''1 hour''', '_ptl_p_delay');
+SELECT _ptl_control('the trip ring has its own count', ARRAY['public.partner_doorbell_resolve(text, text, text)'],
+  'kind = p_kind', 'true', '_ptl_p_kinds');
 
 -- ─── verdict ─────────────────────────────────────────────────────────────────
 

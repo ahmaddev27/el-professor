@@ -19,8 +19,8 @@ import {
 } from './uber-pull-delivery.ts';
 import { MAX_UNAVAILABLE, getWithinTimeout } from './uber-trips-core.ts';
 import {
-  START_BUDGET_MS, callTimeoutMs, feedUrl, inErrorBackoff, mayStartMore, orderByStaleness, readApplyAnswer, readClaimAnswer,
-  readFeedAnswer, remainingMs, runRing, syncCompany,
+  callTimeoutMs, feedUrl, inErrorBackoff, mayStartMore, orderByStaleness, readApplyAnswer, readClaimAnswer,
+  readFeedAnswer, remainingMs, ringWaitDeadline, runRing, syncCompany,
   type ClaimAnswer, type CompanyResult, type CursorRow, type FeedError, type FeedPorts, type RingOutcome,
 } from './trip-exports-core.ts';
 
@@ -137,7 +137,10 @@ export async function runTripExportsRing(admin: SupabaseClient, companyId: strin
       release: (token) => releaseFetch(admin, companyId, token),
       async fetchCompany() {
         const cursor = (await loadCursors(admin, [companyId])).get(companyId);
-        const result = await runCompany(ctx, companyId, cursor, startedAt, () => pagesAllowed(startedAt, 0));
+        // Waiting is not working: the start budget counts from the claim, the
+        // worker's own end (remainingMs) from the request.
+        const claimedAt = Date.now();
+        const result = await runCompany(ctx, companyId, cursor, startedAt, () => pagesAllowed(claimedAt, 0));
         console.log(JSON.stringify({
           level: 'info', fn: FN, step: 'ring', job: 'trip_exports',
           pages: result.pages, entries: result.entries, stopped: result.stopped,
@@ -145,7 +148,7 @@ export async function runTripExportsRing(admin: SupabaseClient, companyId: strin
       },
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       now: () => Date.now(),
-    }, startedAt + START_BUDGET_MS);
+    }, ringWaitDeadline(startedAt));
   } catch (err) {
     logFailure(FN, 'ring', { ...LOG_CONTEXT, company_id: companyId }, err);
     return 'budget';

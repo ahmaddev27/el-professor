@@ -229,7 +229,7 @@ BEGIN
   r := _pte_send(_pte_co(), _pte_exported(u_fail, '2026-10-05'), _pte_exported(u_next, '2026-10-06'));
   PERFORM _pte_ok('a day that raises is failed', _pte_outcome(_pte_co(), u_fail) = 'failed', r::text);
   PERFORM _pte_ok('another day of the same page is written', _pte_outcome(_pte_co(), u_next) = 'written');
-  PERFORM _pte_ok('a failed day is counted and waits an hour', EXISTS (
+  PERFORM _pte_ok('a failed day is counted and waits 55 minutes', EXISTS (
     SELECT 1 FROM partner_trip_exports WHERE company_id = _pte_co() AND uber_trip_uuid = u_fail
        AND attempts = 1 AND next_try_at > clock_timestamp()));
   DROP TRIGGER _pte_raise ON fahrtenbuch_trips;

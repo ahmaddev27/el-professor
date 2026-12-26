@@ -10,7 +10,9 @@
     1. Three partial indexes, so a run that has nothing to do reads nothing:
        the rows waiting to be written, the withdrawals waiting to be handled,
        and the rows handled in a time range.
-    2. A failed day is tried again an hour later and at most 24 times: columns
+    2. A failed day is tried again 55 minutes later (the hourly cron runs at a
+       fixed minute, so a full hour would miss its next tick) and at most 24
+       times: columns
        attempts and next_try_at, a tenth outcome retries_exhausted. A new
        export of a trip starts its count again.
     3. The cursor says when its last error happened (last_error_at), so the
@@ -19,15 +21,26 @@
     4. One fetch per company at a time: app_private.partner_trip_export_fetches
        and the two doors public.partner_trip_exports_fetch_claim and
        public.partner_trip_exports_fetch_release, for the cron and the doorbell.
+       A waiting ring is told when the window opens (or one second, when it is
+       open and a fetch still runs), never later than its own waiter ends.
+    5. The trip ring has its own rate count in the doorbell
+       (20261008170000): app_private.partner_doorbell_events gets a column
+       kind, and public.partner_doorbell_resolve a third argument p_kind that
+       defaults to submission, so the previous release's call by name with two
+       arguments keeps working. The counts read their own kind only, so many
+       exported days cannot use up the budget a Beleg or a note ring needs.
+       The two-argument function is dropped, so PostgREST sees one.
 
   New objects:
     app_private.partner_trip_export_fetches     the lease of one company
     app_private.partner_trip_export_retry_limit()   24
-    app_private.partner_trip_export_retry_delay()   one hour
+    app_private.partner_trip_export_retry_delay()   55 minutes
     public.partner_trip_exports_fetch_claim     service_role
     public.partner_trip_exports_fetch_release   service_role
   Redefined: partner_trip_export_record, partner_trip_export_write_day,
-  partner_trip_exports_apply, partner_trip_exports_fetch_failed.
+  partner_trip_exports_apply, partner_trip_exports_fetch_failed,
+  partner_trip_exports_fetch_claim (before release, same file), and
+  partner_doorbell_resolve (from 20261008170000, which stays as it is).
 
   Additive: deploy/SCHEMA_EPOCH stays, and the previous release never reads any
   of it. tests/rls/partner-trip-exports-load.sql is this file's kit.
@@ -78,7 +91,7 @@ IMMUTABLE
 SET search_path = pg_catalog, public
 AS $fn$
 BEGIN
-  RETURN interval '1 hour';
+  RETURN interval '55 minutes';
 END
 $fn$;
 
@@ -384,6 +397,7 @@ DECLARE
   v_token  uuid;
   v_until  timestamptz;
   v_ms     integer;
+  v_cap    integer;
 BEGIN
   IF p_company_id IS NULL OR p_ring IS NULL THEN
     RAISE EXCEPTION 'partner_trip_exports_fetch_claim: invalid arguments' USING ERRCODE = '22023';
@@ -430,9 +444,17 @@ BEGIN
   END IF;
 
   IF v_token IS NOT NULL AND (v_live OR NOT v_open) THEN
-    v_ms := greatest(200, ceil(extract(epoch FROM greatest(
-              CASE WHEN v_live THEN v_row.running_until ELSE v_now END,
-              CASE WHEN NOT v_open THEN v_row.last_started_at + c_window ELSE v_now END) - v_now) * 1000)::integer);
+    -- Ask again when the window opens; with the window open and a fetch still
+    -- running, in a second (a fetch usually ends in a few seconds, and its
+    -- lease of a minute is only the crash bound). Never later than the waiter
+    -- itself ends, or the answer would send it back after it had expired.
+    IF NOT v_open THEN
+      v_ms := ceil(extract(epoch FROM (v_row.last_started_at + c_window) - v_now) * 1000)::integer;
+    ELSE
+      v_ms := 1000;
+    END IF;
+    v_cap := floor(extract(epoch FROM v_until - v_now) * 1000)::integer - 1;
+    v_ms := greatest(1, least(greatest(200, v_ms), v_cap));
     RETURN jsonb_build_object('state', 'wait', 'waiter_token', v_token, 'retry_after_ms', v_ms);
   END IF;
 
@@ -468,6 +490,120 @@ $fn$;
 
 COMMENT ON FUNCTION public.partner_trip_exports_fetch_release(uuid, uuid) IS
   'Gives back the right taken by partner_trip_exports_fetch_claim; true only for the token that holds it. Service role only (20261225110000).';
+
+-- --- 5b. The doorbell counts the trip ring on its own ------------------------
+--   The body is 20261008170000's, character for character, except the kind
+--   term in each of the three counts, the kind in the INSERT and the check of
+--   p_kind at the top. The two-argument function is dropped first, so there is
+--   one function and a call by name with two arguments takes the default.
+
+ALTER TABLE app_private.partner_doorbell_events
+  ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'submission';
+ALTER TABLE app_private.partner_doorbell_events DROP CONSTRAINT IF EXISTS partner_doorbell_events_kind_check;
+ALTER TABLE app_private.partner_doorbell_events
+  ADD CONSTRAINT partner_doorbell_events_kind_check
+  CHECK (kind IS NOT NULL AND kind IN ('submission', 'trip_exports'));
+
+DROP FUNCTION IF EXISTS public.partner_doorbell_resolve(text, text);
+
+CREATE OR REPLACE FUNCTION public.partner_doorbell_resolve(
+  p_partner             text,
+  p_external_company_id text,
+  p_kind                text DEFAULT 'submission'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  -- Each limit is a CONSTANT in the one function that enforces it, which is
+  -- this schema's rule for every limit since the OTP work.
+  c_per_fleet_minute constant int := 20;
+  c_per_fleet_hour   constant int := 120;
+  c_global_minute    constant int := 240;
+  c_keep             constant interval := interval '2 hours';
+
+  v_partner text := lower(btrim(coalesce(p_partner, '')));
+  v_fleet   text := btrim(coalesce(p_external_company_id, ''));
+  v_company uuid;
+  v_n       int;
+BEGIN
+  IF v_partner = '' OR v_fleet = '' THEN
+    RAISE EXCEPTION 'invalid argument'
+      USING ERRCODE = '22023', HINT = 'invalid_request';
+  END IF;
+  -- A closed list: each kind has its own budget, so an unknown one would be a
+  -- budget of its own for anyone holding the anon key.
+  IF p_kind IS NULL OR p_kind NOT IN ('submission', 'trip_exports') THEN
+    RAISE EXCEPTION 'invalid argument'
+      USING ERRCODE = '22023', HINT = 'invalid_request';
+  END IF;
+
+  -- Older than the longest window, so nothing a counter needs is removed.
+  DELETE FROM app_private.partner_doorbell_events WHERE rung_at < now() - c_keep;
+
+  SELECT count(*) INTO v_n
+    FROM app_private.partner_doorbell_events
+   WHERE kind = p_kind
+     AND rung_at > now() - interval '1 minute';
+  IF v_n >= c_global_minute THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'rate_limited');
+  END IF;
+
+  SELECT count(*) INTO v_n
+    FROM app_private.partner_doorbell_events
+   WHERE partner = v_partner AND external_company_id = v_fleet
+     AND kind = p_kind
+     AND rung_at > now() - interval '1 minute';
+  IF v_n >= c_per_fleet_minute THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'rate_limited');
+  END IF;
+
+  SELECT count(*) INTO v_n
+    FROM app_private.partner_doorbell_events
+   WHERE partner = v_partner AND external_company_id = v_fleet
+     AND kind = p_kind
+     AND rung_at > now() - interval '1 hour';
+  IF v_n >= c_per_fleet_hour THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'rate_limited');
+  END IF;
+
+  -- The ring is counted whether or not the fleet is known, so enumerating
+  -- fleet ids is bounded by the global counter rather than free.
+  INSERT INTO app_private.partner_doorbell_events (partner, external_company_id, kind)
+  VALUES (v_partner, v_fleet, p_kind);
+
+  -- `20261007100000`'s index is on (partner, external_company_id) where the
+  -- status is not revoked, so at most one live connection answers here. A
+  -- revoked connection is not revived by a ring.
+  SELECT c.company_id INTO v_company
+    FROM public.partner_connections c
+   WHERE c.partner = v_partner
+     AND c.external_company_id = v_fleet
+     AND c.status <> 'revoked'
+   LIMIT 1;
+
+  IF v_company IS NULL THEN
+    -- The same answer as a fleet that exists but is not connected to us, so a
+    -- ring cannot be used to ask which fleets this product knows.
+    RETURN jsonb_build_object('ok', false, 'reason', 'not_connected');
+  END IF;
+
+  RETURN jsonb_build_object('ok', true, 'company_id', v_company);
+END;
+$$;
+
+COMMENT ON FUNCTION public.partner_doorbell_resolve(text, text, text) IS
+  'Answers which company a partner fleet belongs to, and counts the ring '
+  'against three rate limits first, separately for each kind (submission or '
+  'trip_exports). A ring carries no credential, so this is the only thing '
+  'bounding it; past a limit the answer is rate_limited and the ring is not '
+  'counted twice. An unknown fleet and a revoked connection are the same '
+  'answer. Service role only, and a refusal is a return value.';
+
+REVOKE ALL ON FUNCTION public.partner_doorbell_resolve(text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.partner_doorbell_resolve(text, text, text) TO service_role;
 
 -- --- 6. Grants ----------------------------------------------------------------
 
@@ -560,6 +696,39 @@ BEGIN
 
   IF app_private.partner_trip_export_retry_limit() IS DISTINCT FROM 24 THEN
     RAISE EXCEPTION 'trip exports load self-check: the retry limit is 24';
+  END IF;
+
+  IF app_private.partner_trip_export_retry_delay() IS DISTINCT FROM interval '55 minutes' THEN
+    RAISE EXCEPTION 'trip exports load self-check: the retry delay is 55 minutes';
+  END IF;
+
+  -- One doorbell resolver, three arguments, service role only; the two-argument one is gone.
+  IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND p.proname = 'partner_doorbell_resolve') IS DISTINCT FROM 1
+     OR (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'partner_doorbell_resolve'
+            AND p.pronargs = 3 AND p.prosecdef
+            AND EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) c WHERE c LIKE 'search_path=%')) IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'trip exports load self-check: exactly one pinned SECURITY DEFINER partner_doorbell_resolve with 3 arguments must exist';
+  END IF;
+  IF to_regprocedure('public.partner_doorbell_resolve(text, text)') IS NOT NULL THEN
+    RAISE EXCEPTION 'trip exports load self-check: the two-argument partner_doorbell_resolve must be gone';
+  END IF;
+  IF has_function_privilege('anon', 'public.partner_doorbell_resolve(text, text, text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.partner_doorbell_resolve(text, text, text)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.partner_doorbell_resolve(text, text, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'trip exports load self-check: partner_doorbell_resolve must be service_role only';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c
+                  WHERE c.conrelid = 'app_private.partner_doorbell_events'::regclass
+                    AND c.conname = 'partner_doorbell_events_kind_check')
+     OR (SELECT count(*) FROM pg_proc p WHERE p.oid = 'public.partner_doorbell_resolve(text, text, text)'::regprocedure
+           AND p.prosrc LIKE '%c_global_minute%' AND p.prosrc LIKE '%c_per_fleet_minute%'
+           AND p.prosrc LIKE '%c_per_fleet_hour%' AND p.prosrc LIKE '%status <> ''revoked''%'
+           AND p.prosrc LIKE '%DELETE FROM app_private.partner_doorbell_events%') IS DISTINCT FROM 1
+     OR (SELECT (length(p.prosrc) - length(replace(p.prosrc, 'kind = p_kind', ''))) / length('kind = p_kind')
+           FROM pg_proc p WHERE p.oid = 'public.partner_doorbell_resolve(text, text, text)'::regprocedure) IS DISTINCT FROM 3 THEN
+    RAISE EXCEPTION 'trip exports load self-check: the resolver lost a counter, its purge or a kind term';
   END IF;
 END
 $check$;

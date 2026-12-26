@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  ERROR_BACKOFF_MS, SAFETY_MARGIN_MS, START_BUDGET_MS, WORKER_LIFETIME_MS, callTimeoutMs, inErrorBackoff,
-  mayStartMore, readClaimAnswer, remainingMs, runRing,
+  ERROR_BACKOFF_MS, MIN_FETCH_MS, RING_WAIT_MS, SAFETY_MARGIN_MS, START_BUDGET_MS, WORKER_LIFETIME_MS, callTimeoutMs,
+  inErrorBackoff, mayStartMore, readClaimAnswer, remainingMs, ringWaitDeadline, runRing,
   type ClaimAnswer, type CursorRow, type RingPorts,
   FEED_LIMIT, feedUrl, orderByStaleness, parseFeedBody, readApplyAnswer, readFeedAnswer, syncCompany,
   type ApplyAnswer, type FeedAnswer, type FeedCursor, type FeedEntry, type FeedPorts,
@@ -415,5 +415,100 @@ describe('runRing', () => {
     }, 12_000);
     expect(out).toBe('budget');
     expect(slept).toEqual([5_000, 5_000, 2_000]);
+  });
+});
+
+// A model of the claim door with the migration's numbers, on a clock the test moves by hand.
+const WINDOW_MS = 30_000;
+const SEC = 1000;
+
+function simulateRings(opts: { deadline: (start: number) => number; budgetFrom: 'claim' | 'request'; fetchMs: number }) {
+  let lastStarted = -Infinity;
+  let runningUntil = -Infinity;
+  let waiterUntil = -Infinity;
+  const fetches: { startedAt: number; pages: number }[] = [];
+  const ring = async (startedAt: number) => {
+    let clock = startedAt;
+    let waiter: string | null = null;
+    const ports: RingPorts = {
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+      release: async () => {},
+      claim: async (tok): Promise<ClaimAnswer> => {
+        const live = runningUntil > clock;
+        const open = clock >= lastStarted + WINDOW_MS;
+        if (!live && open) { lastStarted = clock; runningUntil = clock + 60 * SEC; return { state: 'claimed', token: 't' }; }
+        if (tok === null && waiterUntil > clock) return { state: 'coalesced' };
+        if (tok === null) { waiterUntil = clock + RING_WAIT_MS; waiter = 'w'; }
+        const retry = open ? 1000 : lastStarted + WINDOW_MS - clock;
+        return { state: 'wait', waiterToken: waiter ?? 'w', retryAfterMs: Math.max(1, Math.min(retry, waiterUntil - clock - 1)) };
+      },
+      fetchCompany: async () => {
+        const claimedAt = clock;
+        const from = opts.budgetFrom === 'claim' ? claimedAt : startedAt;
+        let pages = 0;
+        do { clock += opts.fetchMs; pages += 1; } while (pages < 5 && mayStartMore(from, clock));
+        fetches.push({ startedAt: claimedAt, pages });
+        runningUntil = clock;
+      },
+    };
+    return runRing(ports, opts.deadline(startedAt));
+  };
+  return { ring, fetches };
+}
+
+describe('the ring waiter against the claim door, with the real constants', () => {
+  const scenario = async (o: Parameters<typeof simulateRings>[0]) => {
+    const sim = simulateRings(o);
+    await sim.ring(0);
+    await sim.ring(1 * SEC);
+    await sim.ring(5 * SEC);
+    return sim.fetches;
+  };
+
+  it('rings at 0 s, 1 s and 5 s with a fetch of 3 s make exactly two fetches, the second at 30 s with several pages', async () => {
+    const fetches = await scenario({ deadline: ringWaitDeadline, budgetFrom: 'claim', fetchMs: 1 * SEC });
+    expect(fetches).toHaveLength(2);
+    expect(fetches[1].startedAt).toBe(30 * SEC);
+    expect(fetches[1].pages).toBeGreaterThan(1);
+  });
+
+  it('mutation control: the old 20 s deadline loses the waiter', async () => {
+    const fetches = await scenario({ deadline: (s) => s + START_BUDGET_MS, budgetFrom: 'claim', fetchMs: 1 * SEC });
+    expect(fetches).toHaveLength(1);
+  });
+
+  it('mutation control: a start budget counted from the request leaves the second fetch one page', async () => {
+    const fetches = await scenario({ deadline: ringWaitDeadline, budgetFrom: 'request', fetchMs: 1 * SEC });
+    expect(fetches).toHaveLength(2);
+    expect(fetches[1].pages).toBe(1);
+  });
+
+  it('ringWaitDeadline counts from the ring\'s request', () => {
+    expect(ringWaitDeadline(1_000)).toBe(1_000 + RING_WAIT_MS);
+  });
+});
+
+describe('the ring constants against the migration', () => {
+  const sql = readFileSync(new URL('../../migrations/20261225110000_partner_trip_exports_load.sql', import.meta.url), 'utf8');
+  const seconds = (name: string) => {
+    const m = new RegExp(`${name}\\s+constant\\s+interval\\s*:=\\s*interval\\s+'(\\d+) seconds?'`, 'i').exec(sql);
+    expect(m, name).not.toBeNull();
+    return Number(m![1]) * 1000;
+  };
+
+  it('the waiter lasts as long as the migration lets it', () => {
+    expect(seconds('c_wait')).toBe(RING_WAIT_MS);
+    expect(seconds('c_window')).toBe(WINDOW_MS);
+  });
+
+  it('a waiter at its latest moment still has time to fetch', () => {
+    expect(WORKER_LIFETIME_MS - SAFETY_MARGIN_MS - seconds('c_wait')).toBeGreaterThanOrEqual(MIN_FETCH_MS);
+  });
+
+  it('the retry delay is the error backoff', () => {
+    const m = /partner_trip_export_retry_delay\(\)[\s\S]*?RETURN interval '(\d+) minutes'/.exec(sql);
+    expect(m).not.toBeNull();
+    expect(Number(m![1]) * 60_000).toBe(ERROR_BACKOFF_MS);
   });
 });
