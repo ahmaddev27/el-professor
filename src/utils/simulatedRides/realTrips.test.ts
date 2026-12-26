@@ -86,6 +86,8 @@ describe('readRealTrips: a record is carried exactly as imported', () => {
       destination: 'Teststraße 9, 42651 Solingen',
       fareCents: 870,
       tipCents: 130,
+      fareStoredCents: 870,
+      tipStoredCents: 130,
       cashCents: 0,
       onlineCents: 870,
       actionCents: 0,
@@ -93,6 +95,8 @@ describe('readRealTrips: a record is carried exactly as imported', () => {
       canceled: false,
       declinedFeeCents: 0,
       sourceRowKey: 'uber:abc',
+      raw: null,
+      orderTransmittedMs: null,
     }]);
     expect(out.days).toEqual(new Map([[ALPHA, new Set(['2026-09-08'])]]));
     expect(out.unattributed).toEqual([]);
