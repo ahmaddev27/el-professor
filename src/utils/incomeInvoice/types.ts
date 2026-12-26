@@ -1,4 +1,7 @@
 /** The shapes `20261224130000_income_invoices.sql` answers with, as the screen holds them. */
+import type { DateRange, Letterhead } from '../periodExport/types';
+
+export type { DateRange };
 export type SplitMode = 'weekly' | 'single';
 export type InvoiceStatus = 'issued' | 'cancelled';
 
@@ -10,10 +13,6 @@ export interface InvoiceFigures {
   aktionenCents: number;
 }
 
-export interface DateRange {
-  start: string;
-  end: string;
-}
 
 export interface InvoiceSegment extends DateRange, InvoiceFigures {
   uberRows: number;
@@ -21,14 +20,7 @@ export interface InvoiceSegment extends DateRange, InvoiceFigures {
   daysWithoutUber: number;
 }
 
-export interface InvoiceLetterhead {
-  name: string;
-  streetLine: string | null;
-  cityLine: string | null;
-  email: string | null;
-  vatId: string | null;
-  logoPath: string | null;
-}
+export type InvoiceLetterhead = Letterhead;
 
 export interface OverlappingInvoice extends DateRange {
   number: number;

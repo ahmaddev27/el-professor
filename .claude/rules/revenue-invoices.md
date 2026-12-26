@@ -1,8 +1,11 @@
 ---
 paths:
   - "src/utils/incomeInvoice/**"
+  - "src/utils/periodExport/**"
   - "src/utils/incomeInvoiceLabelKeys*.ts"
   - "src/components/incomeInvoice/**"
+  - "src/components/periodExport/**"
+  - "src/components/incomeExport/**"
   - "src/lib/incomeInvoiceClient*.ts"
   - "supabase/migrations/*income_invoice*.sql"
   - "tests/rls/income-invoic*.sql"

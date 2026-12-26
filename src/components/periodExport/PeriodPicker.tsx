@@ -1,22 +1,27 @@
+import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from '../../contexts/LanguageContext';
-import { latestPreset, stepPreset, type PeriodKind } from '../../utils/incomeInvoice/periods';
-import { INCOME_INVOICE_SPLIT_LABEL_KEYS } from '../../utils/incomeInvoiceLabelKeys';
-import type { DateRange, SplitMode } from '../../utils/incomeInvoice/types';
+import { latestPreset, stepPreset, type PeriodKind } from '../../utils/periodExport/periods';
+import type { DateRange } from '../../utils/periodExport/types';
 import type { TranslationKey } from '../../i18n';
-import { Button, Field, Input, LtrFigure, NativeSelect, Tabs, TabsList, TabsTrigger, formatDate } from '../ui';
+import { Button, Field, Input, LtrFigure, Tabs, TabsList, TabsTrigger, formatDate } from '../ui';
 
-export interface Period {
+/** What the picker chooses; a dialog adds its own fields (the income export's split). */
+export interface PeriodChoice {
   kind: PeriodKind;
   range: DateRange;
-  split: SplitMode;
 }
 
-interface PeriodPickerProps {
-  period: Period;
+interface PeriodPickerProps<P extends PeriodChoice> {
+  period: P;
+  /** The newest day a preset may end on: a preset is the newest whole week or month up to it. */
   latest: string;
+  /** Stepping forward stops at the week or month holding this day (default: `latest`). */
+  stepLimit?: string;
   disabled: boolean;
-  onChange: (next: Period) => void;
+  onChange: (next: P) => void;
+  /** A field of the dialog's own, drawn under the period. */
+  extra?: ReactNode;
 }
 
 const KINDS: { kind: PeriodKind; label: TranslationKey }[] = [
@@ -25,11 +30,12 @@ const KINDS: { kind: PeriodKind; label: TranslationKey }[] = [
   { kind: 'custom', label: 'inc.invoice.preset.custom' },
 ];
 
-const SPLITS: SplitMode[] = ['weekly', 'single'];
-
-export default function PeriodPicker({ period, latest, disabled, onChange }: PeriodPickerProps) {
+export default function PeriodPicker<P extends PeriodChoice>(
+  { period, latest, stepLimit = latest, disabled, onChange, extra }: PeriodPickerProps<P>,
+) {
   const { t } = useTranslation();
-  const { kind, range, split } = period;
+  const { kind, range } = period;
+  const canStepForward = stepPreset(kind === 'custom' ? 'week' : kind, range, 1).start <= stepLimit;
 
   const chooseKind = (next: PeriodKind) =>
     onChange({ ...period, kind: next, range: next === 'custom' ? range : latestPreset(next, latest) });
@@ -66,18 +72,12 @@ export default function PeriodPicker({ period, latest, disabled, onChange }: Per
           <LtrFigure className="text-[13.5px] font-[550] tabular-nums text-fg">
             {formatDate(range.start)} – {formatDate(range.end)}
           </LtrFigure>
-          <Button variant="secondary" size="sm" disabled={disabled} aria-label={t('inc.invoice.preset.next')} onClick={() => step(1)}>
+          <Button variant="secondary" size="sm" disabled={disabled || !canStepForward} aria-label={t('inc.invoice.preset.next')} onClick={() => step(1)}>
             <ChevronRight aria-hidden className="rtl:-scale-x-100" />
           </Button>
         </div>
       )}
-      <Field label={t('inc.invoice.split.label')} className="sm:max-w-xs">
-        <NativeSelect value={split} disabled={disabled} onChange={event => onChange({ ...period, split: event.target.value as SplitMode })}>
-          {SPLITS.map(value => (
-            <option key={value} value={value}>{t(INCOME_INVOICE_SPLIT_LABEL_KEYS[value])}</option>
-          ))}
-        </NativeSelect>
-      </Field>
+      {extra}
     </div>
   );
 }

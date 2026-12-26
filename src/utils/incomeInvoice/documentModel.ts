@@ -5,6 +5,7 @@
 import { formatDate, formatEuroCents } from '../../components/ui/format';
 import { deriveColumns, sumFigures, type InvoiceColumns } from './columns';
 import * as text from './documentText';
+import { letterheadLines } from '../periodExport/letterhead';
 import { invoiceFileName } from './fileName';
 import type { InvoiceFigures, InvoiceLetterhead, InvoiceRow, IssuedInvoice } from './types';
 
@@ -46,13 +47,6 @@ function documentLine(row: InvoiceRow): DocumentLine {
     cells: [cancelled ? text.cancelledPeriod(period) : period, ...cents.map(formatEuroCents)],
   };
 }
-
-const letterheadLines = (head: InvoiceLetterhead): string[] => [
-  head.streetLine,
-  head.cityLine,
-  head.email ? text.emailLine(head.email) : null,
-  head.vatId ? text.vatLine(head.vatId) : null,
-].filter((line): line is string => !!line);
 
 /** `2026-12-21T09:00:00Z` → the calendar date in Berlin, `21.12.2026`. */
 export const berlinDate = (instant: string): string =>

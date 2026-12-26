@@ -4,10 +4,15 @@ import {
   forgetRequestId, hasRequestId, issueInvoice, loadInvoicePage, previewInvoice, requestIdFor,
   type FailureReason,
 } from '../../lib/incomeInvoiceClient';
-import { latestIssuableDay, latestPreset, rangeProblem } from '../../utils/incomeInvoice/periods';
+import { latestIssuableDay, latestPreset, rangeProblem } from '../../utils/periodExport/periods';
 import { previewBlocks } from '../../utils/incomeInvoice/previewState';
 import type { InvoicePreview, IssuedInvoice } from '../../utils/incomeInvoice/types';
-import type { Period } from './PeriodPicker';
+import type { PeriodChoice } from '../periodExport/PeriodPicker';
+import type { SplitMode } from '../../utils/incomeInvoice/types';
+
+export interface Period extends PeriodChoice {
+  split: SplitMode;
+}
 
 export type PreviewState =
   | { step: 'idle' }

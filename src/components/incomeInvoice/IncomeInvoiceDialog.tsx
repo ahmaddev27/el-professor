@@ -1,12 +1,13 @@
 import { useTranslation } from '../../contexts/LanguageContext';
 import { INVOICE_ERROR_KEYS } from '../../lib/incomeInvoiceClient';
-import type { RangeProblem } from '../../utils/incomeInvoice/periods';
+import type { RangeProblem } from '../../utils/periodExport/periods';
 import type { TranslationKey } from '../../i18n';
 import {
   Alert, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Skeleton,
 } from '../ui';
 import InvoiceDownloadButton from './InvoiceDownloadButton';
-import PeriodPicker from './PeriodPicker';
+import PeriodPicker from '../periodExport/PeriodPicker';
+import SplitField from '../incomeExport/SplitField';
 import PreviewNotes from './PreviewNotes';
 import PreviewTable from './PreviewTable';
 import { useInvoiceDraft, type Issued } from './useInvoiceDraft';
@@ -40,7 +41,10 @@ export default function IncomeInvoiceDialog({ companyId, isAdmin, onClose, onIss
         </DialogHeader>
         {issued ? <IssuedPanel issued={issued} /> : (
           <div className="grid grid-cols-1 gap-3">
-            <PeriodPicker period={period} latest={draft.latest} disabled={busy} onChange={draft.change} />
+            <PeriodPicker
+              period={period} latest={draft.latest} disabled={busy} onChange={draft.change}
+              extra={<SplitField value={period.split} disabled={busy} onChange={split => draft.change({ ...period, split })} />}
+            />
             {problemKey ? <Alert tone="critical">{t(problemKey)}</Alert> : null}
             {state.step === 'loading' ? <Skeleton className="h-24 w-full" /> : null}
             {state.step === 'failed' ? (

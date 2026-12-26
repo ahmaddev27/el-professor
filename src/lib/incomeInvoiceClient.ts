@@ -7,7 +7,7 @@
 import { supabase } from './supabase';
 import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 import { createRequestId } from '../utils/salaryCashReceiptFlow';
-import { INVOICE_REASONS, type InvoiceReason } from '../utils/incomeInvoice/rules';
+import { INVOICE_REASONS, type InvoiceReason } from '../utils/periodExport/rules';
 import type {
   DateRange, InvoiceFigures, InvoicePreview, InvoiceRow, InvoiceSegment, IssuedInvoice, SplitMode,
 } from '../utils/incomeInvoice/types';
