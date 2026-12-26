@@ -1,6 +1,6 @@
 import { useTranslation } from '../../contexts/LanguageContext';
-import { deriveColumns, sumFigures, type InvoiceColumns } from '../../utils/incomeInvoice/columns';
-import type { InvoiceSegment } from '../../utils/incomeInvoice/types';
+import { deriveColumns, sumFigures, type InvoiceColumns } from '../../utils/incomeExport/columns';
+import type { InvoiceSegment } from '../../utils/incomeExport/types';
 import { rangeText } from './rangeText';
 import type { TranslationKey } from '../../i18n';
 import { DataTable, LtrFigure, formatEuroCents, type DataTableColumn } from '../ui';

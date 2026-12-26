@@ -1,0 +1,203 @@
+import { createElement } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buttonsLabelled, press, settle, textOf } from '../../test-utils/tree';
+
+/**
+ * The income export screen. Only the Supabase client is faked, so every RPC the
+ * screen makes is seen by name; downloads are recorded at their own seam. Every
+ * name is invented.
+ */
+
+const world = vi.hoisted(() => ({
+  rpcs: [] as { name: string; args: Record<string, unknown> }[],
+  answer: {} as Record<string, unknown>,
+  pdfs: [] as unknown[][],
+  excels: [] as unknown[][],
+  isAdmin: false,
+  scope: { companyId: 'company-1', kind: 'own' as string, mayView: true },
+  onKind: null as null | ((kind: string) => void),
+  translation: {
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}(${JSON.stringify(vars)})` : key),
+  },
+}));
+
+vi.mock('../../lib/supabase', () => ({
+  supabase: {
+    rpc: (name: string, args: Record<string, unknown>) => {
+      world.rpcs.push({ name, args });
+      return Promise.resolve({ data: world.answer, error: null });
+    },
+  },
+}));
+vi.mock('./downloads', () => ({
+  downloadPdf: async (...args: unknown[]) => { world.pdfs.push(args); return []; },
+  downloadExcel: (...args: unknown[]) => { world.excels.push(args); },
+}));
+vi.mock('../../contexts/LanguageContext', () => ({ useTranslation: () => world.translation }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ isAdmin: world.isAdmin }) }));
+vi.mock('../../hooks/useCompanyScope', () => ({
+  useCompanyScope: () => ({ companyId: world.scope.companyId, kind: world.scope.kind, can: () => world.scope.mayView }),
+}));
+vi.mock('react-router-dom', () => ({
+  Link: ({ children }: { children?: unknown }) => createElement('a', null, children as never),
+}));
+vi.mock('../ui', async importOriginal => {
+  const original = await importOriginal<typeof import('../ui')>();
+  const pass = ({ children }: { children?: unknown }) => createElement('div', null, children as never);
+  return {
+    ...original,
+    // Radix portals and tab triggers cannot be drawn by react-test-renderer.
+    Dialog: ({ open, children }: { open: boolean; children?: unknown }) =>
+      open ? createElement('div', null, children as never) : null,
+    DialogContent: pass, DialogHeader: pass, DialogFooter: pass, DialogTitle: pass, DialogDescription: pass,
+    Tabs: ({ onValueChange, children }: { onValueChange: (kind: string) => void; children?: unknown }) => {
+      world.onKind = onValueChange;
+      return createElement('div', null, children as never);
+    },
+    TabsList: pass, TabsTrigger: pass,
+  };
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const { default: IncomeExportDialog } = await import('./IncomeExportDialog');
+const { useIncomeExportSection } = await import('./IncomeExportSection');
+
+const FIGURES = { bargeld_cents: 22626, umsatz_cents: 63619, trinkgeld_cents: 2800, aktionen_cents: 2800 };
+
+/** The database's answer for one week, as `income_invoice_preview` writes it. */
+function answer(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ok: true,
+    segments: [{
+      start: '2026-02-02', end: '2026-02-08', ...FIGURES, uber_rows: 20, hand_rows_excluded: 0, days_without_uber: 0,
+    }],
+    cut_rows: [], hand: { rows: 0, ...FIGURES }, uber_rows: 20, unmatched_rows: 0, days_without_uber: [],
+    overlapping: [], completed_day: '2026-02-14', latest_issuable_day: '2026-02-06', issuable_from: '2026-02-16',
+    history: 'none', letterhead_complete: true, next_number: null,
+    letterhead: { name: 'Muster Fahrdienst GmbH', street_line: 'Musterweg 1', city_line: '12345 Musterstadt' },
+    ...overrides,
+  };
+}
+
+async function render(element: ReturnType<typeof createElement>): Promise<ReactTestRenderer> {
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(element); });
+  await settle();
+  return tree;
+}
+
+const dialog = () => createElement(IncomeExportDialog, { isAdmin: world.isAdmin, onClose: () => {} });
+const pdfButton = (tree: ReactTestRenderer) => buttonsLabelled(tree, 'inc.invoice.download.pdf')[0];
+const excelButton = (tree: ReactTestRenderer) => buttonsLabelled(tree, 'inc.invoice.download.excel')[0];
+const stepForward = (tree: ReactTestRenderer) =>
+  tree.root.find(node => node.type === 'button' && node.props['aria-label'] === 'inc.invoice.preset.next');
+const previewCalls = () => world.rpcs.filter(call => call.name === 'income_invoice_preview');
+
+function Page() {
+  const { exportButton, dialog: open } = useIncomeExportSection();
+  return createElement('div', null, exportButton, open);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  // Sunday 15.02.2026 at noon in Berlin: the last completed operating day is Saturday the 14th.
+  vi.setSystemTime(new Date('2026-02-15T11:00:00Z'));
+  world.rpcs = [];
+  world.answer = answer();
+  world.pdfs = [];
+  world.excels = [];
+  world.isAdmin = false;
+  world.scope = { companyId: 'company-1', kind: 'own', mayView: true };
+});
+
+describe('the dialog downloads whatever the preview shows', () => {
+  it('is open for a period Uber still corrects, a history in rebuild, a cut booking and a bare letterhead', async () => {
+    world.answer = answer({
+      latest_issuable_day: '2026-01-01', history: 'open', cut_rows: [{ start: '2026-01-30', end: '2026-02-03' }],
+      letterhead_complete: false, letterhead: { name: 'Muster Fahrdienst GmbH' }, next_number: null,
+      overlapping: [{ number: 7, period_start: '2026-02-02', period_end: '2026-02-08' }],
+    });
+    const tree = await render(dialog());
+    expect(pdfButton(tree).props.disabled).toBe(false);
+    expect(excelButton(tree).props.disabled).toBe(false);
+    expect(textOf(tree)).toContain('inc.export.hint.correctionWindow');
+    expect(textOf(tree)).toContain('inc.export.hint.historyOpen');
+    expect(textOf(tree)).toContain('inc.export.hint.cut({"from":"30.01.2026","to":"03.02.2026"})');
+    expect(textOf(tree)).toContain('inc.export.hint.letterheadIncomplete');
+    await press(pdfButton(tree));
+    await press(excelButton(tree));
+    expect(world.pdfs).toHaveLength(1);
+    expect(world.excels).toHaveLength(1);
+    expect(world.rpcs.map(call => call.name)).toEqual(['income_invoice_preview']);
+  });
+
+  it('is shut for a period with no Uber row, and says why', async () => {
+    world.answer = answer({ uber_rows: 0 });
+    const tree = await render(dialog());
+    expect(textOf(tree)).toContain('inc.invoice.block.noUberRows');
+    expect(pdfButton(tree).props.disabled).toBe(true);
+    expect(excelButton(tree).props.disabled).toBe(true);
+  });
+
+  it('draws no table and no download when the preview failed', async () => {
+    world.answer = { ok: false, reason: 'range_too_long' };
+    const tree = await render(dialog());
+    expect(tree.root.findAllByType('table')).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'inc.invoice.download.pdf')).toHaveLength(0);
+  });
+});
+
+describe('a running period', () => {
+  it('ends at the last completed day in the preview call and in the printed period', async () => {
+    const tree = await render(dialog());
+    await act(async () => { world.onKind?.('month'); });
+    await settle();
+    await press(stepForward(tree));
+    await settle();
+    const last = previewCalls().at(-1)!;
+    expect(last.args).toMatchObject({ p_from: '2026-02-01', p_to: '2026-02-14' });
+    expect(textOf(tree)).toContain('inc.export.hint.running');
+    expect(textOf(tree)).toContain('01.02.2026');
+    await press(pdfButton(tree));
+    expect(world.pdfs.at(-1)![1]).toEqual({ start: '2026-02-01', end: '2026-02-14' });
+  });
+
+  it('does not step past the running period', async () => {
+    const tree = await render(dialog());
+    await act(async () => { world.onKind?.('month'); });
+    await settle();
+    await press(stepForward(tree));
+    await settle();
+    expect(stepForward(tree).props.disabled).toBe(true);
+  });
+
+  it('starts on the last complete week', async () => {
+    await render(dialog());
+    expect(previewCalls()[0].args).toMatchObject({ p_from: '2026-02-02', p_to: '2026-02-08', p_split: 'weekly' });
+  });
+});
+
+describe('who sees the button', () => {
+  it('is drawn for a member who may view income, a support session included', async () => {
+    for (const kind of ['own', 'support']) {
+      world.scope = { companyId: 'company-1', kind, mayView: true };
+      const tree = await render(createElement(Page));
+      expect(buttonsLabelled(tree, 'inc.export.action')).toHaveLength(1);
+    }
+  });
+
+  it('is not drawn without the right to view income', async () => {
+    world.scope = { companyId: 'company-1', kind: 'own', mayView: false };
+    const tree = await render(createElement(Page));
+    expect(buttonsLabelled(tree, 'inc.export.action')).toHaveLength(0);
+  });
+
+  it('opens the dialog and issues no write', async () => {
+    const tree = await render(createElement(Page));
+    await press(buttonsLabelled(tree, 'inc.export.action')[0]);
+    expect(textOf(tree)).toContain('inc.export.dialog.title');
+    expect(world.rpcs.every(call => call.name === 'income_invoice_preview')).toBe(true);
+  });
+});

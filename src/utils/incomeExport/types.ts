@@ -1,9 +1,8 @@
-/** The shapes `20261224130000_income_invoices.sql` answers with, as the screen holds them. */
+/** The shapes `income_invoice_preview` answers with, as the screen holds them. */
 import type { DateRange, Letterhead } from '../periodExport/types';
 
 export type { DateRange };
 export type SplitMode = 'weekly' | 'single';
-export type InvoiceStatus = 'issued' | 'cancelled';
 
 /** The four stored figures of one line, in integer cents. */
 export interface InvoiceFigures {
@@ -13,7 +12,6 @@ export interface InvoiceFigures {
   aktionenCents: number;
 }
 
-
 export interface InvoiceSegment extends DateRange, InvoiceFigures {
   uberRows: number;
   handRowsExcluded: number;
@@ -22,10 +20,6 @@ export interface InvoiceSegment extends DateRange, InvoiceFigures {
 
 export type InvoiceLetterhead = Letterhead;
 
-export interface OverlappingInvoice extends DateRange {
-  number: number;
-}
-
 export interface InvoicePreview {
   segments: InvoiceSegment[];
   cutRows: DateRange[];
@@ -33,30 +27,9 @@ export interface InvoicePreview {
   uberRows: number;
   unmatchedRows: number;
   daysWithoutUber: string[];
-  overlapping: OverlappingInvoice[];
   completedDay: string;
   latestIssuableDay: string;
   issuableFrom: string;
   history: 'open' | 'waiting' | 'none';
   letterhead: InvoiceLetterhead;
-  letterheadComplete: boolean;
-  nextNumber: number | null;
-}
-
-export interface InvoiceRow extends InvoiceFigures, DateRange {
-  id: string;
-  number: number;
-  status: InvoiceStatus;
-  cancelReason: string | null;
-}
-
-/** One issued document with its rows: everything a re-print needs, frozen at issue. */
-export interface IssuedInvoice {
-  id: string;
-  periodFrom: string;
-  periodTo: string;
-  splitMode: SplitMode;
-  issuedAt: string;
-  letterhead: InvoiceLetterhead;
-  rows: InvoiceRow[];
 }

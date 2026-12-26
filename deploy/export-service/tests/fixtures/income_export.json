@@ -27,9 +27,9 @@
   "pageLabel": "Seite {page} / {pages}",
   "sheets": [
     {
-      "name": "Rechnung",
+      "name": "Umsatzübersicht",
       "layout": "table",
-      "title": "Rechnung",
+      "title": "Umsatzübersicht",
       "meta": [
         "Zeitraum: 05.01.2026 bis 25.01.2026"
       ],
@@ -69,7 +69,7 @@
           664.19
         ],
         [
-          "12.01.2026 bis 18.01.2026 (storniert)",
+          "12.01.2026 bis 18.01.2026",
           226.26,
           437.93,
           28,
@@ -89,13 +89,16 @@
         "label": "Summe",
         "cells": [
           null,
-          452.52,
-          875.86,
-          56,
-          931.86,
-          1328.38
+          678.78,
+          1313.79,
+          84,
+          1397.79,
+          1992.57
         ]
-      }
+      },
+      "notes": [
+        "Nicht enthalten: Buchung vom 02.01.2026 bis 06.01.2026, sie reicht über den Zeitraum hinaus."
+      ]
     }
   ]
 }
