@@ -26,6 +26,12 @@ function dayRange(days: readonly string[]): string {
   return last && last !== first ? `${formatDate(first)} – ${formatDate(last)}` : formatDate(first);
 }
 
+/** A note over several days says "period": nothing is simulated only on the days that hold real rides. */
+const realKeys = (dayCount: number) => {
+  const base = dayCount > 1 ? `${P}.realPeriod` : `${P}.real`;
+  return { one: `${base}.one`, other: `${base}.other` } as Parameters<ReturnType<typeof useTranslation>['tPlural']>[0];
+};
+
 const stands = (o: NoteObligation) => o.outcome === 'simulated' || o.outcome === 'real_rides' || o.outcome === 'typed_rides';
 
 function ObligationLine({ o }: { o: NoteObligation }) {
@@ -43,7 +49,7 @@ function ObligationLine({ o }: { o: NoteObligation }) {
       </div>
       {o.outcome === 'real_rides' ? (
         <>
-          <p>{tPlural({ one: `${P}.real.one`, other: `${P}.real.other` } as Parameters<typeof tPlural>[0], o.realRides)}</p>
+          <p>{tPlural(realKeys(o.days.length), o.realRides)}</p>
           <p className="text-fg-muted">{t(`${P}.real.next` as TranslationKey)}</p>
         </>
       ) : null}
@@ -51,7 +57,7 @@ function ObligationLine({ o }: { o: NoteObligation }) {
       {o.outcome === 'simulated' ? (
         <p>{t(`${P}.line.simulated` as TranslationKey, { plate: ltrFigureText(o.duty?.plate ?? '—') })}</p>
       ) : null}
-      {cause && o.cause ? (
+      {cause && o.cause && o.cause !== 'typed_rides_not_placed' ? (
         <>
           <p>{engineText(t, NOTE_OBLIGATION_CAUSE_TEXT[o.cause].text, cause.messageKey)}</p>
           <p className="text-fg-muted">{engineText(t, NOTE_OBLIGATION_CAUSE_TEXT[o.cause].nextStep, cause.nextStepKey)}</p>
