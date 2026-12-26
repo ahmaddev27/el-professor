@@ -25,6 +25,7 @@ import {
   type DriverPlanConfig,
 } from './driverMonthPlan';
 import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange, type PeriodDay } from './period';
+import type { NoteObligation } from './noteObligations';
 import { NOTE_RIDE_REASON_TEXT, notesWithout, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
 import { fnv1a, fnv1a32 } from './hash';
 import { createRng } from './rng';
@@ -253,6 +254,13 @@ export interface FullMonthInput {
    */
   noteRides?: readonly NoteRide[];
   /**
+   * The company's live links of must-include notes (`driver_note_trips`,
+   * `removed_at is null`): note id to the trip ids it links. A linked trip in
+   * `realTrips` decides the note's operating day (noteObligations.ts).
+   * Absent: no note is linked.
+   */
+  noteTripLinks?: ReadonlyMap<string, readonly string[]>;
+  /**
    * The fare tariff (`measureFareTariff`, from the company's real trips of the
    * month and the five before it). Absent: nobody read the trips, and the month
    * runs on `STANDARD_FARE_TARIFF` with the record saying so (`not_read`).
@@ -462,6 +470,8 @@ export interface FullMonthResult {
   constraintSummary: ConstraintLogSummary;
   /** The conflict rows appended to `constraints` (a blocked day with imported trips, a block beside an obligatory note). Not in `constraintSummary`. */
   constraintConflicts: number;
+  /** Every must-include note of the period and what became of it (noteObligations.ts), sorted by `compareObligations`. */
+  noteObligations: NoteObligation[];
   refusals: CapacityRefusal[];
   provenance: Provenance;
   /** Rules checked by reading the result back. Empty means every rule held. */
@@ -1399,6 +1409,8 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       constraints,
       constraintSummary: summariseConstraintLog(eventRows),
       constraintConflicts: conflicts.length,
+      // Contract placeholder (brief notes-in-simulated-book, section 2); the engine fills it.
+      noteObligations: [],
       refusals,
       provenance,
       violations: [
