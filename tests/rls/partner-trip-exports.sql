@@ -229,9 +229,17 @@ BEGIN
   r := _pte_send(_pte_co(), _pte_exported(u_fail, '2026-10-05'), _pte_exported(u_next, '2026-10-06'));
   PERFORM _pte_ok('a day that raises is failed', _pte_outcome(_pte_co(), u_fail) = 'failed', r::text);
   PERFORM _pte_ok('another day of the same page is written', _pte_outcome(_pte_co(), u_next) = 'written');
+  PERFORM _pte_ok('a failed day is counted and waits 55 minutes', EXISTS (
+    SELECT 1 FROM partner_trip_exports WHERE company_id = _pte_co() AND uber_trip_uuid = u_fail
+       AND attempts = 1 AND next_try_at > clock_timestamp()));
   DROP TRIGGER _pte_raise ON fahrtenbuch_trips;
   PERFORM _pte_call(_pte_co(), _pte_co('e'), _pte_after(_pte_co()), '[]'::jsonb);
-  PERFORM _pte_ok('a failed day is written by the next run', _pte_outcome(_pte_co(), u_fail) = 'written');
+  PERFORM _pte_ok('a failed day is not tried again before it is due', _pte_outcome(_pte_co(), u_fail) = 'failed'
+    AND _pte_trips(_pte_co(), u_fail) = 0);
+  UPDATE partner_trip_exports SET next_try_at = now() - interval '1 second'
+   WHERE company_id = _pte_co() AND uber_trip_uuid = u_fail;
+  PERFORM _pte_call(_pte_co(), _pte_co('e'), _pte_after(_pte_co()), '[]'::jsonb);
+  PERFORM _pte_ok('a failed day is written by the next run once it is due', _pte_outcome(_pte_co(), u_fail) = 'written');
 END $$;
 
 -- ─── one rule, one probe ─────────────────────────────────────────────────────
@@ -478,7 +486,8 @@ BEGIN
   PERFORM public.partner_trip_exports_fetch_failed(_pte_co(), 'partner_refused');
   RESET ROLE;
   PERFORM _pte_ok('a failed fetch records its code and leaves the cursor', EXISTS (
-    SELECT 1 FROM partner_trip_export_cursors WHERE company_id = _pte_co() AND last_error = 'partner_refused' AND last_seq = 1));
+    SELECT 1 FROM partner_trip_export_cursors WHERE company_id = _pte_co() AND last_error = 'partner_refused' AND last_seq = 1
+       AND last_error_at IS NOT NULL));
 
   PERFORM _pte_ok('all nine outcomes were reached',
     (SELECT count(DISTINCT outcome) FROM _pte_seen) = 9,
