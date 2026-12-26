@@ -97,6 +97,7 @@ const pdfButton = (tree: ReactTestRenderer) => buttonsLabelled(tree, 'inc.invoic
 const excelButton = (tree: ReactTestRenderer) => buttonsLabelled(tree, 'inc.invoice.download.excel')[0];
 const stepForward = (tree: ReactTestRenderer) =>
   tree.root.find(node => node.type === 'button' && node.props['aria-label'] === 'inc.invoice.preset.next');
+const last = <T>(items: T[]): T => items[items.length - 1];
 const previewCalls = () => world.rpcs.filter(call => call.name === 'income_invoice_preview');
 
 function Page() {
@@ -160,14 +161,14 @@ describe('a running period', () => {
     await settle();
     await press(stepForward(tree));
     await settle();
-    const last = previewCalls().at(-1)!;
-    expect(last.args).toMatchObject({ p_from: '2026-02-01', p_to: '2026-02-14' });
+    const lastCall = last(previewCalls());
+    expect(lastCall.args).toMatchObject({ p_from: '2026-02-01', p_to: '2026-02-14' });
     expect(textOf(tree)).toContain('inc.export.hint.running');
     expect(textOf(tree)).toContain('01.02.2026');
     await press(pdfButton(tree));
-    expect(world.pdfs.at(-1)![1]).toEqual({ start: '2026-02-01', end: '2026-02-14' });
+    expect(last(world.pdfs)[1]).toEqual({ start: '2026-02-01', end: '2026-02-14' });
     await press(excelButton(tree));
-    const [preview, printed, createdAt] = world.excels.at(-1)! as [InvoicePreview, { start: string; end: string }, Date];
+    const [preview, printed, createdAt] = last(world.excels) as [InvoicePreview, { start: string; end: string }, Date];
     const model = buildIncomeExportDocument(preview, printed, createdAt);
     expect(model.pdfFileName).toBe('Umsatzuebersicht_Muster_Fahrdienst_GmbH_2026-02-01_2026-02-14.pdf');
     expect(model.excelFileName).toBe('Umsatzuebersicht_Muster_Fahrdienst_GmbH_2026-02-01_2026-02-14.xlsx');
@@ -183,7 +184,7 @@ describe('a running period', () => {
     const tree = await render(dialog());
     await press(stepForward(tree));
     await settle();
-    expect(previewCalls().at(-1)!.args).toMatchObject({ p_from: '2026-02-09', p_to: '2026-02-14' });
+    expect(last(previewCalls()).args).toMatchObject({ p_from: '2026-02-09', p_to: '2026-02-14' });
     expect(pdfButton(tree).props.disabled).toBe(false);
     expect(excelButton(tree).props.disabled).toBe(false);
     await press(pdfButton(tree));
