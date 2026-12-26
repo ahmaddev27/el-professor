@@ -1,6 +1,6 @@
 import { useTranslation } from '../../contexts/LanguageContext';
-import { INCOME_INVOICE_SPLIT_LABEL_KEYS } from '../../utils/incomeInvoiceLabelKeys';
-import type { SplitMode } from '../../utils/incomeInvoice/types';
+import { INCOME_EXPORT_SPLIT_LABEL_KEYS } from '../../utils/incomeExportLabelKeys';
+import type { SplitMode } from '../../utils/incomeExport/types';
 import { Field, NativeSelect } from '../ui';
 
 const SPLITS: SplitMode[] = ['weekly', 'single'];
@@ -18,7 +18,7 @@ export default function SplitField({ value, disabled, onChange }: SplitFieldProp
     <Field label={t('inc.invoice.split.label')} className="sm:max-w-xs">
       <NativeSelect value={value} disabled={disabled} onChange={event => onChange(event.target.value as SplitMode)}>
         {SPLITS.map(option => (
-          <option key={option} value={option}>{t(INCOME_INVOICE_SPLIT_LABEL_KEYS[option])}</option>
+          <option key={option} value={option}>{t(INCOME_EXPORT_SPLIT_LABEL_KEYS[option])}</option>
         ))}
       </NativeSelect>
     </Field>

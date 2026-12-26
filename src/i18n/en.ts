@@ -8269,4 +8269,20 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'tripExport.notice.reason.retriesExhausted': 'Not written after 24 attempts – please check',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cashBook.export.button':               'Export for the accountant',
+  'cashBook.export.description':          'Every cash movement in the chosen period as PDF or Excel. The document is always in German.',
+  'cashBook.export.title':                'Cash book for the accountant',
+  'inc.export.action':                    'Export for the accountant',
+  'inc.export.block.future':              'No day of this period has been completed yet.',
+  'inc.export.dialog.description':        'Built from the company\'s imported daily Uber figures, without revenue entered by hand. Nothing is issued or numbered.',
+  'inc.export.dialog.title':              'Revenue overview for the accountant',
+  'inc.export.hint.correctionWindow':     'Uber is still correcting these days. The figures are final from {date}.',
+  'inc.export.hint.cut':                  'Not included: the booking from {from} to {to} reaches beyond the period.',
+  'inc.export.hint.historyOpen':          'The Uber history for this period is still being rebuilt; the figures may change.',
+  'inc.export.hint.letterheadIncomplete': 'The company name or address is missing in the settings and is not printed.',
+  'inc.export.hint.running':              'This period is still running. Only the days up to the last completed one are printed: {range}.',
+  'inc.export.split.single':              'One total for the period',
+  'inc.export.split.weekly':              'One row per week',
 };

@@ -32,7 +32,7 @@ This file holds what every change needs. The detail of each area is in `.claude/
 | trips exported from Reidey, the doorbell, `partner-intake` | `reidey-trips.md` |
 | drivers, cars, Reidey links, the driver delete guard | `drivers-cars-links.md` |
 | Uber earnings, the history rebuild, `income` | `uber-earnings.md` |
-| the Uber revenue invoice | `revenue-invoices.md` |
+| the Uber income export for the accountant (Umsatzübersicht, formerly the numbered Umsatzrechnung) | `revenue-invoices.md` |
 | the Abrechnung, handovers, Belege, the 04:00 rule | `abrechnung-receipts.md` |
 | salaries, the Gehaltsquittung, the Kassenbuch | `salary-cash-receipts.md` |
 | driver notes, protected trips, rides typed on a note | `driver-notes.md` |
