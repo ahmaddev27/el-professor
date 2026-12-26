@@ -40,8 +40,9 @@ function between(source: string, open: string, close: string): string {
   return source.slice(start, end + close.length);
 }
 
-describe('BargeldbestandPage asks which Belege were paid in cash', () => {
-  const source = read('pages/BargeldbestandPage.tsx');
+describe('The till read asks which Belege were paid in cash', () => {
+  // The read moved out of BargeldbestandPage into the loader the accountant's export shares.
+  const source = read('utils/cashBookExport/loadCashLedger.ts');
 
   /**
    * The rule: only `receipts.payment_method = 'bar'` left the till, which is
@@ -60,6 +61,7 @@ describe('BargeldbestandPage asks which Belege were paid in cash', () => {
 
   it('passes the receipt rows through cashBelegRows before counting them', () => {
     expect(source).toContain('cashBelegRows,');
+    expect(read('pages/BargeldbestandPage.tsx')).toContain('loadCashLedger({');
     expect(source).toContain('belegEntries(cashBelegRows(receiptRows), ledgerLabels)');
   });
 
