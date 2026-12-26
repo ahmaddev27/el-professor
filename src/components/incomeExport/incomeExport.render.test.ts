@@ -14,12 +14,16 @@ import type { InvoicePreview } from '../../utils/incomeExport/types';
 const world = vi.hoisted(() => ({
   rpcs: [] as { name: string; args: Record<string, unknown> }[],
   answer: {} as Record<string, unknown>,
+  answerFor: null as null | ((args: Record<string, unknown>) => unknown),
   pdfs: [] as unknown[][],
   excels: [] as unknown[][],
   isAdmin: false,
   scope: { companyId: 'company-1', kind: 'own' as string, mayView: true },
   onKind: null as null | ((kind: string) => void),
   gate: null as null | Promise<void>,
+  /** An answer held back per `p_from`, to make an older request arrive last. */
+  fileGate: null as null | Promise<void>,
+  holds: {} as Record<string, Promise<void>>,
   hideClose: false,
   translation: {
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}(${JSON.stringify(vars)})` : key),
@@ -32,12 +36,13 @@ vi.mock('../../lib/supabase', () => ({
   supabase: {
     rpc: (name: string, args: Record<string, unknown>) => {
       world.rpcs.push({ name, args });
-      return Promise.resolve(world.gate).then(() => ({ data: world.answer, error: null }));
+      const held = world.holds[String(args.p_from)] ?? world.gate;
+      return Promise.resolve(held).then(() => ({ data: world.answerFor ? world.answerFor(args) : world.answer, error: null }));
     },
   },
 }));
 vi.mock('./downloads', () => ({
-  downloadPdf: async (...args: unknown[]) => { world.pdfs.push(args); return []; },
+  downloadPdf: async (...args: unknown[]) => { world.pdfs.push(args); await world.fileGate; return []; },
   downloadExcel: (...args: unknown[]) => { world.excels.push(args); },
 }));
 vi.mock('../../contexts/LanguageContext', () => ({ useTranslation: () => world.translation }));
@@ -117,6 +122,9 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-02-15T11:00:00Z'));
   world.rpcs = [];
   world.gate = null;
+  world.holds = {};
+  world.fileGate = null;
+  world.answerFor = null;
   world.answer = answer();
   world.pdfs = [];
   world.excels = [];
@@ -225,19 +233,70 @@ describe('a running period', () => {
   });
 });
 
-describe('while the preview or a file is under way', () => {
-  it('turns the picker, the split and every way of closing off until the answer is in', async () => {
+describe('while the preview is read, the fields stay free', () => {
+  const dateInputs = (tree: ReactTestRenderer) => tree.root.findAll(node => node.type === 'input' && node.props.type === 'date');
+
+  it('keeps the arrows and the split enabled and the close button reachable while the preview loads', async () => {
     let release!: () => void;
     world.gate = new Promise<void>(resolve => { release = resolve; });
     const tree = await render(dialog());
-    expect(world.hideClose).toBe(true);
-    expect(stepForward(tree).props.disabled).toBe(true);
-    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBe(true);
-    await act(async () => { release(); });
-    await settle();
     expect(world.hideClose).toBe(false);
     expect(stepForward(tree).props.disabled).toBe(false);
-    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBe(false);
+    expect(tree.root.findAll(node => node.type === 'select' || (node.type === 'input' && node.props.type === 'radio'))
+      .every(node => !node.props.disabled)).toBe(true);
+    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBeFalsy();
+    await act(async () => { release(); });
+    await settle();
+  });
+
+  it('keeps the very same, enabled date field after a change, so focus is not lost', async () => {
+    // react-test-renderer has no focus; a focused field is lost when it is unmounted or replaced, so the same instance
+    // before and after, and never disabled while the preview loads, is the check.
+    const hold = new Promise<void>(() => {});
+    const tree = await render(dialog());
+    await act(async () => { world.onKind?.('custom'); });
+    await settle();
+    const [from] = dateInputs(tree);
+    world.holds['2026-02-03'] = hold;
+    await act(async () => { from.props.onChange({ target: { value: '2026-02-03' } }); });
+    const [after] = dateInputs(tree);
+    expect(after).toBe(from);
+    expect(after.props.disabled).toBe(false);
+    expect(textOf(tree)).not.toContain('inc.export.hint.ready');
+  });
+
+  it('shows the answer of the last of two quick changes, whatever order the answers arrive in', async () => {
+    const tree = await render(dialog());
+    await act(async () => { world.onKind?.('custom'); });
+    await settle();
+    let release!: () => void;
+    world.holds['2026-02-03'] = new Promise<void>(resolve => { release = resolve; });
+    world.answerFor = args => answer({
+      segments: [{ start: args.p_from, end: '2026-02-08', ...FIGURES, uber_rows: 20, hand_rows_excluded: 0, days_without_uber: 0 }],
+    });
+    const [from] = dateInputs(tree);
+    await act(async () => { from.props.onChange({ target: { value: '2026-02-03' } }); });
+    await act(async () => { dateInputs(tree)[0].props.onChange({ target: { value: '2026-02-04' } }); });
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+    expect(textOf(tree)).toContain('04.02.2026');
+    expect(textOf(tree)).not.toContain('03.02.2026');
+  });
+
+  it('turns the picker off while a file is made, and closing stays possible', async () => {
+    let release!: () => void;
+    world.fileGate = new Promise<void>(resolve => { release = resolve; });
+    const tree = await render(dialog());
+    await act(async () => { void pdfButton(tree).props.onClick({}); });
+    await settle();
+    expect(stepForward(tree).props.disabled).toBe(true);
+    expect(pdfButton(tree).props.disabled).toBe(true);
+    expect(world.hideClose).toBe(false);
+    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBeFalsy();
+    await act(async () => { release(); });
+    await settle();
+    expect(stepForward(tree).props.disabled).toBe(false);
   });
 });
 

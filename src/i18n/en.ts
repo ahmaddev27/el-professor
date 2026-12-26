@@ -8246,4 +8246,8 @@ export const en: PartialDictionary = {
   'inc.export.warn.handExcluded.other':    '{count} hand-typed entries ({amount}) are not included.',
   'inc.export.warn.unmatched.one':         '{count} Uber entry without an assigned driver is included.',
   'inc.export.warn.unmatched.other':       '{count} Uber entries without an assigned driver are included.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cashBook.export.block.future': 'This period starts after today.',
+  'cashBook.export.hint.running': 'This period is still running. It is printed up to today: {range}.',
 };

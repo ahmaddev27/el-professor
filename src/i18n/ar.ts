@@ -7809,4 +7809,6 @@ export const ar: PartialDictionary = {
   'inc.export.warn.handExcluded.other': 'الإدخالات اليدوية ({count}) بمبلغ ({amount}) غير مشمولة.',
   'inc.export.warn.unmatched.one': 'يشمل {count} إدخال Uber بدون سائق مرتبط.',
   'inc.export.warn.unmatched.other': 'تشمل {count} من إدخالات Uber بدون سائق مرتبط.',
+  'cashBook.export.block.future': 'هذه الفترة تبدأ بعد اليوم.',
+  'cashBook.export.hint.running': 'الفترة ما زالت جارية. تتم الطباعة حتى اليوم: {range}.',
 };

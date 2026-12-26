@@ -172,7 +172,6 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   'src/components/DriverModal.tsx':                        'fahrer',
   'src/components/FixedCostsManagement.tsx':               'fixkosten',
   'src/components/IncomeManagement.tsx':                   'umsaetze',
-  'src/lib/incomeInvoiceClient.ts':                        'umsaetze',
   'src/components/UberEarningsImportModal.tsx':            'umsaetze',
   'src/components/SalariesManagement.tsx':                 'salaries',
   'src/components/SalaryDetailsModal.tsx':                 'salaries',

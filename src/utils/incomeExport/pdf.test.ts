@@ -82,7 +82,9 @@ describe('the Umsatzübersicht PDF', () => {
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(9.5);
-    const endMm = (Number(at![1]) * 25.4) / 72 + pdf.getTextWidth(model.rows[0].cells[5]);
+    // The frame folds every run of white space (a no-break space included) to one space before it draws and aligns.
+    const drawn = model.rows[0].cells[5].replace(/\s+/g, ' ').trim();
+    const endMm = (Number(at![1]) * 25.4) / 72 + pdf.getTextWidth(drawn);
     expect(Math.abs(endMm - (CONTENT_W + 10 - PAD))).toBeLessThan(0.3);
   });
 

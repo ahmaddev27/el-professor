@@ -8320,4 +8320,8 @@ export const de = {
   'inc.export.warn.handExcluded.other':    '{count} von Hand erfasste Einträge ({amount}) sind nicht enthalten.',
   'inc.export.warn.unmatched.one':         '{count} Uber-Eintrag ohne zugeordneten Fahrer ist enthalten.',
   'inc.export.warn.unmatched.other':       '{count} Uber-Einträge ohne zugeordneten Fahrer sind enthalten.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cashBook.export.block.future': 'Der Zeitraum beginnt erst nach dem heutigen Tag.',
+  'cashBook.export.hint.running': 'Der Zeitraum läuft noch. Gedruckt wird bis heute: {range}.',
 } as const;

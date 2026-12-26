@@ -45,7 +45,8 @@ vi.mock('../ui', async importOriginal => {
       Object.assign(world.dialog, { hideClose: !!hideClose, escape: onEscapeKeyDown ?? null, outside: onInteractOutside ?? null });
       return createElement('div', null, children as never);
     },
-    DialogHeader: pass, DialogFooter: pass, DialogTitle: pass, DialogDescription: pass,
+    DialogFooter: ({ children }: { children?: unknown }) => createElement('div', { 'data-footer': true }, children as never),
+    DialogHeader: pass, DialogTitle: pass, DialogDescription: pass,
     Tabs: ({ onValueChange, children }: { onValueChange: (kind: string) => void; children?: unknown }) => {
       world.onKind = onValueChange;
       return createElement('div', null, children as never);
@@ -120,7 +121,11 @@ describe('the Kassenbuch export for the accountant', () => {
 });
 
 describe('a running period', () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-18T12:00:00+01:00') }));
+  // world.files is emptied here: a name left by an earlier test is not this test's file.
+  beforeEach(() => {
+    Object.assign(world, { files: [], pdfs: 0, workbooks: 0 });
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-18T12:00:00+01:00') });
+  });
   afterEach(() => vi.useRealTimers());
   const forward = (tree: ReactTestRenderer) =>
     tree.root.find(node => node.type === 'button' && node.props['aria-label'] === 'inc.invoice.preset.next');
@@ -128,8 +133,8 @@ describe('a running period', () => {
   it('prints the running week up to today and says so', async () => {
     const tree = await open();
     await press(forward(tree));
-    expect(textOf(tree)).toContain('inc.export.hint.running');
-    expect(textOf(tree)).toMatch(/inc\.export\.hint\.running\(.*16\.11\.2026 – 18\.11\.2026/);
+    expect(textOf(tree)).toContain('cashBook.export.hint.running');
+    expect(textOf(tree)).toMatch(/cashBook\.export\.hint\.running\(.*16\.11\.2026 – 18\.11\.2026/);
     expect(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0].props.disabled).toBe(false);
     await press(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0]);
     expect(world.files[0]).toMatch(/16\.11\.2026_18\.11\.2026\.pdf$/);
@@ -139,7 +144,7 @@ describe('a running period', () => {
     const tree = await open();
     await act(async () => { world.onKind?.('month'); });
     await press(forward(tree));
-    expect(textOf(tree)).toMatch(/inc\.export\.hint\.running\(.*01\.11\.2026 – 18\.11\.2026/);
+    expect(textOf(tree)).toMatch(/cashBook\.export\.hint\.running\(.*01\.11\.2026 – 18\.11\.2026/);
     expect(buttonsLabelled(tree, 'inc.invoice.download.excel')[0].props.disabled).toBe(false);
     await press(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0]);
     expect(world.files[0]).toMatch(/01\.11\.2026_18\.11\.2026\.pdf$/);
@@ -151,38 +156,41 @@ describe('a running period', () => {
     const inputs = tree.root.findAll(node => node.type === 'input');
     await act(async () => { inputs[0].props.onChange({ target: { value: '2026-11-19' } }); });
     await act(async () => { inputs[1].props.onChange({ target: { value: '2026-11-25' } }); });
-    expect(textOf(tree)).toContain('inc.export.block.future');
+    expect(textOf(tree)).toContain('cashBook.export.block.future');
     expect(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0].props.disabled).toBe(true);
-    expect(textOf(tree)).not.toContain('inc.export.hint.running');
+    expect(textOf(tree)).not.toContain('cashBook.export.hint.running');
   });
 });
 
 describe('while the document is made', () => {
-  it('turns the buttons, the picker and every way of closing off', async () => {
+  const footerButtons = (tree: ReactTestRenderer, label: string) =>
+    tree.root.findByProps({ 'data-footer': true }).findAll(node => node.type === 'button' && node.children.join('').includes(label));
+
+  it('stands the buttons in the footer beside "close"', async () => {
+    const tree = await open();
+    expect(footerButtons(tree, 'inc.invoice.download.pdf')).toHaveLength(1);
+    expect(footerButtons(tree, 'inc.invoice.download.excel')).toHaveLength(1);
+    expect(footerButtons(tree, 'common.close')).toHaveLength(1);
+  });
+
+  it('turns the buttons and the picker off but never closing', async () => {
     let release!: () => void;
     world.gate = new Promise<void>(resolve => { release = resolve; });
     const tree = await open();
-    const closed = vi.fn();
-    expect(world.dialog.hideClose).toBe(false);
     await act(async () => { void buttonsLabelled(tree, 'inc.invoice.download.excel')[0].props.onClick({}); });
     await settle();
     expect(buttonsLabelled(tree, 'inc.invoice.download.pdf')[0].props.disabled).toBe(true);
     expect(buttonsLabelled(tree, 'inc.invoice.download.excel')[0].props.disabled).toBe(true);
     expect(tree.root.find(node => node.type === 'button' && node.props['aria-label'] === 'inc.invoice.preset.next').props.disabled).toBe(true);
-    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBe(true);
-    expect(world.dialog.hideClose).toBe(true);
-    for (const guard of [world.dialog.escape, world.dialog.outside]) {
-      const event = { preventDefault: closed };
-      guard?.(event);
-    }
-    expect(closed).toHaveBeenCalledTimes(2);
+    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBeFalsy();
+    expect(world.dialog.hideClose).toBe(false);
+    expect(world.dialog.escape).toBeNull();
+    expect(world.dialog.outside).toBeNull();
     await act(async () => { world.dialog.onOpenChange?.(false); });
-    expect(buttonsLabelled(tree, 'common.close')).toHaveLength(1);
+    expect(buttonsLabelled(tree, 'common.close')).toHaveLength(0);
     release();
     await settle();
     world.gate = null;
-    expect(buttonsLabelled(tree, 'common.close')[0].props.disabled).toBe(false);
-    expect(world.dialog.hideClose).toBe(false);
   });
 
   it('is off, with the page sentence, when the payouts leave scope while it is open', async () => {

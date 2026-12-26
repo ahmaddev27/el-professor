@@ -32,7 +32,7 @@ const PROBLEM_KEYS: Record<ExportRangeProblem, TranslationKey> = {
   incomplete: 'inc.invoice.block.incomplete',
   order: 'inc.invoice.block.order',
   too_long: 'inc.invoice.block.rangeTooLong',
-  future: 'inc.export.block.future',
+  future: 'cashBook.export.block.future',
 };
 
 /** Today in the product's own zone, `YYYY-MM-DD`: the Kassenbuch has no correction window, so today is allowed. */
@@ -108,15 +108,16 @@ export default function CashBookExportDialog({ companyId, ledgerInScope, onClose
     <PeriodExportDialog
       title={t('cashBook.export.title')}
       description={t('cashBook.export.description')}
-      busy={busy}
       onClose={onClose}
+      actions={(
+        <ExportButtons disabled={!!problem || !ledgerInScope} makePdf={makePdf} makeExcel={makeExcel} onBusyChange={setBusy} />
+      )}
     >
       <PeriodPicker period={period} latest={latest} disabled={busy} onChange={setPeriod} />
-      {cut && !problem ? <Alert tone="neutral">{t('inc.export.hint.running', { range: ltrFigureText(rangeText(printed)) })}</Alert> : null}
+      {cut && !problem ? <Alert tone="neutral">{t('cashBook.export.hint.running', { range: ltrFigureText(rangeText(printed)) })}</Alert> : null}
       {problem ? <Alert tone="critical">{t(PROBLEM_KEYS[problem])}</Alert> : null}
       {!ledgerInScope ? <Alert tone="caution">{t('bargeld.ledgerUnavailable')}</Alert> : null}
       {failed ? <Alert tone="critical">{t('bargeld.loadFailed')}</Alert> : null}
-      <ExportButtons disabled={!!problem || !ledgerInScope} makePdf={makePdf} makeExcel={makeExcel} onBusyChange={setBusy} />
     </PeriodExportDialog>
   );
 }

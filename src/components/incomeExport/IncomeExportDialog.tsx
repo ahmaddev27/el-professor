@@ -32,14 +32,13 @@ export default function IncomeExportDialog({ isAdmin, onClose }: IncomeExportDia
   const draft = useExportDraft();
   const { state, period, problem } = draft;
   const [fileBusy, setFileBusy] = useState(false);
-  // The preview read counts as work in flight, like a file being made.
-  const busy = fileBusy || state.step === 'loading';
+  // Only a file being made locks the picker: a preview is read at every change, and the draft's request id drops an old answer.
+  const busy = fileBusy;
 
   return (
     <PeriodExportDialog
       title={t('inc.export.dialog.title')}
       description={t('inc.export.dialog.description')}
-      busy={busy}
       onClose={onClose}
       actions={state.step === 'ready' ? (
         <ExportButtons
