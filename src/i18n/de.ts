@@ -8343,4 +8343,20 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'tripExport.notice.reason.retriesExhausted': 'Nach 24 Versuchen nicht geschrieben – bitte prüfen',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'cashBook.export.button':               'Export für den Steuerberater',
+  'cashBook.export.description':          'Alle Bewegungen der Kasse im gewählten Zeitraum als PDF oder Excel. Das Dokument ist immer auf Deutsch.',
+  'cashBook.export.title':                'Kassenbuch für den Steuerberater',
+  'inc.export.action':                    'Export für den Steuerberater',
+  'inc.export.block.future':              'In diesem Zeitraum ist noch kein Tag abgeschlossen.',
+  'inc.export.dialog.description':        'Aus den importierten Uber-Tageswerten der Firma, ohne von Hand erfasste Umsätze. Es wird nichts ausgestellt und nichts nummeriert.',
+  'inc.export.dialog.title':              'Umsatzübersicht für den Steuerberater',
+  'inc.export.hint.correctionWindow':     'Uber korrigiert diese Tage noch. Die Zahlen sind ab {date} endgültig.',
+  'inc.export.hint.cut':                  'Nicht enthalten: Buchung vom {from} bis {to}, sie reicht über den Zeitraum hinaus.',
+  'inc.export.hint.historyOpen':          'Die Uber-Historie für diesen Zeitraum wird noch neu aufgebaut; die Zahlen können sich ändern.',
+  'inc.export.hint.letterheadIncomplete': 'Firmenname oder Anschrift fehlen in den Einstellungen und werden nicht gedruckt.',
+  'inc.export.hint.running':              'Der Zeitraum läuft noch. Gedruckt wird nur bis zum letzten abgeschlossenen Tag: {range}.',
+  'inc.export.split.single':              'Eine Summe für den Zeitraum',
+  'inc.export.split.weekly':              'Eine Zeile je Woche',
 } as const;
