@@ -5,6 +5,7 @@
  */
 import { formatDate } from '../../components/ui/format';
 import { deriveColumns } from './columns';
+import { distinctRanges } from './period';
 import type { DateRange, InvoicePreview } from './types';
 
 export interface PreviewNote<Kind> {
@@ -24,7 +25,7 @@ export type HintKind =
 /** `handAmountCents` is the excluded fare and promotion, for the screen to format. */
 export function previewHints(preview: InvoicePreview, printed: DateRange): PreviewNote<HintKind>[] {
   const hints: (PreviewNote<HintKind> | null)[] = [
-    ...preview.cutRows.map(row => ({
+    ...distinctRanges(preview.cutRows).map(row => ({
       kind: 'cut' as const, vars: { from: formatDate(row.start), to: formatDate(row.end) },
     })),
     printed.end > preview.latestIssuableDay

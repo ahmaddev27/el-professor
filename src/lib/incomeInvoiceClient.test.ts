@@ -21,6 +21,10 @@ describe('reading an RPC answer', () => {
       .toEqual({ ok: false, reason: 'unexpected' });
   });
 
+  it('answers unexpected when an ok answer cannot be read, instead of throwing', () => {
+    expect(readAnswer({ ok: true }, null, parsePreview)).toEqual({ ok: false, reason: 'unexpected' });
+  });
+
   it('reads a preview and ignores what the export no longer uses', () => {
     const figures = { bargeld_cents: 1, umsatz_cents: 2, trinkgeld_cents: 3, aktionen_cents: 4 };
     const preview = parsePreview({

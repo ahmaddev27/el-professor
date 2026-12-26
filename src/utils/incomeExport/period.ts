@@ -30,6 +30,17 @@ export function exportRangeProblem(range: DateRange, completed: string): ExportR
   return range.start > completed ? 'future' : null;
 }
 
+/** Several drivers may hold a booking with the same dates; the document names each stretch once. */
+export function distinctRanges(ranges: DateRange[]): DateRange[] {
+  const seen = new Set<string>();
+  return ranges.filter(({ start, end }) => {
+    const key = `${start}|${end}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export interface PrintedRange {
   range: DateRange;
   /** The chosen end lay after the last completed day and was cut back to it. */
@@ -38,5 +49,6 @@ export interface PrintedRange {
 
 /** The range the preview is asked for, the document prints and the file name carries. */
 export function printedRange(range: DateRange, completed: string): PrintedRange {
+  if (range.start > completed) return { range, cut: false };
   return range.end > completed ? { range: { start: range.start, end: completed }, cut: true } : { range, cut: false };
 }

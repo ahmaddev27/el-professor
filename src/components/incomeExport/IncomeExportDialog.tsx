@@ -52,7 +52,7 @@ export default function IncomeExportDialog({ isAdmin, onClose }: IncomeExportDia
         period={period} latest={draft.latest} stepLimit={draft.stepLimit} disabled={false} onChange={draft.change}
         extra={<SplitField value={period.split} disabled={false} onChange={split => draft.change({ ...period, split })} />}
       />
-      {draft.cut && !problem ? <Alert tone="neutral">{t('inc.export.hint.running', { range: ltrFigureText(rangeText(draftRange(draft))) })}</Alert> : null}
+      {draft.cut && !problem ? <Alert tone="neutral">{t('inc.export.hint.running', { range: ltrFigureText(rangeText(draft.printed)) })}</Alert> : null}
       {problem ? <Alert tone="critical">{t(PROBLEM_KEYS[problem])}</Alert> : null}
       {state.step === 'loading' ? <Skeleton className="h-24 w-full" /> : null}
       {state.step === 'failed' ? (
@@ -69,6 +69,3 @@ export default function IncomeExportDialog({ isAdmin, onClose }: IncomeExportDia
     </PeriodExportDialog>
   );
 }
-
-const draftRange = (draft: ReturnType<typeof useExportDraft>) =>
-  draft.state.step === 'ready' ? draft.state.printed : draft.period.range;

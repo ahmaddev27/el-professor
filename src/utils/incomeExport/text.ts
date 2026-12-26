@@ -20,4 +20,4 @@ export { periodLine, periodText } from '../periodExport/text';
 
 /** A booked stretch that reaches over the period's edge is in no sum; the document says so. */
 export const cutRowNote = (from: string, to: string): string =>
-  `Nicht enthalten: Buchung vom ${from} bis ${to}, sie reicht über den Zeitraum hinaus.`;
+  `Nicht enthalten: Buchungen vom ${from} bis ${to}, sie reichen über den Zeitraum hinaus.`;

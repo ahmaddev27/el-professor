@@ -11,14 +11,16 @@ const BLOCK_KEYS: Record<BlockKind, TranslationKey> = {
   noUberRows: 'inc.invoice.block.noUberRows',
 };
 
-const HINT_KEYS: Record<HintKind, TranslationKey> = {
-  cut: 'inc.export.hint.cut',
+type Plural = { one: TranslationKey; other: TranslationKey };
+
+const HINT_KEYS: Record<HintKind, TranslationKey | Plural> = {
+  cut: 'inc.export.hint.cutStretch',
   correctionWindow: 'inc.export.hint.correctionWindow',
   historyOpen: 'inc.export.hint.historyOpen',
   historyWaiting: 'inc.invoice.warn.historyWaiting',
-  daysWithoutUber: 'inc.invoice.warn.daysWithoutUber',
-  handExcluded: 'inc.invoice.warn.handExcluded',
-  unmatched: 'inc.invoice.warn.unmatched',
+  daysWithoutUber: { one: 'inc.export.warn.daysWithoutUber.one', other: 'inc.export.warn.daysWithoutUber.other' },
+  handExcluded: { one: 'inc.export.warn.handExcluded.one', other: 'inc.export.warn.handExcluded.other' },
+  unmatched: { one: 'inc.export.warn.unmatched.one', other: 'inc.export.warn.unmatched.other' },
   negativeTransfer: 'inc.invoice.warn.negativeTransfer',
   letterheadIncomplete: 'inc.export.hint.letterheadIncomplete',
 };
@@ -36,14 +38,19 @@ const withAmount = (vars?: Record<string, string | number>) =>
 
 /** What stops the download (one thing), then everything worth a look. Hints never stop anyone. */
 export default function PreviewNotes({ preview, printed, isAdmin }: PreviewNotesProps) {
-  const { t } = useTranslation();
+  const { t, tPlural } = useTranslation();
+  const hintText = (kind: HintKind, vars?: Record<string, string | number>): string => {
+    const key = HINT_KEYS[kind];
+    const filled = withAmount(vars);
+    return typeof key === 'string' ? t(key, filled) : tPlural(key, Number(vars?.count), filled);
+  };
   return (
     <div className="grid grid-cols-1 gap-2">
       {previewBlocks(preview).map(block => (
         <Alert key={block.kind} tone="critical">{t(BLOCK_KEYS[block.kind])}</Alert>
       ))}
       {previewHints(preview, printed).map((hint, index) => (
-        <Alert key={`${hint.kind}-${index}`} tone="caution">{t(HINT_KEYS[hint.kind], withAmount(hint.vars))}</Alert>
+        <Alert key={`${hint.kind}-${index}`} tone="caution">{hintText(hint.kind, hint.vars)}</Alert>
       ))}
       <Letterhead head={preview.letterhead} isAdmin={isAdmin} />
     </div>

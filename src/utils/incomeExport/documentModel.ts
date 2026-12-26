@@ -6,6 +6,7 @@
  */
 import { formatDate, formatEuroCents } from '../../components/ui/format';
 import { deriveColumns, sumFigures, type InvoiceColumns } from './columns';
+import { distinctRanges } from './period';
 import * as text from './text';
 import { exportExcelName, exportPdfName } from './fileName';
 import { letterheadLines } from '../periodExport/letterhead';
@@ -60,7 +61,7 @@ export function buildIncomeExportDocument(
     }),
     totals: totalsCents.map(formatEuroCents),
     totalsCents,
-    notes: preview.cutRows.map(row => text.cutRowNote(formatDate(row.start), formatDate(row.end))),
+    notes: distinctRanges(preview.cutRows).map(row => text.cutRowNote(formatDate(row.start), formatDate(row.end))),
     createdAt,
     pdfFileName: exportPdfName(company, printed.start, printed.end),
     excelFileName: exportExcelName(company, printed.start, printed.end),

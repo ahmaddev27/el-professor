@@ -15,7 +15,7 @@ export type InvoiceResult<T> = { ok: true; value: T } | { ok: false; reason: Fai
 export const EXPORT_ERROR_KEYS: Record<FailureReason, TranslationKey> = {
   not_authorized: 'inc.invoice.error.notAuthorized',
   range_too_long: 'inc.invoice.block.rangeTooLong',
-  no_response: 'inc.invoice.error.noResponse',
+  no_response: 'inc.export.error.noResponse',
   unexpected: 'inc.invoice.error.unknown',
 };
 
@@ -40,7 +40,9 @@ export function readAnswer<T>(
   if (error) return { ok: false, reason: reasonOfError(error) };
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, reason: 'unexpected' };
   const answer = data as Json;
-  if (answer.ok === true) return { ok: true, value: parse(answer) };
+  if (answer.ok === true) {
+    try { return { ok: true, value: parse(answer) }; } catch { return { ok: false, reason: 'unexpected' }; }
+  }
   return { ok: false, reason: isReason(answer.reason) ? answer.reason : 'unexpected' };
 }
 

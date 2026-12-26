@@ -1,5 +1,5 @@
 /** The period a dialog is on and the read-only preview of what will be printed. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { previewInvoice, type FailureReason } from '../../lib/incomeInvoiceClient';
 import { completedDay, exportRangeProblem, printedRange, runningDay, type ExportRangeProblem } from '../../utils/incomeExport/period';
 import { previewBlocks } from '../../utils/incomeExport/previewState';
@@ -28,25 +28,27 @@ export function useExportDraft() {
   const { range, cut } = printedRange(period.range, completed);
   const { start, end } = range;
 
-  const reload = useCallback(async (isCurrent: () => boolean = () => true) => {
+  const requestId = useRef(0);
+
+  const reload = useCallback(async () => {
+    const id = ++requestId.current;
     if (problem) { setState({ step: 'idle' }); return; }
     setState({ step: 'loading' });
     const result = await previewInvoice(start, end, period.split);
-    if (!isCurrent()) return;
+    if (id !== requestId.current) return;
     setState(result.ok
       ? { step: 'ready', preview: result.value, printed: { start, end } }
       : { step: 'failed', reason: result.reason });
   }, [start, end, period.split, problem]);
 
   useEffect(() => {
-    let current = true;
-    void reload(() => current);
-    return () => { current = false; };
+    void reload();
+    return () => { requestId.current += 1; };
   }, [reload]);
 
   const canDownload = state.step === 'ready' && previewBlocks(state.preview).length === 0;
   return {
-    period, change: setPeriod, problem, state, reload, canDownload, cut,
+    period, change: setPeriod, problem, state, reload, canDownload, cut, printed: range,
     latest: completed, stepLimit: runningDay(now), createdAt: now,
   };
 }
