@@ -44,6 +44,7 @@ Python 3 standard library only.
 
 import fcntl
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -132,6 +133,8 @@ def read_env_file(path):
             text = handle.read()
     except OSError:
         raise Refused('env_missing')
+    except UnicodeDecodeError:
+        raise Refused('env_unreadable')
     values = {}
     for line in text.split('\n'):
         if line.startswith('#') or '=' not in line:
@@ -458,13 +461,20 @@ class Run:
             with self.opener.open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
                 status = response.status
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
+                # What the reply declared and did not send: read(n) answers a body cut short
+                # quietly, so a cut reply that is still whole JSON would pass for an answer.
+                missing = response.length
         except urllib.error.HTTPError as error:
             error.close()
             raise CallFailed('http_%d' % error.code)
-        except (urllib.error.URLError, OSError, ValueError):
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+            # HTTPException: a reply cut inside a chunk (IncompleteRead), or not HTTP at all
+            # (BadStatusLine). It is neither an OSError nor a ValueError.
             raise CallFailed('unreachable')
         if status != 200 or len(raw) > MAX_RESPONSE_BYTES:
             raise CallFailed('http_%d' % status if status != 200 else 'too_large')
+        if missing:
+            raise CallFailed('incomplete')
         try:
             answer = json.loads(raw.decode('utf-8'), parse_constant=_refuse_constant)
         except ValueError:
@@ -576,11 +586,14 @@ class Run:
             self.log(**fields)
             return None
         labels = answer['labels']
+        # The fresh progress first: a run stopped between the two writes leaves a state at
+        # batch 0 with no list, which asks for the list again. The other order left the old
+        # batch index beside the new list, and the new list's first batches were never asked.
         city.forget()
-        city.save_labels(answer['found'], labels)
         progress.clear()
         progress.update(fresh_progress())
         city.save_progress(progress)
+        city.save_labels(answer['found'], labels)
         self.log(city=city.tag, step='pool', found=answer['found'], labels=len(labels))
         return labels
 

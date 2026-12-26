@@ -49,7 +49,7 @@ export interface PrewarmStepDeps {
   readonly log: (entry: Record<string, unknown>) => void;
 }
 
-export type GeocodeRefusal = 'cache_off' | 'too_many' | 'invalid_batch' | 'store_failed' | 'geocoder_failed';
+type GeocodeRefusal = 'cache_off' | 'too_many' | 'invalid_batch' | 'store_failed' | 'geocoder_failed';
 
 export type GeocodeBatchAnswer =
   | {

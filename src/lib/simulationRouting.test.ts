@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RouteBatchAnswer } from '../../supabase/functions/_shared/travel-route-core';
 import { haversineKm } from '../utils/simulatedRides/geo';
 import { pointKey } from '../utils/simulatedRides/travelModel';
-import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
+import { expandWithNeighbours, poolWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
 import { OVERPASS_URL, buildOverpassPool, readCachedOverpassPool, writeCachedOverpassPool, type StreamFetchLike } from '../utils/simulatedRides/overpassPool';
 import { firstLabelsInOrder, orderForVerification, streamChunks } from '../../supabase/functions/_shared/sim-address-order';
 import { createMemoryMatrixStore } from './matrixStore';
@@ -654,7 +654,7 @@ describe('the pre-warmer prepares exactly the labels the page asks about (26.12.
       : new Response(JSON.stringify([{ lat: '51.12', lon: '7.05', boundingbox: ['51.0', '51.3', '6.9', '7.2'] }])));
     // The page: the Overpass pool, its neighbours, then prepareRouting from the first rung on.
     const raw = await buildOverpassPool(PLACE, { fetchFn });
-    const pool = expandWithNeighbours(raw.addresses);
+    const pool = poolWithNeighbours(raw).addresses;
     const s = setup({ pool });
     const g = recordingGeocoder(new Map(raw.addresses.map(a => [a.label, { lat: a.lat, lon: a.lon }])));
     const deps = (): RoutingDeps => ({ ...s.deps(), geocoder: g.geocoder });

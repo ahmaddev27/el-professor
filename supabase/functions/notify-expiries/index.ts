@@ -40,7 +40,7 @@
  * exported in Reidey and applies them to the Fahrtenbuch
  * (`_shared/trip-exports-delivery.ts`), with the same sealed token and the same
  * two variables as the earnings pull. Its cron line is its own, hourly at
- * minute 47 (HANDOFF.md).
+ * minute 47 but never at 03:47, installed on production (HANDOFF.md).
  *
  * `{"job":"abrechnung"}` runs the scheduled weekly Abrechnung (drivers' mails and
  * the managers' summary, `_shared/abrechnung-delivery.ts`). It is a second job
