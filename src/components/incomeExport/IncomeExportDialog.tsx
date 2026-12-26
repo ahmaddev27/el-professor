@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { EXPORT_ERROR_KEYS } from '../../lib/incomeInvoiceClient';
 import type { ExportRangeProblem } from '../../utils/incomeExport/period';
@@ -30,17 +31,20 @@ export default function IncomeExportDialog({ isAdmin, onClose }: IncomeExportDia
   const { t } = useTranslation();
   const draft = useExportDraft();
   const { state, period, problem } = draft;
+  const [busy, setBusy] = useState(false);
 
   return (
     <PeriodExportDialog
       title={t('inc.export.dialog.title')}
       description={t('inc.export.dialog.description')}
+      busy={busy}
       onClose={onClose}
       actions={state.step === 'ready' ? (
         <ExportButtons
           disabled={!draft.canDownload}
           makePdf={() => downloadPdf(state.preview, state.printed, draft.createdAt)}
           makeExcel={warn => downloadExcel(state.preview, state.printed, draft.createdAt, warn)}
+          onBusyChange={setBusy}
         />
       ) : null}
     >

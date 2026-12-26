@@ -97,7 +97,7 @@ describe('the shared period PDF frame', () => {
   });
 
   it('places a picture at the baseline spot of the text it replaces', async () => {
-    const imageSpy = vi.spyOn(jsPDF.API, 'addImage');
+    const imageSpy = vi.spyOn(jsPDF.API as unknown as { addImage: (...args: unknown[]) => unknown }, 'addImage');
     const blob = renderTablePdf(model([row('x', 'Łukasz')]), null, recorder().drawer);
     const images = imageSpy.mock.calls as unknown as unknown[][];
     imageSpy.mockRestore();
@@ -127,5 +127,41 @@ describe('the shared period PDF frame', () => {
   it('names the software nowhere, and a company named so is seen', async () => {
     expect(await render(model([row('x')]))).not.toMatch(/professor/i);
     expect(await render(model([row('x')], { companyName: 'Professor Test GmbH' }))).toMatch(/professor/i);
+  });
+
+  it('draws a cell of white space only as nothing and does not throw', async () => {
+    const { drawer, asked } = recorder();
+    const text = await render(model([row('\t'), row('\n'), row('\u2003'), row('ok')]), drawer);
+    expect(asked).toEqual([]);
+    expect(text).toContain('(ok)');
+  });
+
+  it('keeps the last data row and the totals on one page, whatever the row count', async () => {
+    for (let n = 1; n <= 45; n += 1) {
+      const rows = Array.from({ length: n }, (_, i) => row(`Zeile${i}`));
+      const text = await render(model(rows));
+      const streams = text.split('endstream');
+      const totalsStream = streams.find(s => s.includes('(Summe)'));
+      expect(totalsStream, `n=${n}`).toBeDefined();
+      expect(totalsStream, `n=${n}`).toContain(`(Zeile${n - 1})`);
+    }
+  });
+
+  it('wraps a long letterhead line over up to three lines instead of cutting it', async () => {
+    const long = Array.from({ length: 60 }, (_, i) => `strasse${i}`).join(' ');
+    const text = await render(model([row('x')], { letterheadLines: [long] }));
+    const shown = text.match(/\(strasse\d[^)]*\) Tj/g) ?? [];
+    expect(shown.length).toBeGreaterThanOrEqual(2);
+    expect(shown.length).toBeLessThanOrEqual(3);
+  });
+
+  it('asks the picture drawer for the grey of a muted row', async () => {
+    const seen: (boolean | undefined)[] = [];
+    const drawer: TextPictureDrawer = request => {
+      seen.push(request.grey);
+      return { dataUrl: PIXEL, widthMm: 20, heightMm: request.lineHeightMm, lines: 1, baselineMm: 3 };
+    };
+    await render(model([{ ...row('x', 'Şükrü'), muted: true }, row('y', 'Ağaç')]), drawer);
+    expect(seen).toEqual([true, false]);
   });
 });

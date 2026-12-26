@@ -15,6 +15,8 @@ export interface PictureRequest {
   lineHeightMm: number;
   /** How the lines sit in the picture; the frame places the picture at the matching edge. */
   align: 'left' | 'right' | 'center';
+  /** The grey of a muted row; the picture takes the colour its text would have had. */
+  grey?: boolean;
 }
 
 export interface TextPicture {
@@ -44,6 +46,10 @@ type Context = CanvasRenderingContext2D;
 const channels = (value: number): string => `rgb(${value}, ${value}, ${value})`;
 const GROUND = channels(255);
 const INK = channels(17);
+const GREY_INK = channels(120);
+
+/** A line cut by letter must cut between characters (an emoji is two UTF-16 units), so it works on code points. */
+const head = (chars: string[], count: number): string => chars.slice(0, count).join('');
 
 /** Breaks `text` into lines no wider than `maxPx`; a word wider than a line breaks by letter. */
 export function wrapLines(text: string, maxPx: number, width: (s: string) => number): string[] {
@@ -54,11 +60,13 @@ export function wrapLines(text: string, maxPx: number, width: (s: string) => num
     if (width(trial) <= maxPx) { line = trial; continue; }
     if (line) lines.push(line);
     line = word;
-    while (width(line) > maxPx && line.length > 1) {
-      let cut = line.length - 1;
-      while (cut > 1 && width(line.slice(0, cut)) > maxPx) cut -= 1;
-      lines.push(line.slice(0, cut));
-      line = line.slice(cut);
+    let chars = Array.from(line);
+    while (width(line) > maxPx && chars.length > 1) {
+      let cut = chars.length - 1;
+      while (cut > 1 && width(head(chars, cut)) > maxPx) cut -= 1;
+      lines.push(head(chars, cut));
+      chars = chars.slice(cut);
+      line = chars.join('');
     }
   }
   if (line) lines.push(line);
@@ -69,9 +77,9 @@ export function wrapLines(text: string, maxPx: number, width: (s: string) => num
 export function clampLines(lines: string[], maxLines: number, maxPx: number, width: (s: string) => number): string[] {
   if (lines.length <= maxLines) return lines;
   const kept = lines.slice(0, maxLines);
-  let last = kept[maxLines - 1];
-  while (last.length > 0 && width(`${last}…`) > maxPx) last = last.slice(0, -1);
-  kept[maxLines - 1] = `${last.trimEnd()}…`;
+  let last = Array.from(kept[maxLines - 1]);
+  while (last.length > 0 && width(`${last.join('')}…`) > maxPx) last = last.slice(0, -1);
+  kept[maxLines - 1] = `${last.join('').trimEnd()}…`;
   return kept;
 }
 
@@ -79,7 +87,7 @@ function paint(context: Context, lines: string[], r: PictureRequest, widthPx: nu
   const lineHeightPx = r.lineHeightMm * PX_PER_MM;
   context.fillStyle = GROUND;
   context.fillRect(0, 0, context.canvas.width, context.canvas.height);
-  context.fillStyle = INK;
+  context.fillStyle = r.grey ? GREY_INK : INK;
   context.direction = direction;
   context.textBaseline = 'alphabetic';
   const x = r.align === 'right' ? widthPx : r.align === 'center' ? widthPx / 2 : 0;

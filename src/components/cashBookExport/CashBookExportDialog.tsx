@@ -50,6 +50,7 @@ export default function CashBookExportDialog({ companyId, onClose }: Props) {
   const latest = useMemo(berlinToday, []);
   const [period, setPeriod] = useState<Period>(() => ({ kind: 'week', range: latestPreset('week', latest) }));
   const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
   const problem = rangeProblem(period.range, latest);
   const problemKey = problem ? PROBLEM_KEYS[problem] : undefined;
 
@@ -86,10 +87,10 @@ export default function CashBookExportDialog({ companyId, onClose }: Props) {
     return logoUrl && !logo ? ['inc.invoice.warn.logoMissing'] : [];
   }
 
-  function makeExcel(warn: (notes: TranslationKey[]) => void): void {
-    void build().then(doc => {
+  async function makeExcel(warn: (notes: TranslationKey[]) => void): Promise<void> {
+    await build().then(doc => {
       if (!doc) return;
-      deliverStyledWorkbook(async () => {
+      return deliverStyledWorkbook(async () => {
         const png = logoUrl ? await loadExportLogo(logoUrl) : null;
         warn(logoUrl && !png ? ['inc.invoice.warn.logoMissingExcel'] : []);
         return cashBookWorkbook(doc, png);
@@ -101,12 +102,13 @@ export default function CashBookExportDialog({ companyId, onClose }: Props) {
     <PeriodExportDialog
       title={t('cashBook.export.title')}
       description={t('cashBook.export.description')}
+      busy={busy}
       onClose={onClose}
     >
       <PeriodPicker period={period} latest={latest} disabled={false} onChange={setPeriod} />
       {problemKey ? <Alert tone="critical">{t(problemKey)}</Alert> : null}
       {failed ? <Alert tone="critical">{t('bargeld.loadFailed')}</Alert> : null}
-      <ExportButtons disabled={!!problem} makePdf={makePdf} makeExcel={makeExcel} />
+      <ExportButtons disabled={!!problem} makePdf={makePdf} makeExcel={makeExcel} onBusyChange={setBusy} />
     </PeriodExportDialog>
   );
 }

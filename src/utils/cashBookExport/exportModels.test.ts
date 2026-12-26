@@ -21,7 +21,7 @@ describe('Kassenbuch PDF model and workbook', () => {
     expect(model.columnWidths.reduce((a, b) => a + b, 0)).toBe(277);
     expect(model.rows.every(row => row.cells.length === 6)).toBe(true);
     expect(model.totals).toHaveLength(6);
-    expect(model.summary?.at(-1)).toMatchObject({ label: 'Saldo des Zeitraums', bold: true });
+    expect(model.summary?.[(model.summary?.length ?? 1) - 1]).toMatchObject({ label: 'Saldo des Zeitraums', bold: true });
   });
 
   it('writes dates as dates and money as numbers, with a totals row', async () => {

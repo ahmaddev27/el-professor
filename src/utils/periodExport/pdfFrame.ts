@@ -106,8 +106,10 @@ interface TextSpec {
 }
 
 /** Text the PDF's font draws stays text; anything else becomes a picture at the same spot and height. */
-function layout(ctx: Ctx, text: string, spec: TextSpec): Placed {
+function layout(ctx: Ctx, rawText: string, spec: TextSpec): Placed {
   const { pdf } = ctx;
+  // White space only (a tab, U+2003) is no WinAnsi and would give a picture of no height; fold every run to one space.
+  const text = rawText.replace(/\s+/g, ' ').trim();
   if (isWinAnsi(text)) {
     setFont(pdf, spec.size, spec.style);
     const lines = textLines(pdf, text, spec.widthMm, spec.maxLines);
@@ -122,7 +124,7 @@ function layout(ctx: Ctx, text: string, spec: TextSpec): Placed {
   }
   const picture = ctx.picture({
     text, sizePt: spec.size, bold: spec.style === 'bold', maxWidthMm: spec.widthMm,
-    maxLines: spec.maxLines, lineHeightMm: spec.lineH, align: spec.align,
+    maxLines: spec.maxLines, lineHeightMm: spec.lineH, align: spec.align, grey: spec.grey,
   });
   return {
     lines: picture.lines,
@@ -147,8 +149,9 @@ function drawLetterhead(ctx: Ctx): number {
   name.draw(right, MARGIN + 4);
   let y = MARGIN + 4 + name.lines * 5;
   for (const line of ctx.model.letterheadLines) {
-    layout(ctx, line, { size: 9.5, style: 'normal', align: 'right', widthMm: 150, maxLines: 1, lineH: 4.4 }).draw(right, y);
-    y += 4.4;
+    const placed = layout(ctx, line, { size: 9.5, style: 'normal', align: 'right', widthMm: 150, maxLines: 3, lineH: 4.4 });
+    placed.draw(right, y);
+    y += Math.max(1, placed.lines) * 4.4;
   }
   return y;
 }
@@ -207,11 +210,20 @@ function nextPage(ctx: Ctx): number {
   return drawTableHeader(ctx, MARGIN);
 }
 
+/** The room the totals row needs under the last data row (its rule and its own height). */
+function totalsHeight(ctx: Ctx): number {
+  return ctx.model.totals ? placeRow(ctx, ctx.model.totals, 'bold', false).height + 0.8 : 0;
+}
+
 function drawRows(ctx: Ctx, start: number): number {
   let y = start;
-  for (const row of ctx.model.rows) {
+  const { rows } = ctx.model;
+  const reserve = totalsHeight(ctx);
+  for (const [index, row] of rows.entries()) {
     const placed = placeRow(ctx, row.cells, 'normal', !!row.muted);
-    if (y + placed.height > BOTTOM) y = nextPage(ctx);
+    // The last data row keeps the totals with it: both move to the next page together.
+    const need = placed.height + (index === rows.length - 1 ? reserve : 0);
+    if (y + need > BOTTOM) y = nextPage(ctx);
     placed.draw(y);
     y += placed.height;
   }

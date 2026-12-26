@@ -88,3 +88,30 @@ describe('the canvas drawer', () => {
     expect(calls.text[3].text.endsWith('…')).toBe(true);
   });
 });
+
+describe('wrapping never splits a character', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it('breaks a word of emoji between characters, not inside one', () => {
+    const lines = wrapLines('😀😀😀😀😀😀', 50, width);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(lone.test(line), line).toBe(false);
+    expect(lines.join('')).toBe('😀😀😀😀😀😀');
+  });
+
+  it('puts the ellipsis after whole characters', () => {
+    const clamped = clampLines(['😀😀😀😀', '😀😀😀😀'], 1, 45, width);
+    expect(lone.test(clamped[0]), clamped[0]).toBe(false);
+    expect(clamped[0].endsWith('…')).toBe(true);
+  });
+});
+
+describe('a canvas without a 2D context', () => {
+  it('throws, so a name never prints as a question mark', () => {
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) });
+    expect(() => canvasPictureDrawer({
+      text: 'Şükrü', sizePt: 9, bold: false, maxWidthMm: 30, maxLines: 1, lineHeightMm: 4, align: 'left',
+    })).toThrow('picture_not_drawn');
+    vi.unstubAllGlobals();
+  });
+});

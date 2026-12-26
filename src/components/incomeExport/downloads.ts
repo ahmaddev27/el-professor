@@ -24,9 +24,9 @@ export async function downloadPdf(
 /** The service is the only writer: a failure is the export toast and no file. */
 export function downloadExcel(
   preview: InvoicePreview, printed: DateRange, createdAt: Date, warn: (notes: TranslationKey[]) => void,
-): void {
+): Promise<void> {
   const model = buildIncomeExportDocument(preview, printed, createdAt);
-  deliverStyledWorkbook(async () => {
+  return deliverStyledWorkbook(async () => {
     const logoUrl = resolveLogoUrl(preview.letterhead.logoPath);
     const png = logoUrl ? await loadExportLogo(logoUrl) : null;
     warn(logoUrl && !png ? ['inc.invoice.warn.logoMissingExcel'] : []);
