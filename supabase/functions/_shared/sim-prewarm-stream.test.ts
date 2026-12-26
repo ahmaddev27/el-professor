@@ -104,8 +104,8 @@ const BIG = 300_000;
 const MIB = 1048576;
 /** What the stream may add above the pool it builds: a chunk or two, not the body (54 MiB here). */
 const STREAM_OVERHEAD_BOUND_MIB = 20;
-/** Absolute ceiling for the whole run, pool included (190 MiB measured outside vitest). */
-const STREAM_PEAK_BOUND_MIB = 260;
+/** Absolute ceiling for the whole run, pool included (149 MiB in vitest, stable over 3 runs; 190 MiB outside it). */
+const STREAM_PEAK_BOUND_MIB = 200;
 
 describe('memory of a 300,000-address Overpass answer', () => {
   it('streams it keeping only label and point: the peak is the pool, never the body', async () => {

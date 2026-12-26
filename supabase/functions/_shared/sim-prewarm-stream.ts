@@ -21,6 +21,16 @@
  */
 export const OVERPASS_MAX_BYTES = 64 * 1024 * 1024;
 
+/**
+ * The most distinct addresses the pool step keeps: 100 000. At the measured 0.63 KB of heap
+ * an address that is about 63 MiB of pool, leaving the rest of the worker's 256 MB for the
+ * answer's own JSON copy and the function. The warmer never needs more: a geocode call takes
+ * at most 50 addresses, the pool is cut in chunks of 100 and the rungs start at 1200, so a
+ * city beyond this is refused (`pool_too_large`) rather than truncated, which would change
+ * the pool and its order from the browser's. The byte cap above still guards the stream.
+ */
+export const PREWARM_MAX_POOL_ADDRESSES = 100_000;
+
 export interface ElementStreamResult {
   /** A top-level `remark` string (Overpass reports a runtime error that way), if any. */
   readonly remark: string | undefined;
@@ -53,9 +63,11 @@ export class ElementScanner {
   private pending = '';
   private elementStart = -1;
 
-  private readonly onElement: (element: unknown) => void;
+  private readonly onElement: (element: unknown) => boolean | void;
+  /** Set when the callback asked to stop (it answered true). */
+  stopped = false;
 
-  constructor(onElement: (element: unknown) => void) {
+  constructor(onElement: (element: unknown) => boolean | void) {
     this.onElement = onElement;
   }
 
@@ -121,18 +133,18 @@ export class ElementScanner {
     } catch {
       return;
     }
-    this.onElement(parsed);
+    if (this.onElement(parsed) === true) this.stopped = true;
   }
 }
 
 /**
  * Streams a response body through the scanner. Stops reading and answers `tooLarge` as soon
- * as the body passes `maxBytes`, so an oversized answer costs one chunk of memory, not the
+ * as the body passes `maxBytes` or the callback answers true, so an oversized answer costs one chunk of memory, not the
  * body. A malformed UTF-8 byte becomes U+FFFD, as `response.json()` would have read it.
  */
 export async function readElementStream(
   body: ReadableStream<Uint8Array>,
-  onElement: (element: unknown) => void,
+  onElement: (element: unknown) => boolean | void,
   maxBytes: number = OVERPASS_MAX_BYTES,
 ): Promise<ElementStreamResult> {
   const scanner = new ElementScanner(onElement);
@@ -149,6 +161,10 @@ export async function readElementStream(
         return { remark: scanner.remark, tooLarge: true, complete: false };
       }
       scanner.push(decoder.decode(value, { stream: true }));
+      if (scanner.stopped) {
+        await reader.cancel();
+        return { remark: scanner.remark, tooLarge: true, complete: false };
+      }
     }
     scanner.push(decoder.decode());
   } finally {

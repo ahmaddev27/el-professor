@@ -13,7 +13,7 @@ import { createSimGeocodeCache } from './sim-geocode-cache.ts';
 import { parseStoreAnswer } from './sim-route-cache-core.ts';
 import { routeSimWithCache, type RpcCall } from './sim-route-cache-flow.ts';
 import { parseRouteBody, routePairsWithFallback, type FallbackOutcome, type RoutePair } from './travel-route-core.ts';
-import { readElementStream } from './sim-prewarm-stream.ts';
+import { PREWARM_MAX_POOL_ADDRESSES, readElementStream } from './sim-prewarm-stream.ts';
 import {
   chosenForRung,
   judge,
@@ -237,7 +237,7 @@ async function publicJson(fetchFn: typeof fetch, url: string, timeoutMs: number)
 /**
  * The addressed places of the city's Overpass answer, read as a stream (deduped by label,
  * first one wins, as `parseOverpassElements`), never the body in one piece. `undefined`
- * when the service did not answer usably; `'too_large'` past OVERPASS_MAX_BYTES.
+ * when the service did not answer usably; `'too_large'` past OVERPASS_MAX_BYTES or PREWARM_MAX_POOL_ADDRESSES distinct addresses.
  */
 async function overpassAddresses(fetchFn: typeof fetch, url: string, city: string): Promise<PrewarmAddress[] | 'too_large' | undefined> {
   const controller = new AbortController();
@@ -252,6 +252,7 @@ async function overpassAddresses(fetchFn: typeof fetch, url: string, city: strin
     const read = await readElementStream(response.body, (element) => {
       const address = addressOfElement(element, city);
       if (address !== null && !seen.has(address.label)) seen.set(address.label, address);
+      return seen.size > PREWARM_MAX_POOL_ADDRESSES;
     });
     if (read.tooLarge) return 'too_large';
     return read.complete && read.remark === undefined ? [...seen.values()] : undefined;

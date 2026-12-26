@@ -7,7 +7,7 @@ import {
   PREWARM_MIN_POOL,
 } from './sim-prewarm-core.ts';
 import { poolStep, PREWARM_USER_AGENT } from './sim-prewarm-steps.ts';
-import { OVERPASS_MAX_BYTES } from './sim-prewarm-stream.ts';
+import { OVERPASS_MAX_BYTES, PREWARM_MAX_POOL_ADDRESSES } from './sim-prewarm-stream.ts';
 
 /*
  * The pool step asks what the browser asks (one Nominatim search for the city's box,
@@ -20,6 +20,7 @@ import { OVERPASS_MAX_BYTES } from './sim-prewarm-stream.ts';
  *   - poolStep sending no User-Agent                 -> "names itself to the public services"
  *   - poolStep accepting a pool under the minimum    -> "refuses a city the browser refuses"
  *   - poolStep ignoring Overpass's remark            -> "defers a city when a public service does not answer"
+ *   - the address-count cap never applied            -> "refuses cap+1 distinct addresses as pool_too_large, and takes cap"
  *   - poolStep reading an answer of any size         -> "refuses an answer over the size limit as pool_too_large"
  */
 
@@ -64,6 +65,17 @@ function oversizedAnswer(): Response {
 }
 
 describe('poolStep', () => {
+  it('refuses cap+1 distinct addresses as pool_too_large, and takes cap', async () => {
+    const distinct = (n: number) => Array.from({ length: n }, (_, i) => ({
+      type: 'node', lat: 50 + i * 1e-5, lon: 7 + i * 1e-5,
+      tags: { 'addr:street': 'Testweg', 'addr:housenumber': String(i), 'addr:postcode': '10000' },
+    }));
+    const at = await poolStep('Teststadt', { fetchFn: services({ search: json(200, [BOX]), overpass: json(200, { elements: distinct(PREWARM_MAX_POOL_ADDRESSES) }) }).fetchFn });
+    expect(at.ok).toBe(true);
+    const over = await poolStep('Teststadt', { fetchFn: services({ search: json(200, [BOX]), overpass: json(200, { elements: distinct(PREWARM_MAX_POOL_ADDRESSES + 1) }) }).fetchFn });
+    expect(over).toEqual({ ok: false, reason: 'pool_too_large' });
+  }, 60_000);
+
   it('refuses an answer over the size limit as pool_too_large, with no found count', async () => {
     const { fetchFn } = services({ search: json(200, [BOX]), overpass: oversizedAnswer() });
     expect(await poolStep('Teststadt', { fetchFn })).toEqual({ ok: false, reason: 'pool_too_large' });
