@@ -201,7 +201,8 @@ Deno.serve(async (req: Request) => {
       // The run's shape for the cron line's log: counts and codes only.
       const { items: _items, ...counts } = report;
       console.log(JSON.stringify({ level: 'info', fn: FN, step: 'run', job, ...counts }));
-      return respond({ ok: true, job, ...report });
+      // A send answers counts only: no company id, no per-company item. The dry run is unchanged.
+      return respond({ ok: true, job, ...(mode === 'send' ? counts : report) });
     }
 
     if (job === 'sim_cache_prewarm') {

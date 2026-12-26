@@ -4515,6 +4515,12 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('partner_trip_exports_fetch_failed(refused)',
      $q$SELECT partner_trip_exports_fetch_failed({co}, 'partner_refused')::text$q$,
      'PPPPPPP', NULL),
+    ('partner_trip_exports_fetch_claim(cron)',
+     $q$SELECT partner_trip_exports_fetch_claim({co}, false)::text$q$,
+     'PPPPPPP', NULL),
+    ('partner_trip_exports_fetch_release(no lease)',
+     $q$SELECT partner_trip_exports_fetch_release({co}, gen_random_uuid())::text$q$,
+     'PPPPPPP', NULL),
     -- Placing the earners of a pull (20261126110000) is the job's, like the four
     -- above: service_role alone. A client that could call it would create
     -- active drivers with no person looking. Behaviour: tests/rls/driver-defaults.sql.

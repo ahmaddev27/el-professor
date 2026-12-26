@@ -90,6 +90,6 @@ describe('not-written exports', () => {
     expect(asked).toContainEqual(['eq', 'company_id', COMPANY]);
     expect(asked).toContainEqual(['eq', 'state', 'exported']);
     expect(asked).toContainEqual(['in', 'outcome', [...NOT_WRITTEN_OUTCOMES]]);
-    expect([...NOT_WRITTEN_OUTCOMES].sort()).toEqual(['day_uploaded', 'failed', 'not_storable', 'refused_simulated_week']);
+    expect([...NOT_WRITTEN_OUTCOMES].sort()).toEqual(['day_uploaded', 'failed', 'not_storable', 'refused_simulated_week', 'retries_exhausted']);
   });
 });

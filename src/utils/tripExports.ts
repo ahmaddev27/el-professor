@@ -28,6 +28,7 @@ export const TRIP_EXPORT_NOTICE_KEYS = {
   refused_simulated_week: 'tripExport.notice.reason.simulatedWeek',
   not_storable: 'tripExport.notice.reason.notStorable',
   failed: 'tripExport.notice.reason.failed',
+  retries_exhausted: 'tripExport.notice.reason.retriesExhausted',
   never_written: null,
   removed: null,
   kept_linked: null,

@@ -86,6 +86,8 @@ import {
   type RingKind,
 } from '../_shared/partner-doorbell-core.ts'
 import { PARTNER_ENDPOINT_VAR, partnerEndpoint } from '../_shared/partner-endpoint.ts'
+import { runAfterResponse } from '../_shared/run-after-response.ts'
+import { runTripExportsRing } from '../_shared/trip-exports-delivery.ts'
 import { openPartnerToken } from '../_shared/partner-token-seal.ts'
 
 const PULL_TIMEOUT_MS = 15_000
@@ -337,7 +339,7 @@ Deno.serve(async (req: Request) => {
   //  `kind` on the wire selects the TRANSPORT and `subject` names which of the
   //  two things a ring is about, which is why they are separate fields: one
   //  field carrying both meanings is how a Beleg ends up ingested as a note.
-  if (kind === 'doorbell' || kind === 'catchup') {
+  if (kind === 'doorbell' || kind === 'catchup' || kind === 'trip_exports') {
     // Both transports name a partner and a fleet; only a ring also names one
     // submission and its subject. Parsed as two steps rather than one result
     // narrowed by a cast -- the cast compiled under vitest and `deno check`
@@ -372,6 +374,9 @@ Deno.serve(async (req: Request) => {
     const resolved = await admin.rpc('partner_doorbell_resolve', {
       p_partner: fleet.value.partner,
       p_external_company_id: fleet.value.fleet,
+      // The trip ring has its own rate count, so exporting many days cannot
+      // use up the budget a driver's Beleg or note ring needs.
+      p_kind: kind === 'trip_exports' ? 'trip_exports' : 'submission',
     })
     if (resolved.error) return respond({ ok: false, reason: 'server_error' }, 500)
     const plan = resolved.data as { ok?: boolean; reason?: string; company_id?: string }
@@ -385,6 +390,8 @@ Deno.serve(async (req: Request) => {
     }
     const companyId = plan.company_id
 
+    // Reidey's ring for the trip export feed: the same checks as above, then
+    // the cron's own path (claim, runCompany, the one writer) after the answer.
     const sealed = await admin.rpc('partner_sealed_token', {
       p_company_id: companyId,
       p_partner: fleet.value.partner,
@@ -392,6 +399,12 @@ Deno.serve(async (req: Request) => {
     if (sealed.error) return respond({ ok: false, reason: 'server_error' }, 500)
     const sealedToken = sealed.data as string | null
     if (!sealedToken) return respond({ ok: false, reason: 'not_connected' }, 200)
+
+    if (kind === 'trip_exports') {
+      const task = runTripExportsRing(admin, companyId)
+      if (!runAfterResponse(task)) await task
+      return respond({ ok: true, accepted: true }, 202)
+    }
 
     let token: string
     try {

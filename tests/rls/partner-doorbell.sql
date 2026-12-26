@@ -230,8 +230,8 @@ DO $$
 DECLARE v_n int;
 BEGIN
   PERFORM _db_rec(19, 'the resolver is not executable by anon or authenticated',
-    (has_function_privilege('anon', 'public.partner_doorbell_resolve(text,text)', 'EXECUTE')::int
-     + has_function_privilege('authenticated', 'public.partner_doorbell_resolve(text,text)', 'EXECUTE')::int)::text,
+    (has_function_privilege('anon', 'public.partner_doorbell_resolve(text,text,text)', 'EXECUTE')::int
+     + has_function_privilege('authenticated', 'public.partner_doorbell_resolve(text,text,text)', 'EXECUTE')::int)::text,
     '0');
 
   PERFORM _db_rec(20, 'and the events table is reachable by no API role',

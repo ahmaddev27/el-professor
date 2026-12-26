@@ -18,10 +18,13 @@ for a long time, and believing it changes how carefully you work. What exists:
   thousands of tests, including golden masters over the money and calendar paths — and only
   then `vite build`.
 - **`npm run lint`** — ESLint, flat config.
-- **The RLS kit is the only gate SQL ever passes.** `npm run test:rls` builds a throwaway
-  database from production's schema, applies every migration and runs `tests/rls/*.sql`. It
-  needs Docker and runs on the VPS; see CLAUDE.md. **CI being green says nothing about SQL** —
-  a PR whose migration could not apply has sat green and mergeable.
+- **The RLS kit is the gate SQL passes.** `npm run test:rls` builds a throwaway database from
+  production's schema, applies every migration and runs `tests/rls/*.sql`. **CI runs it** as the
+  job `rls-kit` (`.github/workflows/pr-checks.yml`) whenever a change touches
+  `supabase/migrations/`, `tests/rls/`, `tests/fixtures/`, `scripts/rls-test.mjs` or that
+  workflow; wait for that job before you judge a migration. Before the job existed, a PR whose
+  migration could not apply sat green and mergeable. By hand the kit needs Docker and runs on
+  the VPS; see `CLAUDE.md` and its topic file `.claude/rules/rls-kit.md`.
 
 Three things about the kit that cost time if you learn them the hard way:
 
@@ -66,7 +69,7 @@ stale base will conflict on the ratchet baselines and on the status documents.
 
 ```bash
 npm run build && npm run lint        # both must pass
-# and, for anything touching SQL, the RLS kit on the VPS
+# and, for anything touching SQL, CI's rls-kit job (or the kit on the VPS)
 gh pr create --base staging
 ```
 
@@ -136,8 +139,8 @@ the body. A correction nobody can find is a correction that gets re-made.
   bilingual; `src/i18n/de.ts` is canonical and `en.ts` is a `Partial`. Three categories stay
   German in both languages — generated statutory documents, domain vocabulary, and money and
   date formatting — plus **anything a second consumer reads**: a string something compares,
-  stores, exports or matches on is an identifier, not a label. CLAUDE.md holds the closed lists;
-  read them before touching a string.
+  stores, exports or matches on is an identifier, not a label. `CLAUDE.md`'s topic file
+  `.claude/rules/i18n-rtl.md` holds the closed lists; read them before touching a string.
 - **A figure whose load failed is not shown.** An empty list and a total of 0,00 € are claims.
   When a read fails, show the failure.
 
@@ -152,7 +155,8 @@ the body. A correction nobody can find is a correction that gets re-made.
 
 - [ ] `npm run build` passes (both ratchets, the full test run, then the bundle)
 - [ ] `npm run lint` passes
-- [ ] If it touches SQL: the **RLS kit** has been run and its verdict read
+- [ ] If it touches SQL: the **RLS kit** has run (CI's `rls-kit` job, or by hand on the VPS) and
+      its verdict read
 - [ ] The change touches only what its branch name claims
 - [ ] If it touches money or documents: the preserved rule is stated in the commit body
 - [ ] If it changes the schema: there is a migration, and the code matches it

@@ -8266,4 +8266,7 @@ export const en: PartialDictionary = {
   'tripExport.notice.reason.failed':       'Saving failed, it will be tried again',
   'tripExport.notice.reason.notStorable':  'Trips with incomplete or unreadable data',
   'tripExport.notice.reason.simulatedWeek': 'Trips in weeks that hold simulated trips',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'tripExport.notice.reason.retriesExhausted': 'Not written after 24 attempts – please check',
 };

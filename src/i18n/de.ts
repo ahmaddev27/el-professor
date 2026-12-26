@@ -8340,4 +8340,7 @@ export const de = {
   'tripExport.notice.reason.failed':       'Speichern fehlgeschlagen, wird erneut versucht',
   'tripExport.notice.reason.notStorable':  'Fahrten mit unvollständigen oder unlesbaren Angaben',
   'tripExport.notice.reason.simulatedWeek': 'Fahrten in Wochen mit simulierten Fahrten',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'tripExport.notice.reason.retriesExhausted': 'Nach 24 Versuchen nicht geschrieben – bitte prüfen',
 } as const;
