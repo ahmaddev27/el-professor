@@ -203,16 +203,32 @@ describe('review of 26.12.2026, engine round 2 (points 3, 4, 8, 9)', () => {
 
 
 describe('a driver with few hours and a note\'s window (27.12.2026): fewer, longer days only when they hold the month', () => {
-  /** About 17 hours: days of one hour each, more minutes than two days of 480 can hold. */
-  const SOME: DriverPlanConfig = { ...FEW, minSalary: 224, maxSalary: 252, targetSalary: 238 };
+  // The windows' days hold at most 480 minutes here, so two windows of 8 hours keep 2 x 420 above the floor of their days.
+  const termsOf = (minSalary: number, targetSalary: number, maxSalary: number): DriverPlanConfig => ({ ...FEW, minSalary, maxSalary, targetSalary });
   const window = (noteId: string, day: string) => req({ noteId, days: [day], fromMs: at(day, 8), toMs: at(day, 16) });
+  const withWindows = () => inputs({ requiredDays: requiredOf(window('a', '2026-09-09'), window('b', '2026-09-23')) });
+  const worked = (p: ReturnType<typeof planDriverMonth>) => p.days.filter(d => d.plannedMinutes > 0);
 
-  // Mutation control (run by hand, seen to fail): without `sum(longer) === sum(minutes)` the month loses minutes.
-  it('two windows of 8 hours keep the old choice of days, and the month keeps its minutes', () => {
-    const base = planDriverMonth(SOME, inputs());
-    expect(base.plannedMinutes).toBeGreaterThan(2 * 480);
-    const p = planDriverMonth(SOME, inputs({ requiredDays: requiredOf(window('a', '2026-09-09'), window('b', '2026-09-23')) }));
+  // Mutation control: `windowReserve` answering 0 leaves days of about one hour, and both window days stay far below 480.
+  it('17 hours (1020 minutes): three days hold the month, and both windows\' days get their 480', () => {
+    const terms = termsOf(224, 238, 252);
+    const base = planDriverMonth(terms, inputs());
+    const p = planDriverMonth(terms, withWindows());
+    expect(base.plannedMinutes).toBe(1020);
     expect(p.plannedMinutes).toBe(base.plannedMinutes);
-    expect(p.days.filter(d => d.plannedMinutes > 0)).toHaveLength(base.days.filter(d => d.plannedMinutes > 0).length);
+    expect(worked(p).length).toBeLessThan(worked(base).length);
+    expect(dayOf(p, '2026-09-09').plannedMinutes).toBe(480);
+    expect(dayOf(p, '2026-09-23').plannedMinutes).toBe(480);
+    expect(worked(p).every(d => d.plannedMinutes >= 60)).toBe(true);
+  });
+
+  // Mutation control: without `sum(longer) === sum(minutes)` two days of 480 are taken and the month loses 30 minutes.
+  it('16.5 hours (990 minutes): two days of 480 cannot hold the month, so the days stay as they were and the month keeps its minutes', () => {
+    const terms = termsOf(224, 231, 238);
+    const base = planDriverMonth(terms, inputs());
+    const p = planDriverMonth(terms, withWindows());
+    expect(base.plannedMinutes).toBe(990);
+    expect(p.plannedMinutes).toBe(base.plannedMinutes);
+    expect(worked(p)).toHaveLength(worked(base).length);
   });
 });

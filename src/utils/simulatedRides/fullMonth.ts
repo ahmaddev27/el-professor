@@ -2001,13 +2001,16 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
     if (earliest > latestStart) return { kind: 'resting' };
     const slots = Math.floor((latestStart - earliest) / QUARTER_MS);
     // Empty without a note's time, and then every draw below is the one it always was.
-    const anchored = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? [], args.windows ?? [], args.dayStartMs ?? null);
+    const slotStarts = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? [], args.windows ?? [], args.dayStartMs ?? null)
+      .map(k => earliest + k * QUARTER_MS);
+    // Null without a note's window, and then the starts are the quarter hours above.
+    const endingAtLatest = startEndingAtLatest(slotStarts, earliest, latestStart, args.anchors ?? [], plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? [], args.windows ?? [], args.dayStartMs ?? null);
+    const anchored = endingAtLatest === null ? slotStarts : [endingAtLatest];
     let lastProblem: CapacityReason = 'no_vehicle_free';
     let boundCause: BoundCarCause | undefined;
     for (let attempt = 0; attempt < 12; attempt++) {
       // The first draws hold the note's times; the last are free, so a time that cannot be met never costs the duty.
-      const slot = anchored.length > 0 && attempt < ANCHORED_ATTEMPTS ? anchored[rng.int(0, anchored.length - 1)] : rng.int(0, slots);
-      const startMs = earliest + slot * QUARTER_MS;
+      const startMs = anchored.length > 0 && attempt < ANCHORED_ATTEMPTS ? anchored[rng.int(0, anchored.length - 1)] : earliest + rng.int(0, slots) * QUARTER_MS;
       const endMs = startMs + lengthMs;
       // The plan cut the window around every confirmed note already; asked again
       // so a note the plan missed blocks here rather than in the read-back.
@@ -2115,12 +2118,7 @@ function anchoredSlots(
 ): number[] {
   const stopBest = stops.length > 0 ? stopSlots(stops, earliest, slots, minutes, returnToBase) : [];
   if (anchors.length === 0) return stopBest;
-  const heldBy = (k: number): number => {
-    const parts = dutyParts(earliest + k * QUARTER_MS, minutes);
-    const opensDay = (at: number, from: number): boolean => at === from && from === dayStartMs && windows.some(w => w.startMs === at);
-    return anchors.filter(at => parts.some(p => (p.from + ANCHOR_AFTER_OPEN_MS <= at || opensDay(at, p.from))
-      && at <= p.until - (p.atBase || returnToBase ? ANCHOR_BEFORE_BASE_CLOSE_MS : ANCHOR_BEFORE_CLOSE_MS))).length;
-  };
+  const heldBy = (k: number): number => anchorsHeld(earliest + k * QUARTER_MS, anchors, minutes, returnToBase, windows, dayStartMs);
   let best = 0;
   let out: number[] = [];
   const candidates = stopBest.length > 0 ? stopBest : Array.from({ length: slots + 1 }, (_, k) => k);
@@ -2141,14 +2139,59 @@ function anchoredSlots(
 function mostWindowCovered(
   starts: readonly number[], windows: readonly { startMs: number; endMs: number }[], earliest: number, minutes: number,
 ): number[] {
-  const covered = (k: number): number => {
-    const parts = dutyParts(earliest + k * QUARTER_MS, minutes);
-    const from = parts[0].from;
-    const until = parts[parts.length - 1].until;
-    return windows.reduce((n, w) => n + Math.max(0, Math.min(until, w.endMs) - Math.max(from, w.startMs)), 0);
-  };
+  const covered = (k: number): number => windowCover(earliest + k * QUARTER_MS, windows, minutes);
   const most = Math.max(...starts.map(covered));
   return starts.filter(k => covered(k) === most);
+}
+
+/** How many of the note's times the duty from `startMs` holds, each with room for a ride to run over it. */
+function anchorsHeld(
+  startMs: number,
+  anchors: readonly number[],
+  minutes: number,
+  returnToBase: boolean,
+  windows: readonly { startMs: number; endMs: number }[],
+  dayStartMs: number | null,
+): number {
+  const parts = dutyParts(startMs, minutes);
+  const opensDay = (at: number, from: number): boolean => at === from && from === dayStartMs && windows.some(w => w.startMs === at);
+  return anchors.filter(at => parts.some(p => (p.from + ANCHOR_AFTER_OPEN_MS <= at || opensDay(at, p.from))
+    && at <= p.until - (p.atBase || returnToBase ? ANCHOR_BEFORE_BASE_CLOSE_MS : ANCHOR_BEFORE_CLOSE_MS))).length;
+}
+
+/** The milliseconds of the windows that the duty from `startMs` (first begin to last end, a break inside counts) overlaps. */
+function windowCover(startMs: number, windows: readonly { startMs: number; endMs: number }[], minutes: number): number {
+  const parts = dutyParts(startMs, minutes);
+  const from = parts[0].from;
+  const until = parts[parts.length - 1].until;
+  return windows.reduce((n, w) => n + Math.max(0, Math.min(until, w.endMs) - Math.max(from, w.startMs)), 0);
+}
+
+/**
+ * The start whose duty ends at the latest end the day allows (27.12.2026), on the whole minute, when it holds as many
+ * of the note's times as the starts `anchoredSlots` chose and covers more of a window than they do. A window that runs
+ * to the end of the operating day (03:00-06:00, cut at 04:00) is covered to 04:00 only by a duty that ends at 04:00,
+ * and the quarter hours counted from `earliest` reach that minute only when the duty's length happens to fit them; the
+ * mirror of a duty that begins when the operating day begins. Null without a window, on a day with a stop (the stop's
+ * starts stay), when those starts are empty, and when one of them ends there already or covers as much: the starts
+ * and the draw from them are then the ones they always were.
+ */
+function startEndingAtLatest(
+  chosen: readonly number[],
+  earliest: number,
+  latestStart: number,
+  anchors: readonly number[],
+  minutes: number,
+  returnToBase: boolean,
+  stops: readonly NoteStop[],
+  windows: readonly { startMs: number; endMs: number }[],
+  dayStartMs: number | null,
+): number | null {
+  const exact = Math.floor(latestStart / 60_000) * 60_000;
+  if (windows.length === 0 || stops.length > 0 || chosen.length === 0 || exact < earliest || chosen.includes(exact)) return null;
+  const held = (startMs: number) => anchorsHeld(startMs, anchors, minutes, returnToBase, windows, dayStartMs);
+  if (held(exact) < held(chosen[0])) return null;
+  return windowCover(exact, windows, minutes) > windowCover(chosen[0], windows, minutes) ? exact : null;
 }
 
 /**

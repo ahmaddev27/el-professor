@@ -24,6 +24,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
  * - the month's total changed by the raise (a donor loop that adds): the "no spare minutes" test fails on the total.
  * - the line judged on the window cut at 04:00 (`noteObligationBuild.ts`): "03:00-06:00" fails.
  * - `windowReserve` (`driverMonthPlan.ts`) giving 0: "a driver with few hours" fails.
+ * - `startEndingAtLatest` (`fullMonth.ts`) answering null: "03:00-06:00" and "03:00-04:00" fail.
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
@@ -134,6 +135,18 @@ describe('a window that reaches past the cut of the operating day', () => {
       expect(minuteOf(Math.max(...shiftsOn(r, ID_A, day).map(s => s.plannedEndMs ?? s.endMs))), `${day} stops at the cut`).toBe(minuteOf(cut));
       expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'partly', cause: 'time_partly_met' });
       expect(lineOf(r, notes[i]).covered, `${day} names 03:00 to the cut`).toEqual({ startMs: at(addDay(day, 1), '03:00'), endMs: cut });
+    });
+  });
+});
+
+describe('a window that ends where the operating day ends', () => {
+  it('03:00-04:00 is covered whole, the duty ending at 04:00, and the line is simulated', () => {
+    // No quarter hour counted from the duty's earliest start ends at 04:00 unless the duty's length fits them.
+    const notes = DAYS.map(day => windowNote(addDay(day, 1), '03:00', '04:00'));
+    const r = run(notesOf(...notes));
+    DAYS.forEach((day, i) => {
+      expect(covers(r, day, at(addDay(day, 1), '03:00'), at(addDay(day, 1), '04:00')), `${day} covers 03:00-04:00`).toBe(true);
+      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'simulated', cause: null });
     });
   });
 });
