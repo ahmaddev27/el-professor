@@ -7855,7 +7855,6 @@ export const ar: PartialDictionary = {
   'simrides.cal.obligation.status.ok': 'في سجل الرحلات',
   'simrides.cal.obligation.status.partly': 'جزئية',
   'simrides.cal.obligation.title': 'ملاحظات يجب أن تكون ضمن الخطة',
-  'simrides.cal.result.downloadBookHintReal': 'جدول واحد (Sheet1) بأعمدة تصدير Uber الـ 18. يبقى موسوماً SIMULIERT (عمود الوسم والتنبيه تحت البيانات) وترفضه عملية استيراد دفتر الرحلات (Fahrtenbuch). الصفوف الموسومة IMPORTIERT رحلات حقيقية مستوردة وتبقى فيه دون تغيير.',
   'simrides.cal.result.realTrips': 'رحلات حقيقية في سجل الرحلات',
   'cashBook.export.button': 'تصدير للمحاسب',
   'cashBook.export.description': 'كل حركات الصندوق في الفترة المختارة بصيغة PDF أو Excel. المستند دائماً بالألمانية.',
@@ -7880,4 +7879,6 @@ export const ar: PartialDictionary = {
   'inc.export.warn.unmatched.other': 'تشمل {count} من إدخالات Uber بدون سائق مرتبط.',
   'cashBook.export.block.future': 'هذه الفترة تبدأ بعد اليوم.',
   'cashBook.export.hint.running': 'الفترة ما زالت جارية. تتم الطباعة حتى اليوم: {range}.',
+  'simrides.cal.result.downloadBookHintPlain': 'جدول واحد بأعمدة تصدير Uber الـ 18. يبقى موسوماً SIMULIERT (عمود الوسم والتنبيه تحت البيانات) وترفضه عملية استيراد دفتر الرحلات (Fahrtenbuch).',
+  'simrides.cal.result.downloadBookHintRealRows': 'الصفوف الموسومة IMPORTIERT رحلات حقيقية مستوردة وتبقى في الجدول دون تغيير.',
 };

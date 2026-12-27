@@ -370,6 +370,11 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(text).toMatch(/VALIDATED_FOR_EXPORT|VERIFICATION_INCOMPLETE/);
     expect(text).not.toContain('Abgelehnt (intern)');
     expect(text).toContain('Leerfahrten');
+    // Follow-up to #598, point 1: the hint names no sheet, and says nothing of IMPORTIERT rows in a month without one.
+    // Control: the RealRows sentence drawn without `realInBook > 0` (CalendarResult.tsx) fails here.
+    expect(text).toContain('Eine Tabelle in den 18 Spalten des Uber-Exports.');
+    expect(text).not.toContain('(Sheet1)');
+    expect(text).not.toContain('IMPORTIERT');
     // The money against Uber is its own answer (D10). With no Uber row for the
     // month it is INCOMPLETE and says why; it never reads as reconciled.
     expect(text).toContain('Finanzabgleich mit Uber - INCOMPLETE');
@@ -668,6 +673,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht simuliert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht simuliert');
+    // Follow-up to #598, point 1: a month holding a real ride adds the IMPORTIERT sentence under the download hint.
+    // Control: the RealRows sentence never drawn (CalendarResult.tsx) fails here.
+    expect(collect(renderer.root)).toContain('Zeilen mit IMPORTIERT sind echte, importierte Fahrten und stehen dort unverändert.');
     // Read only, real rows only, around the month; the reader drops a simulated row that still arrives.
     const trips = fake.calls.slice(before).filter(c => c.table === 'fahrtenbuch_trips' && !c.filters.includes('eq:trip_status'));
     expect(trips.map(c => c.op)).toEqual(['select']);
