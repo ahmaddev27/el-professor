@@ -77,14 +77,15 @@ describe('the Umsatzübersicht PDF', () => {
   it('draws the last amount column right-aligned like the other amounts', async () => {
     const model = modelOf(2);
     const text = await render(2);
-    const at = text.match(/([\d.]+) ([\d.]+) Td\s*\(664,19/);
+    // A short document draws larger type (`pageFit.ts`): measure at the size the PDF states for this very text.
+    const at = text.match(/\/F1 ([\d.]+) Tf\n[^\n]*\n[^\n]*\n([\d.]+) ([\d.]+) Td\s*\(664,19/);
     expect(at, 'the last amount is drawn').not.toBeNull();
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(9.5);
+    pdf.setFontSize(Number(at![1]));
     // The frame folds every run of white space (a no-break space included) to one space before it draws and aligns.
     const drawn = model.rows[0].cells[5].replace(/\s+/g, ' ').trim();
-    const endMm = (Number(at![1]) * 25.4) / 72 + pdf.getTextWidth(drawn);
+    const endMm = (Number(at![2]) * 25.4) / 72 + pdf.getTextWidth(drawn);
     expect(Math.abs(endMm - (CONTENT_W + 10 - PAD))).toBeLessThan(0.3);
   });
 

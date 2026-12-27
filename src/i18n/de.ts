@@ -8366,8 +8366,6 @@ export const de = {
   'simrides.cal.obligation.title':         'Notizen, die im Plan stehen müssen',
   'simrides.cal.result.realTrips':         'Echte Fahrten im Fahrtenbuch',
   'cashBook.export.button':               'Export für den Steuerberater',
-  'cashBook.export.description':          'Alle Bewegungen der Kasse im gewählten Zeitraum als PDF oder Excel. Das Dokument ist immer auf Deutsch.',
-  'cashBook.export.title':                'Kassenbuch für den Steuerberater',
   'inc.export.action':                    'Export für den Steuerberater',
   'inc.export.block.future':              'In diesem Zeitraum ist noch kein Tag abgeschlossen.',
   'inc.export.dialog.description':        'Aus den importierten Uber-Tageswerten der Firma, ohne von Hand erfasste Umsätze. Es wird nichts ausgestellt und nichts nummeriert.',
@@ -8404,4 +8402,6 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.obligation.realWindow.one': 'An diesem Tag liegt eine echte Fahrt vor ({from} bis {to}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
   'simrides.cal.obligation.realWindow.other': 'An diesem Tag liegen {count} echte Fahrten vor ({from} bis {to}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
+  'cashBook.export.summaryDescription': 'Einnahmen und Ausgaben der Kasse im gewählten Zeitraum, eine Zeile je Woche, ohne Fahrer und einzelne Bewegungen. Als PDF oder Excel, immer auf Deutsch.',
+  'cashBook.export.summaryTitle':       'Kassenübersicht für den Steuerberater',
 } as const;

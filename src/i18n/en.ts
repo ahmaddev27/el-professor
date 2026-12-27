@@ -8292,8 +8292,6 @@ export const en: PartialDictionary = {
   'simrides.cal.obligation.title':         'Notes that must be in the plan',
   'simrides.cal.result.realTrips':         'Real rides in the Fahrtenbuch',
   'cashBook.export.button':               'Export for the accountant',
-  'cashBook.export.description':          'Every cash movement in the chosen period as PDF or Excel. The document is always in German.',
-  'cashBook.export.title':                'Cash book for the accountant',
   'inc.export.action':                    'Export for the accountant',
   'inc.export.block.future':              'No day of this period has been completed yet.',
   'inc.export.dialog.description':        'Built from the company\'s imported daily Uber figures, without revenue entered by hand. Nothing is issued or numbered.',
@@ -8330,4 +8328,6 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.obligation.realWindow.one': 'There is one real ride on this day ({from} to {to}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
   'simrides.cal.obligation.realWindow.other': 'There are {count} real rides on this day ({from} to {to}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
+  'cashBook.export.summaryDescription': 'Cash in and cash out of the chosen period, one row per week, without drivers or single movements. As PDF or Excel, always in German.',
+  'cashBook.export.summaryTitle':       'Cash summary for the tax adviser',
 };
