@@ -20,6 +20,7 @@ import {
   planDriverMonth,
   splitDutyMinutes,
   uberActivity,
+  type DayStatus,
   type DriverDayPlan,
   type DriverMonthPlan,
   type DriverPlanConfig,
@@ -987,7 +988,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     return `${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}`;
   };
   const poolIds = new Set(pool.map(d => d.id));
-  const noDutyCause = (driverId: string, day: string): string =>
+  const noDutyCause = (driverId: string, day: string): NoDutyCause =>
     !poolIds.has(driverId) ? 'driver_not_in_pool' : dayPlanOf.get(`${driverId}|${day}`)?.status ?? 'driver_not_in_pool';
 
   // Rides typed on notes (own random stream, so the base stream is never drawn
@@ -1139,7 +1140,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       // The times his notes name today: any vehicle for a note with no car, the bound car for one that names it.
       // A time on a car he is not bound to (two notes naming different cars) is the conflict row's, not a target.
       const anchors = (anchorsOf.get(driver.id)?.get(day.day) ?? []).filter(a => a.carId === null || a.carId === binding?.carId);
-      const noDuty = (cause: string): void => {
+      const noDuty = (cause: CapacityReason): void => {
         if (binding) bindingReviews.push({ kind: 'vehicle_bound_no_duty', driverId: driver.id, day: day.day, binding, cause });
         for (const anchor of anchors) {
           if (anchor.carId === null) timeReviews.push({ driverId: driver.id, day: day.day, anchor, window: null, cause });
@@ -1597,14 +1598,15 @@ function noteRideDecisionRows(report: NoteRidesReport): ConstraintDecision[] {
 
 type BindingReviewKind = 'vehicle_bound_unavailable' | 'vehicle_bound_no_duty' | 'vehicle_bound_time_outside_duty';
 
-/** A binding that was not carried out, with the cause code. */
-interface BindingReview {
-  kind: BindingReviewKind;
-  driverId: string;
-  day: string;
-  binding: VehicleBinding;
-  cause: string;
-}
+/** Why a driver had no duty on a day: the placement's refusal, or the plan's own status of the day. */
+type NoDutyCause = CapacityReason | DayStatus | 'driver_not_in_pool';
+
+/** A binding that was not carried out, with the cause code of its kind (the time row carries `HH:MM|window`). */
+type BindingReview = { driverId: string; day: string; binding: VehicleBinding } & (
+  | { kind: Extract<BindingReviewKind, 'vehicle_bound_unavailable'>; cause: BoundCarCause }
+  | { kind: Extract<BindingReviewKind, 'vehicle_bound_no_duty'>; cause: NoDutyCause }
+  | { kind: Extract<BindingReviewKind, 'vehicle_bound_time_outside_duty'>; cause: `${string}|${string}` }
+);
 
 /** Driver-days bound by a note, and how many of them were not carried out (a day counts once). */
 function bindingTally(
@@ -1729,7 +1731,7 @@ interface NoteTimeReview {
   /** The duty's window, `HH:MM-HH:MM`, or null when the driver had no duty that day. */
   window: string | null;
   /** Why there was no duty, when there was none. */
-  cause: string | null;
+  cause: NoDutyCause | BoundCarCause | null;
 }
 
 /** The note time rows of sheet H, after the binding rows. Never in the log's summary counts, and not in the binding tally. */
