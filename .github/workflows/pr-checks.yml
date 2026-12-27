@@ -31,8 +31,9 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     # The last five green runs took 10-16 min (16m10 on 24.12) before the
-    # Python step was added; 20 left under 25 % headroom.
-    timeout-minutes: 30
+    # Python step was added; 20 left under 25 % headroom. On 27.12.2026 the
+    # simulator's months took it to 17-21 min, so 30 became 45.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

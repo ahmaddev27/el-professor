@@ -8290,7 +8290,6 @@ export const en: PartialDictionary = {
   'simrides.cal.obligation.status.ok':     'In the Fahrtenbuch',
   'simrides.cal.obligation.status.partly': 'Partly',
   'simrides.cal.obligation.title':         'Notes that must be in the plan',
-  'simrides.cal.result.downloadBookHintReal': 'One table (Sheet1) in the 18 columns of the Uber export. It stays marked SIMULIERT (label column, notice under the data) and the Fahrtenbuch import refuses it. Rows marked IMPORTIERT are real imported rides and stand there unchanged.',
   'simrides.cal.result.realTrips':         'Real rides in the Fahrtenbuch',
   'cashBook.export.button':               'Export for the accountant',
   'cashBook.export.description':          'Every cash movement in the chosen period as PDF or Excel. The document is always in German.',
@@ -8319,4 +8318,8 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'cashBook.export.block.future': 'This period starts after today.',
   'cashBook.export.hint.running': 'This period is still running. It is printed up to today: {range}.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadBookHintPlain': 'One table in the 18 columns of the Uber export. It stays marked SIMULIERT (label column, notice under the data) and the Fahrtenbuch import refuses it.',
+  'simrides.cal.result.downloadBookHintRealRows': 'Rows marked IMPORTIERT are real imported rides and stand there unchanged.',
 };

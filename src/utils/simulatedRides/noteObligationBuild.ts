@@ -136,12 +136,10 @@ export interface ObligationEnv extends RequiredDaysEnv {
   /** Per driver: the days he was planned a duty for and no duty was placed, with the capacity refusal. */
   missed: ReadonlyMap<string, readonly { date: string; reason: keyof typeof CAPACITY_CAUSE }[]>;
   /** The bound-car reviews of the run. */
-  boundReviews: readonly { driverId: string; day: string; cause: string }[];
+  boundReviews: readonly { driverId: string; day: string; cause: BoundCarCause }[];
   /** Days on which two notes of one driver name different cars. */
   carConflicts: readonly { driverId: string; day: string; noteIds: readonly string[] }[];
 }
-
-const BOUND_CAUSES = new Set(Object.keys(BOUND_CAR_CAUSE));
 
 function dayStatusCause(plan: DriverMonthPlan, days: readonly string[]): NoteObligationCause | null {
   for (const day of days) {
@@ -166,8 +164,8 @@ function noDutyCause(env: ObligationEnv, driverId: string, days: readonly string
     const cause = status ? DAY_STATUS_CAUSE[status] : null;
     if (cause) return cause;
     // The note's own car comes first: "no car free" would blame the fleet for what the note's car did.
-    const bound = env.boundReviews.find(r => r.driverId === driverId && r.day === day && BOUND_CAUSES.has(r.cause));
-    if (bound) return BOUND_CAR_CAUSE[bound.cause as BoundCarCause];
+    const bound = env.boundReviews.find(r => r.driverId === driverId && r.day === day);
+    if (bound) return BOUND_CAR_CAUSE[bound.cause];
     const missedReason = env.missed.get(driverId)?.find(m => m.date === day)?.reason;
     const capacity = missedReason ? CAPACITY_CAUSE[missedReason] : null;
     if (capacity) return capacity;

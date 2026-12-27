@@ -199,7 +199,7 @@ export interface DriverMonthInputs {
   /** Days must-include notes need worked, by driver UUID. Absent: the plan is what it was. */
   requiredDays?: ReadonlyMap<string, readonly RequiredDay[]>;
   /** This driver's stops by the day they begin (a stop reaching into another operating day is kept free there too). */
-  stopSpans?: ReadonlyMap<string, readonly { startMs: number; endMs: number }[]>;
+  stopSpans?: ReadonlyMap<string, readonly { startMs: number; endMs: number; noteId?: string }[]>;
   /**
    * The run's seed. When set, the per-day minutes are varied day to day
    * (`varyDurations`) so worked days are not identical; the month's total and
@@ -552,17 +552,34 @@ const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
  * taken from the other worked days that can spare it (never below the floor,
  * never above the day's own cap). What cannot be found stays as it was: the
  * placement then reports the note as partly met. The month's minutes never change.
+ *
+ * A note over several days repeats its stop on each of them: the first chosen day
+ * of its days with a short stop of its own beginning on it and lying inside that day's
+ * window (`stopsInWindow`, by day, matched by `noteId`) is raised the same way and kept from the donors
+ * (follow-up to #598, point 3). A range still opens no weekday and widens no window.
  */
 export function raiseStopDays(
   minutes: readonly number[], dates: readonly string[], caps: readonly number[], required: readonly RequiredDay[],
+  stopsInWindow?: ReadonlyMap<string, readonly { startMs: number; endMs: number; noteId?: string }[]>,
 ): number[] {
   const out = [...minutes];
   const keep = new Set(required.filter(r => r.days.length === 1 && isOneDay(r)).map(r => r.days[0]));
+  const raises: { j: number; stopMinutes: number }[] = [];
   for (const r of required) {
     if (!r.stop || isLongStop(r) || r.fromMs === null || r.toMs === null || r.days.length !== 1 || !isOneDay(r)) continue;
     const j = dates.indexOf(r.days[0]);
+    if (j >= 0) raises.push({ j, stopMinutes: Math.ceil((r.toMs - r.fromMs) / 60_000) });
+  }
+  for (const r of required) {
+    if (isOneDay(r)) continue;
+    const own = (d: string) => (stopsInWindow?.get(d) ?? []).filter(x => x.noteId === r.noteId);
+    const j = dates.findIndex(d => r.days.includes(d) && own(d).length > 0);
     if (j < 0) continue;
-    let need = Math.min(Math.ceil((r.toMs - r.fromMs) / 60_000) + 60, caps[j]) - out[j];
+    keep.add(dates[j]);
+    raises.push({ j, stopMinutes: Math.max(...own(dates[j]).map(x => Math.ceil((x.endMs - x.startMs) / 60_000))) });
+  }
+  for (const { j, stopMinutes } of raises) {
+    let need = Math.min(stopMinutes + 60, caps[j]) - out[j];
     const donors = out.map((m, i) => ({ i, spare: m - MIN_DAY_MINUTES })).filter(d => d.spare > 0 && !keep.has(dates[d.i])).sort((a, b) => b.spare - a.spare || a.i - b.i);
     for (const d of donors) {
       if (need <= 0) break;
@@ -888,7 +905,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     const rng = createRng(fnv1a32(`${inputs.seed}:driver-duration:${config.id}`));
     minutes = varyDurations(minutes, ceilings, MIN_DAY_MINUTES, rng, weekKeys);
   }
-  minutes = raiseStopDays(minutes, chosen.map(k2 => open[k2].d.date), chosen.map(k2 => caps[k2]), required);
+  // A range note's short stop counts on a chosen day only when it begins there and lies inside that day's window.
+  const shortStopsInWindow = new Map(chosen.map(k2 => open[k2].d).map(d => [d.date, (inputs.stopSpans?.get(d.date) ?? []).filter(x =>
+    x.endMs - x.startMs <= LONG_STOP_MINUTES * 60_000 && d.windowStartMs !== null && d.windowEndMs !== null
+    && x.startMs >= d.windowStartMs && x.endMs <= d.windowEndMs)]));
+  minutes = raiseStopDays(minutes, chosen.map(k2 => open[k2].d.date), chosen.map(k2 => caps[k2]), required, shortStopsInWindow);
   const plannedByIndex = new Map(chosen.map((k2, j) => [open[k2].i, minutes[j]]));
   const plannedDays = days.map((d, i) => {
     if (d.status !== 'planned') return d;

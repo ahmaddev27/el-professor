@@ -8364,7 +8364,6 @@ export const de = {
   'simrides.cal.obligation.status.ok':     'Im Fahrtenbuch',
   'simrides.cal.obligation.status.partly': 'Teilweise',
   'simrides.cal.obligation.title':         'Notizen, die im Plan stehen müssen',
-  'simrides.cal.result.downloadBookHintReal': 'Eine Tabelle (Sheet1) in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt. Zeilen mit IMPORTIERT sind echte, importierte Fahrten und stehen dort unverändert.',
   'simrides.cal.result.realTrips':         'Echte Fahrten im Fahrtenbuch',
   'cashBook.export.button':               'Export für den Steuerberater',
   'cashBook.export.description':          'Alle Bewegungen der Kasse im gewählten Zeitraum als PDF oder Excel. Das Dokument ist immer auf Deutsch.',
@@ -8393,4 +8392,8 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'cashBook.export.block.future': 'Der Zeitraum beginnt erst nach dem heutigen Tag.',
   'cashBook.export.hint.running': 'Der Zeitraum läuft noch. Gedruckt wird bis heute: {range}.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.result.downloadBookHintPlain': 'Eine Tabelle in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt.',
+  'simrides.cal.result.downloadBookHintRealRows': 'Zeilen mit IMPORTIERT sind echte, importierte Fahrten und stehen dort unverändert.',
 } as const;
