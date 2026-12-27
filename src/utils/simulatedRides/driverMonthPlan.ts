@@ -942,6 +942,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const reserve = windowReserve(required, open.map(x => x.d.date), caps);
   if (reserve > 0 && goal - reserve < chosen.length * MIN_DAY_MINUTES) {
     const groups = requiredGroups(required, open.map(x => x.d.date));
+    // Never fewer days than notes: then `chooseDays` always finds a day to give up, and no note loses its own.
     const k = Math.max(Math.floor((goal - reserve) / MIN_DAY_MINUTES), Math.min(groups.length, chosen.length));
     const fewer = k < chosen.length ? chooseDays(open.length, k, groups) : chosen;
     const longer = spreadMinutes(fewer.map(k2 => caps[k2]), goal);

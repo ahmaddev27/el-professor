@@ -220,8 +220,8 @@ export function realLeftOutLabels(leftOut: readonly RealLeftOut[], nameOf: NameO
 /**
  * One line per driver for the hours summary's `Nicht enthalten` list:
  * `Nicht enthalten: echte Fahrten von Erika Beispiel – 1 storniert (28.11.2026), 1 ohne verwendbare Zeiten (29.11.2026).`
- * A ride without a driver id is named by the stored name in quotes. One with an id is named by `nameOf`: the
- * caller's names a driver outside the run's list by the stored name, without quotes.
+ * A ride without a driver id is named by the stored name in quotes. One with an id is named by `nameOf`, and the
+ * caller's `nameOf` gives a driver outside the run's list the stored name, without quotes.
  */
 export function realLeftOutLines(leftOut: readonly RealLeftOut[], nameOf: NameOf): string[] {
   const byLabel = new Map<string, RealLeftOut[]>();

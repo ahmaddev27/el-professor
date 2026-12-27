@@ -102,7 +102,7 @@ function isOneDayNote(note: StructuredNote): boolean {
   return from !== '' && from === to;
 }
 
-/** The window of a one-day note that names one on its single day (`noteDutyWindow`), else null. A linked note takes its trips' days, so it has none. */
+/** The window of a one-day note that names one on its single day (`noteDutyWindow`), else null. A linked note is asked on its trips' day, where the real ride stands and no duty is planned. */
 function windowOnDay(note: StructuredNote, days: readonly string[], settings: NoteSettings): ReturnType<typeof noteDutyWindow> {
   return days.length === 1 ? noteDutyWindow(note as BindingNote, settings, { firstDay: days[0], lastDay: days[0] }) : null;
 }

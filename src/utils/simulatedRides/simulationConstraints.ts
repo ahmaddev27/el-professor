@@ -341,9 +341,12 @@ export interface NoteTimeAnchor {
  * accident blocks, 14.12.2026, and its time is a block, not a ride), dated one
  * day and naming an instant that day, gives an anchor: the duty is placed so a
  * simulated ride runs at that minute, on the note's car when it names one of
- * the run's cars. A note naming a car outside the run gives none; a range
- * gives none, because it names no instant. The day is `bindingDays`' cut, so
- * the anchor and the vehicle binding of one note always fall on the same day.
+ * the run's cars. A note that names a window (`noteDutyWindow`) gives the start
+ * of its planned part with `endAt`: the duty is placed over that part, and no
+ * ride is asked for at one minute. A note naming a car outside the run gives
+ * none; a note over several dates gives none, because it names no instant.
+ * The day is `bindingDays`' cut, so the anchor and the vehicle binding of one
+ * note always fall on the same day.
  */
 export function noteTimeAnchors(
   notes: ReadonlyMap<string, readonly StructuredNote[]>,

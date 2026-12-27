@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { chooseDays, planDriverMonth, raiseStopDays, type DriverMonthInputs, type DriverPlanConfig, type RequiredDay } from './driverMonthPlan';
+import { createRng } from './rng';
 import { blocksInSimulation, markNotesWithTypedRides, noteStops, noteVerdict, stopRunInto, noteTimeAnchors, vehicleBindings } from './simulationConstraints';
 
 const SETTINGS = { timeZone: 'Europe/Berlin', operatingDayStartHour: 4 };
@@ -52,6 +53,21 @@ describe('must-include notes: the plan (owner, 26.12.2026)', () => {
   it('1 plan: no required day is exactly the plan it was', () => {
     expect(planDriverMonth(FEW, inputs({ requiredDays: new Map() }))).toEqual(planDriverMonth(FEW, inputs()));
     expect(chooseDays(22, 11, [])).toEqual(Array.from({ length: 11 }, (_, i) => Math.floor(((i + 0.5) * 22) / 11)));
+  });
+
+  // Mutation control: `needed` always false in `chooseDays`, then a note loses its only chosen day to the next one.
+  it('1 plan: with as many days as notes every note keeps one, also a note over several days', () => {
+    const rng = createRng(28);
+    for (let round = 0; round < 500; round++) {
+      const n = rng.int(3, 30);
+      const groups = Array.from({ length: rng.int(1, Math.min(6, n)) }, () => {
+        const first = rng.int(0, n - 1);
+        return Array.from({ length: rng.int(1, Math.min(4, n - first)) }, (_, i) => first + i);
+      });
+      const chosen = chooseDays(n, rng.int(groups.length, n), groups);
+      expect(new Set(chosen).size).toBe(chosen.length);
+      expect(groups.filter(g => !g.some(i => chosen.includes(i)))).toEqual([]);
+    }
   });
 
   it('1 plan: a note whose day only another note needs reports hours_too_few (stays unplanned)', () => {
