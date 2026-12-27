@@ -452,9 +452,10 @@ function instantOf(wall: { year: number; month: number; day: number; hour: numbe
 
 /**
  * The stops of a stopping note by its own clock times (never `ride_start_at`), one per day of its dates:
- * a range repeats its times on every day (`noteClockWindow`). Empty when unreadable or contradictory.
+ * a range repeats its times on every day (`noteClockWindow`). Empty when unreadable or contradictory. It reads no
+ * note type, so the obligations panel takes any note's window from it too (`noteObligationBuild.ts`).
  */
-function stopsOfNote(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number }[] {
+export function stopsOfNote(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number }[] {
   const s = span(note);
   const w = noteClockWindow(note);
   if (!s || !w || w.contradictory) return [];

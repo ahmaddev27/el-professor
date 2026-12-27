@@ -203,7 +203,7 @@ export default function SimulatedRidesPage() {
   const [runWasRange, setRunWasRange] = useState(false);
   // null while the read is under way: no note about the id is drawn until it has answered.
   const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
-  const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
+  const [zipNotice, setZipNotice] = useState<{ withheld: string[]; realLeftOut: { count: number; names: string[] }; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
   const [routingFailed, setRoutingFailed] = useState(false);
@@ -511,6 +511,7 @@ export default function SimulatedRidesPage() {
       triggerDownload(built.blob, built.fileName);
       setZipNotice({
         withheld: built.set.withheld.map(w => w.driverName),
+        realLeftOut: { count: built.set.realLeftOut.length, names: built.set.realLeftOutNames },
         sheets: built.set.sheets.length,
         zoneOk: built.set.browserZoneIsBerlin,
       });
@@ -632,6 +633,11 @@ export default function SimulatedRidesPage() {
           {zipNotice.sheets === 0 ? <Alert tone="caution" role="note">{t('simrides.cal.zip.noSheets')}</Alert> : null}
           {zipNotice.withheld.length > 0 ? (
             <Alert tone="caution" role="note">{t('simrides.cal.zip.withheld', { names: zipNotice.withheld.join(', ') })}</Alert>
+          ) : null}
+          {zipNotice.realLeftOut.count > 0 ? (
+            <Alert tone="caution" role="note">
+              {tPlural({ one: 'simrides.cal.zip.realLeftOut.one', other: 'simrides.cal.zip.realLeftOut.other' }, zipNotice.realLeftOut.count, { names: zipNotice.realLeftOut.names.join(', ') })}
+            </Alert>
           ) : null}
           {!zipNotice.zoneOk ? <Alert tone="caution" role="note">{t('simrides.cal.zip.zone')}</Alert> : null}
         </div>

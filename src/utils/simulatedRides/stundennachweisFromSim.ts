@@ -13,7 +13,11 @@
  *    two parts stay two blocks, so the day prints two Von/Bis pairs and the
  *    break is paid to nobody. Hours are the planned duty (start to planned end,
  *    as the closing's sheet 3), not the last ride's end.
- *  - Imported real trips make no block, and a driver with no shift gets no sheet.
+ *  - A driver's real rides of the chosen days (`bookRealTrips`) are blocks of his sheet too, built here and only
+ *    here (brief 27.12.2026, part 2; `realTripBlocks.ts`): first begin to last end, seconds cut off, nothing
+ *    added. The sheet names those days in one IMPORTIERT line; `placedMinutes` stays the simulated duty and
+ *    `importedMinutes` holds the real one. A ride left out (declined, cancelled, driver not known for certain,
+ *    no usable times) is named in `realLeftOut`. A driver with neither a shift nor a real block gets no sheet.
  *  - No rate, no Euro amount, no Ausgleich: hours only (CLAUDE.md, D1 point 2).
  *  - Every sheet is stamped SIMULIERT by the renderer and named SIMULIERT_.
  *
@@ -34,6 +38,16 @@ import {
   type StoredPlanDriver,
 } from '../monthlyPlanStundennachweis';
 import type { StundennachweisExportData } from '../stundennachweisPdfExport';
+import {
+  importedDaysLine,
+  WITHOUT_NAME,
+  realLeftOutLabels,
+  realLeftOutLines,
+  realStoredBlock,
+  realTripBlocks,
+  type RealBlock,
+  type RealLeftOut,
+} from './realTripBlocks';
 
 /** The line that replaces the planning notice on every simulated sheet. */
 export const SIMULATED_SHEET_NOTICE = 'SIMULIERT – aus dem simulierten Kalendermonat, kein Arbeitszeitnachweis';
@@ -55,8 +69,12 @@ export interface SimulatedSheet {
    * and this PDF can never be two opinions about the same driver.
    */
   sheet: MonthlyPlanStundennachweis;
-  /** Sum of the driver's planned duty minutes (what the closing's sheet 3 calls placed). */
+  /** Sum of the driver's planned duty minutes (what the closing's sheet 3 calls placed). Simulated duties only. */
   placedMinutes: number;
+  /** Sum of the minutes of the driver's real blocks (first begin to last end, seconds cut off). */
+  importedMinutes: number;
+  /** The operating days (`YYYY-MM-DD`) whose times come from real rides, in order. */
+  importedDays: string[];
   /** Minutes of the planned duties that fall past the month's last day; in no total. */
   carryOverMinutes: number;
 }
@@ -73,6 +91,12 @@ export interface SimulatedSheetSet {
   month: number;
   sheets: SimulatedSheet[];
   withheld: WithheldSheet[];
+  /** The real rides that count in no sheet, each with its reason. */
+  realLeftOut: RealLeftOut[];
+  /** The same, one German line per driver, for the hours summary's `Nicht enthalten` list. */
+  realLeftOutLines: string[];
+  /** The drivers those rides belong to, each once: the screen names them. */
+  realLeftOutNames: string[];
   /** False when the browser's zone is not Europe/Berlin: clock labels and buckets would shift. */
   browserZoneIsBerlin: boolean;
 }
@@ -145,9 +169,15 @@ function browserZoneIsBerlin(): boolean {
   return Intl.DateTimeFormat().resolvedOptions().timeZone === BERLIN;
 }
 
+interface RealPart {
+  minutes: number;
+  days: string[];
+}
+
 function toSheet(
   doc: MonthlyPlanStundennachweis,
   placedMinutes: number,
+  real: RealPart,
   fileName: string,
   range: DayRange | undefined,
 ): SimulatedSheet {
@@ -160,9 +190,17 @@ function toSheet(
     driverId: doc.driverId,
     driverName: doc.driverName,
     fileName,
-    exportData: { ...doc.exportData, rows, simulated: true, planningNotice },
+    exportData: {
+      ...doc.exportData,
+      rows,
+      simulated: true,
+      planningNotice,
+      ...(real.days.length > 0 ? { importedDayLines: [importedDaysLine(real.days)] } : {}),
+    },
     sheet: doc,
     placedMinutes,
+    importedMinutes: real.minutes,
+    importedDays: real.days,
     carryOverMinutes: doc.carryOver.reduce((sum, c) => sum + c.minutes, 0),
   };
 }
@@ -178,14 +216,73 @@ function placedMinutesByDriver(plan: StoredMonthlyPlan): Map<string, number> {
   return out;
 }
 
+function realPartsByDriver(blocks: readonly RealBlock[]): Map<string, RealPart> {
+  const out = new Map<string, RealPart>();
+  for (const block of blocks) {
+    const part = out.get(block.driverId) ?? { minutes: 0, days: [] };
+    part.minutes += block.minutes;
+    for (const day of block.operatingDays) if (!part.days.includes(day)) part.days.push(day);
+    out.set(block.driverId, part);
+  }
+  for (const part of out.values()) part.days.sort();
+  return out;
+}
+
+/** A driver's name as the simulation holds it, else as the driver list does; null for a driver neither knows. */
+function driverNameFinder(result: FullMonthResult, simPlan: StoredMonthlyPlan): (driverId: string) => string | null {
+  const names = new Map<string, string>();
+  for (const plan of result.driverPlans ?? []) names.set(plan.driverId, plan.driverName);
+  for (const driver of simPlan.drivers) names.set(driver.driverId, driver.driverName);
+  return driverId => names.get(driverId) ?? null;
+}
+
 /**
- * One sheet per driver with a shift, in the builder's driver order. A driver
- * whose document the builder withholds is listed by name in `withheld`.
+ * The simulated plan with the real blocks of the chosen days beside its own. A driver who has only real blocks
+ * joins the drivers; a simulated block is never changed. Without a real block the plan is the simulated one.
+ */
+function withRealBlocks(
+  simPlan: StoredMonthlyPlan,
+  blocks: readonly RealBlock[],
+  nameOf: (driverId: string) => string,
+): StoredMonthlyPlan {
+  if (blocks.length === 0) return simPlan;
+  const drivers = [...simPlan.drivers];
+  const known = new Set(drivers.map(d => d.driverId));
+  for (const block of blocks) {
+    if (known.has(block.driverId)) continue;
+    known.add(block.driverId);
+    drivers.push({ driverId: block.driverId, driverName: nameOf(block.driverId), isOwner: false, selected: true });
+  }
+  return { ...simPlan, drivers, blocks: [...simPlan.blocks, ...blocks.map(b => realStoredBlock(b, nameOf(b.driverId)))] };
+}
+
+/** The real side of the sheets: the blocks and left-out rides of the run's real trips, and how a driver is named. */
+function realSideOf(result: FullMonthResult, simPlan: StoredMonthlyPlan): {
+  real: ReturnType<typeof realTripBlocks>;
+  nameOf: (driverId: string) => string;
+} {
+  // The book's real trips (`bookRealTrips`) make the blocks; the read's declined orders come along only to be named.
+  const trips = result.realTrips?.trips ?? [];
+  const findName = driverNameFinder(result, simPlan);
+  const storedNames = new Map(trips.flatMap(t => (t.driverId !== null ? [[t.driverId, t.driverName.trim()] as const] : [])));
+  return {
+    real: realTripBlocks(trips),
+    nameOf: driverId => findName(driverId) ?? (storedNames.get(driverId) || WITHOUT_NAME),
+  };
+}
+
+/**
+ * One sheet per driver with a shift or a real block, in the builder's driver
+ * order. A driver whose document the builder withholds is listed by name in
+ * `withheld`; a real ride that counts in no sheet is listed in `realLeftOut`.
  */
 export function buildSimulatedStundennachweise(result: FullMonthResult, generatedAt: Date): SimulatedSheetSet {
-  const plan = simMonthToStoredPlan(result);
+  const simPlan = simMonthToStoredPlan(result);
+  const { real, nameOf } = realSideOf(result, simPlan);
+  const plan = withRealBlocks(simPlan, real.blocks, nameOf);
   const set = buildMonthlyPlanStundennachweise(plan, { generatedAt });
-  const placed = placedMinutesByDriver(plan);
+  const placed = placedMinutesByDriver(simPlan);
+  const realParts = realPartsByDriver(real.blocks);
   const taken = new Set<string>();
   const sheets: SimulatedSheet[] = [];
   const withheld: WithheldSheet[] = [];
@@ -200,7 +297,18 @@ export function buildSimulatedStundennachweise(result: FullMonthResult, generate
     }
     const { range } = result.provenance;
     const base = simulatedSheetBaseName(doc.driverName, plan.month, plan.year, range);
-    sheets.push(toSheet(doc, placed.get(doc.driverId) ?? 0, uniqueFileName(base, taken), range));
+    sheets.push(toSheet(
+      doc, placed.get(doc.driverId) ?? 0, realParts.get(doc.driverId) ?? { minutes: 0, days: [] }, uniqueFileName(base, taken), range,
+    ));
   }
-  return { year: plan.year, month: plan.month, sheets, withheld, browserZoneIsBerlin: browserZoneIsBerlin() };
+  return {
+    year: plan.year,
+    month: plan.month,
+    sheets,
+    withheld,
+    realLeftOut: real.leftOut,
+    realLeftOutLines: realLeftOutLines(real.leftOut, nameOf),
+    realLeftOutNames: realLeftOutLabels(real.leftOut, nameOf),
+    browserZoneIsBerlin: browserZoneIsBerlin(),
+  };
 }

@@ -158,7 +158,11 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
   // over; their operating day is cut the way the month's settings cut it.
   const cut = resolveSettings(a.form.settings);
   const realTrips = a.events.realTrips && cut.ok
-    ? readRealTrips({ year: a.year, month: a.month, ...a.events.realTrips, timeZone: cut.settings.timeZone, operatingDayStartHour: cut.settings.operatingDayStartHour })
+    ? readRealTrips({
+      year: a.year, month: a.month, ...a.events.realTrips, timeZone: cut.settings.timeZone, operatingDayStartHour: cut.settings.operatingDayStartHour,
+      // The whole fleet, not only the cars chosen: a Reidey trip's car type is read from the car of its plate.
+      cars: a.cars.map(c => ({ plate: c.plate, fahrzeugtyp: c.fahrzeugtyp ?? null })),
+    })
     : undefined;
   // Edit 3 (owner, 11.12.2026): the month's real imported Uber earnings that the
   // fares are calibrated to — the daily rows plus the period rows wholly inside

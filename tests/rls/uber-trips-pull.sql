@@ -391,9 +391,15 @@ BEGIN
   PERFORM _utk_ok('apply D3: the raw object holds the 18 importer columns and the eight uber keys',
     (SELECT count(*) FROM jsonb_object_keys(v_raw)) = 26
     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(c_headers) h WHERE NOT v_raw ? h));
-  PERFORM _utk_ok('apply D3: the importer''s words',
-    v_raw ->> 'Fahrtstatus' = 'Abgeschlossen' AND v_raw ->> 'Zahlungsart' = 'Bargeld' AND v_raw ->> 'Fahrpreis' = '18.50'
-    AND v_raw ->> 'Kilometer' = '7.5' AND v_raw ->> 'Datum der Fahrt' = '2026-12-02'
+  -- Uber's own words and numbers (20261227180000): the stamps with milliseconds,
+  -- the fare and the distance as JSON numbers.
+  PERFORM _utk_ok('apply D3: the words of Uber''s file',
+    v_raw ->> 'Fahrtstatus' = 'abgeschlossen' AND v_raw ->> 'Zahlungsart' = 'Bar'
+    AND v_raw -> 'Fahrpreis' = '18.5'::jsonb AND jsonb_typeof(v_raw -> 'Fahrpreis') = 'number'
+    AND v_raw -> 'Kilometer' = '7.5'::jsonb AND jsonb_typeof(v_raw -> 'Kilometer') = 'number'
+    AND v_raw ->> 'Uhrzeit des Fahrtbeginns' = '2026-12-02 00:05:00.000'
+    AND v_raw ->> 'Uhrzeit der Auftragsuebermittlung' = '2026-12-02 00:01:00.000'
+    AND v_raw ->> 'Datum der Fahrt' = '2026-12-02'
     AND v_raw ->> 'Standort des Fahrzeugs bei Auftragsuebermittlung' = '51.5 7.1'
     AND v_raw ->> 'uber_rider_total' = '20.00' AND v_raw ->> 'uber_trip_uuid' = '22222222-2222-4222-8222-222222222201');
   PERFORM _utk_ok('apply D2: Trinkgeld, Geplante Abholzeit and Vorreservierte Fahrt are JSON null',
@@ -401,14 +407,14 @@ BEGIN
     AND jsonb_typeof(v_raw -> 'Vorreservierte Fahrt') = 'null');
 
   SELECT * INTO v_t FROM fahrtenbuch_trips WHERE uber_trip_uuid = '22222222-2222-4222-8222-222222222202';
-  PERFORM _utk_ok('apply: a cancelled ride is Storniert, cancelled, with no clock times',
-    v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert' AND v_t.is_canceled AND v_t.trip_status = 'cancelled'
+  PERFORM _utk_ok('apply: a cancelled ride is storniert, cancelled, with no clock times',
+    v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert' AND v_t.is_canceled AND v_t.trip_status = 'cancelled'
     AND v_t.trip_date = DATE '2026-12-02' AND v_t.start_at IS NULL AND v_t.start_time IS NULL
     AND v_t.cash_amount = 0 AND v_t.online_amount = 0
-    AND v_t.raw_data_json ->> 'Zahlungsart' = 'Uber App' AND jsonb_typeof(v_t.raw_data_json -> 'Kilometer') = 'null'
+    AND v_t.raw_data_json ->> 'Zahlungsart' = 'App' AND jsonb_typeof(v_t.raw_data_json -> 'Kilometer') = 'null'
     AND jsonb_typeof(v_t.raw_data_json -> 'Standort des Fahrzeugs bei Auftragsuebermittlung') = 'null');
-  PERFORM _utk_ok('apply: a card ride is Uber App and online money',
-    (SELECT raw_data_json ->> 'Zahlungsart' = 'Uber App' AND online_amount = 18.50 AND cash_amount = 0
+  PERFORM _utk_ok('apply: a card ride is App and online money',
+    (SELECT raw_data_json ->> 'Zahlungsart' = 'App' AND online_amount = 18.50 AND cash_amount = 0
        FROM fahrtenbuch_trips WHERE uber_trip_uuid = '22222222-2222-4222-8222-222222222203'));
 
   -- the same answer again changes nothing

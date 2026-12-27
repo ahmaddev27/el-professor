@@ -4,6 +4,7 @@ import { bookRealTrips } from './realTrips';
 import { FAHRTENBUCH_NO_VALUE, STATUS_WORD, dayOfRide } from './bookLeaf';
 import type { Cell, Row } from './monthWorkbook';
 import type { RealTrip } from './realTrips';
+import { reideyRowInUberWords } from './reideyRowWords';
 import { formatStamp } from './time';
 import type { FullMonthResult } from './fullMonth';
 import type { SimRide } from './types';
@@ -13,8 +14,11 @@ import type { SimRide } from './types';
  *
  * A real ride stands in the book as it was stored: the 18 cells of the imported file's own row, then the
  * label IMPORTIERT. Nothing is corrected here: no tariff, no calibration, no plate formatting, no other
- * driver name. These rows are added only when the book's rows are built, so `month.rides`, the totals, the
- * verification and the run id are what they were without them. The set of trips is `bookRealTrips`, the
+ * driver name. One row is read before it is written: a trip from Reidey stored in the writer's old words
+ * (before 20261227180000) is read into the words of Uber's own file (`reideyRowInUberWords`), so it looks
+ * like every other row; its plate, driver, date, position and addresses are not touched. These rows are
+ * added only when the book's rows are built, so `month.rides`, the totals, the verification and the run id
+ * are what they were without them. The set of trips is `bookRealTrips`, the
  * same one the Monatsabschluss and the screen's count read; there is no second filter.
  *
  * The stored row is read by header NAME, never by position (raw_data_json lists its keys END first).
@@ -78,8 +82,9 @@ function typedCells(t: RealTrip): Record<string, Cell> {
 /** The 18 cells of the imported file's columns, then IMPORTIERT. A name the stored row lacks falls back to the typed column. */
 export function realBookRow(t: RealTrip): Row {
   const typed = typedCells(t);
+  const raw = t.raw ? reideyRowInUberWords(t.raw, t.carType ?? null) : null;
   const cells = FAHRTENBUCH_ORIGINAL_COLUMNS.map((column): Cell => {
-    if (t.raw && Object.prototype.hasOwnProperty.call(t.raw, column)) return storedCell(column, t.raw[column]);
+    if (raw && Object.prototype.hasOwnProperty.call(raw, column)) return storedCell(column, raw[column]);
     return typed[column] ?? FAHRTENBUCH_NO_VALUE;
   });
   return [...cells, REAL_BOOK_LABEL];

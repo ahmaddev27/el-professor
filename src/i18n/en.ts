@@ -7976,7 +7976,6 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.downloadZip':     'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)',
-  'simrides.cal.result.downloadZipHint': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, and one Stundennachweis PDF per driver. The hours come from the planned duties, with no rates and no amounts. Every page carries the SIMULIERT notice.',
   'simrides.cal.zip.noSheets':           'No driver has a planned duty this month: the ZIP holds the Fahrtenbuch only.',
   'simrides.cal.zip.withheld':           'No Stundennachweis was created for these drivers because their times are not usable: {names}',
   'simrides.cal.zip.zone':               'This browser is not in the Europe/Berlin time zone. Clock times and premium hours (night, Sunday, holiday) on the Stundennachweise may be shifted. Please download from a browser set to German time.',
@@ -8012,7 +8011,6 @@ export const en: PartialDictionary = {
   'mplan.docs.hoursSummary':               'One page for the payroll: every driver, total hours and surcharge hours, taken from the Stundennachweise.',
   'mplan.docs.tab.hoursSummary':           'Monthly hours summary',
   'simrides.cal.result.downloadZipAll':    'Fahrtenbuch + Stundennachweise + monthly hours summary (ZIP, SIMULIERT)',
-  'simrides.cal.result.downloadZipAllHint': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, one Stundennachweis PDF per driver, and one page of monthly hours summary for all drivers. The hours come from the planned duties, with no rates and no amounts. Every page carries the SIMULIERT notice.',
   'partner.connect.orgUuid.label':        'Uber organisation:',
   'partner.connect.orgUuid.missing':      'Uber organisation ID not taken over yet. Press “Fahrer aus Reidey aktualisieren” on the Fahrer page.',
   'simrides.cal.fileName.notValidated':   'The month is not “VALIDATED FOR EXPORT”, so the Fahrtenbuch file keeps its earlier name and not the Uber-style one.',
@@ -8322,6 +8320,17 @@ export const en: PartialDictionary = {
   'simrides.cal.result.downloadBookHintRealRows': 'Rows marked IMPORTIERT are real imported rides and stand there unchanged.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.zip.realLeftOut.one':   '1 real ride counts in no Stundennachweis because it was cancelled or declined, has no usable times, or its driver is not known for certain: {names}. The monthly hours summary names it with its day and reason.',
+  'simrides.cal.zip.realLeftOut.other': '{count} real rides count in no Stundennachweis because they were cancelled or declined, have no usable times, or their driver is not known for certain: {names}. The monthly hours summary names them with their day and reason.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'cashBook.export.summaryDescription': 'Cash in and cash out of the chosen period, one row per week, without drivers or single movements. As PDF or Excel, always in German.',
   'cashBook.export.summaryTitle':       'Cash summary for the tax adviser',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.realWindow.noBlock': 'No real ride of this day counts as working time (cancelled or without times). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
+  'simrides.cal.obligation.realWindow.one': 'One real ride counts as working time on this day ({spans}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
+  'simrides.cal.obligation.realWindow.other': '{count} real rides count as working time on this day ({spans}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
+  'simrides.cal.result.downloadZipAllHintReal': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, one Stundennachweis PDF per driver, and one page of monthly hours summary for all drivers. The hours come from the planned duties and, on days with real rides, from the times of those rides, with no rates and no amounts. Every page carries the SIMULIERT notice.',
+  'simrides.cal.result.downloadZipHintReal': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, and one Stundennachweis PDF per driver. The hours come from the planned duties and, on days with real rides, from the times of those rides, with no rates and no amounts. Every page carries the SIMULIERT notice.',
 };
