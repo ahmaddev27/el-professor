@@ -255,11 +255,7 @@ function withRealBlocks(
   return { ...simPlan, drivers, blocks: [...simPlan.blocks, ...blocks.map(b => realStoredBlock(b, nameOf(b.driverId)))] };
 }
 
-/**
- * One sheet per driver with a shift or a real block, in the builder's driver
- * order. A driver whose document the builder withholds is listed by name in
- * `withheld`; a real ride that counts in no sheet is listed in `realLeftOut`.
- */
+/** The real side of the sheets: the blocks and left-out rides of the run's real trips, and how a driver is named. */
 function realSideOf(result: FullMonthResult, simPlan: StoredMonthlyPlan): {
   real: ReturnType<typeof realTripBlocks>;
   nameOf: (driverId: string) => string;
@@ -274,6 +270,11 @@ function realSideOf(result: FullMonthResult, simPlan: StoredMonthlyPlan): {
   };
 }
 
+/**
+ * One sheet per driver with a shift or a real block, in the builder's driver
+ * order. A driver whose document the builder withholds is listed by name in
+ * `withheld`; a real ride that counts in no sheet is listed in `realLeftOut`.
+ */
 export function buildSimulatedStundennachweise(result: FullMonthResult, generatedAt: Date): SimulatedSheetSet {
   const simPlan = simMonthToStoredPlan(result);
   const { real, nameOf } = realSideOf(result, simPlan);

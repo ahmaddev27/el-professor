@@ -12,7 +12,7 @@ import { wholeMinute } from './time';
  * compared as `gap > 90` like `shiftBlockEngine`) starts a new block. Nothing is added: no minute before the first
  * ride, no break, no approach, no buffer. The rides are grouped by their operating day.
  *
- * Seconds are cut off at both ends (owner, 27.12.2026): 05:11:45 to 05:22:08 is 05:11 to 05:22, 11 minutes, so the
+ * Seconds are cut off at both ends (brief 27.12.2026): 05:11:45 to 05:22:08 is 05:11 to 05:22, 11 minutes, so the
  * clock times the sheet prints, the hours of its row and the Summe say the same. The gap is measured on the same cut
  * minutes.
  *
@@ -156,6 +156,29 @@ export function realStoredBlock(block: RealBlock, driverName: string): StoredPla
 /** `DD.MM.YYYY` of a `YYYY-MM-DD` day. */
 export const germanDay = (day: string): string => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
 
+/** The calendar day after `day`, by the calendar: 25.10. has 25 hours and 29.03. 23, and each is one day. */
+function nextCalendarDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * The days in German, ascending, each once, and three or more calendar days in a row as one range (review 2 of
+ * 27.12.2026, so a month of real days stays one line): `01.09.2026 bis 03.09.2026`, `05.09.2026`.
+ */
+function germanDaySegments(days: readonly string[]): string[] {
+  const sorted = [...new Set(days)].sort();
+  const segments: string[] = [];
+  for (let first = 0; first < sorted.length;) {
+    let last = first;
+    while (last + 1 < sorted.length && sorted[last + 1] === nextCalendarDay(sorted[last])) last += 1;
+    if (last - first >= 2) segments.push(`${germanDay(sorted[first])} bis ${germanDay(sorted[last])}`);
+    else segments.push(...sorted.slice(first, last + 1).map(germanDay));
+    first = last + 1;
+  }
+  return segments;
+}
+
 function germanList(items: readonly string[]): string {
   if (items.length <= 1) return items.join('');
   return `${items.slice(0, -1).join(', ')} und ${items[items.length - 1]}`;
@@ -163,7 +186,7 @@ function germanList(items: readonly string[]): string {
 
 /** The sheet's line: `Zeiten vom 28.11.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft`. */
 export function importedDaysLine(days: readonly string[]): string {
-  const named = germanList([...new Set(days)].sort().map(germanDay));
+  const named = germanList(germanDaySegments(days));
   return `Zeiten vom ${named} aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft`;
 }
 
@@ -207,7 +230,7 @@ export function realLeftOutLines(leftOut: readonly RealLeftOut[], nameOf: NameOf
       const parts = REASON_ORDER.flatMap(reason => {
         const of = items.filter(i => i.reason === reason);
         if (of.length === 0) return [];
-        const days = [...new Set(of.map(i => i.operatingDay))].sort().map(germanDay).join(', ');
+        const days = germanDaySegments(of.map(i => i.operatingDay)).join(', ');
         return [`${of.length} ${REASON_WORD[reason]} (${days})`];
       });
       return `Nicht enthalten: echte Fahrten von ${label} – ${parts.join(', ')}.`;

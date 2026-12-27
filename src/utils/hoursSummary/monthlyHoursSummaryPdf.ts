@@ -54,6 +54,8 @@ const SUBSET_W = 17.8;
 const COLUMN_W: readonly number[] = [8, 19, 46, 22, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W];
 
 const GROUP_ROW_H = 6.5;
+/** The first column under the box "davon (Zuschlagsstunden …)"; counted, never written, since a column can go. */
+const FIRST_SUBSET = HOURS_SUMMARY_COLUMNS.findIndex(col => col.subset);
 const HEAD_FONT = 7.5;
 const HEAD_LINE_H = 3.1;
 const PAD = 1.5;
@@ -143,7 +145,7 @@ function subHeaderLines(pdf: Pdf): string[][] {
 }
 
 function tableHeaderHeight(pdf: Pdf): number {
-  const lines = Math.max(...subHeaderLines(pdf).slice(5).map(l => l.length));
+  const lines = Math.max(...subHeaderLines(pdf).slice(FIRST_SUBSET).map(l => l.length));
   return GROUP_ROW_H + lines * HEAD_LINE_H + 2;
 }
 
@@ -185,7 +187,7 @@ function drawTableHeader(pdf: Pdf, y: number): number {
 }
 
 function drawGroupHeader(pdf: Pdf, y: number): void {
-  const x = columnX(5);
+  const x = columnX(FIRST_SUBSET);
   const w = CONTENT_W - (x - MARGIN_X);
   cellBox(pdf, x, y, w, GROUP_ROW_H, FILL_HEAD);
   const lines = wrap(pdf, HOURS_SUMMARY_GROUP_LABEL, w - 2 * PAD, 7, 'normal');

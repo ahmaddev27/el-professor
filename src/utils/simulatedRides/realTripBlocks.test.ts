@@ -156,6 +156,30 @@ describe('the lines that name them', () => {
       .toBe('Zeiten vom 27.11.2026, 28.11.2026 und 30.11.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft');
   });
 
+  it('three or more calendar days in a row are one range (review 2 of 27.12.2026)', () => {
+    const tail = ' aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft';
+    const month = Array.from({ length: 28 }, (_, i) => `2026-09-${String(i + 1).padStart(2, '0')}`);
+    expect(importedDaysLine(['2026-09-16'])).toBe(`Zeiten vom 16.09.2026${tail}`);
+    expect(importedDaysLine(['2026-09-17', '2026-09-16'])).toBe(`Zeiten vom 16.09.2026 und 17.09.2026${tail}`);
+    expect(importedDaysLine(month)).toBe(`Zeiten vom 01.09.2026 bis 28.09.2026${tail}`);
+    expect(importedDaysLine(['2026-09-08', '2026-09-01', '2026-09-02', '2026-09-03', '2026-09-05', '2026-09-07']))
+      .toBe(`Zeiten vom 01.09.2026 bis 03.09.2026, 05.09.2026, 07.09.2026 und 08.09.2026${tail}`);
+  });
+
+  it('the next day is the next calendar day: over 25.10. (25 hours), 29.03. (23 hours) and a month\'s end', () => {
+    const tail = ' aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft';
+    expect(importedDaysLine(['2026-10-24', '2026-10-25', '2026-10-26'])).toBe(`Zeiten vom 24.10.2026 bis 26.10.2026${tail}`);
+    expect(importedDaysLine(['2026-03-28', '2026-03-29', '2026-03-30'])).toBe(`Zeiten vom 28.03.2026 bis 30.03.2026${tail}`);
+    expect(importedDaysLine(['2026-09-30', '2026-10-01', '2026-10-02'])).toBe(`Zeiten vom 30.09.2026 bis 02.10.2026${tail}`);
+  });
+
+  it('the left-out lines name their days the same way', () => {
+    const { leftOut } = blocksOf(['01', '02', '03', '05'].map(d => row(`c${d}`, `2026-09-${d} 08:00:00`, `2026-09-${d} 08:20:00`, { trip_status: 'cancelled' })));
+    expect(realLeftOutLines(leftOut, () => 'Fahrer Alpha')).toEqual([
+      'Nicht enthalten: echte Fahrten von Fahrer Alpha – 4 storniert (01.09.2026 bis 03.09.2026, 05.09.2026).',
+    ]);
+  });
+
   it('one line per driver, every reason with its count and days; a driver not known for certain by the stored name', () => {
     const { leftOut } = blocksOf([
       row('c1', '2026-09-05 08:00:00', '2026-09-05 08:20:00', { is_canceled: true, trip_status: 'cancelled' }),
