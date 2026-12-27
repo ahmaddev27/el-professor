@@ -3,6 +3,8 @@
  * so it is German in every UI language and stays out of the dictionaries.
  */
 export const TOTALS_LABEL = 'Summe';
+/** The first column of both documents, one row per stretch of days. The owner's words: do not reword. */
+export const PERIOD_HEADER = 'Datum (von ... bis ...)';
 export const periodText = (from: string, to: string): string => `${from} bis ${to}`;
 export const periodLine = (from: string, to: string): string => `Zeitraum: ${periodText(from, to)}`;
 export const vatLine = (vatId: string): string => `USt-IdNr.: ${vatId}`;
