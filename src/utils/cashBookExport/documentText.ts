@@ -36,5 +36,7 @@ export const CASH_BOOK_BLOCK_LABELS = {
   salaries: 'Gehälter bar',
   manualIn: 'Einzahlungen',
   manualOut: 'Auszahlungen',
-  other: 'Sonstige',
+  // One line per direction, as the two columns have it: a net Sonstige line would not match either column.
+  otherIn: 'Sonstige Einnahmen',
+  otherOut: 'Sonstige Ausgaben',
 } as const;

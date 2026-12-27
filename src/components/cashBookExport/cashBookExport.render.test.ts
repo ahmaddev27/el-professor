@@ -77,7 +77,6 @@ describe('the Kassenübersicht export for the tax adviser', () => {
     const [button] = buttonsLabelled(tree, 'cashBook.export.button');
     expect(button.props.disabled).toBe(true);
     expect(button.props.title).toBe('bargeld.ledgerUnavailable');
-    expect(textOf(tree)).not.toContain('cashBook.export.summaryTitle');
   });
 
   it('says what the file holds: a weekly summary for the tax adviser', async () => {

@@ -12,7 +12,7 @@ import type { CashBookDocument } from './documentModel';
 import { CASH_SUMMARY_FILE_PREFIX } from './documentText';
 
 /** Millimetres per column (period, Einnahmen, Ausgaben); they add up to the frame's 277. */
-const COLUMN_WIDTHS = [117, 80, 80] as const;
+const COLUMN_WIDTHS = [97, 90, 90] as const;
 
 /** `Kassenuebersicht_<Firma>_<von>_<bis>.pdf`; the Excel of the same document carries the same name. */
 export const cashBookFileName = (doc: CashBookDocument): string =>
@@ -35,7 +35,8 @@ export function cashBookPdfModel(doc: CashBookDocument, createdAt: Date): PdfTab
     periodLine: doc.periodLine,
     headers: doc.headers,
     columnWidths: COLUMN_WIDTHS,
-    align: ['left', 'right', 'right'],
+    // In a 90 mm column a right edge leaves the amounts far from their header: `figures` centres the widest one.
+    align: ['left', 'figures', 'figures'],
     rows: doc.rows.map(row => ({ cells: [row.periodText, row.incomeText, row.expenseText] })),
     totals: [TOTALS_LABEL, doc.totals.incomeText, doc.totals.expenseText],
     notes: [],

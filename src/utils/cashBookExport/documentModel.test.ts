@@ -74,13 +74,30 @@ describe('buildCashBookDocument: one row per week', () => {
     expect(doc.totals.expenseCents).toBe(-(byLabel['Belege'] + byLabel['Gehälter bar'] + byLabel['Auszahlungen']));
   });
 
-  it('counts incoming Sonstige as Einnahmen and outgoing Sonstige as Ausgaben', () => {
+  it('counts incoming Sonstige as Einnahmen and outgoing Sonstige as Ausgaben, each its own line of the block', () => {
     const doc = buildCashBookDocument({
       ...base, entries: [entry('o1', '2026-11-03', 'other', 'in', 700), entry('o2', '2026-11-04', 'other', 'out', 200)],
     });
     expect(doc.totals.incomeCents).toBe(700);
     expect(doc.totals.expenseCents).toBe(200);
-    expect(doc.block).toEqual([{ label: 'Sonstige', cents: 500, text: formatEuroCents(500) }]);
+    expect(doc.block).toEqual([
+      { label: 'Sonstige Einnahmen', cents: 700, text: formatEuroCents(700) },
+      { label: 'Sonstige Ausgaben', cents: -200, text: formatEuroCents(-200) },
+    ]);
+    // A direction that did not move has no line, as every other kind.
+    const onlyIn = buildCashBookDocument({ ...base, entries: [entry('o3', '2026-11-03', 'other', 'in', 700)] });
+    expect(onlyIn.block.map(b => b.label)).toEqual(['Sonstige Einnahmen']);
+  });
+
+  it('adds the positive lines of the block up to Einnahmen and the negative ones to Ausgaben, Sonstige both ways included', async () => {
+    const list = [...(await entries()), entry('o1', '2026-11-03', 'other', 'in', 700), entry('o2', '2026-11-24', 'other', 'out', 200)];
+    const doc = buildCashBookDocument({ ...base, entries: list });
+    expect(doc.block.map(b => b.label)).toEqual([
+      'Bareinnahmen', 'Belege', 'Gehälter bar', 'Einzahlungen', 'Auszahlungen', 'Sonstige Einnahmen', 'Sonstige Ausgaben',
+    ]);
+    expect(sum(doc.block.filter(b => b.cents > 0).map(b => b.cents))).toBe(doc.totals.incomeCents);
+    expect(-sum(doc.block.filter(b => b.cents < 0).map(b => b.cents))).toBe(doc.totals.expenseCents);
+    expect(sum(doc.block.map(b => b.cents))).toBe(doc.saldo.cents);
   });
 
   it('nets a Storno of the same week against its salary, never as income', () => {

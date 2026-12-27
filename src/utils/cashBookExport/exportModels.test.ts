@@ -24,6 +24,9 @@ describe('Kassenübersicht PDF model and workbook', () => {
     const d = await doc();
     const model = cashBookPdfModel(d, new Date('2026-12-01T10:00:00Z'));
     expect(model.columnWidths.reduce((a, b) => a + b, 0)).toBe(277);
+    // In a 90 mm column a right edge leaves the amounts far from their header (owner, 27.12.2026).
+    expect(model.columnWidths).toEqual([97, 90, 90]);
+    expect(model.align).toEqual(['left', 'figures', 'figures']);
     expect(model.headers).toEqual(['Datum (von ... bis ...)', 'Einnahmen (bar)', 'Ausgaben (bar)']);
     expect(model.rows.map(row => row.cells)).toEqual(d.rows.map(row => [row.periodText, row.incomeText, row.expenseText]));
     expect(model.totals).toEqual(['Summe', d.totals.incomeText, d.totals.expenseText]);

@@ -95,8 +95,8 @@ function entriesByWeek(weeks: readonly DateRange[], entries: readonly CashLedger
 const line = (label: string, cents: number): CashBookBlockLine => ({ label, cents, text: formatEuroCents(cents) });
 
 /**
- * Bareinnahmen, Belege, Gehälter bar, Einzahlungen, Auszahlungen, Sonstige; zero lines stay out. The signs are the
- * till's: money in is positive, money out negative, so the lines add up to the Saldo.
+ * Bareinnahmen, Belege, Gehälter bar, Einzahlungen, Auszahlungen, Sonstige Einnahmen, Sonstige Ausgaben; zero lines stay
+ * out. The signs are the till's: money in is positive, money out negative, so the lines add up to the Saldo.
  */
 function blockLines(entries: readonly CashLedgerEntry[]): { block: CashBookBlockLine[]; saldo: CashBookBlockLine } {
   const totals = summarizeCashLedger(entries);
@@ -108,7 +108,8 @@ function blockLines(entries: readonly CashLedgerEntry[]): { block: CashBookBlock
     line(labels.salaries, -totals.salaryPayoutCents),
     line(labels.manualIn, totals.manualInCents),
     line(labels.manualOut, -totals.manualOutCents),
-    line(labels.other, others.balanceCents),
+    line(labels.otherIn, others.cashInCents),
+    line(labels.otherOut, -others.cashOutCents),
   ];
   return { block: all.filter(item => item.cents !== 0), saldo: line(text.CASH_BOOK_SALDO_LABEL, totals.balanceCents) };
 }
