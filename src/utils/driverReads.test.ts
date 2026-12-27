@@ -157,7 +157,7 @@ const DRIVER_READS: Record<string, readonly DeclaredRead[]> = {
       why: "A name-to-address lookup for `planRecipients`; the names come from the finished week's Abrechnung rows. Filtering would make a deactivated driver who worked that week resolve to no address and silently drop their mail.",
     },
   ],
-  'pages/BargeldbestandPage.tsx': [
+  'utils/cashBookExport/loadCashLedger.ts': [
     {
       statement: "select('id, name')",
       kind: 'record',

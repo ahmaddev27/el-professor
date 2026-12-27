@@ -1,5 +1,6 @@
 import { noteExclusionIntervals, NOTE_TYPE_LABELS } from './driverNoteValidation';
 import type { StructuredNote } from './monatsplanungPhase3';
+import { noteClockWindow } from './noteClockWindow';
 
 /**
  * The constraint decision log of the external audit's section 5: for every
@@ -346,7 +347,8 @@ function decisionForNote(
 ): ConstraintDecision {
   const window = windowOf(note);
   const verdict = effectOfNote(note);
-  const timed = !note.is_full_day && note.start_time !== null && note.end_time !== null;
+  // A contradictory time was not used: the row names no window beside the row that says so (review of 26.12.2026, point 6).
+  const timed = !note.is_full_day && note.start_time !== null && note.end_time !== null && noteClockWindow(note)?.contradictory !== true;
   return {
     subject: 'driver',
     subjectId: driver.id,

@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { buildNoteObligations, noteDaysIn } from './noteObligationBuild';
+import type { RealTrip } from './realTrips';
+
+/**
+ * Test 16 of the brief (26.12.2026): the day of a must-include note. A note at 03:00 is the operating day
+ * before it (the 04:00 cut); a live link to a real ride at 05:11 of the same date puts it on that ride's day.
+ * Invented data.
+ *
+ * Mutation control (run by hand, seen to fail): `noteDaysIn` ignoring `linkedTrips` makes "a live link decides the day" fail.
+ */
+const SETTINGS = { timeZone: 'Europe/Berlin', operatingDayStartHour: 4 };
+const PERIOD = { firstDay: '2026-09-01', lastDay: '2026-09-30' };
+const note = {
+  id: 'n-1', driver_id: 'd-1', note_type: 'blitzer', note_text: 'x', note_planning_behavior: 'must_include_in_plan',
+  is_full_day: false, start_date: '2026-09-09', end_date: '2026-09-09', note_date: null, start_time: null, end_time: null,
+  car_id: null, ride_start_at: '2026-09-09T03:00:00+02:00',
+} as never;
+const trip = { tripId: 't-1', operatingDay: '2026-09-09', driverId: 'd-1' } as unknown as RealTrip;
+
+describe('the day of a note', () => {
+  it('a note at 03:00 falls on the operating day before its date', () => {
+    expect(noteDaysIn(note, PERIOD, SETTINGS, []).days).toEqual(['2026-09-08']);
+  });
+  it('a live link to a ride at 05:11 of the same date decides the day', () => {
+    expect(noteDaysIn(note, PERIOD, SETTINGS, [trip]).days).toEqual(['2026-09-09']);
+  });
+});
+
+/**
+ * Review of 26.12.2026, cause 2: a driver whose plan is not made for lack of an eligible day is told by his
+ * note's own day ("no income in the range"), and "no open day" only when no day says more.
+ * Mutation control (seen to fail): dropping `dayStatusCause` from `noDutyCause` makes the first test read `no_open_day`.
+ */
+describe('the cause of a note whose driver has no plan', () => {
+  const env = (status: string | null) => ({
+    notes: new Map([['d-1', [note]]]), period: PERIOD, settings: SETTINGS, stops: new Map(), typedNoteIds: new Set<string>(),
+    realTrips: [], drivers: [{ id: 'd-1', name: 'Driver One' }], vehicles: [], poolIds: new Set(['d-1']),
+    plans: new Map([['d-1', { planned: false, notPlannedReason: 'no_eligible_day', days: status ? [{ date: '2026-09-08', status }] : [] }]]),
+    shifts: [], rides: [], typedRides: { rows: [] }, missed: new Map(), boundReviews: [], carConflicts: [],
+  }) as never;
+  it('reads the status of the note day first', () => {
+    expect(buildNoteObligations(env('no_range_income'))[0].cause).toBe('no_income_in_range');
+  });
+  it('falls back to no open day when no day has a status of its own', () => {
+    expect(buildNoteObligations(env(null))[0].cause).toBe('no_open_day');
+  });
+});
+
+/**
+ * Review of 26.12.2026, engine round 3, points 13 to 15. Invented data.
+ *
+ * Mutation controls, each seen to fail here:
+ * - 13: `noDutyCause` reading the capacity record before the bound-car review: "a note whose own car is out says so".
+ * - 14: the `taken` term left out of `cause`: "another driver holds the note's car at its time".
+ * - 15: `chosen` used for the duty instead of one operating day (the range note's three days): "a range note's duty is one day".
+ */
+describe('the cause and the duty of a note (engine round 3)', () => {
+  const car = { id: 'c-1', plate: 'XX-1' };
+  const carNote = (over: Record<string, unknown> = {}) => ({ ...(note as object), car_id: 'c-1', ride_start_at: null, start_time: '10:00', end_time: '10:10', ...over }) as never;
+  const at = (day: string, clock: string) => Date.parse(`${day}T${clock}:00+02:00`);
+  const shift = (id: string, driver: string, day: string, from: string, to: string, plate = 'XX-1') => ({
+    id, driver: { id: driver }, vehicle: { plate }, operatingDay: day, startMs: at(day, from), endMs: at(day, to), plannedEndMs: at(day, to),
+  });
+  const env = (over: Record<string, unknown>) => ({
+    notes: new Map([['d-1', [carNote()]]]), period: PERIOD, settings: SETTINGS, stops: new Map(), typedNoteIds: new Set<string>(),
+    realTrips: [], drivers: [{ id: 'd-1', name: 'Driver One' }, { id: 'd-2', name: 'Driver Two' }], vehicles: [car], poolIds: new Set(['d-1', 'd-2']),
+    plans: new Map([['d-1', { planned: true, days: [{ date: '2026-09-09', status: 'planned' }] }]]),
+    shifts: [], rides: [], typedRides: { rows: [] }, missed: new Map(), boundReviews: [], carConflicts: [], ...over,
+  }) as never;
+
+  it('13: a note whose own car is out says so, not "no car free"', () => {
+    const out = buildNoteObligations(env({
+      missed: new Map([['d-1', [{ date: '2026-09-09', reason: 'no_vehicle_free' }]]]),
+      boundReviews: [{ driverId: 'd-1', day: '2026-09-09', cause: 'unavailable' }],
+    }));
+    expect(out[0].cause).toBe('car_out');
+  });
+
+  it('14: another driver holds the note\'s car at its time: car_taken, not time_not_met', () => {
+    const out = buildNoteObligations(env({
+      shifts: [shift('s1', 'd-1', '2026-09-09', '14:00', '18:00', 'XX-1'), shift('s2', 'd-2', '2026-09-09', '08:00', '12:00', 'XX-1')],
+    }));
+    expect(out[0]).toMatchObject({ outcome: 'partly', cause: 'car_taken' });
+    const free = buildNoteObligations(env({ shifts: [shift('s1', 'd-1', '2026-09-09', '14:00', '18:00', 'XX-1')] }));
+    expect(free[0].cause).toBe('time_not_met');
+  });
+
+  it('15: a range note\'s duty is one operating day (the first with a shift), and both parts of that day stay joined', () => {
+    const range = carNote({ start_date: '2026-09-09', end_date: '2026-09-11', start_time: null, end_time: null });
+    const shifts = [
+      shift('a', 'd-1', '2026-09-09', '08:00', '12:00'),
+      shift('b.1', 'd-1', '2026-09-10', '08:00', '11:00'), shift('b.2', 'd-1', '2026-09-10', '11:30', '14:00'),
+      shift('c', 'd-1', '2026-09-11', '08:00', '12:00'),
+    ];
+    const out = buildNoteObligations(env({ notes: new Map([['d-1', [range]]]), shifts }));
+    expect(out[0].duty).toEqual({ plate: 'XX-1', startMs: at('2026-09-09', '08:00'), endMs: at('2026-09-09', '12:00') });
+    const later = buildNoteObligations(env({ notes: new Map([['d-1', [range]]]), shifts: shifts.slice(1, 3) }));
+    expect(later[0].duty).toEqual({ plate: 'XX-1', startMs: at('2026-09-10', '08:00'), endMs: at('2026-09-10', '14:00') });
+  });
+});

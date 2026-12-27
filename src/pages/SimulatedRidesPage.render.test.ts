@@ -746,7 +746,9 @@ describe('SimulatedRidesPage, calendar mode', () => {
     const text = collect(renderer.root);
     expect(text).toContain('Fahrten laut Notiz genau wie erfasst in der Datei');
     expect(text).toContain('1 von 1 Fahrten laut Notiz nicht platziert');
-    expect(text).toContain('Notiz note-9 (11.02.2026,');
+    // Review of 26.12.2026 (book screens, point 7): the line names the day and the driver, never the raw note id.
+    expect(text).toContain('Notiz (11.02.2026, Fahrer 1)');
+    // (The verification block below still names the note's id: it is the engine's check text, not this list.)
     expect(text).toContain('Die Notiz hat kein Fahrzeug');
     expect(text).not.toContain('VALIDATED FOR EXPORT');
   });

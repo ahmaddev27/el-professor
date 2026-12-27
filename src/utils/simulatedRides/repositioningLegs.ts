@@ -103,6 +103,18 @@ export interface LegContext {
   runId: string;
   /** The company requires the car back at the base when a shift ends. */
   returnToBase?: boolean;
+  /** Per driver and day, the instants a must-include note keeps free of any drive: the car waits them out where it stood. */
+  stops?: ReadonlyMap<string, ReadonlyMap<string, readonly { startMs: number; endMs: number }[]>>;
+}
+
+/** The instant a car standing since `fromMs` leaves when it has to wait for a stop that lies before `untilMs`, the same one `runShift` uses. */
+function leaveAfterStops(ctx: LegContext, driverId: string | null | undefined, fromMs: number, untilMs: number): number {
+  let at = fromMs;
+  if (!ctx.stops || typeof driverId !== 'string') return at;
+  for (const list of ctx.stops.get(driverId)?.values() ?? []) {
+    for (const stop of list) if (stop.endMs > at && stop.startMs < untilMs) at = stop.endMs;
+  }
+  return at;
 }
 
 const placeOf = (p: GeoPoint, fallback: string): LegPlace => ({
@@ -192,45 +204,47 @@ export function buildRepositioningLegs(
     const list = (byShift.get(shift.id) ?? []).sort((a, b) => (a.startMs as number) - (b.startMs as number));
     if (list.length === 0) continue;
     // A typed ride has no measured places: nothing is driven to or from it but the base, which the cases below say.
+    const leaveBase = leaveAfterStops(ctx, shift.driver.id, shift.startMs, Math.min(list[0].orderTransmittedMs, list[0].startMs as number));
     if (!isNoteRide(list[0])) specs.push({
       purpose: 'from_base', shift, previous: null, next: list[0],
       from: placeOf(ctx.base, ctx.baseLabel), to: placeOf(list[0].pickup, 'Abholort'),
-      departMs: shift.startMs, dueMs: list[0].startMs as number, hourMs: shift.startMs,
+      departMs: leaveBase, dueMs: list[0].startMs as number, hourMs: shift.startMs,
     });
     for (let i = 1; i < list.length; i++) {
       const prev = list[i - 1];
       const next = list[i];
-      const prevEnd = prev.endMs as number;
+      const rideEnd = prev.endMs as number;
+      const prevEnd = leaveAfterStops(ctx, shift.driver.id, prev.endMs as number, Math.min(next.orderTransmittedMs, next.startMs as number));
       if (isNoteRide(prev) || isNoteRide(next)) {
         // The car goes to the base before a typed ride and leaves from it after one: the only legs there are.
         const home = placeOf(ctx.base, ctx.baseLabel);
         if (isNoteRide(next) && !isNoteRide(prev)) {
-          specs.push({ purpose: 'to_base', shift, previous: prev, next, from: placeOf(prev.dropoff, 'Zielort'), to: home, departMs: prevEnd, dueMs: next.startMs as number, hourMs: prevEnd });
+          specs.push({ purpose: 'to_base', shift, previous: prev, next, from: placeOf(prev.dropoff, 'Zielort'), to: home, departMs: prevEnd, dueMs: next.startMs as number, hourMs: rideEnd });
         } else if (!isNoteRide(next)) {
-          specs.push({ purpose: 'from_base', shift, previous: prev, next, from: home, to: placeOf(next.pickup, 'Abholort'), departMs: prevEnd, dueMs: next.startMs as number, hourMs: prevEnd });
+          specs.push({ purpose: 'from_base', shift, previous: prev, next, from: home, to: placeOf(next.pickup, 'Abholort'), departMs: prevEnd, dueMs: next.startMs as number, hourMs: rideEnd });
         }
         continue;
       }
       const dropoff = placeOf(prev.dropoff, 'Zielort');
       const pickup = placeOf(next.pickup, 'Abholort');
-      if (next.orderTransmittedMs < prevEnd) {
-        specs.push({ purpose: 'to_pickup', shift, previous: prev, next, from: dropoff, to: pickup, departMs: prevEnd, dueMs: next.startMs as number, hourMs: prevEnd });
+      if (next.orderTransmittedMs < (prev.endMs as number)) {
+        specs.push({ purpose: 'to_pickup', shift, previous: prev, next, from: dropoff, to: pickup, departMs: prevEnd, dueMs: next.startMs as number, hourMs: rideEnd });
         continue;
       }
       const waiting = placeOf(next.vehiclePosition, 'Standort bei Auftragsuebermittlung');
       if (pointKey(waiting) !== pointKey(dropoff)) {
-        specs.push({ purpose: 'to_waiting_position', shift, previous: prev, next, from: dropoff, to: waiting, departMs: prevEnd, dueMs: next.orderTransmittedMs, hourMs: prevEnd });
+        specs.push({ purpose: 'to_waiting_position', shift, previous: prev, next, from: dropoff, to: waiting, departMs: prevEnd, dueMs: next.orderTransmittedMs, hourMs: rideEnd });
       }
-      specs.push({ purpose: 'to_pickup', shift, previous: prev, next, from: waiting, to: pickup, departMs: next.orderTransmittedMs, dueMs: next.startMs as number, hourMs: prevEnd });
+      specs.push({ purpose: 'to_pickup', shift, previous: prev, next, from: waiting, to: pickup, departMs: next.orderTransmittedMs, dueMs: next.startMs as number, hourMs: rideEnd });
     }
     const last = list[list.length - 1];
     const home = placeOf(ctx.base, ctx.baseLabel);
     if ((ctx.returnToBase || shift.endsAtBase) && !isNoteRide(last)) {
-      const lastEnd = last.endMs as number;
+      const lastEnd = leaveAfterStops(ctx, shift.driver.id, last.endMs as number, shift.plannedEndMs ?? shift.endMs);
       specs.push({
         purpose: 'to_base', shift, previous: last, next: null,
         from: placeOf(last.dropoff, 'Zielort'), to: home,
-        departMs: lastEnd, dueMs: shift.plannedEndMs ?? shift.endMs, hourMs: lastEnd,
+        departMs: lastEnd, dueMs: shift.plannedEndMs ?? shift.endMs, hourMs: last.endMs as number,
       });
     }
   }
