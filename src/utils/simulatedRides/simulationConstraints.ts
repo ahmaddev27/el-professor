@@ -83,7 +83,7 @@ const CLOCK_TIME = /^\d{1,2}:\d{2}/;
  * An untimed or notice-dated note stays review only. The real planner does not
  * read this and keeps not blocking these types.
  */
-function hasStoppingShape(note: StructuredNote): boolean {
+export function hasStoppingShape(note: StructuredNote): boolean {
   return STOPPING_EVENT_TYPES.has(note.note_type)
     && !!note.start_date && ISO_DAY.test(note.start_date)
     && note.is_full_day === false

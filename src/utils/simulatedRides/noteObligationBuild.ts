@@ -26,7 +26,7 @@ import type { NoteRidesReport } from './noteRides';
 import { operatingDayIn } from './period';
 import type { RealTrip } from './realTrips';
 import { realTripBlocks } from './realTripBlocks';
-import { bindingDays, isRejectedNote, stopsOfNote as noteWindowsOf, type BindingNote, type NoteStop } from './simulationConstraints';
+import { bindingDays, hasStoppingShape, isRejectedNote, stopsOfNote as noteWindowsOf, type BindingNote, type NoteStop } from './simulationConstraints';
 import type { SimRide, SimShift } from './types';
 
 type NoteSettings = { timeZone: string; operatingDayStartHour: number };
@@ -269,7 +269,8 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     cause: finalCause,
     duty: outcome === 'simulated' || outcome === 'partly' ? duty : null,
     realRides: realIds.size,
-    realWindow: days.length === 1 ? realWindowOf(env, note, driverId, daySet, stop !== null) : null,
+    // A stop by the note itself, not by `env.stops`: that leaves out a stop carrying typed rides, which the driver still stood.
+    realWindow: days.length === 1 ? realWindowOf(env, note, driverId, daySet, hasStoppingShape(note)) : null,
   };
 }
 

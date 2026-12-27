@@ -8332,5 +8332,4 @@ export const en: PartialDictionary = {
   'simrides.cal.obligation.realWindow.one': 'One real ride counts as working time on this day ({spans}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
   'simrides.cal.obligation.realWindow.other': '{count} real rides count as working time on this day ({spans}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
   'simrides.cal.result.downloadZipAllHintReal': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, one Stundennachweis PDF per driver, and one page of monthly hours summary for all drivers. The hours come from the planned duties and, on days with real rides, from the times of those rides, with no rates and no amounts. Every page carries the SIMULIERT notice.',
-  'simrides.cal.result.downloadZipHintReal': 'A ZIP with the Fahrtenbuch exactly as the export service returns it, and one Stundennachweis PDF per driver. The hours come from the planned duties and, on days with real rides, from the times of those rides, with no rates and no amounts. Every page carries the SIMULIERT notice.',
 };

@@ -208,6 +208,26 @@ describe('the blocks of the time record against the note\'s window', () => {
       expect(open(stopRun([real('t-2', '13:30:00', '15:00:00')]))).toBe(true);
     });
 
+    // `noteStops` gives a stop with typed rides no stop, so `env.stops` is empty here, as in a run.
+    // Mutation control (run by hand, seen to fail): the old `stop !== null` makes "done" fail.
+    describe('a kontrolle 10:00-12:00 that carries a typed ride', () => {
+      const typedRun = (trips: RealTrip[]) => run(trips, stopNote({ start_time: '10:00', end_time: '12:00' }), {
+        typedNoteIds: new Set(['n-s']),
+        typedRides: { rows: [{ ride: { noteId: 'n-s' }, placed: true }] },
+      });
+
+      it('real rides 06:00-07:00 and 13:00-14:00: the driver stood between two duties, done', () => {
+        const o = typedRun([real('t-1', '06:00:00', '07:00:00'), real('t-2', '13:00:00', '14:00:00')]);
+        expect(o.realWindow).toMatchObject({ stop: true, count: 2 });
+        expect(open(o)).toBe(false);
+      });
+
+      it('rides on one side only: open', () => {
+        expect(open(typedRun([real('t-1', '06:00:00', '07:00:00')]))).toBe(true);
+        expect(open(typedRun([real('t-2', '13:00:00', '14:00:00')]))).toBe(true);
+      });
+    });
+
     it('rides only inside the stop: open (05:11-05:22 in 03:00-06:00)', () => {
       const trips = [real('t-1', '05:11:00', '05:22:00')];
       const n = stopNote({ start_time: '03:00', end_time: '06:00' });

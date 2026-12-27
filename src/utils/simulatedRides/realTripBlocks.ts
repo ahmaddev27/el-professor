@@ -7,7 +7,7 @@ import { wholeMinute } from './time';
  * The real rides of the chosen days as the blocks of a driver's simulated Stundennachweis (brief 27.12.2026, part 2).
  *
  * A driver with a real ride on an operating day gets no simulated ride that day, so without this the day had no
- * hours at all. The rides themselves are the record: a block runs from the minute the first ride of the day begins
+ * hours at all. The rides themselves are the record: a block runs from the minute the first ride of the block begins
  * to the minute its last ride ends, and a gap longer than the real Monatsplanung's (`BLOCK_SEPARATOR_GAP_MINUTES`,
  * compared as `gap > 90` like `shiftBlockEngine`) starts a new block. Nothing is added: no minute before the first
  * ride, no break, no approach, no buffer. The rides are grouped per driver over all of them, not per operating day
@@ -33,7 +33,7 @@ export type RealLeftOutReason = 'declined' | 'cancelled' | 'unknown_driver' | 'n
 
 export interface RealBlock {
   driverId: string;
-  /** The operating days of its rides, ascending, each once: two when the block runs over 04:00. */
+  /** The operating days of its rides, ascending, each once. */
   operatingDays: string[];
   /** The first ride's begin, seconds cut off. */
   startMs: number;
@@ -220,7 +220,8 @@ export function realLeftOutLabels(leftOut: readonly RealLeftOut[], nameOf: NameO
 /**
  * One line per driver for the hours summary's `Nicht enthalten` list:
  * `Nicht enthalten: echte Fahrten von Erika Beispiel – 1 storniert (28.11.2026), 1 ohne verwendbare Zeiten (29.11.2026).`
- * A driver not known for certain is named by the stored name in quotes. `nameOf` names a known driver.
+ * A ride without a driver id is named by the stored name in quotes. One with an id is named by `nameOf`: the
+ * caller's names a driver outside the run's list by the stored name, without quotes.
  */
 export function realLeftOutLines(leftOut: readonly RealLeftOut[], nameOf: NameOf): string[] {
   const byLabel = new Map<string, RealLeftOut[]>();

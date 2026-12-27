@@ -7885,5 +7885,4 @@ export const ar: PartialDictionary = {
   'simrides.cal.obligation.realWindow.one': 'في هذا اليوم رحلة حقيقية واحدة تُحتسب وقت عمل ({spans})، والملاحظة تذكر {noteFrom} إلى {noteTo}. لا يُحاكى شيء لهذا السائق في هذا اليوم.',
   'simrides.cal.obligation.realWindow.other': 'في هذا اليوم رحلات حقيقية عددها {count} تُحتسب وقت عمل ({spans})، والملاحظة تذكر {noteFrom} إلى {noteTo}. لا يُحاكى شيء لهذا السائق في هذا اليوم.',
   'simrides.cal.result.downloadZipAllHintReal': 'ملف ZIP يضم تقرير Fahrtenbuch الخاص بالمحاكي كما تعيده خدمة التصدير تماماً، وملف PDF لسجل ساعات العمل (Stundennachweis) لكل سائق، وصفحة واحدة تلخّص ساعات جميع السائقين (Monatsübersicht Arbeitsstunden). الساعات مأخوذة من المناوبات المخططة، وفي الأيام التي فيها رحلات حقيقية من أوقات هذه الرحلات، بلا أجور بالساعة وبلا مبالغ. تحمل كل صفحة تنبيه SIMULIERT.',
-  'simrides.cal.result.downloadZipHintReal': 'ملف ZIP يضم دفتر الرحلات (Fahrtenbuch) كما تعيده خدمة التصدير تماماً، ولكل سائق ملف PDF لسجل ساعات العمل (Stundennachweis). الساعات مأخوذة من المناوبات المخططة، وفي الأيام التي فيها رحلات حقيقية من أوقات هذه الرحلات، بلا أجور بالساعة وبلا مبالغ. تحمل كل صفحة تنبيه SIMULIERT.',
 };
