@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { chooseDays, planDriverMonth, raiseStopDays, type DriverMonthInputs, type DriverPlanConfig, type RequiredDay } from './driverMonthPlan';
+import { createRng } from './rng';
 import { blocksInSimulation, markNotesWithTypedRides, noteStops, noteVerdict, stopRunInto, noteTimeAnchors, vehicleBindings } from './simulationConstraints';
 
 const SETTINGS = { timeZone: 'Europe/Berlin', operatingDayStartHour: 4 };
@@ -52,6 +53,21 @@ describe('must-include notes: the plan (owner, 26.12.2026)', () => {
   it('1 plan: no required day is exactly the plan it was', () => {
     expect(planDriverMonth(FEW, inputs({ requiredDays: new Map() }))).toEqual(planDriverMonth(FEW, inputs()));
     expect(chooseDays(22, 11, [])).toEqual(Array.from({ length: 11 }, (_, i) => Math.floor(((i + 0.5) * 22) / 11)));
+  });
+
+  // Mutation control: `needed` always false in `chooseDays`, then a note loses its only chosen day to the next one.
+  it('1 plan: with as many days as notes every note keeps one, also a note over several days', () => {
+    const rng = createRng(28);
+    for (let round = 0; round < 500; round++) {
+      const n = rng.int(3, 30);
+      const groups = Array.from({ length: rng.int(1, Math.min(6, n)) }, () => {
+        const first = rng.int(0, n - 1);
+        return Array.from({ length: rng.int(1, Math.min(4, n - first)) }, (_, i) => first + i);
+      });
+      const chosen = chooseDays(n, rng.int(groups.length, n), groups);
+      expect(new Set(chosen).size).toBe(chosen.length);
+      expect(groups.filter(g => !g.some(i => chosen.includes(i)))).toEqual([]);
+    }
   });
 
   it('1 plan: a note whose day only another note needs reports hours_too_few (stays unplanned)', () => {
@@ -201,3 +217,34 @@ describe('review of 26.12.2026, engine round 2 (points 3, 4, 8, 9)', () => {
   });
 });
 
+
+describe('a driver with few hours and a note\'s window (27.12.2026): fewer, longer days only when they hold the month', () => {
+  // The windows' days hold at most 480 minutes here, so two windows of 8 hours keep 2 x 420 above the floor of their days.
+  const termsOf = (minSalary: number, targetSalary: number, maxSalary: number): DriverPlanConfig => ({ ...FEW, minSalary, maxSalary, targetSalary });
+  const window = (noteId: string, day: string) => req({ noteId, days: [day], fromMs: at(day, 8), toMs: at(day, 16) });
+  const withWindows = () => inputs({ requiredDays: requiredOf(window('a', '2026-09-09'), window('b', '2026-09-23')) });
+  const worked = (p: ReturnType<typeof planDriverMonth>) => p.days.filter(d => d.plannedMinutes > 0);
+
+  // Mutation control: `windowReserve` answering 0 leaves days of about one hour, and both window days stay far below 480.
+  it('17 hours (1020 minutes): three days hold the month, and both windows\' days get their 480', () => {
+    const terms = termsOf(224, 238, 252);
+    const base = planDriverMonth(terms, inputs());
+    const p = planDriverMonth(terms, withWindows());
+    expect(base.plannedMinutes).toBe(1020);
+    expect(p.plannedMinutes).toBe(base.plannedMinutes);
+    expect(worked(p).length).toBeLessThan(worked(base).length);
+    expect(dayOf(p, '2026-09-09').plannedMinutes).toBe(480);
+    expect(dayOf(p, '2026-09-23').plannedMinutes).toBe(480);
+    expect(worked(p).every(d => d.plannedMinutes >= 60)).toBe(true);
+  });
+
+  // Mutation control: without `sum(longer) === sum(minutes)` two days of 480 are taken and the month loses 30 minutes.
+  it('16.5 hours (990 minutes): two days of 480 cannot hold the month, so the days stay as they were and the month keeps its minutes', () => {
+    const terms = termsOf(224, 231, 238);
+    const base = planDriverMonth(terms, inputs());
+    const p = planDriverMonth(terms, withWindows());
+    expect(base.plannedMinutes).toBe(990);
+    expect(p.plannedMinutes).toBe(base.plannedMinutes);
+    expect(worked(p)).toHaveLength(worked(base).length);
+  });
+});

@@ -8406,5 +8406,12 @@ export const de = {
   'simrides.cal.obligation.realWindow.one': 'An diesem Tag zählt eine echte Fahrt als Arbeitszeit ({spans}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
   'simrides.cal.obligation.realWindow.other': 'An diesem Tag zählen {count} echte Fahrten als Arbeitszeit ({spans}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
   'simrides.cal.result.downloadZipAllHintReal': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, je Fahrer einem Stundennachweis als PDF und einer Seite Monatsübersicht Arbeitsstunden für alle Fahrer. Die Stunden stammen aus den geplanten Diensten und an Tagen mit echten Fahrten aus deren Zeiten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
-  'simrides.cal.result.downloadZipHintReal': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, und je Fahrer einem Stundennachweis als PDF. Die Stunden stammen aus den geplanten Diensten und an Tagen mit echten Fahrten aus deren Zeiten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.cause.time_partly_met': 'Die Schicht deckt nur einen Teil der Uhrzeit der Notiz ab ({from} bis {to}).',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.cause.before_first_day': 'Die Notiz beginnt vor 04:00 Uhr und gehört damit zum Betriebstag davor. Dieser Tag ist nicht ausgewählt.',
+  'simrides.cal.obligation.next.before_first_day': 'Den Tag davor mit auswählen. Am Monatsersten: den Vormonat erzeugen.',
+  'simrides.cal.obligation.next.time_partly_met': 'Stunden und Arbeitszeitfenster des Fahrers prüfen. Eine simulierte Schicht läuft nicht über 04:00 Uhr hinweg.',
 } as const;

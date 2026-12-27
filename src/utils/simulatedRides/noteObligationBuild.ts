@@ -26,7 +26,8 @@ import type { NoteRidesReport } from './noteRides';
 import { operatingDayIn } from './period';
 import type { RealTrip } from './realTrips';
 import { realTripBlocks } from './realTripBlocks';
-import { bindingDays, isRejectedNote, stopsOfNote as noteWindowsOf, type BindingNote, type NoteStop } from './simulationConstraints';
+import { wholeMinute } from './time';
+import { bindingDays, hasStoppingShape, isRejectedNote, noteDutyWindow, stopsOfNote as noteWindowsOf, type BindingNote, type NoteStop } from './simulationConstraints';
 import type { SimRide, SimShift } from './types';
 
 type NoteSettings = { timeZone: string; operatingDayStartHour: number };
@@ -43,12 +44,12 @@ function calendarDate(note: StructuredNote): string | null {
 }
 
 /** The note's days cut to the period, with the instant it names (one-day notes only). */
-function ownDays(note: StructuredNote, settings: NoteSettings): { days: string[]; at: number | null } {
+function ownDays(note: StructuredNote, settings: NoteSettings, period?: Period): { days: string[]; at: number | null } {
   if (noteClockWindow(note)?.contradictory) {
     const day = calendarDate(note);
     return { days: day ? [day] : [], at: null };
   }
-  const found = bindingDays(note as BindingNote, settings);
+  const found = bindingDays(note as BindingNote, settings, period);
   return { days: found.map(d => d.day), at: found.length === 1 ? found[0].at : null };
 }
 
@@ -63,8 +64,19 @@ export function noteDaysIn(
     const days = [...new Set(linkedTrips.map(t => t.operatingDay))].sort();
     return { days: days.filter(d => d >= period.firstDay && d <= period.lastDay), at: null };
   }
-  const own = ownDays(note, settings);
+  const own = ownDays(note, settings, period);
   return { days: own.days.filter(d => d >= period.firstDay && d <= period.lastDay), at: own.at };
+}
+
+/**
+ * The operating day before the chosen days, for a one-date note that is written on a chosen day while its time lies
+ * before the cut hour (03:10 on the first chosen day). Nobody would find such a note in the panel otherwise.
+ */
+function dayBeforePeriod(note: StructuredNote, period: Period, settings: NoteSettings): string | null {
+  const date = isOneDayNote(note) ? calendarDate(note) : null;
+  if (date === null || date < period.firstDay || date > period.lastDay) return null;
+  const day = ownDays(note, settings).days[0];
+  return day !== undefined && day < period.firstDay ? day : null;
 }
 
 /** Real trips of `realTrips` a note links to, by trip id. */
@@ -90,6 +102,11 @@ function isOneDayNote(note: StructuredNote): boolean {
   return from !== '' && from === to;
 }
 
+/** The window of a one-day note that names one on its single day (`noteDutyWindow`), else null. A linked note is asked on its trips' day, where the real ride stands and no duty is planned. */
+function windowOnDay(note: StructuredNote, days: readonly string[], settings: NoteSettings): ReturnType<typeof noteDutyWindow> {
+  return days.length === 1 ? noteDutyWindow(note as BindingNote, settings, { firstDay: days[0], lastDay: days[0] }) : null;
+}
+
 export interface RequiredDaysEnv {
   notes: ReadonlyMap<string, readonly StructuredNote[]>;
   period: Period;
@@ -113,12 +130,14 @@ export function buildRequiredDays(env: RequiredDaysEnv): Map<string, RequiredDay
       // One day by the note's OWN dates, not by what is left of them in the month: a range cut to one day opens no weekday.
       const oneDay = isOneDayNote(note);
       const stop = oneDay && days.length === 1 ? stopOf(env.stops, driverId, note.id) : null;
+      // A window note (27.12.2026) asks the day for its whole window, a stop keeps its own; a note with one moment stays an instant.
+      const window = oneDay && !stop ? windowOnDay(note, days, env.settings) : null;
       const row: RequiredDay = {
         noteId: note.id,
         days,
         oneDay,
-        fromMs: stop ? stop.startMs : at,
-        toMs: stop ? stop.endMs : at,
+        fromMs: stop ? stop.startMs : window ? window.startMs : at,
+        toMs: stop ? stop.endMs : window ? window.endMs : at,
         stop: stop !== null,
       };
       out.set(driverId, [...(out.get(driverId) ?? []), row]);
@@ -192,8 +211,13 @@ export function buildNoteObligations(env: ObligationEnv): NoteObligation[] {
       if (!isMustNote(note)) continue;
       const linked = linkedTripsOf(note, env.links, byId, driverId);
       const { days, at } = noteDaysIn(note, env.period, env.settings, linked);
-      if (days.length === 0) continue;
-      out.push(obligationOf(env, { driverId, driverName: nameOf.get(driverId) ?? '', note, days, at, linked, plateOf }));
+      const driverName = nameOf.get(driverId) ?? '';
+      if (days.length === 0) {
+        const day = linked.length === 0 ? dayBeforePeriod(note, env.period, env.settings) : null;
+        if (day !== null) out.push(beforePeriodLine({ driverId, driverName, note, days: [day], at, linked, plateOf }));
+        continue;
+      }
+      out.push(obligationOf(env, { driverId, driverName, note, days, at, linked, plateOf }));
     }
   }
   return out.sort(compareObligations);
@@ -207,6 +231,28 @@ interface One {
   at: number | null;
   linked: readonly RealTrip[];
   plateOf: ReadonlyMap<string, string>;
+}
+
+/**
+ * How a duty (first begin to last end, a break inside counts) stands to a note's window, on the minute the screen
+ * prints: `whole` when it covers all of it, else `part` is what it covers (null when it only touches or misses it).
+ */
+function coverOf(duty: { startMs: number; endMs: number }, window: { startMs: number; endMs: number }): { whole: boolean; part: { startMs: number; endMs: number } | null } {
+  const from = Math.max(wholeMinute(duty.startMs), wholeMinute(window.startMs));
+  const to = Math.min(wholeMinute(duty.endMs), wholeMinute(window.endMs));
+  const part = to > from ? { startMs: from, endMs: to } : null;
+  return { whole: part !== null && from === wholeMinute(window.startMs) && to === wholeMinute(window.endMs), part };
+}
+
+/** The line of a note whose operating day is the one before the chosen days: nothing was planned for it. */
+function beforePeriodLine(o: One): NoteObligation {
+  const carId = (o.note as BindingNote).car_id ?? null;
+  return {
+    noteId: o.note.id, noteType: o.note.note_type, driverId: o.driverId, driverName: o.driverName, days: o.days,
+    plate: carId ? o.plateOf.get(carId) ?? null : null,
+    time: o.at !== null ? { startMs: o.at, endMs: o.at } : null, timeContradictory: false,
+    outcome: 'missing', cause: 'before_first_day', duty: null, realRides: 0, realWindow: null,
+  };
 }
 
 function obligationOf(env: ObligationEnv, o: One): NoteObligation {
@@ -240,14 +286,22 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     endMs: Math.max(...dutyShifts.map(s => s.plannedEndMs ?? s.endMs)),
   };
   const held = stopsOfNote(env.stops, driverId, note.id);
-  const timeMet = time === null || (stop
+  // The plan asks for the part inside the operating day; the line is judged on the whole time the note names, so
+  // 03:00-06:00 covered from 04:00 is partly, never met.
+  const asked = stop || contradictory ? null : windowOnDay(note, days, env.settings);
+  const covers = asked && duty ? coverOf(duty, { startMs: asked.namedStartMs, endMs: asked.namedEndMs }) : null;
+  const timeMet = covers ? covers.whole : time === null || (stop
     ? held.some(h => chosen.some(s => s.startMs <= h.startMs && h.endMs <= (s.plannedEndMs ?? s.endMs)))
     : ridesOf(env, driverId, daySet).some(r => (r.startMs as number) <= time.startMs && time.startMs <= (r.endMs as number)));
   const shape = conflict ? 'car_conflict' : carMissing ? 'car_not_in_run' : null;
   // Two drivers, one car, one time: another driver's shift on the note's plate holds the note's time.
-  const taken = duty !== null && plate !== null && time !== null && !timeMet
-    && env.shifts.some(s => s.driver.id !== driverId && s.vehicle.plate === plate && s.startMs <= time.endMs && time.startMs <= (s.plannedEndMs ?? s.endMs));
-  const cause = duty ? shape ?? (taken ? 'car_taken' : null) : onlyDeclined ? 'only_declined' : noDutyCause(env, driverId, days) ?? shape;
+  // Only the part the plan asked for: a shift of the night before says nothing about 04:00 to 06:00.
+  const span = asked ?? time;
+  const spanMet = asked && duty ? coverOf(duty, asked).whole : timeMet;
+  const taken = duty !== null && plate !== null && span !== null && !spanMet
+    && env.shifts.some(s => s.driver.id !== driverId && s.vehicle.plate === plate && s.startMs <= span.endMs && span.startMs <= (s.plannedEndMs ?? s.endMs));
+  const partlyMet = covers !== null && !covers.whole && covers.part !== null && carMet;
+  const cause = duty ? shape ?? (taken ? 'car_taken' : partlyMet ? 'time_partly_met' : null) : onlyDeclined ? 'only_declined' : noDutyCause(env, driverId, days) ?? shape;
   const { outcome, cause: finalCause } = obligationOutcome({
     realRides: realIds.size,
     typedRides: { total: typed.length, placed: typed.filter(r => r.placed).length },
@@ -269,7 +323,9 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     cause: finalCause,
     duty: outcome === 'simulated' || outcome === 'partly' ? duty : null,
     realRides: realIds.size,
-    realWindow: days.length === 1 ? realWindowOf(env, note, driverId, daySet, stop !== null) : null,
+    // A stop by the note itself, not by `env.stops`: that leaves out a stop carrying typed rides, which the driver still stood.
+    realWindow: days.length === 1 ? realWindowOf(env, note, driverId, daySet, hasStoppingShape(note)) : null,
+    ...(finalCause === 'time_partly_met' && covers?.part ? { covered: covers.part } : {}),
   };
 }
 

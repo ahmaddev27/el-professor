@@ -71,6 +71,7 @@ function ObligationLine({ o }: { o: NoteObligation }) {
   const missesWindow = realRidesMissWindow(o);
   const status = o.outcome === 'missing' ? 'missing' : o.outcome === 'partly' ? 'partly' : o.timeContradictory || missesWindow ? 'check' : 'ok';
   const cause = o.cause ? noteObligationKeys(o.cause) : null;
+  const vars = o.cause === 'time_partly_met' && o.covered ? { from: clockOf(o.covered.startMs), to: clockOf(o.covered.endMs) } : undefined;
   return (
     <li className="grid grid-cols-1 gap-1 border-t border-edge pt-2 first:border-t-0 first:pt-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -91,7 +92,7 @@ function ObligationLine({ o }: { o: NoteObligation }) {
       ) : null}
       {cause && o.cause && o.cause !== 'typed_rides_not_placed' ? (
         <>
-          <p>{engineText(t, NOTE_OBLIGATION_CAUSE_TEXT[o.cause].text, cause.messageKey)}</p>
+          <p>{engineText(t, NOTE_OBLIGATION_CAUSE_TEXT[o.cause].text, cause.messageKey, vars)}</p>
           <p className="text-fg-muted">{engineText(t, NOTE_OBLIGATION_CAUSE_TEXT[o.cause].nextStep, cause.nextStepKey)}</p>
         </>
       ) : null}
