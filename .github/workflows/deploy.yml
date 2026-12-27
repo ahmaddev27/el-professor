@@ -38,7 +38,7 @@ jobs:
   verify-main:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,7 +57,7 @@ jobs:
   deploy-staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     environment:
       name: staging
       url: https://app.elprofessor.eu
@@ -104,7 +104,9 @@ jobs:
   deploy-production:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The release runs in this job, after the build (17-21 min on 27.12.2026):
+    # a job cut at its limit in the middle of a release leaves the host half way.
+    timeout-minutes: 45
     environment:
       name: production
       url: https://elprofessor.eu

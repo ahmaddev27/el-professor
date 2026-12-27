@@ -1,5 +1,6 @@
 import type { Rng } from './rng';
-import { PICKUP_HANDLING_SECONDS, interpolate, roadKm } from './geo';
+import { PICKUP_HANDLING_SECONDS, interpolate } from './geo';
+import { byDistance } from './nearestFirst';
 import { isUniqueWallTime, localHour } from './time';
 import { emptyDriveSeconds, isPreferredLeg, pickupDriveSeconds, type MarginOptions } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, pointKey, type TravelLeg, type TravelModel } from './travelModel';
@@ -236,26 +237,22 @@ function homeInTime(ctx: Context, startMs: number, dueMs: number): (dropoff: Poo
   };
 }
 
+/** The `count` nearest addresses, nearest first (`byDistance`: the order of a stable sort by distance). */
 function nearest(pool: readonly PoolAddress[], to: GeoPoint, count: number): PoolAddress[] {
-  return pool
-    .map(a => ({ a, d: roadKm(to, a) }))
-    .sort((x, y) => x.d - y.d)
-    .slice(0, count)
-    .map(x => x.a);
-}
-
-function sortedByDistance(pool: readonly PoolAddress[], to: GeoPoint): PoolAddress[] {
-  return pool
-    .map(a => ({ a, d: roadKm(to, a) }))
-    .sort((x, y) => x.d - y.d)
-    .map(x => x.a);
+  const out: PoolAddress[] = [];
+  if (count <= 0) return out;
+  for (const a of byDistance(pool, to)) {
+    out.push(a);
+    if (out.length >= count) break;
+  }
+  return out;
 }
 
 /** The `count` nearest addresses nobody has used (the search widens as far as it must), with some further labels kept out. */
 function nearestFree(ctx: Context, to: GeoPoint, count: number, avoid: readonly (string | undefined)[] = []): PoolAddress[] {
   const use = ctx.addressUse!;
   const out: PoolAddress[] = [];
-  for (const a of sortedByDistance(ctx.pool, to)) {
+  for (const a of byDistance(ctx.pool, to)) {
     if (addressTaken(use, a.label, avoid)) continue;
     out.push(a);
     if (out.length >= count) break;
@@ -340,7 +337,7 @@ function freePickupRing(ctx: Context, from: GeoPoint, hour: number, avoid: reado
   const travel = travelOf(ctx);
   const ring: PickupCandidate[] = [];
   let takenWithRoute = false;
-  for (const pickup of sortedByDistance(ctx.pool, from)) {
+  for (const pickup of byDistance(ctx.pool, from)) {
     const taken = addressTaken(use, pickup.label, avoid);
     if (taken && takenWithRoute) continue;
     const leg = travel.drive(from, pickup, hour);
