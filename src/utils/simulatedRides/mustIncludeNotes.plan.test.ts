@@ -201,3 +201,18 @@ describe('review of 26.12.2026, engine round 2 (points 3, 4, 8, 9)', () => {
   });
 });
 
+
+describe('a driver with few hours and a note\'s window (27.12.2026): fewer, longer days only when they hold the month', () => {
+  /** About 17 hours: days of one hour each, more minutes than two days of 480 can hold. */
+  const SOME: DriverPlanConfig = { ...FEW, minSalary: 224, maxSalary: 252, targetSalary: 238 };
+  const window = (noteId: string, day: string) => req({ noteId, days: [day], fromMs: at(day, 8), toMs: at(day, 16) });
+
+  // Mutation control (run by hand, seen to fail): without `sum(longer) === sum(minutes)` the month loses minutes.
+  it('two windows of 8 hours keep the old choice of days, and the month keeps its minutes', () => {
+    const base = planDriverMonth(SOME, inputs());
+    expect(base.plannedMinutes).toBeGreaterThan(2 * 480);
+    const p = planDriverMonth(SOME, inputs({ requiredDays: requiredOf(window('a', '2026-09-09'), window('b', '2026-09-23')) }));
+    expect(p.plannedMinutes).toBe(base.plannedMinutes);
+    expect(p.days.filter(d => d.plannedMinutes > 0)).toHaveLength(base.days.filter(d => d.plannedMinutes > 0).length);
+  });
+});

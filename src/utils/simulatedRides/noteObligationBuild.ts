@@ -92,9 +92,9 @@ function isOneDayNote(note: StructuredNote): boolean {
 }
 
 /** The window of a one-day note that names one on its single day (`noteDutyWindow`), else null. A linked note takes its trips' days, so it has none. */
-function windowOnDay(note: StructuredNote, days: readonly string[], settings: NoteSettings): { startMs: number; endMs: number } | null {
+function windowOnDay(note: StructuredNote, days: readonly string[], settings: NoteSettings): { startMs: number; endMs: number; namedEndMs: number } | null {
   const w = days.length === 1 ? noteDutyWindow(note as BindingNote, settings) : null;
-  return w && w.day === days[0] ? { startMs: w.startMs, endMs: w.endMs } : null;
+  return w && w.day === days[0] ? { startMs: w.startMs, endMs: w.endMs, namedEndMs: w.namedEndMs } : null;
 }
 
 export interface RequiredDaysEnv {
@@ -260,7 +260,10 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     endMs: Math.max(...dutyShifts.map(s => s.plannedEndMs ?? s.endMs)),
   };
   const held = stopsOfNote(env.stops, driverId, note.id);
-  const window = stop || contradictory ? null : windowOnDay(note, days, env.settings);
+  // The plan asks for the window cut at 04:00; the line is judged on the window the note names, so 03:00-06:00
+  // covered to 04:00 is partly, never met.
+  const named = stop || contradictory ? null : windowOnDay(note, days, env.settings);
+  const window = named && { startMs: named.startMs, endMs: named.namedEndMs };
   const covers = window && duty ? coverOf(duty, window) : null;
   const timeMet = covers ? covers.whole : time === null || (stop
     ? held.some(h => chosen.some(s => s.startMs <= h.startMs && h.endMs <= (s.plannedEndMs ?? s.endMs)))

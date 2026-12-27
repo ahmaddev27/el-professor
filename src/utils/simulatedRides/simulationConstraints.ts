@@ -367,16 +367,16 @@ export function noteTimeAnchors(
  * The window a one-day note names, for a duty to cover (27.12.2026): its own clock start and end, cut where its
  * operating day ends (the next day's cut hour), filed under the operating day of its start. Null for a stopping
  * note (those are stops), a note with a ride start, a range, a contradictory or unreadable time, and a note whose
- * end is not after its start: that one stays an instant.
+ * end is not after its start: that one stays an instant. `namedEndMs` is the end the note names, before the cut.
  */
-export function noteDutyWindow(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number } | null {
+export function noteDutyWindow(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number; namedEndMs: number } | null {
   if (hasStoppingShape(note) || note.ride_start_at) return null;
   const found = stopsOfNote(note, settings);
   if (found.length !== 1 || found[0].endMs <= found[0].startMs) return null;
   const { day, startMs } = found[0];
   const next = operatingDayStartIn(addDays(day, 1), settings.timeZone, settings.operatingDayStartHour);
   const endMs = next.kind === 'ok' ? Math.min(found[0].endMs, next.ms) : found[0].endMs;
-  return endMs > startMs ? { day, startMs, endMs } : null;
+  return endMs > startMs ? { day, startMs, endMs, namedEndMs: found[0].endMs } : null;
 }
 
 /** A must-include stopping note's time in one driver's day: no ride runs inside it, the day stays in the plan. */

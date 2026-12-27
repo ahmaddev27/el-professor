@@ -19,9 +19,11 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
  *
  * Mutation controls (each to be run against the one source file named and seen to fail here):
  * - the window end ignored in `buildRequiredDays` / `noteTimeAnchors`: the 15:00-18:00 and 04:00-05:00 tests fail.
- * - the line read from the start only (timeMet = start inside the duty): the two-notes test fails.
+ * - the line read from the start only (timeMet = start inside the duty): "03:00-06:00" and the two-notes test fail.
  * - minutes not raised for the window day: the 15:00-18:00 and the cap test fail.
  * - the month's total changed by the raise (a donor loop that adds): the "no spare minutes" test fails on the total.
+ * - the line judged on the window cut at 04:00 (`noteObligationBuild.ts`): "03:00-06:00" fails.
+ * - `windowReserve` (`driverMonthPlan.ts`) giving 0: "a driver with few hours" fails.
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
@@ -121,6 +123,21 @@ describe('a window note: the duty covers the whole time the note names', () => {
   });
 });
 
+describe('a window that reaches past the cut of the operating day', () => {
+  it('03:00-06:00 is covered to 04:00 and the line is partly / time_partly_met', () => {
+    // Dated the 8th at 03:00: operating day the 7th, which ends at 04:00 of the 8th.
+    const notes = DAYS.map(day => windowNote(addDay(day, 1), '03:00', '06:00'));
+    const r = run(notesOf(...notes));
+    DAYS.forEach((day, i) => {
+      const cut = at(addDay(day, 1), `0${CUT_HOUR}:00`);
+      expect(covers(r, day, at(addDay(day, 1), '03:00'), cut), `${day} covers 03:00 to the cut`).toBe(true);
+      expect(minuteOf(Math.max(...shiftsOn(r, ID_A, day).map(s => s.plannedEndMs ?? s.endMs))), `${day} stops at the cut`).toBe(minuteOf(cut));
+      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'partly', cause: 'time_partly_met' });
+      expect(lineOf(r, notes[i]).covered, `${day} names 03:00 to the cut`).toEqual({ startMs: at(addDay(day, 1), '03:00'), endMs: cut });
+    });
+  });
+});
+
 describe('a note that names an instant keeps being read as one', () => {
   const instant = (day: string, from: string, to: string | null) => windowNote(day, from, to);
 
@@ -173,6 +190,28 @@ describe('a driver with no spare minutes and a window longer than his day cap', 
     for (const day of DAYS) expect(dutyLength(r, day), day).toBeLessThanOrEqual(510);
     expect(dutyLength(r, DAY)).toBeLessThanOrEqual(510);
     expect(r.violations).toEqual(baseline.violations);
+  });
+});
+
+describe('a driver with few hours: fewer, longer days, so the window fits', () => {
+  // 150 EUR at 13 EUR/h is about 11.5 hours: days of one hour each, none of which can spare minutes for a window.
+  const FEW_HOURS = { planning_min_salary: 150, planning_max_salary: 150, planning_hourly_rate: 13, allowed_weekdays: [1, 2, 3, 4, 5] } as const;
+  const DAY = '2026-09-09';
+  const input = { drivers: driversOf(FEW_HOURS) };
+  const baseline = run(new Map(), input);
+  const note = windowNote(DAY, '15:00', '18:00');
+  const r = run(notesOf(note), input);
+
+  it('15:00-18:00 is covered and the line is simulated', () => {
+    expect(covers(r, DAY, at(DAY, '15:00'), at(DAY, '18:00'))).toBe(true);
+    expect(lineOf(r, note)).toMatchObject({ outcome: 'simulated', cause: null });
+  });
+
+  it('the month keeps its minutes, and no worked day is under 60 minutes', () => {
+    expect(totalMinutes(baseline)).toBeGreaterThan(0);
+    expect(totalMinutes(r)).toBe(totalMinutes(baseline));
+    const worked = [...new Set(r.month.shifts.filter(s => s.driver.id === ID_A).map(s => s.operatingDay))];
+    for (const day of worked) expect(dutyLength(r, day), day).toBeGreaterThanOrEqual(60);
   });
 });
 

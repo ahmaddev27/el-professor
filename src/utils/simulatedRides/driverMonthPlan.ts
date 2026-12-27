@@ -554,6 +554,27 @@ const WINDOW_EXTRA_MINUTES = 30;
 const windowMinutesOf = (r: RequiredDay): number | null =>
   !r.stop && r.fromMs !== null && r.toMs !== null && r.toMs > r.fromMs ? Math.ceil((r.toMs - r.fromMs) / 60_000) : null;
 
+/** The open day a note's window falls on and the minutes that day should get; null for every other note. */
+function windowDay(r: RequiredDay, dates: readonly string[]): { j: number; wanted: number } | null {
+  const window = windowMinutesOf(r);
+  const j = window === null || r.days.length !== 1 || !isOneDay(r) ? -1 : dates.indexOf(r.days[0]);
+  return j < 0 ? null : { j, wanted: window! + WINDOW_EXTRA_MINUTES };
+}
+
+/**
+ * The minutes the notes' windows ask for above the floor of their days. A driver with few hours works days of about
+ * one hour, and such days can spare nothing for a window; the month then gets fewer, longer days instead. 0 without
+ * a window, and the choice of days is then what it always was.
+ */
+function windowReserve(required: readonly RequiredDay[], dates: readonly string[], caps: readonly number[]): number {
+  const extra = new Map<number, number>();
+  for (const r of required) {
+    const w = windowDay(r, dates);
+    if (w) extra.set(w.j, Math.max(extra.get(w.j) ?? 0, Math.min(w.wanted, caps[w.j]) - MIN_DAY_MINUTES));
+  }
+  return sum([...extra.values()]);
+}
+
 /**
  * Raise `out[j]` to `target` minutes with minutes taken from the other days that can spare them (never below the
  * floor, never from a day in `keep`, largest spare first). The sum of `out` never changes; what cannot be found
@@ -611,9 +632,8 @@ export function raiseStopDays(
     raises.push({ j, wanted: Math.max(...own(dates[j]).map(x => Math.ceil((x.endMs - x.startMs) / 60_000))) + STOP_EXTRA_MINUTES });
   }
   for (const r of required) {
-    const window = windowMinutesOf(r);
-    const j = window === null || r.days.length !== 1 || !isOneDay(r) ? -1 : dates.indexOf(r.days[0]);
-    if (j >= 0) raises.push({ j, wanted: window! + WINDOW_EXTRA_MINUTES, weekKeys });
+    const w = windowDay(r, dates);
+    if (w) raises.push({ ...w, weekKeys });
   }
   for (const r of raises) takeFromDonors(out, r.j, Math.min(r.wanted, caps[r.j]), dates, keep, r.weekKeys);
   return out;
@@ -918,6 +938,15 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
       // Never trade the month's minutes for a note: a choice that leaves a day under the floor is not taken.
       if (!wantedMinutes.some(m => m < MIN_DAY_MINUTES) && sum(wantedMinutes) === sum(minutes)) { chosen = wanted; minutes = wantedMinutes; }
     }
+  }
+  const reserve = windowReserve(required, open.map(x => x.d.date), caps);
+  if (reserve > 0 && goal - reserve < chosen.length * MIN_DAY_MINUTES) {
+    const groups = requiredGroups(required, open.map(x => x.d.date));
+    const k = Math.max(Math.floor((goal - reserve) / MIN_DAY_MINUTES), Math.min(groups.length, chosen.length));
+    const fewer = k < chosen.length ? chooseDays(open.length, k, groups) : chosen;
+    const longer = spreadMinutes(fewer.map(k2 => caps[k2]), goal);
+    // The month's minutes come first here too: fewer days that cannot hold them all are not taken.
+    if (!longer.some(m => m < MIN_DAY_MINUTES) && sum(longer) === sum(minutes)) { chosen = fewer; minutes = longer; }
   }
   // The base spread water-fills, so every worked day came out with nearly the
   // same minutes. When the run gives a seed, vary the minutes day to day - same
