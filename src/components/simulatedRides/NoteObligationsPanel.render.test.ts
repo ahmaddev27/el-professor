@@ -36,7 +36,7 @@ const { NoteTimeRange } = await import('../notes/NoteTimeRange');
 function obligation(over: Partial<NoteObligation> = {}): NoteObligation {
   return {
     noteId: 'note-1', noteType: 'kontrolle', driverId: 'drv-1', driverName: 'Fahrer Eins', days: ['2026-11-28'], plate: null,
-    time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: { plate: 'XX-AB 12', startMs: 0, endMs: 1 }, realRides: 0,
+    time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: { plate: 'XX-AB 12', startMs: 0, endMs: 1 }, realRides: 0, realWindow: null,
     ...over,
   };
 }
@@ -175,5 +175,52 @@ describe('NoteObligationsPanel', () => {
     expect(island.props.dir).toBe('ltr');
     expect(textOf(island)).toBe('06:00–03:00 +1');
     expect(textOf(tree.root)).toContain(translate('ar', 'notes.time.endsNextDay'));
+  });
+});
+
+/**
+ * Brief 27.12.2026, part 3: real rides that do not cover the note's window. November is winter time (UTC + 1);
+ * every clock time is a left-to-right island. Invented data.
+ */
+describe('NoteObligationsPanel: real rides that do not cover the note\'s window', () => {
+  const at = (clock: string) => Date.parse(`2026-11-28T${clock}+01:00`);
+  const ltr = (clock: string) => `\u2066${clock}\u2069`;
+  const realWindow = (count: number, from: string, to: string) => ({
+    count, startMs: at(from), endMs: at(to), noteStartMs: at('10:00:00'), noteEndMs: at('12:00:00'),
+  });
+  const uncovered = (count = 2) => obligation({ noteId: 'r', outcome: 'real_rides', realRides: count, duty: null, realWindow: realWindow(count, '10:30:20', '11:15:40') });
+
+  it('stands among the open lines, says "Zeit prüfen", names the figures and then the export step', () => {
+    const tree = draw([obligation({ noteId: 'a', outcome: 'simulated' }), uncovered()]);
+    const text = textOf(tree.root);
+    expect(text).toContain('Zeit prüfen');
+    expect(text).toContain(`An diesem Tag liegen 2 echte Fahrten vor (${ltr('10:30')} bis ${ltr('11:15')}). Die Notiz nennt ${ltr('10:00')} bis ${ltr('12:00')}. Für diesen Fahrer wird an diesem Tag nichts simuliert.`);
+    expect(text).toContain('Fehlen Fahrten dieses Tages? In Reidey nach Fahrer und Tag filtern, alle auswählen und exportieren.');
+    expect(text).not.toContain('stehen unverändert im Fahrtenbuch');
+    // The other line is behind the one control, so only the open one is drawn yet.
+    expect(tree.root.findAll(n => n.type === 'li')).toHaveLength(1);
+    act(() => { showAllButton(tree).props.onClick(); });
+    expect(tree.root.findAll(n => n.type === 'li')).toHaveLength(2);
+  });
+
+  it('rides that cover the window keep today\'s line, behind the control', () => {
+    const covered = obligation({ noteId: 'r', outcome: 'real_rides', realRides: 2, duty: null, realWindow: realWindow(2, '09:50:00', '12:05:00') });
+    const tree = draw([obligation({ noteId: 'a', outcome: 'simulated' }), covered]);
+    expect(textOf(tree.root)).not.toContain('echte Fahrten');
+    act(() => { showAllButton(tree).props.onClick(); });
+    const text = textOf(tree.root);
+    expect(text).toContain('2 echte Fahrten dieses Tages stehen unverändert im Fahrtenbuch.');
+    expect(text).not.toContain('Die Notiz nennt');
+  });
+
+  it('one real ride has its own sentence, and the count reads in all three languages', () => {
+    const one = textOf(draw([uncovered(1)]).root);
+    expect(one).toContain(`An diesem Tag liegt eine echte Fahrt vor (${ltr('10:30')} bis ${ltr('11:15')}).`);
+    expect(textOf(draw([uncovered(1)], 'en').root)).toContain(`There is one real ride on this day (${ltr('10:30')} to ${ltr('11:15')}).`);
+    expect(textOf(draw([uncovered(3)], 'en').root)).toContain(`There are 3 real rides on this day (${ltr('10:30')} to ${ltr('11:15')}).`);
+    expect(textOf(draw([uncovered(1)], 'ar').root)).toContain(`في هذا اليوم رحلة حقيقية واحدة (${ltr('10:30')} إلى ${ltr('11:15')})`);
+    for (const count of [2, 3, 11]) {
+      expect(textOf(draw([uncovered(count)], 'ar').root), String(count)).toContain(`في هذا اليوم رحلات حقيقية عددها ${count} (${ltr('10:30')} إلى ${ltr('11:15')})`);
+    }
   });
 });

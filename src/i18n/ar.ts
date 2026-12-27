@@ -7883,4 +7883,6 @@ export const ar: PartialDictionary = {
   'simrides.cal.result.downloadBookHintRealRows': 'الصفوف الموسومة IMPORTIERT رحلات حقيقية مستوردة وتبقى في الجدول دون تغيير.',
   'simrides.cal.zip.realLeftOut.one': 'رحلة حقيقية واحدة لا تُحتسب في أي سجل ساعات عمل (Stundennachweis)، لأنها ملغاة أو مرفوضة، أو بلا أوقات صالحة، أو لأن سائقها غير معروف بيقين: {names}. يذكرها ملخص ساعات العمل الشهري (Monatsübersicht Arbeitsstunden) مع اليوم والسبب.',
   'simrides.cal.zip.realLeftOut.other': 'رحلات حقيقية عددها {count} لا تُحتسب في أي سجل ساعات عمل (Stundennachweis)، لأنها ملغاة أو مرفوضة، أو بلا أوقات صالحة، أو لأن سائقها غير معروف بيقين: {names}. يذكرها ملخص ساعات العمل الشهري (Monatsübersicht Arbeitsstunden) مع اليوم والسبب.',
+  'simrides.cal.obligation.realWindow.one': 'في هذا اليوم رحلة حقيقية واحدة ({from} إلى {to})، والملاحظة تذكر {noteFrom} إلى {noteTo}. لا يُحاكى شيء لهذا السائق في هذا اليوم.',
+  'simrides.cal.obligation.realWindow.other': 'في هذا اليوم رحلات حقيقية عددها {count} ({from} إلى {to})، والملاحظة تذكر {noteFrom} إلى {noteTo}. لا يُحاكى شيء لهذا السائق في هذا اليوم.',
 };

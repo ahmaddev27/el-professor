@@ -24,7 +24,7 @@ import {
 } from './noteObligations';
 import type { NoteRidesReport } from './noteRides';
 import type { RealTrip } from './realTrips';
-import { bindingDays, isRejectedNote, type BindingNote, type NoteStop } from './simulationConstraints';
+import { bindingDays, isRejectedNote, stopsOfNote as noteWindowsOf, type BindingNote, type NoteStop } from './simulationConstraints';
 import type { SimRide, SimShift } from './types';
 
 type NoteSettings = { timeZone: string; operatingDayStartHour: number };
@@ -218,7 +218,8 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
 
   // Only what reaches the book counts (`bookRealTrips`): a declined order does not (point 8).
   const ownDay = env.realTrips.filter(t => t.driverId === driverId && daySet.has(t.operatingDay));
-  const realIds = new Set([...o.linked, ...ownDay].filter(t => t.status !== 'declined').map(t => t.tripId));
+  const realOnes = [...new Map([...o.linked, ...ownDay].filter(t => t.status !== 'declined').map(t => [t.tripId, t] as const)).values()];
+  const realIds = new Set(realOnes.map(t => t.tripId));
   const onlyDeclined = realIds.size === 0 && ownDay.length > 0;
   const typed = env.typedRides.rows.filter(r => r.ride.noteId === note.id);
   const shifts = env.shifts.filter(s => s.driver.id === driverId && daySet.has(s.operatingDay));
@@ -266,5 +267,31 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     cause: finalCause,
     duty: outcome === 'simulated' || outcome === 'partly' ? duty : null,
     realRides: realIds.size,
+    realWindow: days.length === 1 ? realWindowOf(env, note, daySet, realOnes) : null,
+  };
+}
+
+/**
+ * The note's own window (its clock times, read as its stops are) against the real rides of its one operating day.
+ * A note dated the 28th at 03:00 to 06:00 falls on the 27th by its clock, while a ride it links to stands on the
+ * 28th: the window is the one instant pair the note names, whichever day it is filed under.
+ */
+function realWindowOf(
+  env: ObligationEnv,
+  note: StructuredNote,
+  daySet: ReadonlySet<string>,
+  realOnes: readonly RealTrip[],
+): NoteObligation['realWindow'] {
+  const windows = noteWindowsOf(note as BindingNote, env.settings).filter(w => w.endMs > w.startMs);
+  const window = windows.find(w => daySet.has(w.day)) ?? (windows.length === 1 ? windows[0] : null);
+  const ofDay = realOnes.filter(t => daySet.has(t.operatingDay));
+  const timed = ofDay.filter(t => t.startMs !== null && t.endMs !== null && t.endMs >= t.startMs);
+  if (window === null || timed.length === 0) return null;
+  return {
+    count: ofDay.length,
+    startMs: Math.min(...timed.map(t => t.startMs as number)),
+    endMs: Math.max(...timed.map(t => t.endMs as number)),
+    noteStartMs: window.startMs,
+    noteEndMs: window.endMs,
   };
 }

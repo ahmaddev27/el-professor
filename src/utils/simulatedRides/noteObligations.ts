@@ -25,6 +25,7 @@
  */
 import type { DayStatus, NotPlannedReason } from './driverMonthPlan';
 import type { CapacityReason } from './fullMonth';
+import { wholeMinute } from './time';
 
 export type NoteObligationOutcome = 'simulated' | 'real_rides' | 'typed_rides' | 'partly' | 'missing';
 
@@ -72,6 +73,13 @@ export interface NoteObligation {
   /** `simulated`/`partly`: the duty. `real_rides`: how many real rides of his stand on the day. */
   duty: { plate: string; startMs: number; endMs: number } | null;
   realRides: number;
+  /**
+   * A note of one operating day that names a window by its own clock times, on a day of real rides of its driver
+   * (27.12.2026, part 3): how many real rides the day holds (declined orders not counted), the first begin and the
+   * last end among those that name both, and the note's window. Null for a note over several days, a note without a
+   * window or with a contradictory one, and a day whose rides name no times.
+   */
+  realWindow: { count: number; startMs: number; endMs: number; noteStartMs: number; noteEndMs: number } | null;
 }
 
 /** German, for sheet H and as the screen's fallback: what happened, and what the fleet manager can do. */
@@ -276,7 +284,19 @@ export function compareObligations(a: NoteObligation, b: NoteObligation): number
     || compareText(a.noteId, b.noteId);
 }
 
+/**
+ * A note that names a window on a day of real rides which do not cover it: the first begin after the window's
+ * start, or the last end before its end, compared on the minute the screen prints. Nothing is simulated on that
+ * day, so the line says why instead of reading as "ignored" (27.12.2026, part 3). A note without a window, or a day
+ * whose rides name no times, never does (`realWindow` null).
+ */
+export function realRidesMissWindow(o: NoteObligation): boolean {
+  const w = o.realWindow;
+  if (o.outcome !== 'real_rides' || w === null) return false;
+  return wholeMinute(w.startMs) > wholeMinute(w.noteStartMs) || wholeMinute(w.endMs) < wholeMinute(w.noteEndMs);
+}
+
 /** Something for the fleet manager to do: shown first, open. */
 export function obligationNeedsAction(o: NoteObligation): boolean {
-  return o.outcome === 'missing' || o.outcome === 'partly' || o.timeContradictory;
+  return o.outcome === 'missing' || o.outcome === 'partly' || o.timeContradictory || realRidesMissWindow(o);
 }

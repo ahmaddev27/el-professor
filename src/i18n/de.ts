@@ -8400,4 +8400,8 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.zip.realLeftOut.one':   '1 echte Fahrt zählt in keinem Stundennachweis, weil sie storniert oder abgelehnt ist, keine verwendbaren Zeiten hat oder ihr Fahrer nicht sicher bekannt ist: {names}. Die Monatsübersicht Arbeitsstunden nennt sie mit Tag und Grund.',
   'simrides.cal.zip.realLeftOut.other': '{count} echte Fahrten zählen in keinem Stundennachweis, weil sie storniert oder abgelehnt sind, keine verwendbaren Zeiten haben oder ihr Fahrer nicht sicher bekannt ist: {names}. Die Monatsübersicht Arbeitsstunden nennt sie mit Tag und Grund.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.realWindow.one': 'An diesem Tag liegt eine echte Fahrt vor ({from} bis {to}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
+  'simrides.cal.obligation.realWindow.other': 'An diesem Tag liegen {count} echte Fahrten vor ({from} bis {to}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
 } as const;

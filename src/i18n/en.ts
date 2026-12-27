@@ -8326,4 +8326,8 @@ export const en: PartialDictionary = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.zip.realLeftOut.one':   '1 real ride counts in no Stundennachweis because it was cancelled or declined, has no usable times, or its driver is not known for certain: {names}. The monthly hours summary names it with its day and reason.',
   'simrides.cal.zip.realLeftOut.other': '{count} real rides count in no Stundennachweis because they were cancelled or declined, have no usable times, or their driver is not known for certain: {names}. The monthly hours summary names them with their day and reason.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.realWindow.one': 'There is one real ride on this day ({from} to {to}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
+  'simrides.cal.obligation.realWindow.other': 'There are {count} real rides on this day ({from} to {to}). The note names {noteFrom} to {noteTo}. Nothing is simulated for this driver on this day.',
 };

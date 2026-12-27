@@ -64,7 +64,7 @@ describe('the cause tables', () => {
 function obligation(over: Partial<NoteObligation>): NoteObligation {
   return {
     noteId: 'n1', noteType: 'kontrolle', driverId: 'd1', driverName: 'Fahrer A', days: ['2026-11-28'],
-    plate: null, time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: null, realRides: 0,
+    plate: null, time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: null, realRides: 0, realWindow: null,
     ...over,
   };
 }
