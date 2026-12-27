@@ -10,7 +10,7 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
 /**
  * 27.12.2026, brief `note-window`: a must-include note of type `other` with one date, a start and an end time and no
  * `ride_start_at` names a WINDOW. The simulated duty of its driver covers the whole window (cut where the operating day
- * ends, 04:00), and the line says `simulated` only when it does; a duty that touches the window without covering it is
+ * ends, 04:00; a time across that hour is covered in its longer part), and the line says `simulated` only when it does; a duty that touches the window without covering it is
  * `partly` with the cause `time_partly_met`. A note without an end, or with start = end, stays an instant. Invented data.
  *
  * "Covers" is read here from the month's shifts, as the brief defines it: the driver's duties of the operating day, first
@@ -19,12 +19,16 @@ import { syntheticPool } from '../../test-utils/syntheticPool';
  *
  * Mutation controls (each to be run against the one source file named and seen to fail here):
  * - the window end ignored in `buildRequiredDays` / `noteTimeAnchors`: the 15:00-18:00 and 04:00-05:00 tests fail.
- * - the line read from the start only (timeMet = start inside the duty): "03:00-06:00" and the two-notes test fail.
+ * - the line read from the start only (timeMet = start inside the duty): "02:30-05:30" and the two-notes test fail.
  * - minutes not raised for the window day: the 15:00-18:00 and the cap test fail.
  * - the month's total changed by the raise (a donor loop that adds): the "no spare minutes" test fails on the total.
- * - the line judged on the window cut at 04:00 (`noteObligationBuild.ts`): "03:00-06:00" fails.
+ * - the line judged on the part inside the operating day (`noteObligationBuild.ts`): "03:00-06:00" fails.
+ * - `noteDutyWindow` (`simulationConstraints.ts`): the first part always taken: "03:00-06:00" fails; `period` ignored:
+ *   "only its own date" and "only the day before" fail; typed rides not left out: "keeps the operating day of its start" fails.
+ * - `dayBeforePeriod` giving null: "stands in the panel" fails.
  * - `windowReserve` (`driverMonthPlan.ts`) giving 0: "a driver with few hours" fails.
- * - `startEndingAtLatest` (`fullMonth.ts`) answering null: "03:00-06:00" and "03:00-04:00" fail.
+ * - `startEndingAtLatest` (`fullMonth.ts`) answering null: "02:30-05:30" and "03:00-04:00" fail.
+ * - `namedAt` left out of the anchor (`simulationConstraints.ts`): "sheet H names the note's own start" fails.
  */
 
 const BASE: GeoPoint = { lat: 51.1657, lon: 7.0671 };
@@ -124,30 +128,107 @@ describe('a window note: the duty covers the whole time the note names', () => {
   });
 });
 
-describe('a window that reaches past the cut of the operating day', () => {
-  it('03:00-06:00 is covered to 04:00 and the line is partly / time_partly_met', () => {
-    // Dated the 8th at 03:00: operating day the 7th, which ends at 04:00 of the 8th.
-    const notes = DAYS.map(day => windowNote(addDay(day, 1), '03:00', '06:00'));
+describe('a time that crosses the cut of the operating day', () => {
+  // No duty runs across 04:00, so such a time is two parts on two operating days. The note is written on `date`.
+  const date = '2026-09-09';
+  const dayBefore = '2026-09-08';
+  const only = (from: string, to = from): Partial<FullMonthInput> => ({ range: { from, to } });
+
+  it('03:00-06:00: the longer part counts, 04:00 to 06:00 on the date it is written on, and the line is partly', () => {
+    const notes = DAYS.map(day => windowNote(day, '03:00', '06:00'));
     const r = run(notesOf(...notes));
     DAYS.forEach((day, i) => {
-      const cut = at(addDay(day, 1), `0${CUT_HOUR}:00`);
-      expect(covers(r, day, at(addDay(day, 1), '03:00'), cut), `${day} covers 03:00 to the cut`).toBe(true);
-      expect(minuteOf(Math.max(...shiftsOn(r, ID_A, day).map(s => s.plannedEndMs ?? s.endMs))), `${day} stops at the cut`).toBe(minuteOf(cut));
-      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'partly', cause: 'time_partly_met' });
-      expect(lineOf(r, notes[i]).covered, `${day} names 03:00 to the cut`).toEqual({ startMs: at(addDay(day, 1), '03:00'), endMs: cut });
+      const part = { startMs: at(day, '04:00'), endMs: at(day, '06:00') };
+      expect(covers(r, day, part.startMs, part.endMs), `${day} covers 04:00-06:00`).toBe(true);
+      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'partly', cause: 'time_partly_met', days: [day], covered: part });
     });
+  });
+
+  it('02:30-05:30, two parts of one length: the part it starts in counts, and that duty stops at the cut', () => {
+    const notes = DAYS.map(day => windowNote(addDay(day, 1), '02:30', '05:30'));
+    const r = run(notesOf(...notes));
+    DAYS.forEach((day, i) => {
+      const part = { startMs: at(addDay(day, 1), '02:30'), endMs: at(addDay(day, 1), `0${CUT_HOUR}:00`) };
+      expect(covers(r, day, part.startMs, part.endMs), `${day} covers 02:30 to the cut`).toBe(true);
+      expect(dutyOf(r, day)?.to, `${day} stops at the cut`).toBe(minuteOf(part.endMs));
+      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'partly', cause: 'time_partly_met', days: [day], covered: part });
+    });
+  });
+
+  it.each([['03:00', '06:00'], ['01:00', '07:00'], ['01:30', '04:30']])('%s-%s with only its own date chosen: the part from 04:00 is covered', (from, to) => {
+    const note = windowNote(date, from, to);
+    const r = run(notesOf(note), only(date));
+    const part = { startMs: at(date, '04:00'), endMs: at(date, to) };
+    expect(covers(r, date, part.startMs, part.endMs)).toBe(true);
+    expect(lineOf(r, note)).toMatchObject({ outcome: 'partly', cause: 'time_partly_met', days: [date], covered: part });
+  });
+
+  it('03:00-06:00 with only the day before chosen: the part up to 04:00 is covered', () => {
+    const note = windowNote(date, '03:00', '06:00');
+    const r = run(notesOf(note), only(dayBefore));
+    const part = { startMs: at(date, '03:00'), endMs: at(date, '04:00') };
+    expect(covers(r, dayBefore, part.startMs, part.endMs)).toBe(true);
+    expect(lineOf(r, note)).toMatchObject({ outcome: 'partly', cause: 'time_partly_met', days: [dayBefore], covered: part });
+  });
+
+  it('the car of the note is bound to the operating day of the part that counts', () => {
+    const r = run(notesOf(windowNote(date, '03:00', '06:00', { car_id: CAR2 })));
+    const plates = shiftsOn(r, ID_A, date).map(s => s.vehicle.plate);
+    expect(plates.length).toBeGreaterThan(0);
+    expect(new Set(plates)).toEqual(new Set(['XX-TB2']));
+  });
+
+  it('a note that carries typed rides keeps the operating day of its start', () => {
+    const note = windowNote(date, '03:00', '06:00', { car_id: CAR1 });
+    const typed = {
+      id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', noteId: note.id, driverId: ID_A, carId: CAR1, fromAddress: 'Musterweg 7',
+      toAddress: 'Beispielplatz 9', km: 8.4, startMs: at(date, '03:15'), endMs: at(date, '03:40'),
+    };
+    expect(lineOf(run(notesOf(note), { noteRides: [typed] }), note)).toMatchObject({ outcome: 'typed_rides', days: [dayBefore] });
   });
 });
 
 describe('a window that ends where the operating day ends', () => {
   it('03:00-04:00 is covered whole, the duty ending at 04:00, and the line is simulated', () => {
-    // No quarter hour counted from the duty's earliest start ends at 04:00 unless the duty's length fits them.
+    // Wholly before the cut, so one part on the operating day before its date. No quarter hour counted from the duty's
+    // earliest start ends at 04:00 unless the duty's length fits them.
     const notes = DAYS.map(day => windowNote(addDay(day, 1), '03:00', '04:00'));
     const r = run(notesOf(...notes));
     DAYS.forEach((day, i) => {
       expect(covers(r, day, at(addDay(day, 1), '03:00'), at(addDay(day, 1), '04:00')), `${day} covers 03:00-04:00`).toBe(true);
-      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'simulated', cause: null });
+      expect(lineOf(r, notes[i]), day).toMatchObject({ outcome: 'simulated', cause: null, days: [day] });
     });
+  });
+});
+
+describe('a time across the cut that no duty touches', () => {
+  it('sheet H names the note\'s own start, not 04:00', () => {
+    const night = windowNote('2026-09-08', '03:00', '06:00');
+    const evening = windowNote('2026-09-08', '19:00', '22:00');
+    const r = run(notesOf(night, evening));
+    // The day cannot hold both, and the evening asks for more minutes: the duty stands there.
+    expect(lineOf(r, night)).toMatchObject({ outcome: 'partly', cause: 'time_not_met', days: ['2026-09-08'] });
+    const rows = r.constraints.filter(row => row.event === 'note_time_not_covered').map(row => row.reason);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('Notiz nennt 03:00 Uhr');
+  });
+});
+
+describe('a time before 04:00 on the first chosen day', () => {
+  const date = '2026-09-09';
+  const moment = () => windowNote(date, '03:30', null);
+  const control = () => windowNote(date, '03:10', '03:40', { note_type: 'kontrolle' });
+
+  it.each([['a moment', moment], ['a control', control]] as const)('%s stands in the panel, on the operating day before, with its own cause', (_name, make) => {
+    const note = make();
+    const r = run(notesOf(note), { range: { from: date, to: date } });
+    expect(lineOf(r, note)).toMatchObject({ outcome: 'missing', cause: 'before_first_day', days: ['2026-09-08'], duty: null });
+  });
+
+  it.each([['a moment', moment], ['a control', control]] as const)('%s is planned when the day before is chosen as well', (_name, make) => {
+    const note = make();
+    const r = run(notesOf(note), { range: { from: '2026-09-08', to: date } });
+    expect(lineOf(r, note)).toMatchObject({ outcome: 'simulated', cause: null, days: ['2026-09-08'] });
   });
 });
 

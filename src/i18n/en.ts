@@ -8335,5 +8335,9 @@ export const en: PartialDictionary = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.obligation.cause.time_partly_met': 'The shift covers only part of the note\'s time ({from} to {to}).',
-  'simrides.cal.obligation.next.time_partly_met': 'Check the driver\'s hours and work window. A simulated shift ends at 04:00 at the latest.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.cause.before_first_day': 'The note begins before 04:00, so it belongs to the operating day before. That day is not chosen.',
+  'simrides.cal.obligation.next.before_first_day': 'Choose the day before as well. On the first of the month: generate the previous month.',
+  'simrides.cal.obligation.next.time_partly_met': 'Check the driver\'s hours and work window. A simulated shift does not run across 04:00.',
 };

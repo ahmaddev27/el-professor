@@ -8409,5 +8409,9 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.obligation.cause.time_partly_met': 'Die Schicht deckt nur einen Teil der Uhrzeit der Notiz ab ({from} bis {to}).',
-  'simrides.cal.obligation.next.time_partly_met': 'Stunden und Arbeitszeitfenster des Fahrers prüfen. Eine simulierte Schicht endet spätestens um 04:00 Uhr.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.cause.before_first_day': 'Die Notiz beginnt vor 04:00 Uhr und gehört damit zum Betriebstag davor. Dieser Tag ist nicht ausgewählt.',
+  'simrides.cal.obligation.next.before_first_day': 'Den Tag davor mit auswählen. Am Monatsersten: den Vormonat erzeugen.',
+  'simrides.cal.obligation.next.time_partly_met': 'Stunden und Arbeitszeitfenster des Fahrers prüfen. Eine simulierte Schicht läuft nicht über 04:00 Uhr hinweg.',
 } as const;

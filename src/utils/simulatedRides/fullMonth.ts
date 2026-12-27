@@ -1205,7 +1205,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
         for (const anchor of anchors) {
           if (placed.parts.some(p => anchor.endAt !== undefined ? dutyTouches(p, anchor.at, anchor.endAt) : p.rides.some(r => rideRunsAt(r, anchor.at)))) continue;
           if (anchor.carId !== null && binding) {
-            bindingReviews.push({ kind: 'vehicle_bound_time_outside_duty', driverId: driver.id, day: day.day, binding, cause: `${clock(anchor.at)}|${window}` });
+            bindingReviews.push({ kind: 'vehicle_bound_time_outside_duty', driverId: driver.id, day: day.day, binding, cause: `${clock(anchor.namedAt ?? anchor.at)}|${window}` });
           } else {
             timeReviews.push({ driverId: driver.id, day: day.day, anchor, window, cause: null });
           }
@@ -1745,8 +1745,8 @@ function noteTimeRows(
 ): ConstraintDecision[] {
   return reviews.map(r => noteReviewRow(drivers, 'note_time_not_covered', 'Notiz mit Uhrzeit: keine Fahrt zur Uhrzeit', r.driverId, r.day, r.anchor.noteId,
     r.window !== null
-      ? `Notiz nennt ${clock(r.anchor.at)} Uhr, keine simulierte Fahrt läuft zu dieser Minute (Schicht ${r.window}) - nichts erfunden, bitte prüfen`
-      : `Notiz nennt ${clock(r.anchor.at)} Uhr, aber der Fahrer hat an diesem Betriebstag keine simulierte Schicht (${r.cause}) - nichts erfunden, bitte prüfen`));
+      ? `Notiz nennt ${clock(r.anchor.namedAt ?? r.anchor.at)} Uhr, keine simulierte Fahrt läuft zu dieser Minute (Schicht ${r.window}) - nichts erfunden, bitte prüfen`
+      : `Notiz nennt ${clock(r.anchor.namedAt ?? r.anchor.at)} Uhr, aber der Fahrer hat an diesem Betriebstag keine simulierte Schicht (${r.cause}) - nichts erfunden, bitte prüfen`));
 }
 
 /** A window note is held by the duty, not by one ride: a part of the duty lies inside the window (27.12.2026). */

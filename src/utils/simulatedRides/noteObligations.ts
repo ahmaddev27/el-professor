@@ -50,6 +50,7 @@ export type NoteObligationCause =
   | 'other_car'
   | 'time_not_met'
   | 'time_partly_met'
+  | 'before_first_day'
   | 'typed_rides_not_placed'
   | 'no_ride_produced'
   | 'only_declined'
@@ -169,9 +170,13 @@ export const NOTE_OBLIGATION_CAUSE_TEXT: Record<NoteObligationCause, { text: str
     text: 'Der Fahrer hat an diesem Tag eine Schicht, aber sie deckt die Uhrzeit der Notiz nicht ab.',
     nextStep: 'Die Uhrzeit der Notiz und das Arbeitszeitfenster des Fahrers prüfen.',
   },
+  before_first_day: {
+    text: 'Die Notiz beginnt vor 04:00 Uhr und gehört damit zum Betriebstag davor. Dieser Tag ist nicht ausgewählt.',
+    nextStep: 'Den Tag davor mit auswählen. Am Monatsersten: den Vormonat erzeugen.',
+  },
   time_partly_met: {
     text: 'Die Schicht deckt nur einen Teil der Uhrzeit der Notiz ab ({from} bis {to}).',
-    nextStep: 'Stunden und Arbeitszeitfenster des Fahrers prüfen. Eine simulierte Schicht endet spätestens um 04:00 Uhr.',
+    nextStep: 'Stunden und Arbeitszeitfenster des Fahrers prüfen. Eine simulierte Schicht läuft nicht über 04:00 Uhr hinweg.',
   },
   typed_rides_not_placed: {
     text: 'Nicht alle Fahrten, die auf der Notiz eingetragen sind, stehen im Fahrtenbuch.',

@@ -55,6 +55,8 @@ describe('the cause of a note whose driver has no plan', () => {
  * Mutation controls, each seen to fail here:
  * - 13: `noDutyCause` reading the capacity record before the bound-car review: "a note whose own car is out says so".
  * - 14: the `taken` term left out of `cause`: "another driver holds the note's car at its time".
+ * - 14b: `taken` asked with the whole time the note names, or with its first minute only, not with the part planned for:
+ *   "14b" fails.
  * - 15: `chosen` used for the duty instead of one operating day (the range note's three days): "a range note's duty is one day".
  */
 describe('the cause and the duty of a note (engine round 3)', () => {
@@ -86,6 +88,15 @@ describe('the cause and the duty of a note (engine round 3)', () => {
     expect(out[0]).toMatchObject({ outcome: 'partly', cause: 'car_taken' });
     const free = buildNoteObligations(env({ shifts: [shift('s1', 'd-1', '2026-09-09', '14:00', '18:00', 'XX-1')] }));
     expect(free[0].cause).toBe('time_not_met');
+  });
+
+  it('14b: a time across 04:00: only a shift in the planned part takes the car, the night before does not', () => {
+    const notes = new Map([['d-1', [carNote({ start_time: '03:00', end_time: '06:00' })]]]);
+    const nightBefore = { ...shift('s-2', 'd-2', '2026-09-08', '20:00', '23:00'), endMs: at('2026-09-09', '03:30'), plannedEndMs: at('2026-09-09', '03:30') };
+    const covered = buildNoteObligations(env({ notes, shifts: [nightBefore, shift('s-1', 'd-1', '2026-09-09', '04:30', '07:00')] }));
+    expect(covered[0]).toMatchObject({ outcome: 'partly', cause: 'time_partly_met', covered: { startMs: at('2026-09-09', '04:30'), endMs: at('2026-09-09', '06:00') } });
+    const taken = buildNoteObligations(env({ notes, shifts: [shift('s-2', 'd-2', '2026-09-09', '04:30', '05:00'), shift('s-1', 'd-1', '2026-09-09', '05:30', '08:00')] }));
+    expect(taken[0]).toMatchObject({ outcome: 'partly', cause: 'car_taken' });
   });
 
   it('15: a range note\'s duty is one operating day (the first with a shift), and both parts of that day stay joined', () => {

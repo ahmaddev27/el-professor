@@ -7886,5 +7886,7 @@ export const ar: PartialDictionary = {
   'simrides.cal.obligation.realWindow.other': 'في هذا اليوم رحلات حقيقية عددها {count} تُحتسب وقت عمل ({spans})، والملاحظة تذكر {noteFrom} إلى {noteTo}. لا يُحاكى شيء لهذا السائق في هذا اليوم.',
   'simrides.cal.result.downloadZipAllHintReal': 'ملف ZIP يضم تقرير Fahrtenbuch الخاص بالمحاكي كما تعيده خدمة التصدير تماماً، وملف PDF لسجل ساعات العمل (Stundennachweis) لكل سائق، وصفحة واحدة تلخّص ساعات جميع السائقين (Monatsübersicht Arbeitsstunden). الساعات مأخوذة من المناوبات المخططة، وفي الأيام التي فيها رحلات حقيقية من أوقات هذه الرحلات، بلا أجور بالساعة وبلا مبالغ. تحمل كل صفحة تنبيه SIMULIERT.',
   'simrides.cal.obligation.cause.time_partly_met': 'الوردية تغطي جزءا فقط من وقت الملاحظة ({from} إلى {to}).',
-  'simrides.cal.obligation.next.time_partly_met': 'راجع ساعات السائق ونافذة وقت عمله. تنتهي الوردية المحاكاة في الساعة 04:00 كحد أقصى.',
+  'simrides.cal.obligation.cause.before_first_day': 'تبدأ الملاحظة قبل الساعة 04:00، فهي تتبع يوم العمل السابق. هذا اليوم غير مختار.',
+  'simrides.cal.obligation.next.before_first_day': 'اختر اليوم السابق أيضا. في أول يوم من الشهر: أنشئ الشهر السابق.',
+  'simrides.cal.obligation.next.time_partly_met': 'راجع ساعات السائق ونافذة وقت عمله. الوردية المحاكاة لا تمتد عبر الساعة 04:00.',
 };

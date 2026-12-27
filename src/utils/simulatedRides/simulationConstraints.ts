@@ -97,8 +97,11 @@ export function hasStoppingShape(note: StructuredNote): boolean {
  */
 function isTimedStoppingEvent(note: StructuredNote): boolean {
   if (!hasStoppingShape(note) || noteClockWindow(note)?.contradictory === true) return false;
-  return !isMustInclude(note) || (note as { carriesTypedRides?: true }).carriesTypedRides === true;
+  return !isMustInclude(note) || carriesTypedRides(note);
 }
+
+/** Whether the run marked this note as one that carries typed rides (`markNotesWithTypedRides`). */
+const carriesTypedRides = (note: StructuredNote): boolean => (note as { carriesTypedRides?: true }).carriesTypedRides === true;
 
 /**
  * A must-include stopping note that carries typed rides in this run keeps today's behaviour completely
@@ -222,6 +225,8 @@ export interface VehicleBindings {
 }
 
 type BindingSettings = Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
+/** The chosen days. */
+type DayPeriod = { firstDay: string; lastDay: string };
 
 const HHMM = /^(\d{2}):(\d{2})/;
 
@@ -244,13 +249,17 @@ function noteInstant(note: BindingNote, date: string, settings: BindingSettings)
  * to 04:00 of the next): a note dated D whose own time is before the cut, a
  * ride at 01:30 or a start time of 02:00, belongs to operating day D-1, because
  * that is the day the driver's duty that night is on. A note with no time, and
- * every day of a range, is the operating day of its calendar date.
+ * every day of a range, is the operating day of its calendar date. A note that
+ * names a window takes the day and the start of the part a duty can cover
+ * (`noteDutyWindow`); `period` holds that choice to the chosen days.
  */
-export function bindingDays(note: BindingNote, settings: BindingSettings): { day: string; at: number | null }[] {
+export function bindingDays(note: BindingNote, settings: BindingSettings, period?: DayPeriod): { day: string; at: number | null }[] {
   const s = span(note);
   if (!s) return [];
   if (noteClockWindow(note)?.contradictory) return [{ day: s.from, at: null }];
   if (s.from === s.to) {
+    const window = noteDutyWindow(note, settings, period);
+    if (window) return [{ day: window.day, at: window.startMs }];
     const at = noteInstant(note, s.from, settings);
     const day = at !== null ? operatingDayIn(at, settings.timeZone, settings.operatingDayStartHour) : s.from;
     return [{ day, at }];
@@ -291,7 +300,7 @@ export function vehicleBindings(
       if (note.note_planning_behavior !== 'must_include_in_plan' || isRejectedNote(note)) continue;
       const plate = note.car_id ? plateOf.get(note.car_id) : undefined;
       if (!note.car_id || plate === undefined) continue;
-      for (const { day, at } of bindingDays(note, settings)) {
+      for (const { day, at } of bindingDays(note, settings, period)) {
         if (day < period.firstDay || day > period.lastDay) continue;
         const binding: VehicleBinding = { carId: note.car_id, plate, noteId: note.id, ...(at !== null ? { at: new Date(at) } : {}) };
         perDay.set(day, [...(perDay.get(day) ?? []), binding]);
@@ -316,8 +325,10 @@ export interface NoteTimeAnchor {
   /** The instant the note names: its ride start, else its start time on a one-day note. */
   at: number;
   noteId: string;
-  /** A note that names a window (`noteDutyWindow`): where it ends, cut at the operating day's end. Absent: an instant. */
+  /** A note that names a window (`noteDutyWindow`): where the part of this operating day ends. Absent: an instant. */
   endAt?: number;
+  /** The start the note itself names, when `at` is the cut hour of a time that began before it: what a sentence prints. */
+  namedAt?: number;
   /** The run's car the note names, or null for a note with no car (a Blitzer that names none rides any vehicle). */
   carId: string | null;
   plate: string | null;
@@ -348,14 +359,15 @@ export function noteTimeAnchors(
       if (note.note_planning_behavior !== 'must_include_in_plan' || isRejectedNote(note) || blocksInSimulation(note) || hasStoppingShape(note) || noteClockWindow(note)?.contradictory) continue;
       const plate = note.car_id ? plateOf.get(note.car_id) : null;
       if (plate === undefined) continue;
-      const days = bindingDays(note, settings);
+      const days = bindingDays(note, settings, period);
       if (days.length !== 1) continue;
       const { day, at } = days[0];
       if (at === null || day < period.firstDay || day > period.lastDay) continue;
-      const window = noteDutyWindow(note, settings);
-      const endAt = window?.day === day && window.startMs === at ? { endAt: window.endMs } : {};
+      const window = noteDutyWindow(note, settings, period);
+      const endAt = window ? { endAt: window.endMs } : {};
+      const namedAt = window && window.namedStartMs !== at ? { namedAt: window.namedStartMs } : {};
       const perDay = out.get(driverId) ?? new Map<string, NoteTimeAnchor[]>();
-      perDay.set(day, [...(perDay.get(day) ?? []), { at, ...endAt, noteId: note.id, carId: note.car_id ?? null, plate }]);
+      perDay.set(day, [...(perDay.get(day) ?? []), { at, ...endAt, ...namedAt, noteId: note.id, carId: note.car_id ?? null, plate }]);
       out.set(driverId, perDay);
     }
   }
@@ -364,19 +376,32 @@ export function noteTimeAnchors(
 }
 
 /**
- * The window a one-day note names, for a duty to cover (27.12.2026): its own clock start and end, cut where its
- * operating day ends (the next day's cut hour), filed under the operating day of its start. Null for a stopping
- * note (those are stops), a note with a ride start, a range, a contradictory or unreadable time, and a note whose
- * end is not after its start: that one stays an instant. `namedEndMs` is the end the note names, before the cut.
+ * The window a one-day note names, for a duty to cover (27.12.2026): its own clock start and end. No duty runs
+ * across the cut hour, so a time that does is two parts on two operating days: the longer part counts, on a tie the
+ * one the time starts in, and with `period` only a part on a chosen day. 03:00 to 06:00 is thus covered from 04:00
+ * to 06:00 on the date it is written on, also when that date is the only day chosen. `namedStartMs` and
+ * `namedEndMs` are the whole time the note names. Null for a stopping note (those are stops), a note with a ride
+ * start or with typed rides, a range, a contradictory or unreadable time, and a note whose end is not after its
+ * start: that one stays an instant.
  */
-export function noteDutyWindow(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number; namedEndMs: number } | null {
-  if (hasStoppingShape(note) || note.ride_start_at) return null;
+export function noteDutyWindow(
+  note: BindingNote,
+  settings: BindingSettings,
+  period?: DayPeriod,
+): { day: string; startMs: number; endMs: number; namedStartMs: number; namedEndMs: number } | null {
+  if (hasStoppingShape(note) || note.ride_start_at || carriesTypedRides(note)) return null;
   const found = stopsOfNote(note, settings);
   if (found.length !== 1 || found[0].endMs <= found[0].startMs) return null;
-  const { day, startMs } = found[0];
-  const next = operatingDayStartIn(addDays(day, 1), settings.timeZone, settings.operatingDayStartHour);
-  const endMs = next.kind === 'ok' ? Math.min(found[0].endMs, next.ms) : found[0].endMs;
-  return endMs > startMs ? { day, startMs, endMs, namedEndMs: found[0].endMs } : null;
+  const { day, startMs, endMs } = found[0];
+  const nextDay = addDays(day, 1);
+  const cut = operatingDayStartIn(nextDay, settings.timeZone, settings.operatingDayStartHour);
+  const parts = cut.kind !== 'ok' || endMs <= cut.ms
+    ? [{ day, startMs, endMs }]
+    : [{ day, startMs, endMs: cut.ms }, { day: nextDay, startMs: cut.ms, endMs }];
+  const longest = parts
+    .filter(p => !period || (p.day >= period.firstDay && p.day <= period.lastDay))
+    .sort((a, b) => (b.endMs - b.startMs) - (a.endMs - a.startMs))[0];
+  return longest ? { ...longest, namedStartMs: startMs, namedEndMs: endMs } : null;
 }
 
 /** A must-include stopping note's time in one driver's day: no ride runs inside it, the day stays in the plan. */
