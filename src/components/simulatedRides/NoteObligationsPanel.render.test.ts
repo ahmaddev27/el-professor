@@ -134,6 +134,17 @@ describe('NoteObligationsPanel', () => {
     }
   });
 
+  // Mutation control: `vars` left out in the panel, then "{from}" stands in the text.
+  it('a time covered in part names the covered hours in German, English and Arabic', () => {
+    const covered = { startMs: Date.parse('2026-11-28T15:00:00+01:00'), endMs: Date.parse('2026-11-28T16:30:00+01:00') };
+    for (const language of ['de', 'en', 'ar'] as const) {
+      const text = textOf(draw([obligation({ outcome: 'partly', cause: 'time_partly_met', covered })], language).root);
+      expect(text, language).toContain('15:00');
+      expect(text, language).toContain('16:30');
+      expect(text, language).not.toMatch(/\{(from|to)\}/);
+    }
+  });
+
   it('a contradictory time gets its sentence and moves the note to the open ones', () => {
     const tree = draw([obligation({ outcome: 'simulated', timeContradictory: true })]);
     expect(tree.root.findAll(n => n.type === 'button')).toHaveLength(0);
