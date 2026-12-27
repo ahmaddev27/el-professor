@@ -82,6 +82,16 @@ export interface PlannedShift {
    * of it is not chosen. Absent or empty: the shift is drawn exactly as before.
    */
   rideAtMs?: readonly number[];
+  /**
+   * Times inside this shift in which no ride and no empty drive runs (a must-include
+   * breakdown, control or accident note, owner 26.12.2026). The shift is worked in
+   * segments around them: the ride before a stop ends by its start, and after it the car
+   * stands where it stood and the next order is transmitted after its end. Absent or
+   * empty: one segment and the draws of a shift without stops.
+   */
+  stops?: readonly { startMs: number; endMs: number }[];
+  /** Set by `runShift` on a segment after a stop: the duty's own start, whose hour the first drive from the base is asked at. */
+  dutyStartMs?: number;
 }
 
 /** The shift ends with the car at the base: the company's rule, or the part's own. */
@@ -436,7 +446,8 @@ function chooseDropoff(
   return all.length === 0 ? null : picked(all.reduce((best, x) => (x.km < best.km ? x : best)));
 }
 
-interface PrevRide { pickup: PoolAddress; dropoff: PoolAddress; startMs: number; endMs: number }
+/** `hourMs`: set once a stop was waited out; the hour of an empty drive stays the one the ride before ended in, as every reader of the file asks it. */
+interface PrevRide { pickup: PoolAddress; dropoff: PoolAddress; startMs: number; endMs: number; hourMs?: number }
 
 /** Where a vehicle driving from the pickup to the drop-off is at an instant of its ride. */
 function positionDuring(ride: PrevRide, ms: number): GeoPoint {
@@ -560,7 +571,7 @@ const clampSeconds = (value: number, max: number): number => Math.min(max, Math.
  * room for the drive and one ride. Worked time still counts the planned duty.
  */
 function firstApproach(ctx: Context, plan: PlannedShift, targetMs?: number): Approach | null {
-  const chosen = choosePickup(ctx, ctx.base, localHour(plan.startMs));
+  const chosen = choosePickup(ctx, ctx.base, localHour(plan.dutyStartMs ?? plan.startMs));
   if (!chosen) return null;
   const drive = pickupDriveSeconds(chosen.leg.seconds, ctx.opts);
   const room = Math.max(0, Math.floor((plan.plannedEndMs - plan.startMs - JITTER_MARGIN_MS) / 1000 - drive - MIN_RIDE_BUDGET_SECONDS));
@@ -607,7 +618,7 @@ function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number,
 function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, targetMs?: number): Approach | null {
   const { rng } = ctx;
   const travel = travelOf(ctx);
-  const hour = localHour(prev.endMs);
+  const hour = localHour(prev.hourMs ?? prev.endMs);
   const stops = (ctx.addressUse ? nearestFree(ctx, prev.dropoff, STOP_CHOICES) : nearest(ctx.pool, prev.dropoff, STOP_CHOICES))
     .map(stop => ({ stop, leg: travel.drive(prev.dropoff, stop, hour) }))
     .filter((x): x is { stop: PoolAddress; leg: TravelLeg } => x.leg !== null);
@@ -653,10 +664,11 @@ function untilTarget(targetMs: number, fromMs: number, driveSeconds: number): nu
  * every wait drawn is capped so the ride starts by it; the same random values
  * are drawn in the same order, only clamped.
  */
-function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null, targetMs?: number): Approach | null {
+function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null, targetMs?: number, noDuring = false): Approach | null {
   if (prev === null) return firstApproach(ctx, plan, targetMs);
   const latestStartMs = plan.plannedEndMs - MIN_RIDE_BUDGET_SECONDS * 1000;
-  if (ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs, targetMs);
+  // After a stop the previous ride is long over: no order can reach the car on its route.
+  if (!noDuring && ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs, targetMs);
   return approachAfterRide(ctx, prev, latestStartMs, targetMs);
 }
 
@@ -716,22 +728,45 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
   const anchors = plan.rideAtMs ?? [];
   const leads = anchors.map(() => rng.int(NOTE_TIME_LEAD_SECONDS[0], NOTE_TIME_LEAD_SECONDS[1]) * 1000);
   let nextAnchor = 0;
+  // Stops (26.12.2026): the car's state between segments. Without stops none of this is read.
+  const stops = [...(plan.stops ?? [])].filter(x => x.startMs < plan.plannedEndMs && x.endMs > plan.startMs).sort((a, b) => a.startMs - b.startMs);
+  let stopIdx = 0;
+  let standing = null as PrevRide | null;
+  let openMs = plan.startMs;
+  let afterStop = false;
 
   for (;;) {
+    let ahead: { startMs: number; endMs: number } | undefined;
+    let segPlan = plan;
+    if (stops.length > 0) {
+      const cross = (): void => {
+        const stop = stops[stopIdx++];
+        const cursor = standing?.endMs ?? openMs;
+        // Marked before the early return: a stop of zero minutes at the very end of a ride is crossed too (point 17).
+        afterStop = true;
+        if (stop.endMs <= cursor) return;
+        if (standing) standing = { ...standing, endMs: stop.endMs, hourMs: standing.hourMs ?? standing.endMs };
+        else openMs = stop.endMs;
+      };
+      while (stopIdx < stops.length && (standing?.endMs ?? openMs) >= stops[stopIdx].startMs) cross();
+      ahead = stops[stopIdx];
+      segPlan = { ...plan, startMs: standing ? plan.startMs : openMs, dutyStartMs: plan.startMs, ...(ahead ? { plannedEndMs: ahead.startMs } : {}) };
+    }
     let step: { approach: Approach; chosen: { dropoff: PoolAddress; leg: TravelLeg } } | null = null;
     for (let attempt = 0; attempt < STEP_TRIES && step === null; attempt++) {
       if (use) use.tryExhausted = false;
       // The last two tries of a step are drawn free, so a note's instant never ends a shift that could go on.
       const at = nextAnchor < anchors.length && attempt < STEP_TRIES - 2 && (prev?.endMs ?? plan.startMs) < anchors[nextAnchor]
         ? anchors[nextAnchor] : undefined;
-      const approach = nextApproach(ctx, plan, prev, at === undefined ? undefined : at - leads[nextAnchor]);
+      const approach = nextApproach(ctx, segPlan, standing, at === undefined ? undefined : at - leads[nextAnchor], afterStop);
       let refusal: StepRefusal | null = null;
       if (!approach) refusal = 'no_approach';
       else {
-        const budget = (plan.plannedEndMs - approach.startMs) / 1000;
+        const budget = (segPlan.plannedEndMs - approach.startMs) / 1000;
         if (budget < MIN_RIDE_BUDGET_SECONDS) refusal = 'no_budget';
         else {
-          const home = mustReturn(ctx, plan) ? homeInTime(ctx, approach.startMs, plan.plannedEndMs) : undefined;
+          // The way home is asked in the last segment only.
+          const home = mustReturn(ctx, plan) && !ahead ? homeInTime(ctx, approach.startMs, plan.plannedEndMs) : undefined;
           const fits = at === undefined ? home : keepsNoteTime(approach.startMs, at, home);
           const chosen = chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
           if (!chosen) refusal = 'no_dropoff';
@@ -742,6 +777,14 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
         endedBy = refusal;
         refusedSteps[refusal] = (refusedSteps[refusal] ?? 0) + 1;
       }
+    }
+    if (step === null && ahead) {
+      // Nothing more fits before the stop: the car waits it out and the next segment starts after it.
+      const crossing = stops[stopIdx++];
+      if (standing) standing = { ...standing, endMs: Math.max(standing.endMs, crossing.endMs), hourMs: standing.hourMs ?? standing.endMs };
+      else openMs = Math.max(openMs, crossing.endMs);
+      afterStop = true;
+      continue;
     }
     if (step === null) {
       if (use?.tryExhausted && plan.plannedEndMs - (prev?.endMs ?? plan.startMs) >= EXHAUSTED_UNUSED_MS && poolNearlyUsed(ctx, use)) use.exhausted = true;
@@ -775,6 +818,8 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
       rides.push(cancelledRide(ctx, owner, at, positionDuring(ride, at)));
     }
     prev = ride;
+    standing = ride;
+    afterStop = false;
   }
   const kept = rides.length > 0 && rides.every(stampsAreUnique);
   if (use) {

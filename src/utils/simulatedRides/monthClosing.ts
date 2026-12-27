@@ -26,7 +26,9 @@ import {
   type Row,
 } from './monthWorkbook';
 import { VERDICT_TEXT, verifyMonth, type MonthVerification } from './monthVerification';
-import type { RealTrip } from './realTrips';
+import { bookRealTrips, isRealDeclined, type RealTrip } from './realTrips';
+
+export { bookRealTrips, isRealDeclined };
 import { SHARE_MEANING_TEXT, type DriverDayNote, type DriverDayReconciliation, type PeriodNote, type PeriodReconciliation, type TipOutcome } from './reconciliation';
 import type { RepositioningLeg, RepositioningPurpose } from './repositioningLegs';
 import { cancellationFeeOf } from './revenue';
@@ -110,11 +112,7 @@ const stamp = (ms: number | null): string => (ms === null ? '' : formatStamp(ms,
 
 // ── Shared indexes ─────────────────────────────────────────────────────────
 
-/** A real trip that is no ride of the book: a declined order (spec section 10, sheet 1). */
-export const isRealDeclined = (t: RealTrip): boolean => t.status === 'declined';
-
 const realTrips = (result: FullMonthResult): RealTrip[] => result.realTrips?.trips ?? [];
-const bookRealTrips = (result: FullMonthResult): RealTrip[] => realTrips(result).filter(t => !isRealDeclined(t));
 const realCompleted = (t: RealTrip): boolean => !t.canceled && t.status !== 'cancelled' && !isRealDeclined(t);
 
 function legsByShift(result: FullMonthResult): Map<string, RepositioningLeg[]> {

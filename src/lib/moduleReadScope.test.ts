@@ -163,6 +163,8 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // The rides the office typed on a driver note, read so the simulator's
   // Fahrtenbuch carries them as typed. Same module-less screen.
   'src/utils/simulatedRides/noteRidesLoader.ts': null,
+  // The live note-to-trip links of must-include notes, read so the book can tell a note whose rides are real. Same module-less screen.
+  'src/utils/simulatedRides/noteTripLinksLoader.ts': null,
 
   // components, whose module is the screen that mounts them
   'src/components/AbrechnungScheduleCard.tsx':             'abrechnung',

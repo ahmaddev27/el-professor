@@ -1,4 +1,5 @@
 import { toCents } from '../money';
+import type { FullMonthResult } from './fullMonth';
 import { operatingDayIn, dayInRange, type DayRange } from './period';
 
 /**
@@ -21,6 +22,8 @@ export const REAL_TRIP_COLUMNS = [
   'original_driver_id', 'original_driver_name', 'car_identifier', 'route_start', 'route_end',
   'price_amount', 'tip_amount', 'cash_amount', 'online_amount', 'action_amount',
   'is_canceled', 'trip_status', 'declined_fee_cents', 'source_row_key', 'is_simulated',
+  // The stored row of the file, for the book's IMPORTIERT rows only (26.12.2026); no figure reads it.
+  'raw_data_json', 'order_transmitted_at',
 ].join(', ');
 
 type Amount = number | string | null;
@@ -49,6 +52,9 @@ export interface RealTripRow {
   declined_fee_cents: number | null;
   source_row_key: string | null;
   is_simulated: boolean | null;
+  /** The imported row by header name. Optional: a row read before the book carried real rides has none. */
+  raw_data_json?: Record<string, unknown> | null;
+  order_transmitted_at?: string | null;
 }
 
 export interface RealTripDriverRef {
@@ -86,6 +92,9 @@ export interface RealTrip {
   /** Integer cents, exactly as stored; null when the stored value is not an amount. */
   fareCents: number | null;
   tipCents: number | null;
+  /** The same two amounts as stored, with no 0 for an absent value: null when the row holds none or an unreadable one. The book reads these. */
+  fareStoredCents: number | null;
+  tipStoredCents: number | null;
   cashCents: number | null;
   onlineCents: number | null;
   actionCents: number | null;
@@ -95,6 +104,12 @@ export interface RealTrip {
   /** The stored fee of a declined order, in cents; 0 when the row names none. */
   declinedFeeCents: number;
   sourceRowKey: string | null;
+  /**
+   * The stored row of the imported file, by header name, exactly as read. Only the book's IMPORTIERT rows
+   * read it; the provenance digest and the run id never do. Null when the row stores none.
+   */
+  raw: Record<string, unknown> | null;
+  orderTransmittedMs: number | null;
 }
 
 export interface RealTripsRead {
@@ -113,6 +128,16 @@ export interface RealTripsRead {
 }
 
 type AmountColumn = 'price_amount' | 'tip_amount' | 'cash_amount' | 'online_amount' | 'action_amount';
+
+function storedCents(row: RealTripRow, column: AmountColumn): number | null {
+  const value = row[column];
+  if (value === null || value === undefined) return null;
+  try {
+    return toCents(value);
+  } catch {
+    return null;
+  }
+}
 
 function cents(row: RealTripRow, column: AmountColumn, bad: RealTripsRead['unreadableAmounts']): number | null {
   const value = row[column];
@@ -194,6 +219,8 @@ export function readRealTrips(args: {
       destination: row.route_end,
       fareCents: cents(row, 'price_amount', unreadableAmounts),
       tipCents: cents(row, 'tip_amount', unreadableAmounts),
+      fareStoredCents: storedCents(row, 'price_amount'),
+      tipStoredCents: storedCents(row, 'tip_amount'),
       cashCents: cents(row, 'cash_amount', unreadableAmounts),
       onlineCents: cents(row, 'online_amount', unreadableAmounts),
       actionCents: cents(row, 'action_amount', unreadableAmounts),
@@ -201,6 +228,8 @@ export function readRealTrips(args: {
       canceled: row.is_canceled === true,
       declinedFeeCents: Number.isSafeInteger(row.declined_fee_cents) ? row.declined_fee_cents as number : 0,
       sourceRowKey: row.source_row_key,
+      raw: row.raw_data_json && typeof row.raw_data_json === 'object' && !Array.isArray(row.raw_data_json) ? row.raw_data_json : null,
+      orderTransmittedMs: instant(row.order_transmitted_at ?? null),
     });
   }
 
@@ -259,3 +288,12 @@ export function realTripsInRange(read: RealTripsRead, range: DayRange | undefine
     unreadableAmounts: read.unreadableAmounts.filter(u => kept.has(u.tripId)),
   };
 }
+
+/** A real trip that is no ride of the book: a declined order (spec section 10, sheet 1). */
+export const isRealDeclined = (t: RealTrip): boolean => t.status === 'declined';
+
+/**
+ * The real trips a book carries: every real trip of the read except declined orders. The one rule for the
+ * Monatsabschluss, the downloaded Fahrtenbuch (IMPORTIERT rows) and the screen's count (brief 26.12.2026, D1).
+ */
+export const bookRealTrips = (result: FullMonthResult): RealTrip[] => (result.realTrips?.trips ?? []).filter(t => !isRealDeclined(t));

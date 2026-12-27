@@ -5,7 +5,7 @@ import {
 } from './driverMonthPlan';
 import { operatingDayIn, type PeriodDay } from './period';
 import { pickupDriveSeconds } from './repositioning';
-import { noteVerdict, vehicleVerdict } from './simulationConstraints';
+import { noteVerdict, stopRunInto, vehicleVerdict } from './simulationConstraints';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import type { SimDriver, SimRide, SimShift, SimVehicle } from './types';
 
@@ -187,6 +187,7 @@ function standaloneReason(ride: NoteRide, env: NoteRideEnv): { day: string | nul
   if (env.realDays.get(ride.driverId)?.has(day)) return refuse('imported_trip_on_day');
   const other = noteVerdict(ride.driverId, ride.startMs, ride.endMs, env.notes).blocking;
   if (other && other.id !== ride.noteId) return refuse('blocked_by_other_note');
+  if (stopRunInto(ride.driverId, ride.startMs, ride.endMs, env.notes, env, ride.noteId)) return refuse('blocked_by_other_note');
   if (vehicleVerdict(vehicle, day).kind === 'blocked'
     || unavailableDuring(env.unavailability, vehicle.id, ride.startMs, ride.endMs)) return refuse('vehicle_unavailable');
   if ((ride.endMs - ride.startMs) / MINUTE > MAX_DAY_WORK_MINUTES) return refuse('ride_exceeds_caps');

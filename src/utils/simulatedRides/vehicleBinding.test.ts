@@ -113,10 +113,21 @@ describe('placing a binding', () => {
   });
 
   it('a bound driver with no duty that day gets a review row and no invented shift', () => {
+    // Brief 26.12.2026 (point 8 of the engine review): a ONE-day must-include note opens its closed weekday, so a Saturday
+    // note now gets a duty. A range opens no weekday, and the days it leaves closed still get a review row and no shift.
+    const saturday = '2026-09-05';
+    const sunday = '2026-09-06';
+    const r = run(notesOf(note({ start_date: saturday, end_date: sunday })));
+    expect(platesOn(r, ID_A, saturday)).toEqual([]);
+    expect(platesOn(r, ID_A, sunday)).toEqual([]);
+    expect(rowsOf(r, 'vehicle_bound_no_duty').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a one-day note opens a closed weekday, and the duty runs on the bound car (brief 26.12.2026)', () => {
     const saturday = '2026-09-05';
     const r = run(notesOf(note({ start_date: saturday, end_date: saturday })));
-    expect(platesOn(r, ID_A, saturday)).toEqual([]);
-    expect(rowsOf(r, 'vehicle_bound_no_duty')).toHaveLength(1);
+    expect(platesOn(r, ID_A, saturday)).toEqual(['XX-TB2']);
+    expect(rowsOf(r, 'vehicle_bound_no_duty')).toEqual([]);
   });
 
   it('a note time outside the duty the driver would have drawn moves the duty, and a ride on the bound car runs then', () => {
@@ -184,7 +195,7 @@ describe('a month with no binding is the month it was', () => {
   it('prints the binding line on sheet F only when there is one', () => {
     const bound = run(notesOf(note()));
     expect(JSON.stringify(checksSheetRows(bound))).toContain('Fahrzeugbindungen aus Notizen');
-    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.16.0');
+    expect(JSON.stringify(sourceSheetRows(bound))).toContain('full-month/4.17.0');
   });
 });
 
