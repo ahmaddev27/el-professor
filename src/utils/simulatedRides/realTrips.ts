@@ -1,6 +1,7 @@
 import { toCents } from '../money';
 import type { FullMonthResult } from './fullMonth';
 import { operatingDayIn, dayInRange, type DayRange } from './period';
+import { isReideyRow } from './reideyRowWords';
 
 /**
  * The month's real trips (FleetBook round 8, §4 and §12 classes 16 and 17).
@@ -110,7 +111,36 @@ export interface RealTrip {
    */
   raw: Record<string, unknown> | null;
   orderTransmittedMs: number | null;
+  /**
+   * Only on a trip from Reidey (its stored row carries `uber_trip_uuid`): the type our car list holds for its
+   * plate when exactly one car of the list has that plate, else null. The book reads it for a row stored in the
+   * old words (`reideyRowWords.ts`); the simulation, the digest and the run id never do.
+   */
+  carType?: string | null;
 }
+
+/** A car of the company's list, as far as the type of a Reidey trip's car is read from it. */
+export interface RealTripCarRef {
+  plate: string;
+  fahrzeugtyp?: string | null;
+}
+
+/** The type of the one car of the list with that plate; null for none, two, or a car with no type recorded. */
+function carTypeFinder(cars: readonly RealTripCarRef[]): (plate: string | null) => string | null {
+  const byPlate = new Map<string, Array<string | null>>();
+  for (const car of cars) {
+    const key = plateKey(car.plate);
+    byPlate.set(key, [...(byPlate.get(key) ?? []), car.fahrzeugtyp?.trim() || null]);
+  }
+  return plate => {
+    if (plate === null || plate.trim() === '') return null;
+    const found = byPlate.get(plateKey(plate));
+    return found?.length === 1 ? found[0] : null;
+  };
+}
+
+const storedRowOf = (row: RealTripRow): Record<string, unknown> | null =>
+  row.raw_data_json && typeof row.raw_data_json === 'object' && !Array.isArray(row.raw_data_json) ? row.raw_data_json : null;
 
 export interface RealTripsRead {
   /** The month's real trips, by operating day, start and id. */
@@ -179,7 +209,10 @@ export function readRealTrips(args: {
   drivers: readonly RealTripDriverRef[];
   timeZone: string;
   operatingDayStartHour: number;
+  /** The company's cars; only the type of a Reidey trip's car is read from them. */
+  cars?: readonly RealTripCarRef[];
 }): RealTripsRead {
+  const carTypeOf = carTypeFinder(args.cars ?? []);
   const prefix = `${args.year}-${String(args.month).padStart(2, '0')}-`;
   const resolve = resolverFor(args.drivers);
   const unreadableAmounts: RealTripsRead['unreadableAmounts'] = [];
@@ -200,6 +233,7 @@ export function readRealTrips(args: {
       continue;
     }
     const who = resolve(row);
+    const raw = storedRowOf(row);
     trips.push({
       label: 'IMPORTIERT',
       tripId: row.id,
@@ -228,8 +262,9 @@ export function readRealTrips(args: {
       canceled: row.is_canceled === true,
       declinedFeeCents: Number.isSafeInteger(row.declined_fee_cents) ? row.declined_fee_cents as number : 0,
       sourceRowKey: row.source_row_key,
-      raw: row.raw_data_json && typeof row.raw_data_json === 'object' && !Array.isArray(row.raw_data_json) ? row.raw_data_json : null,
+      raw,
       orderTransmittedMs: instant(row.order_transmitted_at ?? null),
+      ...(raw !== null && isReideyRow(raw) ? { carType: carTypeOf(row.car_identifier) } : {}),
     });
   }
 
