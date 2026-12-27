@@ -10,7 +10,10 @@ import { wholeMinute } from './time';
  * hours at all. The rides themselves are the record: a block runs from the minute the first ride of the day begins
  * to the minute its last ride ends, and a gap longer than the real Monatsplanung's (`BLOCK_SEPARATOR_GAP_MINUTES`,
  * compared as `gap > 90` like `shiftBlockEngine`) starts a new block. Nothing is added: no minute before the first
- * ride, no break, no approach, no buffer. The rides are grouped by their operating day.
+ * ride, no break, no approach, no buffer. The rides are grouped per driver over all of them, not per operating day
+ * (review 3 of 27.12.2026): a night driver works through 04:00, so a gap at 04:00 counts like a gap at any other hour,
+ * and a block names the operating days of all its rides. The cut at the chosen days and at the month stays by
+ * operating day; the read makes it, before the blocks are built.
  *
  * Seconds are cut off at both ends (brief 27.12.2026): 05:11:45 to 05:22:08 is 05:11 to 05:22, 11 minutes, so the
  * clock times the sheet prints, the hours of its row and the Summe say the same. The gap is measured on the same cut
@@ -30,7 +33,8 @@ export type RealLeftOutReason = 'declined' | 'cancelled' | 'unknown_driver' | 'n
 
 export interface RealBlock {
   driverId: string;
-  operatingDay: string;
+  /** The operating days of its rides, ascending, each once: two when the block runs over 04:00. */
+  operatingDays: string[];
   /** The first ride's begin, seconds cut off. */
   startMs: number;
   /** The latest end of the block's rides, seconds cut off. */
@@ -79,9 +83,9 @@ const leftOutOf = (t: RealTrip, reason: RealLeftOutReason): RealLeftOut => ({
   tripId: t.tripId, driverId: t.driverId, storedName: t.driverName, operatingDay: t.operatingDay, reason,
 });
 
-/** One operating day of one driver, cut into blocks at every gap longer than the Monatsplanung's. */
-function groupsOf(day: readonly TimedTrip[]): TimedTrip[][] {
-  const sorted = [...day].sort((a, b) => a.startMs - b.startMs || a.trip.tripId.localeCompare(b.trip.tripId));
+/** All rides of one driver, cut into blocks at every gap longer than the Monatsplanung's, 04:00 or not. */
+function groupsOf(rides: readonly TimedTrip[]): TimedTrip[][] {
+  const sorted = [...rides].sort((a, b) => a.startMs - b.startMs || a.trip.tripId.localeCompare(b.trip.tripId));
   const groups: TimedTrip[][] = [];
   let current: TimedTrip[] = [];
   let currentEnd = 0;
@@ -102,7 +106,7 @@ function blockOf(group: readonly TimedTrip[]): RealBlock {
   const endMs = Math.max(...group.map(g => g.endMs));
   return {
     driverId: group[0].driverId,
-    operatingDay: group[0].trip.operatingDay,
+    operatingDays: [...new Set(group.map(g => g.trip.operatingDay))].sort(),
     startMs,
     endMs,
     minutes: Math.round((endMs - startMs) / MS_PER_MINUTE),
@@ -113,7 +117,7 @@ function blockOf(group: readonly TimedTrip[]): RealBlock {
 
 export function realTripBlocks(trips: readonly RealTrip[]): RealTripBlocks {
   const leftOut: RealLeftOut[] = [];
-  const days = new Map<string, TimedTrip[]>();
+  const byDriver = new Map<string, TimedTrip[]>();
   for (const trip of trips) {
     const reason = leftOutReason(trip);
     if (reason !== null) {
@@ -121,14 +125,13 @@ export function realTripBlocks(trips: readonly RealTrip[]): RealTripBlocks {
       continue;
     }
     const driverId = trip.driverId as string;
-    const key = `${driverId}\u0000${trip.operatingDay}`;
-    const day = days.get(key) ?? [];
-    day.push({ trip, driverId, startMs: wholeMinute(trip.startMs as number), endMs: wholeMinute(trip.endMs as number) });
-    days.set(key, day);
+    const rides = byDriver.get(driverId) ?? [];
+    rides.push({ trip, driverId, startMs: wholeMinute(trip.startMs as number), endMs: wholeMinute(trip.endMs as number) });
+    byDriver.set(driverId, rides);
   }
   const blocks: RealBlock[] = [];
-  for (const day of days.values()) {
-    for (const group of groupsOf(day)) {
+  for (const rides of byDriver.values()) {
+    for (const group of groupsOf(rides)) {
       const block = blockOf(group);
       if (block.minutes > 0) blocks.push(block);
       else leftOut.push(...group.map(g => leftOutOf(g.trip, 'no_usable_times')));
@@ -200,10 +203,13 @@ const REASON_ORDER: readonly RealLeftOutReason[] = ['cancelled', 'declined', 'no
 
 type NameOf = (driverId: string) => string | null;
 
+/** The words that stand for a driver whose stored name is empty, so an id is never printed as a name. */
+export const WITHOUT_NAME = 'ohne Namen';
+
 /** A known driver by the name the caller holds; one not known for certain by the stored name, in quotes. */
 function labelOf(item: RealLeftOut, nameOf: NameOf): string {
   const known = item.driverId !== null ? nameOf(item.driverId) : null;
-  return known ?? `„${item.storedName.trim() || 'ohne Namen'}“`;
+  return known ?? `„${item.storedName.trim() || WITHOUT_NAME}“`;
 }
 
 /** The drivers the left-out rides belong to, each once, in German order: the screen names them. */

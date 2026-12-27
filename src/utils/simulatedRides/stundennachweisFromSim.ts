@@ -40,6 +40,7 @@ import {
 import type { StundennachweisExportData } from '../stundennachweisPdfExport';
 import {
   importedDaysLine,
+  WITHOUT_NAME,
   realLeftOutLabels,
   realLeftOutLines,
   realStoredBlock,
@@ -220,7 +221,7 @@ function realPartsByDriver(blocks: readonly RealBlock[]): Map<string, RealPart> 
   for (const block of blocks) {
     const part = out.get(block.driverId) ?? { minutes: 0, days: [] };
     part.minutes += block.minutes;
-    if (!part.days.includes(block.operatingDay)) part.days.push(block.operatingDay);
+    for (const day of block.operatingDays) if (!part.days.includes(day)) part.days.push(day);
     out.set(block.driverId, part);
   }
   for (const part of out.values()) part.days.sort();
@@ -266,7 +267,7 @@ function realSideOf(result: FullMonthResult, simPlan: StoredMonthlyPlan): {
   const storedNames = new Map(trips.flatMap(t => (t.driverId !== null ? [[t.driverId, t.driverName.trim()] as const] : [])));
   return {
     real: realTripBlocks(trips),
-    nameOf: driverId => findName(driverId) ?? (storedNames.get(driverId) || driverId),
+    nameOf: driverId => findName(driverId) ?? (storedNames.get(driverId) || WITHOUT_NAME),
   };
 }
 

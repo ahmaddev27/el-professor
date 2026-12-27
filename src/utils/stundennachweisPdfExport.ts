@@ -958,7 +958,11 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
 
     } else {
       // ── Normal mode: existing behavior ────────────────────────────────────────
-      const noteLines: string[] = [...importedLines, ...ausgleichLines];
+      // A long line of real days prints on several rows; count the rows, or the box can run over the
+      // signature line. Same font and width as the draw loop below. Other lines are counted as before.
+      if (importedLines.length > 0) setN(7.5);
+      const importedRows = importedLines.flatMap(l => pdf.splitTextToSize(l, TW - 4) as string[]);
+      const noteLines: string[] = [...importedRows, ...ausgleichLines];
 
       for (const n of notes) {
         let dateStr = '';

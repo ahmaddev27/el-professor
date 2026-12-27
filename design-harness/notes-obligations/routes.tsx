@@ -17,11 +17,15 @@ const LIST: NoteObligation[] = [
   { ...base, noteId: 'b', driverName: 'Fahrer Drei', outcome: 'simulated', timeContradictory: true, days: ['2026-11-28'] },
   { ...base, noteId: 'c', driverName: 'Fahrer Eins', outcome: 'real_rides', realRides: 3, duty: null, days: ['2026-11-26'], noteType: 'accident' },
   { ...base, noteId: 'd', driverName: 'Fahrer Vier', outcome: 'simulated', days: ['2026-11-25'] },
-  // Real rides that do not cover the note's window (27.12.2026, part 3): open, with the figures.
+  // Real blocks that do not cover the note's window (27.12.2026, part 3): open, with the spans.
   {
     ...base, noteId: 'e', driverName: 'Fahrer Fünf', outcome: 'real_rides', realRides: 2, duty: null, days: ['2026-11-28'],
     realWindow: {
-      count: 2, startMs: Date.parse('2026-11-28T10:30:00+01:00'), endMs: Date.parse('2026-11-28T11:15:00+01:00'),
+      count: 2, stop: false,
+      blocks: [
+        { startMs: Date.parse('2026-11-28T06:00:00+01:00'), endMs: Date.parse('2026-11-28T07:00:00+01:00') },
+        { startMs: Date.parse('2026-11-28T13:00:00+01:00'), endMs: Date.parse('2026-11-28T14:00:00+01:00') },
+      ],
       noteStartMs: Date.parse('2026-11-28T10:00:00+01:00'), noteEndMs: Date.parse('2026-11-28T12:00:00+01:00'),
     },
   },

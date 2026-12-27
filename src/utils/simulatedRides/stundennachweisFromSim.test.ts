@@ -380,6 +380,27 @@ describe('9. real rides count in the hours (brief 27.12.2026, part 2)', () => {
     expect(out.realLeftOut.map(l => [l.tripId, l.reason]).sort()).toEqual([['z1', 'no_usable_times'], ['z2', 'no_usable_times']]);
   });
 
+  it('a night duty over 04:00 keeps its 30-minute gap: one block, both operating days named (review 3)', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('n1', ID_C, '2026-09-05 22:00:00', '2026-09-06 03:55:00'),
+      tripRow('n2', ID_C, '2026-09-06 04:25:00', '2026-09-06 05:00:00'),
+    ]), GENERATED_AT);
+    const c = sheetOf(out, ID_C);
+    expect([c.importedMinutes, c.importedDays]).toEqual([420, ['2026-09-05', '2026-09-06']]);
+    expect([rowOn(c, '2026-09-06').von1, rowOn(c, '2026-09-06').bis1]).toEqual(['00:00', '05:00']);
+    expect(c.exportData.importedDayLines).toEqual([
+      'Zeiten vom 05.09.2026 und 06.09.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft',
+    ]);
+  });
+
+  it('a driver known by id only, with an empty stored name, is named "ohne Namen", never by the id (review 3)', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('e1', ID_C, '2026-09-05 10:00:00', '2026-09-05 10:30:00', { original_driver_name: '' }),
+    ]), GENERATED_AT);
+    expect(sheetOf(out, ID_C).driverName).toBe('ohne Namen');
+    expect(JSON.stringify(out.sheets.map(s => [s.driverName, s.fileName]))).not.toContain(ID_C);
+  });
+
   it('a ride after midnight before 04:00 belongs to the evening before: one block, the hours on both calendar rows', () => {
     const out = buildSimulatedStundennachweise(withReal(r, [
       tripRow('n1', ID_C, '2026-09-05 23:30:00', '2026-09-05 23:50:00'),

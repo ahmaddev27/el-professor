@@ -43,7 +43,7 @@ describe('a real block runs from the first begin to the last end, seconds cut of
     expect(leftOut).toEqual([]);
     expect(blocks).toHaveLength(1);
     expect([clock(blocks[0].startMs), clock(blocks[0].endMs), blocks[0].minutes]).toEqual(['05:11', '05:22', 11]);
-    expect(blocks[0]).toMatchObject({ driverId: ID_A, operatingDay: '2026-09-05', plate: 'XX-RB 1', tripIds: ['r1'] });
+    expect(blocks[0]).toMatchObject({ driverId: ID_A, operatingDays: ['2026-09-05'], plate: 'XX-RB 1', tripIds: ['r1'] });
   });
 
   it('the stored block has its span from the two cut instants, so the builder\'s cross-check agrees', () => {
@@ -88,7 +88,27 @@ describe('a real block runs from the first begin to the last end, seconds cut of
       row('r2', '2026-09-06 01:10:30', '2026-09-06 01:30:59', { trip_date: '2026-09-06' }),
     ]);
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toMatchObject({ operatingDay: '2026-09-05', minutes: 120, tripIds: ['r1', 'r2'] });
+    expect(blocks[0]).toMatchObject({ operatingDays: ['2026-09-05'], minutes: 120, tripIds: ['r1', 'r2'] });
+  });
+
+  it('a duty over 04:00 keeps its gap: 30 minutes are one block that names both operating days (review 3)', () => {
+    const { blocks } = blocksOf([
+      row('n1', '2026-09-05 22:00:00', '2026-09-06 03:55:00'),
+      row('n2', '2026-09-06 04:25:00', '2026-09-06 05:00:00', { trip_date: '2026-09-06' }),
+    ]);
+    expect(blocks).toHaveLength(1);
+    expect([clock(blocks[0].startMs), clock(blocks[0].endMs), blocks[0].minutes]).toEqual(['22:00', '05:00', 420]);
+    expect(blocks[0]).toMatchObject({ operatingDays: ['2026-09-05', '2026-09-06'], tripIds: ['n1', 'n2'] });
+  });
+
+  it('100 minutes over 04:00 are two blocks, each on its own operating day', () => {
+    const { blocks } = blocksOf([
+      row('n1', '2026-09-05 22:00:00', '2026-09-06 03:55:00'),
+      row('n2', '2026-09-06 05:35:00', '2026-09-06 06:00:00', { trip_date: '2026-09-06' }),
+    ]);
+    expect(blocks.map(b => [clock(b.startMs), clock(b.endMs), b.operatingDays])).toEqual([
+      ['22:00', '03:55', ['2026-09-05']], ['05:35', '06:00', ['2026-09-06']],
+    ]);
   });
 
   it('two drivers and two days are four blocks, ordered by driver and begin', () => {

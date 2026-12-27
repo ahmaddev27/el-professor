@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOUND_CAR_CAUSE, CAPACITY_CAUSE, DAY_STATUS_CAUSE, NOTE_OBLIGATION_CAUSE_TEXT, NOT_PLANNED_CAUSE,
-  compareObligations, noteObligationKeys, obligationNeedsAction, obligationOutcome,
+  compareObligations, noteObligationKeys, obligationNeedsAction, obligationOutcome, realRidesMissWindow, realWindowCovered,
   type NoteObligation, type ObligationFacts,
 } from './noteObligations';
 
@@ -86,5 +86,37 @@ describe('order and action', () => {
     expect(obligationNeedsAction(obligation({ outcome: 'real_rides', timeContradictory: true }))).toBe(true);
     expect(obligationNeedsAction(obligation({ outcome: 'real_rides' }))).toBe(false);
     expect(obligationNeedsAction(obligation({ outcome: 'typed_rides' }))).toBe(false);
+  });
+});
+
+/**
+ * Review 3, point 1: when the blocks of the time record hold a note's window. Minutes from midnight stand for the
+ * instants. Mutation controls (seen to fail on a copy): a stop read like a non-stop kills the stop test; a
+ * non-stop read like a stop kills the "gap" test.
+ */
+describe('realWindowCovered', () => {
+  const m = (minute: number) => minute * 60_000;
+  const win = (blocks: [number, number][], stop: boolean, from = 600, to = 720) => ({
+    count: blocks.length, stop, noteStartMs: m(from), noteEndMs: m(to), blocks: blocks.map(([a, b]) => ({ startMs: m(a), endMs: m(b) })),
+  });
+
+  it('a note that is no stop needs one block that holds all of it', () => {
+    expect(realWindowCovered(win([[540, 780]], false))).toBe(true);
+    expect(realWindowCovered(win([[360, 420], [780, 840]], false))).toBe(false);
+    expect(realWindowCovered(win([[540, 660], [661, 780]], false))).toBe(false);
+  });
+
+  it('a stop needs the earliest block to begin at or before it and the latest to end at or after it', () => {
+    expect(realWindowCovered(win([[480, 570], [810, 900]], true, 600, 780))).toBe(true);
+    expect(realWindowCovered(win([[480, 570]], true, 600, 780))).toBe(false);
+    expect(realWindowCovered(win([[630, 660]], true, 600, 780))).toBe(false);
+  });
+
+  it('no block never covers, and the obligation is open only on a day of real rides', () => {
+    expect(realWindowCovered(win([], false))).toBe(false);
+    expect(realWindowCovered(win([], true))).toBe(false);
+    expect(realRidesMissWindow(obligation({ outcome: 'real_rides', realWindow: win([], false) }))).toBe(true);
+    expect(realRidesMissWindow(obligation({ outcome: 'simulated', realWindow: win([], false) }))).toBe(false);
+    expect(realRidesMissWindow(obligation({ outcome: 'real_rides', realWindow: null }))).toBe(false);
   });
 });

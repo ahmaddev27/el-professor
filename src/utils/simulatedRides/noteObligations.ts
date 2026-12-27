@@ -75,11 +75,18 @@ export interface NoteObligation {
   realRides: number;
   /**
    * A note of one operating day that names a window by its own clock times, on a day of real rides of its driver
-   * (27.12.2026, part 3): how many real rides the day holds (declined orders not counted), the first begin and the
-   * last end among those that name both, and the note's window. Null for a note over several days, a note without a
-   * window or with a contradictory one, and a day whose rides name no times.
+   * (27.12.2026, part 3): what the time record counts of that day, the blocks of `realTripBlocks` that hold a ride of
+   * the note's operating day or of one its window touches, with the number of rides in them, whether the note is a
+   * stop (kontrolle, accident, breakdown), and the note's window. No block means every ride of the day is cancelled
+   * or has no usable times. Null for a note over several days, a note without a window or with a contradictory one.
    */
-  realWindow: { count: number; startMs: number; endMs: number; noteStartMs: number; noteEndMs: number } | null;
+  realWindow: {
+    count: number;
+    blocks: { startMs: number; endMs: number }[];
+    stop: boolean;
+    noteStartMs: number;
+    noteEndMs: number;
+  } | null;
 }
 
 /** German, for sheet H and as the screen's fallback: what happened, and what the fleet manager can do. */
@@ -284,16 +291,28 @@ export function compareObligations(a: NoteObligation, b: NoteObligation): number
     || compareText(a.noteId, b.noteId);
 }
 
+type RealWindow = NonNullable<NoteObligation['realWindow']>;
+
 /**
- * A note that names a window on a day of real rides which do not cover it: the first begin after the window's
- * start, or the last end before its end, compared on the minute the screen prints. Nothing is simulated on that
- * day, so the line says why instead of reading as "ignored" (27.12.2026, part 3). A note without a window, or a day
- * whose rides name no times, never does (`realWindow` null).
+ * Whether the time record's blocks hold the note's window, on the minute the screen prints. A note that is no stop
+ * needs ONE block that holds all of it. A stop sits in a gap of a real day on purpose, so it needs only a block
+ * that begins at or before it and a block that ends at or after it; rides on one side or only inside leave it open.
+ */
+export function realWindowCovered(w: RealWindow): boolean {
+  const from = wholeMinute(w.noteStartMs);
+  const to = wholeMinute(w.noteEndMs);
+  if (w.blocks.length === 0) return false;
+  if (!w.stop) return w.blocks.some(b => b.startMs <= from && to <= b.endMs);
+  return Math.min(...w.blocks.map(b => b.startMs)) <= from && Math.max(...w.blocks.map(b => b.endMs)) >= to;
+}
+
+/**
+ * A note that names a window on a day of real rides which the blocks of the time record do not cover (27.12.2026,
+ * part 3): nothing is simulated on that day, so the line says why instead of reading as "ignored". A note without a
+ * window never does (`realWindow` null).
  */
 export function realRidesMissWindow(o: NoteObligation): boolean {
-  const w = o.realWindow;
-  if (o.outcome !== 'real_rides' || w === null) return false;
-  return wholeMinute(w.startMs) > wholeMinute(w.noteStartMs) || wholeMinute(w.endMs) < wholeMinute(w.noteEndMs);
+  return o.outcome === 'real_rides' && o.realWindow !== null && !realWindowCovered(o.realWindow);
 }
 
 /** Something for the fleet manager to do: shown first, open. */

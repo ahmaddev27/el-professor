@@ -36,18 +36,28 @@ const realKeys = (dayCount: number) => {
 /** `HH:MM` on the Europe/Berlin wall clock, seconds cut off, as a left-to-right island. */
 const clockOf = (ms: number): string => ltrFigureText(formatStamp(ms, false).slice(11, 16));
 
-/** The real rides of the day against the note's window: how many, from when to when, and the window. */
+/** `DD.MM.` of an instant on the Europe/Berlin wall clock. */
+const dateOf = (ms: number): string => `${formatStamp(ms, false).slice(8, 10)}.${formatStamp(ms, false).slice(5, 7)}.`;
+
+/** One block as `06:00–07:00`; one that begins on another calendar day than the note's window leads with its date. */
+function spanText(block: { startMs: number; endMs: number }, noteStartMs: number): string {
+  const otherDay = formatStamp(block.startMs, false).slice(0, 10) !== formatStamp(noteStartMs, false).slice(0, 10);
+  const clock = `${formatStamp(block.startMs, false).slice(11, 16)}–${formatStamp(block.endMs, false).slice(11, 16)}`;
+  return ltrFigureText(otherDay ? `${dateOf(block.startMs)} ${clock}` : clock);
+}
+
+/** What the time record counts of the day against the note's window: the blocks, the ride count and the window. */
 function RealWindowLine({ o }: { o: NoteObligation }) {
-  const { tPlural } = useTranslation();
+  const { t, tPlural } = useTranslation();
   const w = o.realWindow;
   if (!w) return null;
+  const note = { noteFrom: clockOf(w.noteStartMs), noteTo: clockOf(w.noteEndMs) };
+  if (w.blocks.length === 0) return <p>{t(`${P}.realWindow.noBlock` as TranslationKey, note)}</p>;
   return (
     <p>
-      {tPlural({ one: 'simrides.cal.obligation.realWindow.one', other: 'simrides.cal.obligation.realWindow.other' }, w.count, {
-        from: clockOf(w.startMs),
-        to: clockOf(w.endMs),
-        noteFrom: clockOf(w.noteStartMs),
-        noteTo: clockOf(w.noteEndMs),
+      {tPlural({ one: `${P}.realWindow.one`, other: `${P}.realWindow.other` } as Parameters<typeof tPlural>[0], w.count, {
+        spans: w.blocks.map(b => spanText(b, w.noteStartMs)).join(', '),
+        ...note,
       })}
     </p>
   );

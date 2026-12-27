@@ -264,7 +264,7 @@ export function CalendarResult({ result, onDownload, onDownloadOperational, onDo
         </div>
         <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHintPlain')}</p>
         {realInBook > 0 ? <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadBookHintRealRows')}</p> : null}
-        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipAllHint')}</p>
+        <p className="text-sm text-fg-muted">{t('simrides.cal.result.downloadZipAllHintReal')}</p>
         <div className="flex flex-wrap gap-3">
           <Button onClick={onDownload} disabled={broken}>
             <Download aria-hidden /> {t('simrides.cal.result.downloadBook')}
