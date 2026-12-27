@@ -4,18 +4,22 @@ import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput, type FullMonthResult } from './fullMonth';
-import { noRealTrips } from './realTrips';
+import { noRealTrips, readRealTrips, type RealTripRow } from './realTrips';
 import { SIMULATED_SHORT_NOTICE } from './marker';
+import { rangeLabelDe } from './period';
 import type { GeoPoint, PoolAddress, SimShift } from './types';
 import {
   SIMULATED_SHEET_FILE_PREFIX,
   SIMULATED_SHEET_NOTICE,
   buildSimulatedStundennachweise,
   simMonthToStoredPlan,
+  type SimulatedSheet,
 } from './stundennachweisFromSim';
-import { buildFahrtenbuchZip, fahrtenbuchZipFileName } from './stundennachweisZip';
+import { buildFahrtenbuchZip, fahrtenbuchZipFileName, summaryOfSet } from './stundennachweisZip';
 import { buildMonthReport } from './monthWorkbook';
-import { formatPlanHours } from '../monthlyPlanStundennachweis';
+import { buildMonthlyPlanStundennachweise, formatPlanHours } from '../monthlyPlanStundennachweis';
+import { summaryHours } from '../hoursSummary/monthlyHoursSummary';
+import { renderMonthlyHoursSummaryPdf } from '../hoursSummary/monthlyHoursSummaryPdf';
 import { getStundennachweisBlob } from '../stundennachweisPdfExport';
 import { syntheticPool } from '../../test-utils/syntheticPool';
 
@@ -260,5 +264,202 @@ describe('8. the ZIP: the service’s workbook untouched, one PDF per driver and
     const { deps: d, calls } = deps({ fail: true });
     await expect(buildFahrtenbuchZip(r, GENERATED_AT, d)).rejects.toThrow('service down');
     expect(calls.pdf).toBe(0);
+  });
+});
+
+describe('9. real rides count in the hours (brief 27.12.2026, part 2)', () => {
+  // A and B work Monday to Friday, so Saturday 05.09 and Sunday 06.09 hold no simulated duty of theirs. C has no
+  // simulated duty at all. Summer time: a Berlin wall clock is UTC + 2.
+  const ID_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const READER_DRIVERS = [...DRIVERS.map(d => ({ id: d.id, name: d.name })), { id: ID_C, name: 'Fahrer Gamma' }];
+  const at = (wall: string): string => new Date(`${wall.replace(' ', 'T')}+02:00`).toISOString();
+  const tripRow = (id: string, driverId: string | null, from: string | null, to: string | null, over: Partial<RealTripRow> = {}): RealTripRow => ({
+    id, import_id: 'import-invented', trip_date: (from ?? to ?? '2026-09-05').slice(0, 10),
+    start_at: from === null ? null : at(from), end_at: to === null ? null : at(to),
+    start_time: from?.slice(11, 16) ?? null, end_time: to?.slice(11, 16) ?? null,
+    original_driver_id: driverId, original_driver_name: READER_DRIVERS.find(d => d.id === driverId)?.name ?? 'Unbekannt Muster',
+    car_identifier: 'XX-TB1', route_start: 'Testweg 1, 42651 Solingen', route_end: 'Testweg 9, 42651 Solingen',
+    price_amount: '12.40', tip_amount: '0.00', cash_amount: '12.40', online_amount: '0.00', action_amount: '0.00',
+    is_canceled: false, trip_status: 'completed', declined_fee_cents: null, source_row_key: `invented:${id}`, is_simulated: false,
+    ...over,
+  });
+  const withReal = (base: FullMonthResult, rows: RealTripRow[]): FullMonthResult => ({
+    ...base,
+    realTrips: readRealTrips({ year: 2026, month: 9, rows, drivers: READER_DRIVERS, timeZone: 'Europe/Berlin', operatingDayStartHour: 4 }),
+  });
+  const CONTEXT = { companyName: 'Demo Taxi GmbH', personalnummerByDriverId: new Map<string, string>() };
+  const isoOf = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const rowOn = (sheet: SimulatedSheet, iso: string) => sheet.exportData.rows.find(x => isoOf(x.date) === iso)!;
+  const sheetOf = (out: ReturnType<typeof buildSimulatedStundennachweise>, id: string) => out.sheets.find(s => s.driverId === id)!;
+
+  it('the fixture: neither A nor B has a simulated duty on 05.09 or 06.09', () => {
+    const weekend = r.month.shifts.filter(s => ['2026-09-05', '2026-09-06'].includes(berlinDate(s.startMs)));
+    expect(weekend).toEqual([]);
+  });
+
+  it('a driver with one real ride only gets a sheet: 10:04:45 to 10:27:08 is 10:04 to 10:27 and 23 minutes', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [tripRow('c1', ID_C, '2026-09-05 10:04:45', '2026-09-05 10:27:08')]), GENERATED_AT);
+    const c = sheetOf(out, ID_C);
+    expect(c.driverName).toBe('Fahrer Gamma');
+    expect([rowOn(c, '2026-09-05').von1, rowOn(c, '2026-09-05').bis1, rowOn(c, '2026-09-05').grundlohn]).toEqual(['10:04', '10:27', formatPlanHours(23)]);
+    expect(c.exportData.totals.grundlohn).toBe(23);
+    expect([c.placedMinutes, c.importedMinutes, c.importedDays]).toEqual([0, 23, ['2026-09-05']]);
+    expect(c.exportData.importedDayLines).toEqual(['Zeiten vom 05.09.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft']);
+    expect(c.exportData.simulated).toBe(true);
+    expect(c.exportData.planningNotice).toBe(SIMULATED_SHEET_NOTICE);
+    expect(c.fileName.startsWith(SIMULATED_SHEET_FILE_PREFIX)).toBe(true);
+    expect(out.sheets.map(s => s.driverId).sort()).toEqual([ID_A, ID_B, ID_C].sort());
+  });
+
+  it('a chosen day that holds nothing but real rides gives their drivers a sheet, where there was none', () => {
+    const range = { from: '2026-09-05', to: '2026-09-05' };
+    const onlyReal = { ...withMonth({ shifts: [], rides: [] }), provenance: { ...r.provenance, range } };
+    expect(buildSimulatedStundennachweise(onlyReal, GENERATED_AT).sheets).toEqual([]);
+    const out = buildSimulatedStundennachweise(withReal(onlyReal, [
+      tripRow('a1', ID_A, '2026-09-05 08:00:00', '2026-09-05 08:30:00'),
+      tripRow('c1', ID_C, '2026-09-05 09:00:00', '2026-09-05 09:12:00'),
+    ]), GENERATED_AT);
+    expect(out.sheets.map(s => [s.driverName, s.exportData.totals.grundlohn])).toEqual([['Fahrer Alpha', 30], ['Fahrer Gamma', 12]]);
+    expect(out.sheets[0].exportData.rows.map(x => isoOf(x.date))).toEqual(['2026-09-05']);
+    expect(out.sheets[0].exportData.planningNotice).toBe(`${SIMULATED_SHEET_NOTICE} · ${rangeLabelDe(range)}`);
+  });
+
+  it('simulated days and one real day stand in one sheet; the summary holds the sum and names the real day', () => {
+    const real = withReal(r, [
+      tripRow('a1', ID_A, '2026-09-05 10:00:20', '2026-09-05 10:24:59'),
+      tripRow('a2', ID_A, '2026-09-05 11:30:00', '2026-09-05 11:42:00'),
+    ]);
+    const before = set.sheets.find(s => s.driverId === ID_A)!;
+    const out = buildSimulatedStundennachweise(real, GENERATED_AT);
+    const a = sheetOf(out, ID_A);
+    expect(rowOn(a, '2026-09-05')).toMatchObject({ von1: '10:00', bis1: '11:42', grundlohn: formatPlanHours(102) });
+    expect(a.exportData.totals.grundlohn).toBe(before.exportData.totals.grundlohn + 102);
+    expect(a.placedMinutes).toBe(before.placedMinutes);
+    expect(a.importedMinutes).toBe(102);
+    for (const day of a.exportData.rows.filter(x => isoOf(x.date) !== '2026-09-05')) {
+      expect(day).toEqual(before.exportData.rows.find(x => isoOf(x.date) === isoOf(day.date)));
+    }
+    const summary = summaryOfSet(real, out, GENERATED_AT, CONTEXT);
+    const rowA = summary.rows.find(x => x.driverId === ID_A)!;
+    expect(rowA.cells[3]).toBe(summaryHours(before.exportData.totals.grundlohn + 102));
+    expect(summary.importedLines).toEqual(['Fahrer Alpha: Zeiten vom 05.09.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft']);
+  });
+
+  it('a gap of 91 minutes starts a second block: two pairs on the row, the gap unpaid', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('c1', ID_C, '2026-09-05 08:00:00', '2026-09-05 09:00:00'),
+      tripRow('c2', ID_C, '2026-09-05 10:31:00', '2026-09-05 10:49:00'),
+    ]), GENERATED_AT);
+    const row = rowOn(sheetOf(out, ID_C), '2026-09-05');
+    expect([row.von1, row.bis1, row.von2, row.bis2, row.grundlohn]).toEqual(['08:00', '09:00', '10:31', '10:49', formatPlanHours(78)]);
+  });
+
+  it('a cancelled ride and a ride of no known driver count nowhere, and are named in the summary and for the screen', () => {
+    const real = withReal(r, [
+      tripRow('x1', ID_C, '2026-09-05 08:00:00', '2026-09-05 08:20:00', { is_canceled: true, trip_status: 'cancelled' }),
+      tripRow('x2', null, '2026-09-05 09:00:00', '2026-09-05 09:20:00'),
+    ]);
+    const out = buildSimulatedStundennachweise(real, GENERATED_AT);
+    expect(out.sheets.map(s => s.driverId)).not.toContain(ID_C);
+    expect(out.realLeftOut.map(l => [l.tripId, l.reason]).sort()).toEqual([['x1', 'cancelled'], ['x2', 'unknown_driver']]);
+    expect(out.realLeftOutNames).toEqual(['„Unbekannt Muster“', 'Fahrer Gamma']);
+    const summary = summaryOfSet(real, out, GENERATED_AT, CONTEXT);
+    expect(summary.notIncluded).toEqual([
+      'Nicht enthalten: echte Fahrten von „Unbekannt Muster“ – 1 ohne sicher bekannten Fahrer (05.09.2026).',
+      'Nicht enthalten: echte Fahrten von Fahrer Gamma – 1 storniert (05.09.2026).',
+    ]);
+  });
+
+  it('a block of 0 minutes once the seconds are cut is left out and named, and never withholds the sheet', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('z1', ID_A, '2026-09-05 10:04:10', '2026-09-05 10:04:50'),
+      tripRow('z2', ID_A, '2026-09-06 12:30:00', '2026-09-06 12:10:00'),
+    ]), GENERATED_AT);
+    expect(out.withheld).toEqual([]);
+    expect(sheetOf(out, ID_A).importedMinutes).toBe(0);
+    expect(out.realLeftOut.map(l => [l.tripId, l.reason]).sort()).toEqual([['z1', 'no_usable_times'], ['z2', 'no_usable_times']]);
+  });
+
+  it('a night duty over 04:00 keeps its 30-minute gap: one block, both operating days named (review 3)', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('n1', ID_C, '2026-09-05 22:00:00', '2026-09-06 03:55:00'),
+      tripRow('n2', ID_C, '2026-09-06 04:25:00', '2026-09-06 05:00:00'),
+    ]), GENERATED_AT);
+    const c = sheetOf(out, ID_C);
+    expect([c.importedMinutes, c.importedDays]).toEqual([420, ['2026-09-05', '2026-09-06']]);
+    expect([rowOn(c, '2026-09-06').von1, rowOn(c, '2026-09-06').bis1]).toEqual(['00:00', '05:00']);
+    expect(c.exportData.importedDayLines).toEqual([
+      'Zeiten vom 05.09.2026 und 06.09.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft',
+    ]);
+  });
+
+  it('a driver known by id only, with an empty stored name, is named "ohne Namen", never by the id (review 3)', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('e1', ID_C, '2026-09-05 10:00:00', '2026-09-05 10:30:00', { original_driver_name: '' }),
+    ]), GENERATED_AT);
+    expect(sheetOf(out, ID_C).driverName).toBe('ohne Namen');
+    expect(JSON.stringify(out.sheets.map(s => [s.driverName, s.fileName]))).not.toContain(ID_C);
+  });
+
+  it('a ride after midnight before 04:00 belongs to the evening before: one block, the hours on both calendar rows', () => {
+    const out = buildSimulatedStundennachweise(withReal(r, [
+      tripRow('n1', ID_C, '2026-09-05 23:30:00', '2026-09-05 23:50:00'),
+      tripRow('n2', ID_C, '2026-09-06 01:10:30', '2026-09-06 01:30:59', { trip_date: '2026-09-06' }),
+    ]), GENERATED_AT);
+    const c = sheetOf(out, ID_C);
+    expect(c.importedDays).toEqual(['2026-09-05']);
+    expect(c.importedMinutes).toBe(120);
+    expect([rowOn(c, '2026-09-05').von1, rowOn(c, '2026-09-05').bis1, rowOn(c, '2026-09-05').grundlohn]).toEqual(['23:30', '24:00', formatPlanHours(30)]);
+    expect([rowOn(c, '2026-09-06').von1, rowOn(c, '2026-09-06').bis1, rowOn(c, '2026-09-06').grundlohn]).toEqual(['00:00', '01:30', formatPlanHours(90)]);
+    expect(c.exportData.totals.grundlohn).toBe(120);
+    expect(c.exportData.importedDayLines).toEqual(['Zeiten vom 05.09.2026 aus echten Fahrten (IMPORTIERT), erste Abfahrt bis letzte Ankunft']);
+  });
+
+  it('the summary\'s Summe is the sum of its rows, the real minutes included', () => {
+    const real = withReal(r, [
+      tripRow('a1', ID_A, '2026-09-05 10:00:00', '2026-09-05 10:30:00'),
+      tripRow('c1', ID_C, '2026-09-06 09:00:00', '2026-09-06 09:48:00'),
+    ]);
+    const out = buildSimulatedStundennachweise(real, GENERATED_AT);
+    const summary = summaryOfSet(real, out, GENERATED_AT, CONTEXT);
+    expect(summary.rows).toHaveLength(out.sheets.length);
+    const minutes = out.sheets.reduce((sum, s) => sum + s.sheet.totals.grundlohn, 0);
+    expect(summary.summe[3]).toBe(summaryHours(minutes));
+    expect(minutes).toBe(set.sheets.reduce((sum, s) => sum + s.sheet.totals.grundlohn, 0) + 30 + 48);
+    for (const row of summary.rows) {
+      expect(row.cells[3]).toBe(summaryHours(out.sheets.find(s => s.driverId === row.driverId)!.sheet.totals.grundlohn));
+    }
+  });
+
+  it('the sheet\'s PDF and the summary\'s PDF print the IMPORTIERT line', async () => {
+    const real = withReal(r, [tripRow('c1', ID_C, '2026-09-05 10:00:00', '2026-09-05 10:30:00')]);
+    const out = buildSimulatedStundennachweise(real, GENERATED_AT);
+    // A PDF string escapes its parentheses.
+    const line = 'Zeiten vom 05.09.2026 aus echten Fahrten \\(IMPORTIERT\\), erste Abfahrt bis letzte Ankunft';
+    expect(await pdfText(getStundennachweisBlob(sheetOf(out, ID_C).exportData))).toContain(line);
+    const summaryText = await pdfText(renderMonthlyHoursSummaryPdf(summaryOfSet(real, out, GENERATED_AT, CONTEXT)));
+    expect(summaryText).toContain('Fahrer Gamma: Zeiten vom 05.09.2026');
+  });
+
+  it('control: a sheet and a summary without real days print no such line', async () => {
+    expect(await pdfText(getStundennachweisBlob(set.sheets[0].exportData))).not.toContain('aus echten Fahrten');
+    expect(await pdfText(renderMonthlyHoursSummaryPdf(summaryOfSet(r, set, GENERATED_AT, CONTEXT)))).not.toContain('aus echten Fahrten');
+  });
+
+  it('a month without real rides: every sheet is the builder\'s own, exactly as before, and the summary adds nothing', () => {
+    const builder = buildMonthlyPlanStundennachweise(simMonthToStoredPlan(r), { generatedAt: GENERATED_AT });
+    const exportable = builder.drivers.filter(d => d.exportable);
+    expect(set.sheets.map(s => s.exportData)).toEqual(exportable.map(d => ({
+      ...d.exportData, rows: d.exportData.rows, simulated: true, planningNotice: SIMULATED_SHEET_NOTICE,
+    })));
+    for (const sheet of set.sheets) {
+      expect(Object.keys(sheet.exportData)).not.toContain('importedDayLines');
+      expect([sheet.importedMinutes, sheet.importedDays]).toEqual([0, []]);
+    }
+    expect([set.realLeftOut, set.realLeftOutLines, set.realLeftOutNames]).toEqual([[], [], []]);
+    const summary = summaryOfSet(r, set, GENERATED_AT, CONTEXT);
+    expect(summary.importedLines).toEqual([]);
+    expect(summary.notIncluded).toEqual(set.withheld.map(w => `Nicht enthalten: ${w.driverName} – ${w.reasons.join(' ') || 'Die Zahlen sind unvollständig.'}`));
+    expect(buildSimulatedStundennachweise({ ...r, realTrips: null }, GENERATED_AT)).toEqual(set);
   });
 });

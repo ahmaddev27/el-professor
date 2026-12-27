@@ -116,6 +116,13 @@ export interface BuildMonthlyHoursSummaryInput {
   /** The builder's own objects, exportable ones only. */
   sheets: readonly MonthlyPlanStundennachweis[];
   withheld: readonly HoursSummaryWithheld[];
+  /**
+   * Lines that name, per driver, the days whose times come from real rides (simulated month, 27.12.2026).
+   * Printed under the table, before `Nicht enthalten`. None: nothing printed.
+   */
+  importedLines?: readonly string[];
+  /** Whole `Nicht enthalten: …` lines added after the withheld drivers': real rides that count in no sheet. */
+  notCounted?: readonly string[];
   /** Keyed by driver id. The value is the number from the driver file, never an id. */
   personalnummerByDriverId: ReadonlyMap<string, string>;
   provenance: HoursSummaryProvenance;
@@ -142,7 +149,9 @@ export interface MonthlyHoursSummary {
   rows: HoursSummaryRow[];
   /** The Summe row: same cell layout; Nr. and Personalnr. are empty. */
   summe: string[];
-  /** `Nicht enthalten: <Name> – <Grund>`, one line per driver left out. */
+  /** `<Name>: Zeiten vom … aus echten Fahrten (IMPORTIERT), …`, one line per driver with real days. */
+  importedLines: string[];
+  /** `Nicht enthalten: <Name> – <Grund>`, one line per driver left out, then the real rides counted nowhere. */
   notIncluded: string[];
   /** True when every page of the document must carry the SIMULIERT stamp. */
   simulated: boolean;
@@ -248,7 +257,8 @@ export function buildMonthlyHoursSummary(input: BuildMonthlyHoursSummaryInput): 
     columns: HOURS_SUMMARY_COLUMNS,
     rows: input.sheets.map((sheet, i) => rowFor(input, sheet, i)),
     summe: summeFor(input.sheets),
-    notIncluded: input.withheld.map(notIncludedLine),
+    importedLines: [...(input.importedLines ?? [])],
+    notIncluded: [...input.withheld.map(notIncludedLine), ...(input.notCounted ?? [])],
     simulated: input.provenance.kind === 'simuliert' || input.provenance.simulated === true,
     createdLabel: created,
     footerLine: `${created} · Datenstand: ${dataBasis(input.provenance)} · Personalnr. aus der Fahrerkartei`,

@@ -54,6 +54,8 @@ const SUBSET_W = 17.8;
 const COLUMN_W: readonly number[] = [8, 19, 46, 22, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W, SUBSET_W];
 
 const GROUP_ROW_H = 6.5;
+/** The first column under the box "davon (Zuschlagsstunden …)"; counted, never written, since a column can go. */
+const FIRST_SUBSET = HOURS_SUMMARY_COLUMNS.findIndex(col => col.subset);
 const HEAD_FONT = 7.5;
 const HEAD_LINE_H = 3.1;
 const PAD = 1.5;
@@ -143,7 +145,7 @@ function subHeaderLines(pdf: Pdf): string[][] {
 }
 
 function tableHeaderHeight(pdf: Pdf): number {
-  const lines = Math.max(...subHeaderLines(pdf).slice(5).map(l => l.length));
+  const lines = Math.max(...subHeaderLines(pdf).slice(FIRST_SUBSET).map(l => l.length));
   return GROUP_ROW_H + lines * HEAD_LINE_H + 2;
 }
 
@@ -185,7 +187,7 @@ function drawTableHeader(pdf: Pdf, y: number): number {
 }
 
 function drawGroupHeader(pdf: Pdf, y: number): void {
-  const x = columnX(5);
+  const x = columnX(FIRST_SUBSET);
   const w = CONTENT_W - (x - MARGIN_X);
   cellBox(pdf, x, y, w, GROUP_ROW_H, FILL_HEAD);
   const lines = wrap(pdf, HOURS_SUMMARY_GROUP_LABEL, w - 2 * PAD, 7, 'normal');
@@ -319,10 +321,15 @@ function notesHeight(pdf: Pdf): number {
   return BOX_PAD + 5 + notesLines(pdf).reduce((a, l) => a + l.length * BOX_LINE + 1.4, 0) + BOX_PAD;
 }
 
+function importedLines(pdf: Pdf, summary: MonthlyHoursSummary): string[] {
+  return summary.importedLines.flatMap(line => wrap(pdf, line, CONTENT_W, 8.5));
+}
+
 function tailHeight(pdf: Pdf, summary: MonthlyHoursSummary): number {
+  const imported = importedLines(pdf, summary).length;
   const lines = notIncludedLines(pdf, summary).length;
   const boxes = Math.max(statuteHeight(pdf), notesHeight(pdf));
-  return (lines > 0 ? lines * 3.8 + 3 : 0) + 4 + boxes;
+  return (imported > 0 ? imported * 3.8 + 3 : 0) + (lines > 0 ? lines * 3.8 + 3 : 0) + 4 + boxes;
 }
 
 function drawStatuteBox(pdf: Pdf, x: number, y: number, h: number): void {
@@ -374,6 +381,12 @@ function drawNotesBox(pdf: Pdf, x: number, y: number, h: number): void {
 
 function drawTail(pdf: Pdf, summary: MonthlyHoursSummary, y0: number): void {
   let y = y0;
+  const imported = importedLines(pdf, summary);
+  if (imported.length > 0) {
+    setFont(pdf, 8.5);
+    imported.forEach((line, n) => pdf.text(line, MARGIN_X, y + 3 + n * 3.8));
+    y += imported.length * 3.8 + 3;
+  }
   const missing = notIncludedLines(pdf, summary);
   if (missing.length > 0) {
     setFont(pdf, 8.5, 'bold');

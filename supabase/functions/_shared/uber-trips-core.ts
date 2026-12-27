@@ -63,7 +63,7 @@ export type DayReason = typeof DAY_REASONS[number];
  * completed is stored as a completed ride; the five cancellations are stored
  * as a cancellation. The three failed/split words (delivery_failed, failed,
  * fare_split) describe an order that produced no completed ride, so each is
- * stored as a cancellation exactly like the two known cancellations — Storniert,
+ * stored as a cancellation exactly like the two known cancellations — storniert,
  * is_canceled true, the fee in Fahrpreis, no clock times, the word kept verbatim
  * in uber_trip_status — and flagged needs_review only for status_suspect, never
  * unknown_status, which the pulled path must not write (20261222120000).

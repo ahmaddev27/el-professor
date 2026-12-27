@@ -238,3 +238,77 @@ describe('review 13: the generated rows keep their own order', () => {
     expect(merged).toHaveLength(swapped.length + 1);
   });
 });
+
+describe('part 1 (27.12.2026): a Reidey trip stored in the writer\'s old words reads like every other row', () => {
+  /** A Reidey trip as the writer before 20261227180000 stored it (invented values). */
+  const oldReideyRow = (): Record<string, unknown> => ({
+    ...storedRow({
+      'Datum/Uhrzeit Auftragseingang': '2026-10-12 10:04:30', 'Uhrzeit der Auftragsuebermittlung': '2026-10-12 10:05:00',
+      'Uhrzeit des Fahrtbeginns': '2026-10-12 10:12:00', 'Uhrzeit des Fahrtendes': '2026-10-12 10:41:30',
+      'Geplante Abholzeit': null, Fahrtstatus: 'Abgeschlossen', Fahrzeugtyp: 'UberX', Fahrpreis: '12.40', Trinkgeld: null,
+      Kilometer: '7.31', Zahlungsart: 'Bargeld', 'Vorreservierte Fahrt': null, Kennzeichen: 'XX-TEST-1',
+    }),
+    uber_trip_uuid: '44444444-4444-4444-8444-444444444401', uber_product_type: 'UberX', uber_rider_total: '13.00',
+  });
+  const cell = (row: Row, column: string) => row[FAHRTENBUCH_ORIGINAL_COLUMNS.indexOf(column)];
+  const readWithCars = (rows: RealTripRow[], cars: Array<{ plate: string; fahrzeugtyp: string | null }>) => readRealTrips({
+    year: YEAR, month: MONTH, rows, timeZone: 'Europe/Berlin', operatingDayStartHour: 4,
+    drivers: FIXTURE_DRIVERS.map(d => ({ id: d.id, name: d.name })), cars,
+  });
+  const fleet = [{ plate: 'XX TEST 1', fahrzeugtyp: 'Testmodell Kombi' }, { plate: 'XX-TEST-2', fahrzeugtyp: 'Anderer Typ' }];
+
+  it('writes Uber\'s words, numbers and stamps, and the type of our car of that plate', () => {
+    const read = readWithCars([tripRow('reidey-old', { raw_data_json: oldReideyRow() })], fleet);
+    expect(read.trips[0].carType).toBe('Testmodell Kombi');
+    const row = realBookRow(read.trips[0]);
+    expect(cell(row, 'Fahrtstatus')).toBe('abgeschlossen');
+    expect(cell(row, 'Zahlungsart')).toBe('Bar');
+    expect(cell(row, 'Fahrpreis')).toBe(12.4);
+    expect(cell(row, 'Kilometer')).toBe(7.31);
+    expect(cell(row, 'Fahrzeugtyp')).toBe('Testmodell Kombi');
+    expect(cell(row, 'Uhrzeit des Fahrtbeginns')).toBe('2026-10-12 10:12:00.000');
+    expect(cell(row, 'Uhrzeit des Fahrtendes')).toBe('2026-10-12 10:41:30.000');
+    expect(cell(row, 'Uhrzeit der Auftragsuebermittlung')).toBe('2026-10-12 10:05:00.000');
+    expect(cell(row, 'Datum/Uhrzeit Auftragseingang')).toBe('2026-10-12 10:04:30.000');
+    expect(cell(row, 'Trinkgeld')).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(cell(row, 'Vorreservierte Fahrt')).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(row[18]).toBe('IMPORTIERT');
+  });
+
+  it('keeps plate, driver, date, position and both addresses exactly as stored', () => {
+    const stored = oldReideyRow();
+    const row = realBookRow(readWithCars([tripRow('reidey-old', { raw_data_json: stored })], fleet).trips[0]);
+    for (const column of ['Kennzeichen', 'Fahrername', 'Datum der Fahrt', 'Standort des Fahrzeugs bei Auftragsuebermittlung', 'Abholort', 'Zielort']) {
+      expect(cell(row, column), column).toBe(stored[column]);
+    }
+  });
+
+  it('writes the null marker for the type when no car of the list, or two, carry the plate', () => {
+    const none = readWithCars([tripRow('reidey-old', { raw_data_json: oldReideyRow() })], [{ plate: 'XX-TEST-2', fahrzeugtyp: 'Anderer Typ' }]);
+    expect(none.trips[0].carType).toBeNull();
+    expect(cell(realBookRow(none.trips[0]), 'Fahrzeugtyp')).toBe(FAHRTENBUCH_NO_VALUE);
+    const two = readWithCars([tripRow('reidey-old', { raw_data_json: oldReideyRow() })], [...fleet, { plate: 'xx-test 1', fahrzeugtyp: 'Zweiter' }]);
+    expect(two.trips[0].carType).toBeNull();
+    const untyped = readWithCars([tripRow('reidey-old', { raw_data_json: oldReideyRow() })], [{ plate: 'XX-TEST-1', fahrzeugtyp: '  ' }]);
+    expect(untyped.trips[0].carType).toBeNull();
+  });
+
+  it('writes a Reidey row in the new form, and a row of an imported file, exactly as stored', () => {
+    const fresh = { ...storedRow(), uber_trip_uuid: '44444444-4444-4444-8444-444444444402' };
+    const read = readWithCars([tripRow('reidey-new', { raw_data_json: fresh }), tripRow('file', { raw_data_json: storedRow() })], fleet);
+    for (const t of read.trips) {
+      expect(realBookRow(t).slice(0, 18)).toEqual(FAHRTENBUCH_ORIGINAL_COLUMNS.map(c => (t.raw?.[c] === '' ? FAHRTENBUCH_NO_VALUE : t.raw?.[c])));
+    }
+    expect(read.trips.find(t => t.tripId === 'file')).not.toHaveProperty('carType');
+  });
+
+  it('gives the same rides, totals, verification and run id with the car list as without it', async () => {
+    const rows = [tripRow('reidey-old', { raw_data_json: oldReideyRow() })];
+    const withCars = await buildFixtureMonth({ year: YEAR, month: MONTH, seed: 4711, extra: { realTrips: readWithCars(rows, fleet) } });
+    const without = await monthWith(rows);
+    expect(withCars.provenance.runId).toBe(without.provenance.runId);
+    expect(JSON.stringify(withCars.month.rides)).toBe(JSON.stringify(without.month.rides));
+    expect(monthTotals(withCars)).toEqual(monthTotals(without));
+    expect(verifyMonth(withCars)).toEqual(verifyMonth(without));
+  });
+});

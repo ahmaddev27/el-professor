@@ -8050,7 +8050,6 @@ export const de = {
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.downloadZip':     'Fahrtenbuch + Stundennachweise (ZIP, SIMULIERT)',
-  'simrides.cal.result.downloadZipHint': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, und je Fahrer einem Stundennachweis als PDF. Die Stunden stammen aus den geplanten Diensten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
   'simrides.cal.zip.noSheets':           'Kein Fahrer hat einen geplanten Dienst in diesem Monat: Das ZIP enthält nur das Fahrtenbuch.',
   'simrides.cal.zip.withheld':           'Für diese Fahrer wurde kein Stundennachweis erstellt, weil ihre Zeiten nicht verwendbar sind: {names}',
   'simrides.cal.zip.zone':               'Dieser Browser läuft nicht in der Zeitzone Europe/Berlin. Uhrzeiten und Zuschlagsstunden (Nacht, Sonntag, Feiertag) der Stundennachweise können verschoben sein. Bitte mit einem Browser in deutscher Zeit herunterladen.',
@@ -8086,7 +8085,6 @@ export const de = {
   'mplan.docs.hoursSummary':               'Eine Seite für die Lohnabrechnung: alle Fahrer, Gesamtstunden und Zuschlagsstunden aus den Stundennachweisen.',
   'mplan.docs.tab.hoursSummary':           'Monatsübersicht Arbeitsstunden',
   'simrides.cal.result.downloadZipAll':    'Fahrtenbuch + Stundennachweise + Monatsübersicht (ZIP, SIMULIERT)',
-  'simrides.cal.result.downloadZipAllHint': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, je Fahrer einem Stundennachweis als PDF und einer Seite Monatsübersicht Arbeitsstunden für alle Fahrer. Die Stunden stammen aus den geplanten Diensten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
   'partner.connect.orgUuid.label':        'Uber-Organisation:',
   'partner.connect.orgUuid.missing':      'Uber-Organisations-ID noch nicht übernommen. Auf der Fahrer-Seite „Fahrer aus Reidey aktualisieren“ drücken.',
   'simrides.cal.fileName.notValidated':   'Der Monat ist nicht „VALIDATED FOR EXPORT“, deshalb trägt die Fahrtenbuch-Datei den bisherigen Namen und nicht den Namen wie bei Uber.',
@@ -8396,6 +8394,17 @@ export const de = {
   'simrides.cal.result.downloadBookHintRealRows': 'Zeilen mit IMPORTIERT sind echte, importierte Fahrten und stehen dort unverändert.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.zip.realLeftOut.one':   '1 echte Fahrt zählt in keinem Stundennachweis, weil sie storniert oder abgelehnt ist, keine verwendbaren Zeiten hat oder ihr Fahrer nicht sicher bekannt ist: {names}. Die Monatsübersicht Arbeitsstunden nennt sie mit Tag und Grund.',
+  'simrides.cal.zip.realLeftOut.other': '{count} echte Fahrten zählen in keinem Stundennachweis, weil sie storniert oder abgelehnt sind, keine verwendbaren Zeiten haben oder ihr Fahrer nicht sicher bekannt ist: {names}. Die Monatsübersicht Arbeitsstunden nennt sie mit Tag und Grund.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'cashBook.export.summaryDescription': 'Einnahmen und Ausgaben der Kasse im gewählten Zeitraum, eine Zeile je Woche, ohne Fahrer und einzelne Bewegungen. Als PDF oder Excel, immer auf Deutsch.',
   'cashBook.export.summaryTitle':       'Kassenübersicht für den Steuerberater',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.realWindow.noBlock': 'Keine echte Fahrt dieses Tages zählt als Arbeitszeit (storniert oder ohne Zeiten). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
+  'simrides.cal.obligation.realWindow.one': 'An diesem Tag zählt eine echte Fahrt als Arbeitszeit ({spans}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
+  'simrides.cal.obligation.realWindow.other': 'An diesem Tag zählen {count} echte Fahrten als Arbeitszeit ({spans}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
+  'simrides.cal.result.downloadZipAllHintReal': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, je Fahrer einem Stundennachweis als PDF und einer Seite Monatsübersicht Arbeitsstunden für alle Fahrer. Die Stunden stammen aus den geplanten Diensten und an Tagen mit echten Fahrten aus deren Zeiten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
+  'simrides.cal.result.downloadZipHintReal': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, und je Fahrer einem Stundennachweis als PDF. Die Stunden stammen aus den geplanten Diensten und an Tagen mit echten Fahrten aus deren Zeiten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
 } as const;

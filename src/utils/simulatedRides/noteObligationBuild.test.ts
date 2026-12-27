@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildNoteObligations, noteDaysIn } from './noteObligationBuild';
+import { obligationNeedsAction, realRidesMissWindow } from './noteObligations';
+import type { NoteStop } from './simulationConstraints';
 import type { RealTrip } from './realTrips';
 
 /**
@@ -97,5 +99,142 @@ describe('the cause and the duty of a note (engine round 3)', () => {
     expect(out[0].duty).toEqual({ plate: 'XX-1', startMs: at('2026-09-09', '08:00'), endMs: at('2026-09-09', '12:00') });
     const later = buildNoteObligations(env({ notes: new Map([['d-1', [range]]]), shifts: shifts.slice(1, 3) }));
     expect(later[0].duty).toEqual({ plate: 'XX-1', startMs: at('2026-09-10', '08:00'), endMs: at('2026-09-10', '14:00') });
+  });
+});
+
+/**
+ * Brief 27.12.2026, part 3 and review 3, point 1: a note that names a window, on a day of real rides, is covered by
+ * what the time record counts (the blocks of `realTripBlocks`), not by the day's first begin and last end.
+ * September 2026 is summer time (UTC + 2). Invented data.
+ *
+ * Mutation controls (seen to fail, run on a copy): the first-begin/last-end comparison back in `realWindowCovered`
+ * kills "06:00-07:00 and 13:00-14:00"; a stop read as "one block holds it" kills the stop tests; leaving out the days
+ * the window touches kills "the ride before it on the operating day before"; counting a cancelled ride as a block
+ * kills "only a cancelled ride".
+ */
+describe('the blocks of the time record against the note\'s window', () => {
+  const at = (day: string, clock: string) => Date.parse(`${day}T${clock}+02:00`);
+  const windowNote = (over: Record<string, unknown> = {}) => ({
+    ...(note as object), ride_start_at: null, start_time: '10:00', end_time: '12:00', ...over,
+  }) as never;
+  const real = (id: string, from: string | null, to: string | null, over: Record<string, unknown> = {}) => ({
+    tripId: id, operatingDay: '2026-09-09', driverId: 'd-1', status: 'completed', canceled: false,
+    startMs: from === null ? null : at('2026-09-09', from), endMs: to === null ? null : at('2026-09-09', to), ...over,
+  }) as unknown as RealTrip;
+  const stopsOf = (id: string, startDay: string, from: string, to: string) =>
+    new Map([['d-1', new Map<string, NoteStop[]>([[startDay, [{ noteId: id, carId: null, startMs: at('2026-09-09', from), endMs: at('2026-09-09', to) }]]])]]);
+  const run = (realTrips: RealTrip[], n: unknown = windowNote(), over: Record<string, unknown> = {}) => buildNoteObligations({
+    notes: new Map([['d-1', [n]]]), period: PERIOD, settings: SETTINGS, stops: new Map(), typedNoteIds: new Set<string>(),
+    realTrips, drivers: [{ id: 'd-1', name: 'Driver One' }], vehicles: [], poolIds: new Set(['d-1']),
+    plans: new Map([['d-1', { planned: true, days: [{ date: '2026-09-09', status: 'real_trips' }] }]]),
+    shifts: [], rides: [], typedRides: { rows: [] }, missed: new Map(), boundReviews: [], carConflicts: [], ...over,
+  } as never)[0];
+  const open = (o: { outcome: string }) => obligationNeedsAction(o as never);
+
+  it('06:00-07:00 and 13:00-14:00 do not cover 10:00-12:00: two blocks, open, with their spans and the ride count', () => {
+    const o = run([real('t-1', '06:00:00', '07:00:00'), real('t-2', '13:00:00', '14:00:00')]);
+    expect(o.outcome).toBe('real_rides');
+    expect(o.realWindow).toEqual({
+      count: 2, stop: false,
+      blocks: [{ startMs: at('2026-09-09', '06:00:00'), endMs: at('2026-09-09', '07:00:00') }, { startMs: at('2026-09-09', '13:00:00'), endMs: at('2026-09-09', '14:00:00') }],
+      noteStartMs: at('2026-09-09', '10:00:00'), noteEndMs: at('2026-09-09', '12:00:00'),
+    });
+    expect(realRidesMissWindow(o)).toBe(true);
+    expect(open(o)).toBe(true);
+  });
+
+  it('one block with a 60-minute gap inside the window covers it', () => {
+    const o = run([real('t-1', '09:00:00', '10:30:00'), real('t-2', '11:30:00', '13:00:00')]);
+    expect(o.realWindow).toMatchObject({ count: 2, blocks: [{ startMs: at('2026-09-09', '09:00:00'), endMs: at('2026-09-09', '13:00:00') }] });
+    expect(open(o)).toBe(false);
+  });
+
+  it('a block that begins late or ends early leaves the window open', () => {
+    expect(open(run([real('t-1', '10:30:00', '12:30:00')]))).toBe(true);
+    expect(open(run([real('t-1', '09:00:00', '11:00:00')]))).toBe(true);
+  });
+
+  it('compared on the minute the screen prints: 10:00:45 begins at 10:00, 12:00:30 ends at 12:00, 11:59:59 ends before', () => {
+    expect(open(run([real('t-1', '10:00:45', '12:00:30')]))).toBe(false);
+    expect(open(run([real('t-1', '10:00:45', '11:59:59')]))).toBe(true);
+  });
+
+  it('a declined order and a ride of another driver are no block', () => {
+    const o = run([real('t-9', '09:00:00', '13:00:00', { status: 'declined' }), real('t-8', '09:00:00', '13:00:00', { driverId: 'd-2' }), real('t-1', '10:30:00', '11:00:00')]);
+    expect(o.realWindow).toMatchObject({ count: 1, blocks: [{ startMs: at('2026-09-09', '10:30:00'), endMs: at('2026-09-09', '11:00:00') }] });
+    expect(open(o)).toBe(true);
+  });
+
+  it('only a cancelled ride: no block, open', () => {
+    const o = run([real('t-1', '09:00:00', '13:00:00', { canceled: true })]);
+    expect(o.outcome).toBe('real_rides');
+    expect(o.realWindow).toMatchObject({ count: 0, blocks: [] });
+    expect(realRidesMissWindow(o)).toBe(true);
+    expect(open(o)).toBe(true);
+  });
+
+  it('rides without times: no block, open', () => {
+    const o = run([real('t-1', null, '11:00:00'), real('t-2', '10:30:00', null)]);
+    expect(o.realWindow).toMatchObject({ count: 0, blocks: [] });
+    expect(open(o)).toBe(true);
+  });
+
+  it('no window, no line: a note without times, a note of one moment, a note over two days', () => {
+    const trips = [real('t-1', '10:30:00', '11:00:00')];
+    for (const [label, o] of [
+      ['no times', run(trips, windowNote({ start_time: null, end_time: null }))],
+      ['one moment', run(trips, windowNote({ end_time: '10:00' }))],
+      ['two days', run([...trips, real('t-2', '10:30:00', '11:00:00', { operatingDay: '2026-09-10' })], windowNote({ end_date: '2026-09-10' }))],
+    ] as const) {
+      expect(o.outcome, label).toBe('real_rides');
+      expect(o.realWindow, label).toBeNull();
+      expect(open(o), label).toBe(false);
+    }
+  });
+
+  describe('a stop (kontrolle, accident, breakdown) of 180 minutes', () => {
+    const stopNote = (over: Record<string, unknown> = {}) => windowNote({ id: 'n-s', note_type: 'kontrolle', start_time: '10:00', end_time: '13:00', ...over });
+    const stopRun = (trips: RealTrip[], n: unknown = stopNote(), day = '2026-09-09', from = '10:00:00', to = '13:00:00') =>
+      run(trips, n, { stops: stopsOf('n-s', day, from, to) });
+
+    it('rides on both sides: done, although the day has a gap at the stop', () => {
+      const o = stopRun([real('t-1', '08:00:00', '09:30:00'), real('t-2', '13:30:00', '15:00:00')]);
+      expect(o.realWindow).toMatchObject({ stop: true, count: 2 });
+      expect(open(o)).toBe(false);
+    });
+
+    it('rides on one side only: open', () => {
+      expect(open(stopRun([real('t-1', '08:00:00', '09:30:00')]))).toBe(true);
+      expect(open(stopRun([real('t-2', '13:30:00', '15:00:00')]))).toBe(true);
+    });
+
+    it('rides only inside the stop: open (05:11-05:22 in 03:00-06:00)', () => {
+      const trips = [real('t-1', '05:11:00', '05:22:00')];
+      const n = stopNote({ start_time: '03:00', end_time: '06:00' });
+      const o = run(trips, n, { stops: stopsOf('n-s', '2026-09-08', '03:00:00', '06:00:00'), links: new Map([['n-s', ['t-1']]]) });
+      expect(o.realWindow).toMatchObject({ stop: true, count: 1 });
+      expect(open(o)).toBe(true);
+    });
+
+    it('the ride before it on the operating day before still counts: 03:00-06:00 touches two operating days', () => {
+      const trips = [
+        real('t-1', '21:00:00', '23:30:00', { operatingDay: '2026-09-08', startMs: at('2026-09-08', '21:00:00'), endMs: at('2026-09-08', '23:30:00') }),
+        real('t-2', '06:30:00', '08:00:00'),
+      ];
+      const n = stopNote({ start_time: '03:00', end_time: '06:00' });
+      const o = run(trips, n, { stops: stopsOf('n-s', '2026-09-08', '03:00:00', '06:00:00'), links: new Map([['n-s', ['t-2']]]) });
+      expect(o.realWindow).toMatchObject({ stop: true, count: 2 });
+      expect(open(o)).toBe(false);
+    });
+  });
+
+  it('the note\'s own clock decides the window, not the day a live link files it under', () => {
+    // Dated the 9th from 03:00 to 06:00 (operating day 8 by its clock), linked to a ride at 05:11 on the 9th.
+    const o = run([real('t-1', '05:11:00', '05:30:00')], windowNote({ id: 'n-1', start_time: '03:00', end_time: '06:00' }), {
+      links: new Map([['n-1', ['t-1']]]),
+    });
+    expect(o.days).toEqual(['2026-09-09']);
+    expect(o.realWindow).toMatchObject({ count: 1, noteStartMs: at('2026-09-09', '03:00:00'), noteEndMs: at('2026-09-09', '06:00:00') });
+    expect(open(o)).toBe(true);
   });
 });

@@ -9,7 +9,7 @@ import type { NoteObligation } from '../../src/utils/simulatedRides/noteObligati
 
 const base: NoteObligation = {
   noteId: 'n', noteType: 'kontrolle', driverId: 'd', driverName: 'Fahrer Eins', days: ['2026-11-28'], plate: null,
-  time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: { plate: 'XX-AB 12', startMs: 0, endMs: 1 }, realRides: 0,
+  time: null, timeContradictory: false, outcome: 'simulated', cause: null, duty: { plate: 'XX-AB 12', startMs: 0, endMs: 1 }, realRides: 0, realWindow: null,
 };
 
 const LIST: NoteObligation[] = [
@@ -17,6 +17,18 @@ const LIST: NoteObligation[] = [
   { ...base, noteId: 'b', driverName: 'Fahrer Drei', outcome: 'simulated', timeContradictory: true, days: ['2026-11-28'] },
   { ...base, noteId: 'c', driverName: 'Fahrer Eins', outcome: 'real_rides', realRides: 3, duty: null, days: ['2026-11-26'], noteType: 'accident' },
   { ...base, noteId: 'd', driverName: 'Fahrer Vier', outcome: 'simulated', days: ['2026-11-25'] },
+  // Real blocks that do not cover the note's window (27.12.2026, part 3): open, with the spans.
+  {
+    ...base, noteId: 'e', driverName: 'Fahrer Fünf', outcome: 'real_rides', realRides: 2, duty: null, days: ['2026-11-28'],
+    realWindow: {
+      count: 2, stop: false,
+      blocks: [
+        { startMs: Date.parse('2026-11-28T06:00:00+01:00'), endMs: Date.parse('2026-11-28T07:00:00+01:00') },
+        { startMs: Date.parse('2026-11-28T13:00:00+01:00'), endMs: Date.parse('2026-11-28T14:00:00+01:00') },
+      ],
+      noteStartMs: Date.parse('2026-11-28T10:00:00+01:00'), noteEndMs: Date.parse('2026-11-28T12:00:00+01:00'),
+    },
+  },
 ];
 
 const result = { noteObligations: LIST } as unknown as FullMonthResult;

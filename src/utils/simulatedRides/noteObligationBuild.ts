@@ -23,8 +23,10 @@ import {
   type NoteObligationCause,
 } from './noteObligations';
 import type { NoteRidesReport } from './noteRides';
+import { operatingDayIn } from './period';
 import type { RealTrip } from './realTrips';
-import { bindingDays, isRejectedNote, type BindingNote, type NoteStop } from './simulationConstraints';
+import { realTripBlocks } from './realTripBlocks';
+import { bindingDays, isRejectedNote, stopsOfNote as noteWindowsOf, type BindingNote, type NoteStop } from './simulationConstraints';
 import type { SimRide, SimShift } from './types';
 
 type NoteSettings = { timeZone: string; operatingDayStartHour: number };
@@ -218,7 +220,8 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
 
   // Only what reaches the book counts (`bookRealTrips`): a declined order does not (point 8).
   const ownDay = env.realTrips.filter(t => t.driverId === driverId && daySet.has(t.operatingDay));
-  const realIds = new Set([...o.linked, ...ownDay].filter(t => t.status !== 'declined').map(t => t.tripId));
+  const realOnes = [...new Map([...o.linked, ...ownDay].filter(t => t.status !== 'declined').map(t => [t.tripId, t] as const)).values()];
+  const realIds = new Set(realOnes.map(t => t.tripId));
   const onlyDeclined = realIds.size === 0 && ownDay.length > 0;
   const typed = env.typedRides.rows.filter(r => r.ride.noteId === note.id);
   const shifts = env.shifts.filter(s => s.driver.id === driverId && daySet.has(s.operatingDay));
@@ -266,5 +269,47 @@ function obligationOf(env: ObligationEnv, o: One): NoteObligation {
     cause: finalCause,
     duty: outcome === 'simulated' || outcome === 'partly' ? duty : null,
     realRides: realIds.size,
+    realWindow: days.length === 1 ? realWindowOf(env, note, driverId, daySet, stop !== null) : null,
+  };
+}
+
+/** The operating days an instant pair touches: 03:00 to 06:00 touches the day before 04:00 and the day after. */
+function daysTouched(env: ObligationEnv, window: { startMs: number; endMs: number }): string[] {
+  const { timeZone, operatingDayStartHour } = env.settings;
+  return [...new Set([window.startMs, window.endMs - 1].map(ms => operatingDayIn(ms, timeZone, operatingDayStartHour)))];
+}
+
+/** The driver's real trips as the time record gets them: cut to the chosen days; `realTripBlocks` itself leaves a declined order out. */
+function bookTripsOf(env: ObligationEnv, driverId: string): RealTrip[] {
+  const { firstDay, lastDay } = env.period;
+  return env.realTrips.filter(t => t.driverId === driverId && t.operatingDay >= firstDay && t.operatingDay <= lastDay);
+}
+
+/**
+ * The note's own window (its clock times, read as its stops are) against the blocks the time record counts
+ * (`realTripBlocks`) on the note's operating day and on the days its window touches. A note dated the 28th at
+ * 03:00 to 06:00 falls on the 27th by its clock, while a ride it links to stands on the 28th: the window is the one
+ * instant pair the note names, whichever day it is filed under.
+ */
+function realWindowOf(
+  env: ObligationEnv,
+  note: StructuredNote,
+  driverId: string,
+  daySet: ReadonlySet<string>,
+  stop: boolean,
+): NoteObligation['realWindow'] {
+  const windows = noteWindowsOf(note as BindingNote, env.settings).filter(w => w.endMs > w.startMs);
+  const window = windows.find(w => daySet.has(w.day)) ?? (windows.length === 1 ? windows[0] : null);
+  if (window === null) return null;
+  const looked = new Set([...daySet, ...daysTouched(env, window)]);
+  const trips = bookTripsOf(env, driverId);
+  const dayOf = new Map(trips.map(t => [t.tripId, t.operatingDay] as const));
+  const blocks = realTripBlocks(trips).blocks.filter(b => b.driverId === driverId && b.tripIds.some(id => looked.has(dayOf.get(id) ?? '')));
+  return {
+    count: blocks.reduce((n, b) => n + b.tripIds.length, 0),
+    blocks: blocks.map(b => ({ startMs: b.startMs, endMs: b.endMs })).sort((a, b) => a.startMs - b.startMs),
+    stop,
+    noteStartMs: window.startMs,
+    noteEndMs: window.endMs,
   };
 }
