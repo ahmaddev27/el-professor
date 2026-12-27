@@ -46,8 +46,8 @@ interface Props {
 }
 
 /**
- * The Kassenbuch for a period, for the tax adviser. A Dialog, not ConfirmDialog: it stays open while it reads and
- * shows why a read failed. One failed read means no document.
+ * The Kassenübersicht of a period, for the tax adviser: one row per week, no driver, no single movement. A Dialog, not
+ * ConfirmDialog: it stays open while it reads and shows why a read failed. One failed read means no document.
  */
 export default function CashBookExportDialog({ companyId, ledgerInScope, onClose }: Props) {
   const { t } = useTranslation();
@@ -106,8 +106,8 @@ export default function CashBookExportDialog({ companyId, ledgerInScope, onClose
 
   return (
     <PeriodExportDialog
-      title={t('cashBook.export.title')}
-      description={t('cashBook.export.description')}
+      title={t('cashBook.export.summaryTitle')}
+      description={t('cashBook.export.summaryDescription')}
       onClose={onClose}
       actions={(
         <ExportButtons disabled={!!problem || !ledgerInScope} makePdf={makePdf} makeExcel={makeExcel} onBusyChange={setBusy} />

@@ -34,6 +34,11 @@ describe('the Arabic dictionary', () => {
     expect(arEntries.filter(([, value]) => ARABIC_INDIC_DIGIT.test(value)).map(([key]) => key)).toEqual([]);
   });
 
+  it('calls Trinkgeld الإكرامية, never by the old word (owner, 27.12.2026)', () => {
+    // Other sessions write Arabic texts too: the old word must not come back through one of them.
+    expect(arEntries.filter(([, value]) => /بقشيش|بخشيش/.test(value)).map(([key]) => key)).toEqual([]);
+  });
+
   // STRICT, and expected to fail until the translations are imported.
   it('covers every German key', () => {
     const missing = Object.keys(deRecord).filter(key => arRecord[key] === undefined);
