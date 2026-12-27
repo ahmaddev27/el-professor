@@ -319,10 +319,15 @@ function notesHeight(pdf: Pdf): number {
   return BOX_PAD + 5 + notesLines(pdf).reduce((a, l) => a + l.length * BOX_LINE + 1.4, 0) + BOX_PAD;
 }
 
+function importedLines(pdf: Pdf, summary: MonthlyHoursSummary): string[] {
+  return summary.importedLines.flatMap(line => wrap(pdf, line, CONTENT_W, 8.5));
+}
+
 function tailHeight(pdf: Pdf, summary: MonthlyHoursSummary): number {
+  const imported = importedLines(pdf, summary).length;
   const lines = notIncludedLines(pdf, summary).length;
   const boxes = Math.max(statuteHeight(pdf), notesHeight(pdf));
-  return (lines > 0 ? lines * 3.8 + 3 : 0) + 4 + boxes;
+  return (imported > 0 ? imported * 3.8 + 3 : 0) + (lines > 0 ? lines * 3.8 + 3 : 0) + 4 + boxes;
 }
 
 function drawStatuteBox(pdf: Pdf, x: number, y: number, h: number): void {
@@ -374,6 +379,12 @@ function drawNotesBox(pdf: Pdf, x: number, y: number, h: number): void {
 
 function drawTail(pdf: Pdf, summary: MonthlyHoursSummary, y0: number): void {
   let y = y0;
+  const imported = importedLines(pdf, summary);
+  if (imported.length > 0) {
+    setFont(pdf, 8.5);
+    imported.forEach((line, n) => pdf.text(line, MARGIN_X, y + 3 + n * 3.8));
+    y += imported.length * 3.8 + 3;
+  }
   const missing = notIncludedLines(pdf, summary);
   if (missing.length > 0) {
     setFont(pdf, 8.5, 'bold');

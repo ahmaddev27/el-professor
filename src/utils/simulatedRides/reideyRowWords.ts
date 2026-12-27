@@ -18,8 +18,9 @@ import { STATUS_WORD } from './bookLeaf';
  *   which the book writes as the null marker.
  *
  * Plate, driver, date, position and both addresses are never read here. A row in the new form, and a row of an
- * imported file (no `uber_trip_uuid`), come back as the same object. Only the old payment word marks the old form:
- * each of the three earlier versions of the writer wrote one on every row, the new one never does.
+ * imported file (no `uber_trip_uuid`), come back as the same object. The old form is marked by the trip's own id
+ * (`uber_trip_uuid`) together with the old payment word: each of the three earlier versions of the writer wrote one
+ * on every row, the new one never does, and a row of an imported file that says `Bargeld` is left alone.
  */
 
 const OLD_STATUS: Readonly<Record<string, string>> = { Abgeschlossen: STATUS_WORD.completed, Storniert: STATUS_WORD.cancelled };

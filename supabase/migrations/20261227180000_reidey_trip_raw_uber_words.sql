@@ -12,9 +12,9 @@
 --   Fahrpreis, Kilometer      a JSON number               the text 12.34
 --   Fahrzeugtyp               the car's model             the product, UberX
 --
--- Every export writes the stored cells verbatim (only the driver changes), so
--- the accountant's sum left out the price of every ride from Reidey. The fix
--- belongs to the writer; no exporter changes.
+-- Every export in the columns of Uber's file writes the stored cells verbatim
+-- (only the driver changes), so the accountant's sum left out the price of
+-- every ride from Reidey. The fix belongs to the writer; no exporter changes.
 --
 -- What this changes
 --   1. app_private.uber_trip_wall_millis(jsonb): a wall time without a fraction
@@ -32,10 +32,15 @@
 -- What it does not touch
 --   - No stored row. The writer stays append-only (ON CONFLICT DO NOTHING), and
 --     a row stored in the old words keeps them; the simulated book reads such a
---     row into this form itself (realBookRows.ts).
+--     row into this form itself (realBookRows.ts). A trip stored in the old
+--     words and sent again counts once as changed_seen, because its stored raw
+--     row is compared with the new words; nothing reads that counter for a
+--     decision.
 --   - source_status copies Fahrtstatus as before, so a new row says
---     abgeschlossen or storniert there, the word an uploaded row has. Every
---     reader of it lowercases first (tripAnalysis/adapter.ts).
+--     abgeschlossen or storniert there, the word an uploaded row has. The trip
+--     analysis lowercases it (tripAnalysis/adapter.ts); the trip list export
+--     (fahrtenbuchExport.ts) copies it as it is, so a new row from Reidey shows
+--     abgeschlossen there, as an uploaded row does.
 --   - Policies, grants and the schema epoch: compatible with the release before
 --     it, which reads either form.
 --

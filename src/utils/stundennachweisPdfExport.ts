@@ -154,6 +154,12 @@ export interface StundennachweisExportData {
    */
   planningNotice?: string;
   /**
+   * Lines naming the days whose times come from real (IMPORTIERT) rides, printed first under
+   * "Notizen / Hinweise" (simulated sheets, brief 27.12.2026). Not printed on a historical document;
+   * a caller that sets none renders exactly as before.
+   */
+  importedDayLines?: string[];
+  /**
    * Whether any ride this document was computed from is simulated. REQUIRED,
    * so that no caller can build a Stundennachweis without deciding: the hours
    * and Lohnart figures come from ride times, and a simulated ride's times are
@@ -603,8 +609,9 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
 
   const isOwnerDriver = !!(data as StundennachweisExportData).isOwnerDriver;
   const ausgleichLines = isHistorical ? [] : ausgleichDisclosureLines(data.ausgleichDisclosure);
+  const importedLines = isHistorical ? [] : ((data as StundennachweisExportData).importedDayLines ?? []);
 
-  if (hasNotes || hasWarnings || hasHistoricalContent || ausgleichLines.length > 0) {
+  if (hasNotes || hasWarnings || hasHistoricalContent || ausgleichLines.length > 0 || importedLines.length > 0) {
 
     if (isHistorical && isOwnerDriver) {
       // ── Inhaber/Ausgleichsfahrer: no payroll targets ───────────────────────
@@ -951,7 +958,7 @@ function _buildDocBody(data: StundennachweisExportData): jsPDF {
 
     } else {
       // ── Normal mode: existing behavior ────────────────────────────────────────
-      const noteLines: string[] = [...ausgleichLines];
+      const noteLines: string[] = [...importedLines, ...ausgleichLines];
 
       for (const n of notes) {
         let dateStr = '';

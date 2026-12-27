@@ -8396,4 +8396,8 @@ export const de = {
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.result.downloadBookHintPlain': 'Eine Tabelle in den 18 Spalten des Uber-Exports. Sie bleibt als SIMULIERT gekennzeichnet (Spalte Kennzeichnung, Hinweis unter den Daten) und wird vom Fahrtenbuch-Import abgelehnt.',
   'simrides.cal.result.downloadBookHintRealRows': 'Zeilen mit IMPORTIERT sind echte, importierte Fahrten und stehen dort unverändert.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.zip.realLeftOut.one':   '1 echte Fahrt zählt in keinem Stundennachweis, weil sie storniert oder abgelehnt ist, keine verwendbaren Zeiten hat oder ihr Fahrer nicht sicher bekannt ist: {names}. Die Monatsübersicht Arbeitsstunden nennt sie mit Tag und Grund.',
+  'simrides.cal.zip.realLeftOut.other': '{count} echte Fahrten zählen in keinem Stundennachweis, weil sie storniert oder abgelehnt sind, keine verwendbaren Zeiten haben oder ihr Fahrer nicht sicher bekannt ist: {names}. Die Monatsübersicht Arbeitsstunden nennt sie mit Tag und Grund.',
 } as const;

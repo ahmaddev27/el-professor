@@ -18,6 +18,7 @@ import { buildMonthReport, type ReportNaming } from './monthWorkbook';
 import { buildSimulatedStundennachweise, type SimulatedSheetSet } from './stundennachweisFromSim';
 import { simulatedFileName } from './marker';
 import { buildMonthlyHoursSummary, type MonthlyHoursSummary } from '../hoursSummary/monthlyHoursSummary';
+import { importedDaysLine } from './realTripBlocks';
 
 export interface ZipDeps {
   /** The export service's call: the complete workbook, or a throw. */
@@ -69,6 +70,8 @@ export function summaryOfSet(
     generatedAt,
     sheets: set.sheets.map(s => s.sheet),
     withheld: set.withheld,
+    importedLines: set.sheets.filter(s => s.importedDays.length > 0).map(s => `${s.driverName}: ${importedDaysLine(s.importedDays)}`),
+    notCounted: set.realLeftOutLines,
     personalnummerByDriverId: context.personalnummerByDriverId,
     provenance: { kind: 'simuliert', shifts: result.month.shifts.length, rides: result.month.rides.length },
   });

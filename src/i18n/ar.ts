@@ -7881,4 +7881,6 @@ export const ar: PartialDictionary = {
   'cashBook.export.hint.running': 'الفترة ما زالت جارية. تتم الطباعة حتى اليوم: {range}.',
   'simrides.cal.result.downloadBookHintPlain': 'جدول واحد بأعمدة تصدير Uber الـ 18. يبقى موسوماً SIMULIERT (عمود الوسم والتنبيه تحت البيانات) وترفضه عملية استيراد دفتر الرحلات (Fahrtenbuch).',
   'simrides.cal.result.downloadBookHintRealRows': 'الصفوف الموسومة IMPORTIERT رحلات حقيقية مستوردة وتبقى في الجدول دون تغيير.',
+  'simrides.cal.zip.realLeftOut.one': 'رحلة حقيقية واحدة لا تُحتسب في أي سجل ساعات عمل (Stundennachweis)، لأنها ملغاة أو مرفوضة، أو بلا أوقات صالحة، أو لأن سائقها غير معروف بيقين: {names}. يذكرها ملخص ساعات العمل الشهري (Monatsübersicht Arbeitsstunden) مع اليوم والسبب.',
+  'simrides.cal.zip.realLeftOut.other': 'رحلات حقيقية عددها {count} لا تُحتسب في أي سجل ساعات عمل (Stundennachweis)، لأنها ملغاة أو مرفوضة، أو بلا أوقات صالحة، أو لأن سائقها غير معروف بيقين: {names}. يذكرها ملخص ساعات العمل الشهري (Monatsübersicht Arbeitsstunden) مع اليوم والسبب.',
 };

@@ -63,6 +63,14 @@ export function formatStamp(ms: number, withMillis: boolean): string {
   return `${base}.${withMillis ? millis : '000'}`;
 }
 
+const MS_PER_MINUTE = 60_000;
+
+/**
+ * The minute a sheet prints, seconds cut off: a real ride from 05:11:45 to 05:22:08 is 05:11 to 05:22 (owner,
+ * 27.12.2026). Europe/Berlin's offset is whole hours, so a UTC minute is a wall minute.
+ */
+export const wholeMinute = (ms: number): number => Math.floor(ms / MS_PER_MINUTE) * MS_PER_MINUTE;
+
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }

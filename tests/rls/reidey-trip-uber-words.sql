@@ -15,8 +15,10 @@
                   no car, and a plate only another company's car carries
     3. stored     a stored trip is never changed: the same trip sent again with
                   other figures leaves its row as it was and counts as changed_seen
-    4. controls   each null of 2 has a case beside it that is not null, and the
-                  first row of 1 differs from what the old words would give
+    4. controls   the same car spelled otherwise still gives its type, so each
+                  null of 2 has a case beside it that is not null; and the old
+                  words and the old text figures are gone from every row of the
+                  day
 
   matrix.sql is unchanged: the migration adds no table, policy or grant, and the
   writer stays a service_role definer (the migration's own self-check).
