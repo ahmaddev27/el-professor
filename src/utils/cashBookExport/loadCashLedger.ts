@@ -1,6 +1,6 @@
 /**
- * The one read of the till for a range of days. The Bargeldbestand page (a month) and the accountant's Kassenbuch
- * export (any range) both call it, so the document carries the page's figures and cannot drift from them.
+ * The one read of the till for a range of days. The Bargeldbestand page (a month) and the tax adviser's
+ * Kassenübersicht (any range) both call it, so the document carries the page's figures and cannot drift from them.
  *
  * It reads `income` (type `bargeld`), `receipts` and `cash_movements`, the names behind the payouts, and builds the
  * ledger entries with the labels it is given. It returns entries in no particular order and does no sum:

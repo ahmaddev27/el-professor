@@ -69,7 +69,7 @@ async function open(ledgerInScope = true): Promise<ReactTestRenderer> {
   return tree;
 }
 
-describe('the Kassenbuch export for the accountant', () => {
+describe('the Kassenübersicht export for the tax adviser', () => {
   beforeEach(() => Object.assign(world, { fake: ledgerClient(MONTH).client, files: [], pdfs: 0, workbooks: 0 }));
 
   it('is off, with the page sentence as its reason, while the payouts are out of scope', async () => {
@@ -77,7 +77,13 @@ describe('the Kassenbuch export for the accountant', () => {
     const [button] = buttonsLabelled(tree, 'cashBook.export.button');
     expect(button.props.disabled).toBe(true);
     expect(button.props.title).toBe('bargeld.ledgerUnavailable');
-    expect(textOf(tree)).not.toContain('cashBook.export.title');
+    expect(textOf(tree)).not.toContain('cashBook.export.summaryTitle');
+  });
+
+  it('says what the file holds: a weekly summary for the tax adviser', async () => {
+    const tree = await open();
+    expect(textOf(tree)).toContain('cashBook.export.summaryTitle');
+    expect(textOf(tree)).toContain('cashBook.export.summaryDescription');
   });
 
   it('draws the PDF and the workbook after a complete read', async () => {
@@ -89,7 +95,7 @@ describe('the Kassenbuch export for the accountant', () => {
     expect(world.pdfs).toBe(1);
     expect(world.workbooks).toBe(1);
     expect(world.files).toHaveLength(1);
-    expect(world.files[0]).toMatch(/^Kassenbuch_.*\.pdf$/);
+    expect(world.files[0]).toMatch(/^Kassenuebersicht_.*\.pdf$/);
   });
 
   it.each(['income', 'receipts', 'cash_movements'])('one failed read of %s gives no document and the page sentence', async table => {

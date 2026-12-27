@@ -1,18 +1,23 @@
 /**
- * The German text of the Kassenbuch export. It is a document a company sends to its tax adviser, so it is German in
- * every UI language and stays out of the dictionaries (closed list in src/i18n/index.ts): the `Art` names, the
- * fallback descriptions of an entry that carries none, the headers and the block under the table live here.
+ * The German text of the Kassenübersicht, the export of the Kassenbuch page. It is a document a company sends to its
+ * tax adviser, so it is German in every UI language and stays out of the dictionaries (closed list in
+ * src/i18n/index.ts): the title, the headers, the block under the table and the fallback descriptions the loader
+ * gives an entry that carries none live here.
  *
- * There is no opening balance and no closing balance on purpose: the app has none (every month starts at zero), so the
- * document says `Saldo des Zeitraums` and claims nothing else.
+ * It is no Kassenbuch: a Kassenbuch lists every movement, this document sums a week to one row and names no person
+ * (owner, 27.12.2026). There is no opening balance and no closing balance on purpose: the app has none (every month
+ * starts at zero), so the document says `Saldo des Zeitraums` and claims nothing else.
  */
-import type { CashLedgerLabels, CashLedgerSource } from '../cashLedger';
+import type { CashLedgerLabels } from '../cashLedger';
+import { PERIOD_HEADER } from '../periodExport/text';
 
-export const CASH_BOOK_TITLE = 'Kassenbuch';
-export const CASH_BOOK_HEADERS = ['Datum', 'Art', 'Fahrer', 'Beschreibung', 'Einnahme', 'Ausgabe'] as const;
+export const CASH_SUMMARY_TITLE = 'Kassenübersicht';
+/** The first part of the file name, written like `Umsatzuebersicht`. */
+export const CASH_SUMMARY_FILE_PREFIX = 'Kassenuebersicht';
+export const CASH_SUMMARY_HEADERS = [PERIOD_HEADER, 'Einnahmen (bar)', 'Ausgaben (bar)'] as const;
 export const CASH_BOOK_SALDO_LABEL = 'Saldo des Zeitraums';
 
-/** The fallback description of an entry whose row carries none. */
+/** The fallback description of an entry whose row carries none; the page's loader needs it, no document prints it. */
 export const CASH_BOOK_LABELS: CashLedgerLabels = {
   bargeldIncome: 'Bareinnahme',
   beleg: 'Beleg',
@@ -24,19 +29,7 @@ export const CASH_BOOK_LABELS: CashLedgerLabels = {
   other: 'Kassenbewegung',
 };
 
-/** The `Art` column: what kind of movement a row is. */
-export const CASH_BOOK_ART: Readonly<Record<CashLedgerSource, string>> = {
-  bargeld_income: 'Bareinnahme',
-  beleg: 'Beleg',
-  gehaltsquittung: 'Gehalt bar',
-  gehaltsquittung_storno: 'Storno Gehalt',
-  salary_payment: 'Gehalt bar',
-  manual_in: 'Einzahlung',
-  manual_out: 'Auszahlung',
-  other: 'Sonstige',
-};
-
-/** The block's lines, in order; a line is printed only when it is not zero. */
+/** The block's lines, in order; a line is printed only when it is not zero. They name kinds, never a person. */
 export const CASH_BOOK_BLOCK_LABELS = {
   bargeld: 'Bareinnahmen',
   belege: 'Belege',

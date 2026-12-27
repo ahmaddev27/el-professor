@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestIssuableDay, latestPreset, monthRange, rangeProblem, stepPreset, weekRange } from './periods';
+import { latestIssuableDay, latestPreset, monthRange, rangeProblem, stepPreset, weekRange, weekSegments } from './periods';
 
 describe('the latest issuable day', () => {
   it('turns over at 06:00 Berlin, eight days back', () => {
@@ -41,5 +41,39 @@ describe('a free range', () => {
     expect(rangeProblem({ start: '2025-12-01', end: '2026-12-02' }, latest)).toBe('too_long');
     expect(rangeProblem({ start: '2026-12-01', end: '2026-12-17' }, latest)).toBe('not_final');
     expect(rangeProblem({ start: '2025-12-16', end: '2026-12-16' }, latest)).toBeNull();
+  });
+});
+
+describe('the weeks of a range', () => {
+  const ends = (start: string, end: string) => weekSegments({ start, end }).map(w => `${w.start}..${w.end}`);
+
+  it('is one segment for one whole week', () => {
+    expect(ends('2026-12-21', '2026-12-27')).toEqual(['2026-12-21..2026-12-27']);
+  });
+
+  it('cuts a month that starts mid-week at both ends', () => {
+    expect(ends('2026-12-01', '2026-12-31')).toEqual([
+      '2026-12-01..2026-12-06', '2026-12-07..2026-12-13', '2026-12-14..2026-12-20',
+      '2026-12-21..2026-12-27', '2026-12-28..2026-12-31',
+    ]);
+  });
+
+  it('is one segment for a range inside one week', () => {
+    expect(ends('2026-12-22', '2026-12-24')).toEqual(['2026-12-22..2026-12-24']);
+  });
+
+  it('keeps a week that runs over New Year whole', () => {
+    expect(ends('2026-12-24', '2027-01-06')).toEqual([
+      '2026-12-24..2026-12-27', '2026-12-28..2027-01-03', '2027-01-04..2027-01-06',
+    ]);
+  });
+
+  it('is one segment for one single day', () => {
+    expect(ends('2026-12-27', '2026-12-27')).toEqual(['2026-12-27..2026-12-27']);
+  });
+
+  it('refuses a reversed or incomplete range', () => {
+    expect(() => weekSegments({ start: '2026-12-02', end: '2026-12-01' })).toThrow(RangeError);
+    expect(() => weekSegments({ start: '', end: '2026-12-01' })).toThrow(RangeError);
   });
 });

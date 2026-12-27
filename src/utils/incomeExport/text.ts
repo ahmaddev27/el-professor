@@ -6,9 +6,11 @@
  * day footnote and the issue date of the footer were taken off on 26.12.2026 by
  * his decision: do not bring them back.
  */
+import { PERIOD_HEADER } from '../periodExport/text';
+
 export const EXPORT_TITLE = 'Umsatzübersicht';
 export const EXPORT_HEADERS = [
-  'Datum (von ... bis ...)',
+  PERIOD_HEADER,
   'Vom Rechnungsbetrag Bar erhalten',
   'Vom Rechnungsbetrag überwiesen',
   'Überwiesene Trinkgelder (Unversteuert)',
