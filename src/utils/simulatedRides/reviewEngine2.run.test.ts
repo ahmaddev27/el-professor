@@ -103,7 +103,7 @@ const mustNote = (id: string, day: string, from: string, to: string, extra: Reco
 });
 const OVER = (day: string) => `${day}`;
 void OVER;
-const shiftsOf = (r: { month: { shifts: { driver: { id: string }; operatingDay: string; startMs: number; plannedEndMs?: number; endMs: number }[] } }, day: string) =>
+const shiftsOf = (r: { month: { shifts: readonly { driver: { id?: unknown }; operatingDay: string; startMs: number; plannedEndMs?: number; endMs: number }[] } }, day: string) =>
   r.month.shifts.filter(s => s.driver.id === ID_A && s.operatingDay === day);
 
 describe('point 2b: the stops of two different cars are both kept clear', () => {
@@ -221,6 +221,33 @@ describe('point 16: a stop that reaches over 04:00 is kept free on the next oper
       if (!r) continue;
       const held = r.month.shifts.filter(s => s.driver.id === ID_A && s.operatingDay === '2026-09-15');
       expect(held.some(s => s.startMs <= at('2026-09-15', '12:00') && at('2026-09-15', '12:20') <= (s.plannedEndMs ?? s.endMs))).toBe(true);
+    }
+  }, 240_000);
+});
+
+/**
+ * Point 18 (review of 26.12.2026, part 5): a long stop of a range note that begins on this day is cut out of the
+ * day's window, as a long stop of a one-day note is. Control: `reaching` back to the stops of other days only
+ * (driverMonthPlan.ts): the duty holds the four hours of the control inside it.
+ */
+describe('point 18: a long stop of a range note is cut out of the window', () => {
+  it('three days, a control 12:00 to 16:00: every part of a duty lies before or after it, 8 seeds', () => {
+    stopsNow.value = null;
+    const days = ['2026-09-08', '2026-09-09', '2026-09-10'];
+    const range = mustNote('n18', days[0], '12:00', '16:00', { end_date: days[2] });
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const out = generateFullMonth(input({ seed, driverNotesMap: new Map([[ID_A, [range]]]) as never }));
+      expect(out.ok, `seed ${seed}`).toBe(true);
+      if (!out.ok) continue;
+      expect(out.result.violations).toEqual([]);
+      for (const d of days) {
+        const from = at(d, '12:00');
+        const to = at(d, '16:00');
+        const across = shiftsOf(out.result, d).filter(s => s.startMs < to && (s.plannedEndMs ?? s.endMs) > from);
+        expect(across.map(s => `${d} ${new Date(s.startMs).toISOString()}`), `seed ${seed}`).toEqual([]);
+        const inside = out.result.month.rides.filter(q => q.driver.id === ID_A && q.startMs !== null && Math.min(q.orderTransmittedMs, q.startMs) < to && (q.endMs as number) > from);
+        expect(inside.length, `${d} seed ${seed}`).toBe(0);
+      }
     }
   }, 240_000);
 });

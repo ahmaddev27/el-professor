@@ -742,10 +742,11 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
       const cross = (): void => {
         const stop = stops[stopIdx++];
         const cursor = standing?.endMs ?? openMs;
+        // Marked before the early return: a stop of zero minutes at the very end of a ride is crossed too (point 17).
+        afterStop = true;
         if (stop.endMs <= cursor) return;
         if (standing) standing = { ...standing, endMs: stop.endMs, hourMs: standing.hourMs ?? standing.endMs };
         else openMs = stop.endMs;
-        afterStop = true;
       };
       while (stopIdx < stops.length && (standing?.endMs ?? openMs) >= stops[stopIdx].startMs) cross();
       ahead = stops[stopIdx];

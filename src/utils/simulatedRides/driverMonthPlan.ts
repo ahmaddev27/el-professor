@@ -790,8 +790,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     // A stop over two hours leaves the day on either side of it; when that leaves less than a
     // shift the window stays whole and the placement reports it (a note never empties its day).
     // A stop that began on another operating day is cut out of this one whatever its length: it is kept free here too (review 26.12.2026, point 16).
-    const reaching = [...(inputs.stopSpans?.entries() ?? [])].filter(([startDay]) => startDay !== w.date)
-      .flatMap(([, list]) => list).filter(x => x.startMs < end && x.endMs > start).map(x => ({ start: x.startMs, end: x.endMs }));
+    // A long stop of this day is read from the stops too, so a range note's long stop is cut out as well (point 18);
+    // `requiredHere` holds one-day notes only, and the join below then only removes doubles.
+    const reaching = [...(inputs.stopSpans?.entries() ?? [])]
+      .flatMap(([startDay, list]) => list.filter(x => startDay !== w.date || x.endMs - x.startMs > LONG_STOP_MINUTES * 60_000))
+      .filter(x => x.startMs < end && x.endMs > start).map(x => ({ start: x.startMs, end: x.endMs }));
     const longStops = [...requiredHere.filter(isLongStop).map(r => ({ start: r.fromMs!, end: r.toMs! })), ...reaching]
       .filter((x, i, all) => all.findIndex(y => y.start === x.start && y.end === x.end) === i);
     if (longStops.length > 0) {
