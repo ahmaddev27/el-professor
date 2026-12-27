@@ -460,7 +460,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.15.0 (18.12.2026): a timed note that does not block (a Blitzer, or a binding note with a time) places the driver's duty so a ride runs at that minute, on the note's car when it names one; a time no duty can hold is a sheet H row and nothing is invented. Tips are whole euros 0-10 per ride, no value twice per driver-day up to 55 euros, the cents a remainder.
 // 4.16.0 (20.12.2026): a driver's daily worked-hours no longer repeat one value. varyDurations now redistributes within each ISO week up to each day's own raw capacity (<= 480), not the week-divided ~411 share that left a capacity-bound seven-day driver no headroom; the 48-hour week and the monthly total stay exact. The Stundennachweis daily duty length therefore varies day to day instead of printing the same two shifts (owner, 20.12.2026).
 // 4.17.0 (26.12.2026): notes in the book: a must-include note names the day it needs worked, a stopping one a ride-free stretch inside the duty; the duty is placed around both.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.17.0';
+// 4.18.0 (27.12.2026): a one-day note that names a window (a start and an end, no stop type) asks its day for the whole window: the day gets the window plus 30 minutes from the driver's other days, the start covers the most minutes of it, and the line says what the duty covered.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.18.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -1174,6 +1175,8 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
         refusals,
         shiftId: `S${nextShift}`,
         anchors: anchors.map(a => a.at),
+        windows: anchors.flatMap(a => (a.endAt === undefined ? [] : [{ startMs: a.at, endMs: a.endAt }])),
+        dayStartMs: day.startMs,
         // A stop is the driver's, not the car's: every stop of the driver and day, whatever car the notes name.
         stops: stopsOf.get(driver.id)?.get(day.day) ?? [],
         keepClear: stopsTouching(stopsOf.get(driver.id), plan.windowStartMs ?? 0, plan.windowEndMs ?? 0),
@@ -1200,7 +1203,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
         const to = Math.max(...placed.parts.map(p => p.plannedEndMs));
         const window = `${clock(from)}-${clock(to)}`;
         for (const anchor of anchors) {
-          if (placed.parts.some(p => p.rides.some(r => rideRunsAt(r, anchor.at)))) continue;
+          if (placed.parts.some(p => anchor.endAt !== undefined ? dutyTouches(p, anchor.at, anchor.endAt) : p.rides.some(r => rideRunsAt(r, anchor.at)))) continue;
           if (anchor.carId !== null && binding) {
             bindingReviews.push({ kind: 'vehicle_bound_time_outside_duty', driverId: driver.id, day: day.day, binding, cause: `${clock(anchor.at)}|${window}` });
           } else {
@@ -1746,6 +1749,11 @@ function noteTimeRows(
       : `Notiz nennt ${clock(r.anchor.at)} Uhr, aber der Fahrer hat an diesem Betriebstag keine simulierte Schicht (${r.cause}) - nichts erfunden, bitte prüfen`));
 }
 
+/** A window note is held by the duty, not by one ride: a part of the duty lies inside the window (27.12.2026). */
+function dutyTouches(part: PlacedPart, fromMs: number, toMs: number): boolean {
+  return part.shift.startMs < toMs && fromMs < part.plannedEndMs;
+}
+
 /** A completed ride that runs over the instant: picked up at or before it, dropped off at or after it. */
 function rideRunsAt(ride: SimRide, atMs: number): boolean {
   return ride.status === 'completed' && ride.startMs !== null && ride.endMs !== null && ride.startMs <= atMs && atMs <= ride.endMs;
@@ -1907,6 +1915,10 @@ interface DriverShiftArgs {
    * steered so a ride runs at the ones it holds. Absent or empty: drawn as before.
    */
   anchors?: readonly number[];
+  /** The windows among those anchors (a note's start and end, 27.12.2026): the start covering most of them is preferred. */
+  windows?: readonly { startMs: number; endMs: number }[];
+  /** When the operating day begins: a duty that begins then holds a window that begins then. */
+  dayStartMs?: number | null;
   /** The driver's must-include stops today (26.12.2026): no ride and no empty drive runs inside one. */
   /** The stops that begin on this operating day: the duty is placed to hold them. */
   stops?: readonly NoteStop[];
@@ -1989,7 +2001,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
     if (earliest > latestStart) return { kind: 'resting' };
     const slots = Math.floor((latestStart - earliest) / QUARTER_MS);
     // Empty without a note's time, and then every draw below is the one it always was.
-    const anchored = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? []);
+    const anchored = anchoredSlots(args.anchors ?? [], earliest, slots, plan.plannedMinutes, ctx.returnToBase === true, args.stops ?? [], args.windows ?? [], args.dayStartMs ?? null);
     let lastProblem: CapacityReason = 'no_vehicle_free';
     let boundCause: BoundCarCause | undefined;
     for (let attempt = 0; attempt < 12; attempt++) {
@@ -2084,6 +2096,12 @@ function dutyParts(startMs: number, minutes: number): { from: number; until: num
  * The quarter hours (counted from `earliest`, 0 to `slots`) whose duty holds the
  * most of the note's times, each with room for a ride to run over it; empty when
  * no start holds any. Draws nothing.
+ *
+ * `windows` (27.12.2026) are the notes among the times that name a start and an end: of the starts that hold the
+ * most, only those whose duty (first begin to last end, a break inside counts) covers the most minutes of the
+ * windows stay, so the list is only ever shorter and the draw from it is the same single draw. A duty that begins
+ * exactly when the operating day begins (`dayStartMs`) holds a window that begins then: no duty has the 15 minutes
+ * before it.
  */
 function anchoredSlots(
   anchors: readonly number[],
@@ -2092,12 +2110,15 @@ function anchoredSlots(
   minutes: number,
   returnToBase: boolean,
   stops: readonly NoteStop[] = [],
+  windows: readonly { startMs: number; endMs: number }[] = [],
+  dayStartMs: number | null = null,
 ): number[] {
   const stopBest = stops.length > 0 ? stopSlots(stops, earliest, slots, minutes, returnToBase) : [];
   if (anchors.length === 0) return stopBest;
   const heldBy = (k: number): number => {
     const parts = dutyParts(earliest + k * QUARTER_MS, minutes);
-    return anchors.filter(at => parts.some(p => p.from + ANCHOR_AFTER_OPEN_MS <= at
+    const opensDay = (at: number, from: number): boolean => at === from && from === dayStartMs && windows.some(w => w.startMs === at);
+    return anchors.filter(at => parts.some(p => (p.from + ANCHOR_AFTER_OPEN_MS <= at || opensDay(at, p.from))
       && at <= p.until - (p.atBase || returnToBase ? ANCHOR_BEFORE_BASE_CLOSE_MS : ANCHOR_BEFORE_CLOSE_MS))).length;
   };
   let best = 0;
@@ -2112,7 +2133,22 @@ function anchoredSlots(
       out.push(k);
     }
   }
+  if (out.length > 0 && windows.length > 0) out = mostWindowCovered(out, windows, earliest, minutes);
   return out.length > 0 || stopBest.length === 0 ? out : stopBest;
+}
+
+/** Of these starts, the ones whose duty (first begin to last end) overlaps the windows for the most minutes. */
+function mostWindowCovered(
+  starts: readonly number[], windows: readonly { startMs: number; endMs: number }[], earliest: number, minutes: number,
+): number[] {
+  const covered = (k: number): number => {
+    const parts = dutyParts(earliest + k * QUARTER_MS, minutes);
+    const from = parts[0].from;
+    const until = parts[parts.length - 1].until;
+    return windows.reduce((n, w) => n + Math.max(0, Math.min(until, w.endMs) - Math.max(from, w.startMs)), 0);
+  };
+  const most = Math.max(...starts.map(covered));
+  return starts.filter(k => covered(k) === most);
 }
 
 /**

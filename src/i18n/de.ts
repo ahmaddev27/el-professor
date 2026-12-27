@@ -8406,4 +8406,8 @@ export const de = {
   'simrides.cal.obligation.realWindow.one': 'An diesem Tag zählt eine echte Fahrt als Arbeitszeit ({spans}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
   'simrides.cal.obligation.realWindow.other': 'An diesem Tag zählen {count} echte Fahrten als Arbeitszeit ({spans}). Die Notiz nennt {noteFrom} bis {noteTo}. Für diesen Fahrer wird an diesem Tag nichts simuliert.',
   'simrides.cal.result.downloadZipAllHintReal': 'Ein ZIP mit dem Fahrtenbuch, so wie der Export-Dienst es liefert, je Fahrer einem Stundennachweis als PDF und einer Seite Monatsübersicht Arbeitsstunden für alle Fahrer. Die Stunden stammen aus den geplanten Diensten und an Tagen mit echten Fahrten aus deren Zeiten, ohne Sätze und ohne Beträge. Jede Seite trägt den Hinweis SIMULIERT.',
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'simrides.cal.obligation.cause.time_partly_met': 'Die Schicht deckt nur einen Teil der Uhrzeit der Notiz ab ({from} bis {to}).',
+  'simrides.cal.obligation.next.time_partly_met': 'Stunden und Arbeitszeitfenster des Fahrers prüfen. Eine simulierte Schicht endet spätestens um 04:00 Uhr.',
 } as const;

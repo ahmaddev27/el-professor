@@ -546,12 +546,43 @@ export function chooseDays(n: number, k: number, groups: readonly (readonly numb
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
+/** A short stop gets this many minutes of ride around it; a note's window, half of it (27.12.2026). */
+const STOP_EXTRA_MINUTES = 60;
+const WINDOW_EXTRA_MINUTES = 30;
+
+/** The length of a one-day note's window (a note that is no stop and names a start and an end), or null. */
+const windowMinutesOf = (r: RequiredDay): number | null =>
+  !r.stop && r.fromMs !== null && r.toMs !== null && r.toMs > r.fromMs ? Math.ceil((r.toMs - r.fromMs) / 60_000) : null;
+
+/**
+ * Raise `out[j]` to `target` minutes with minutes taken from the other days that can spare them (never below the
+ * floor, never from a day in `keep`, largest spare first). The sum of `out` never changes; what cannot be found
+ * stays missing. With `weekKeys` a donor of another week gives only what the week of `j` still has under the week
+ * cap: a day above its own share (`varyDurations` may put it there) must not push its week over 2880 minutes.
+ */
+function takeFromDonors(
+  out: number[], j: number, target: number, dates: readonly string[], keep: ReadonlySet<string>, weekKeys?: readonly string[],
+): void {
+  let need = target - out[j];
+  const room = (): number => (weekKeys ? MAX_WEEK_WORK_MINUTES - out.reduce((n, m, i) => n + (weekKeys[i] === weekKeys[j] ? m : 0), 0) : Infinity);
+  const donors = out.map((m, i) => ({ i, spare: m - MIN_DAY_MINUTES })).filter(d => d.spare > 0 && !keep.has(dates[d.i])).sort((a, b) => b.spare - a.spare || a.i - b.i);
+  for (const d of donors) {
+    if (need <= 0) break;
+    const sameWeek = weekKeys?.[d.i] === weekKeys?.[j];
+    const take = Math.min(d.spare, need, sameWeek ? Infinity : Math.max(0, room()));
+    out[d.i] -= take; out[j] += take; need -= take;
+  }
+}
+
 /**
  * A day holding a short must-include stop needs room for the stop and about 30
  * minutes of ride on each side. Give such a day more of the same month total,
  * taken from the other worked days that can spare it (never below the floor,
  * never above the day's own cap). What cannot be found stays as it was: the
  * placement then reports the note as partly met. The month's minutes never change.
+ *
+ * A one-day note that names a window (no stop, a start and an end) gets the window plus 30 minutes the same way
+ * (27.12.2026); `weekKeys` keeps that raise inside the week cap, and the stops' raise is left as it was.
  *
  * A note over several days repeats its stop on each of them: the first chosen day
  * of its days with a short stop of its own beginning on it and lying inside that day's
@@ -561,14 +592,15 @@ const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 export function raiseStopDays(
   minutes: readonly number[], dates: readonly string[], caps: readonly number[], required: readonly RequiredDay[],
   stopsInWindow?: ReadonlyMap<string, readonly { startMs: number; endMs: number; noteId?: string }[]>,
+  weekKeys?: readonly string[],
 ): number[] {
   const out = [...minutes];
   const keep = new Set(required.filter(r => r.days.length === 1 && isOneDay(r)).map(r => r.days[0]));
-  const raises: { j: number; stopMinutes: number }[] = [];
+  const raises: { j: number; wanted: number; weekKeys?: readonly string[] }[] = [];
   for (const r of required) {
     if (!r.stop || isLongStop(r) || r.fromMs === null || r.toMs === null || r.days.length !== 1 || !isOneDay(r)) continue;
     const j = dates.indexOf(r.days[0]);
-    if (j >= 0) raises.push({ j, stopMinutes: Math.ceil((r.toMs - r.fromMs) / 60_000) });
+    if (j >= 0) raises.push({ j, wanted: Math.ceil((r.toMs - r.fromMs) / 60_000) + STOP_EXTRA_MINUTES });
   }
   for (const r of required) {
     if (isOneDay(r)) continue;
@@ -576,17 +608,14 @@ export function raiseStopDays(
     const j = dates.findIndex(d => r.days.includes(d) && own(d).length > 0);
     if (j < 0) continue;
     keep.add(dates[j]);
-    raises.push({ j, stopMinutes: Math.max(...own(dates[j]).map(x => Math.ceil((x.endMs - x.startMs) / 60_000))) });
+    raises.push({ j, wanted: Math.max(...own(dates[j]).map(x => Math.ceil((x.endMs - x.startMs) / 60_000))) + STOP_EXTRA_MINUTES });
   }
-  for (const { j, stopMinutes } of raises) {
-    let need = Math.min(stopMinutes + 60, caps[j]) - out[j];
-    const donors = out.map((m, i) => ({ i, spare: m - MIN_DAY_MINUTES })).filter(d => d.spare > 0 && !keep.has(dates[d.i])).sort((a, b) => b.spare - a.spare || a.i - b.i);
-    for (const d of donors) {
-      if (need <= 0) break;
-      const take = Math.min(d.spare, need);
-      out[d.i] -= take; out[j] += take; need -= take;
-    }
+  for (const r of required) {
+    const window = windowMinutesOf(r);
+    const j = window === null || r.days.length !== 1 || !isOneDay(r) ? -1 : dates.indexOf(r.days[0]);
+    if (j >= 0) raises.push({ j, wanted: window! + WINDOW_EXTRA_MINUTES, weekKeys });
   }
+  for (const r of raises) takeFromDonors(out, r.j, Math.min(r.wanted, caps[r.j]), dates, keep, r.weekKeys);
   return out;
 }
 
@@ -909,7 +938,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const shortStopsInWindow = new Map(chosen.map(k2 => open[k2].d).map(d => [d.date, (inputs.stopSpans?.get(d.date) ?? []).filter(x =>
     x.endMs - x.startMs <= LONG_STOP_MINUTES * 60_000 && d.windowStartMs !== null && d.windowEndMs !== null
     && x.startMs >= d.windowStartMs && x.endMs <= d.windowEndMs)]));
-  minutes = raiseStopDays(minutes, chosen.map(k2 => open[k2].d.date), chosen.map(k2 => caps[k2]), required, shortStopsInWindow);
+  minutes = raiseStopDays(minutes, chosen.map(k2 => open[k2].d.date), chosen.map(k2 => caps[k2]), required, shortStopsInWindow, chosen.map(k2 => isoWeekStart(open[k2].d.date)));
   const plannedByIndex = new Map(chosen.map((k2, j) => [open[k2].i, minutes[j]]));
   const plannedDays = days.map((d, i) => {
     if (d.status !== 'planned') return d;

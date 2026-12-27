@@ -4,7 +4,7 @@ import type { StructuredNote } from '../monatsplanungPhase3';
 import { verificationOf, type NoteProvenance } from '../noteProvenance';
 import { wallTimeToInstant } from '../fahrtenbuchImportParser';
 import { noteClockWindow } from '../noteClockWindow';
-import { operatingDayIn } from './period';
+import { operatingDayIn, operatingDayStartIn } from './period';
 import type { SimulationTenantSettings } from './tenantSettings';
 
 /**
@@ -316,6 +316,8 @@ export interface NoteTimeAnchor {
   /** The instant the note names: its ride start, else its start time on a one-day note. */
   at: number;
   noteId: string;
+  /** A note that names a window (`noteDutyWindow`): where it ends, cut at the operating day's end. Absent: an instant. */
+  endAt?: number;
   /** The run's car the note names, or null for a note with no car (a Blitzer that names none rides any vehicle). */
   carId: string | null;
   plate: string | null;
@@ -350,13 +352,31 @@ export function noteTimeAnchors(
       if (days.length !== 1) continue;
       const { day, at } = days[0];
       if (at === null || day < period.firstDay || day > period.lastDay) continue;
+      const window = noteDutyWindow(note, settings);
+      const endAt = window?.day === day && window.startMs === at ? { endAt: window.endMs } : {};
       const perDay = out.get(driverId) ?? new Map<string, NoteTimeAnchor[]>();
-      perDay.set(day, [...(perDay.get(day) ?? []), { at, noteId: note.id, carId: note.car_id ?? null, plate }]);
+      perDay.set(day, [...(perDay.get(day) ?? []), { at, ...endAt, noteId: note.id, carId: note.car_id ?? null, plate }]);
       out.set(driverId, perDay);
     }
   }
   for (const perDay of out.values()) for (const list of perDay.values()) list.sort((a, b) => a.at - b.at || a.noteId.localeCompare(b.noteId));
   return out;
+}
+
+/**
+ * The window a one-day note names, for a duty to cover (27.12.2026): its own clock start and end, cut where its
+ * operating day ends (the next day's cut hour), filed under the operating day of its start. Null for a stopping
+ * note (those are stops), a note with a ride start, a range, a contradictory or unreadable time, and a note whose
+ * end is not after its start: that one stays an instant.
+ */
+export function noteDutyWindow(note: BindingNote, settings: BindingSettings): { day: string; startMs: number; endMs: number } | null {
+  if (hasStoppingShape(note) || note.ride_start_at) return null;
+  const found = stopsOfNote(note, settings);
+  if (found.length !== 1 || found[0].endMs <= found[0].startMs) return null;
+  const { day, startMs } = found[0];
+  const next = operatingDayStartIn(addDays(day, 1), settings.timeZone, settings.operatingDayStartHour);
+  const endMs = next.kind === 'ok' ? Math.min(found[0].endMs, next.ms) : found[0].endMs;
+  return endMs > startMs ? { day, startMs, endMs } : null;
 }
 
 /** A must-include stopping note's time in one driver's day: no ride runs inside it, the day stays in the plan. */
