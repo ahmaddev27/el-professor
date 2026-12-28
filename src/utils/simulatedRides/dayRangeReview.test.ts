@@ -12,6 +12,7 @@ import { isoWeekStart, MAX_WEEK_WORK_MINUTES } from './driverMonthPlan';
 import { weekOfDay, type DayRange } from './period';
 import type { GeoPoint, PoolAddress } from './types';
 import { syntheticPool } from '../../test-utils/syntheticPool';
+import { shiftsIntoRealTripRest } from '../../test-utils/realTripRest';
 
 /**
  * 24.12.2026: the review of the day range. Invented data throughout.
@@ -186,10 +187,13 @@ describe('8: the controls of the first range tests', () => {
   const daysOfAlpha = (r: FullMonthResult) => r.month.shifts.filter(s => s.driver.id === ALPHA && s.operatingDay === day);
   const heavy = DRIVERS.map(d => ({ ...d, planning_min_salary: 3000, planning_max_salary: 3000 }));
 
-  it('without the real trip the same run plans that driver on that day', () => {
+  it('without the real trip the same run plans that driver over the trip and its rest', () => {
     const realTrips = readRealTrips({ year: 2026, month: 9, rows: [tripRow], drivers: [ALPHA_REF], timeZone: 'Europe/Berlin', operatingDayStartHour: 0 });
-    expect(daysOfAlpha(run({ range: HALF, drivers: heavy }))).not.toEqual([]);
-    expect(daysOfAlpha(run({ range: HALF, drivers: heavy, realTrips }))).toEqual([]);
+    // The day may be simulated around the trip (28.12.2026): what the trip takes is its time and the driver's rest.
+    expect(shiftsIntoRealTripRest(run({ range: HALF, drivers: heavy }), ALPHA, realTrips.trips)).not.toEqual([]);
+    const withTrip = run({ range: HALF, drivers: heavy, realTrips });
+    expect(daysOfAlpha(withTrip)).not.toEqual([]);
+    expect(shiftsIntoRealTripRest(withTrip, ALPHA)).toEqual([]);
   });
 
   it('counts the edge week over its chosen days alone', () => {
