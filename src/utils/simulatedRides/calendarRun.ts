@@ -13,7 +13,8 @@ import type { ShareSetting } from './monthlyRate';
 import type { NoteRide } from './noteRides';
 import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
 import { resolveSettings } from './tenantSettings';
-import type { TravelModel } from './travelModel';
+import { pointOfAddress, type AddressPoints } from './fixedPlaces';
+import type { FixedRidePoints, TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
 import { hasRangeIncome, type UberMonthImport } from './uberImport';
 import { readUnavailability, type VehicleUnavailabilityRow } from './vehicleAvailability';
@@ -75,6 +76,22 @@ export interface CalendarSourcing {
   estimate: boolean;
   /** True when every address of the city's pool was drawn: routing more would add none. */
   poolDrawnInFull?: boolean;
+  /** The located places of the fixed rides' addresses (28.12.2026); `travel` then holds their drives. */
+  addressPoints?: AddressPoints;
+}
+
+/** The address texts of the month's fixed rides that the screen asks the locator for (28.12.2026). */
+export function fixedRideTexts(events: Pick<CalendarEvents, 'noteRides'>): string[] {
+  return (events.noteRides ?? []).flatMap(r => [r.fromAddress, r.toAddress]);
+}
+
+/** The fixed rides whose two addresses were both located: what their drives are routed for. */
+export function locatedFixedRides(events: Pick<CalendarEvents, 'noteRides'>, points: AddressPoints): FixedRidePoints[] {
+  return (events.noteRides ?? []).flatMap(r => {
+    const pickup = pointOfAddress(points, r.fromAddress);
+    const dropoff = pointOfAddress(points, r.toAddress);
+    return pickup && dropoff ? [{ pickup, dropoff }] : [];
+  });
 }
 
 export interface CalendarRunArgs {
@@ -215,5 +232,7 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     settingsSource: a.settingsSource ?? 'company_settings',
     settings: a.form.settings, options: a.form.options, shiftsPerVehicleDay: a.form.shiftsPerVehicleDay,
     travel: a.sourcing.travel, routing: a.sourcing.provenance ?? undefined, tenantId: a.tenantId,
+    // Left out when nothing was located, so such a month is the input it always was.
+    ...(a.sourcing.addressPoints && a.sourcing.addressPoints.size > 0 ? { addressPoints: a.sourcing.addressPoints } : {}),
   };
 }

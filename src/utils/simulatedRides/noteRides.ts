@@ -1,13 +1,15 @@
 import type { StructuredNote } from '../monatsplanungPhase3';
-import { fareFor, orderTimes, runShift, type Context, type PlannedShift } from './generator';
+import { fareFor, orderTimes, returnDrive, runShift, travelOf, type Context, type FixedRidePlaces, type PlannedShift } from './generator';
+import { pointOfAddress, type AddressPoints } from './fixedPlaces';
 import {
   BREAK_MINUTES, isoWeekStart, MAX_DAY_WORK_MINUTES, MAX_PART_MINUTES, MAX_WEEK_WORK_MINUTES, type DriverDayPlan,
 } from './driverMonthPlan';
 import { operatingDayIn, type PeriodDay } from './period';
-import { pickupDriveSeconds } from './repositioning';
+import { emptyDriveSeconds, pickupDriveSeconds } from './repositioning';
 import { noteVerdict, stopRunInto, vehicleVerdict } from './simulationConstraints';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
-import type { SimDriver, SimRide, SimShift, SimVehicle } from './types';
+import { localHour } from './time';
+import type { GeoPoint, PoolAddress, SimDriver, SimRide, SimShift, SimVehicle } from './types';
 
 /**
  * A ride the office typed on a driver note (`driver_note_rides`), as the loader
@@ -71,12 +73,16 @@ export interface NoteRideRow {
   reason: NoteRideNotPlacedReason | null;
   driverName: string;
   plate: string;
+  /** Present when both addresses were located: the ride is driven to and from (28.12.2026); absent, it stands at the base anchor. */
+  located?: true;
 }
 
 export interface NoteRidesReport {
   seen: number;
   placed: number;
   notPlaced: number;
+  /** How many rides had both addresses located; absent when none had, so such a month is the month it was. */
+  located?: number;
   rows: NoteRideRow[];
 }
 
@@ -109,7 +115,40 @@ export interface NoteRideEnv {
   dayPlan: (driverId: string, day: string) => DriverDayPlan | undefined;
   /** A context on its own random stream: the base stream is never drawn from here. */
   ctx: Context;
+  /**
+   * The located points of the typed addresses, by address text (28.12.2026). A ride whose two addresses are
+   * both located, with a route from the base to its pickup and from its drop-off home, is driven to and from;
+   * any other ride stands at the base anchor, as before. Absent: every ride stands at the base anchor.
+   */
+  addressPoints?: AddressPoints;
 }
+
+/**
+ * A typed ride's located places and the two drives its duty is laid out with: from the base to its pickup
+ * (with a pickup's margin) and from its drop-off home (with an empty drive's margin), each asked at the
+ * ride's own hour, as the read-back asks it.
+ */
+export interface TypedPlaces extends FixedRidePlaces { leadMs: number; homeMs: number }
+
+function placesOf(ride: NoteRide, env: NoteRideEnv): TypedPlaces | null {
+  const from = pointOfAddress(env.addressPoints, ride.fromAddress);
+  const to = pointOfAddress(env.addressPoints, ride.toAddress);
+  if (!from || !to) return null;
+  const travel = travelOf(env.ctx);
+  const pickup: PoolAddress = { label: ride.fromAddress, lat: from.lat, lon: from.lon };
+  const dropoff: PoolAddress = { label: ride.toAddress, lat: to.lat, lon: to.lon };
+  const lead = travel.drive(env.ctx.base, pickup, localHour(ride.startMs));
+  const home = returnDrive(travel, env.ctx.base, dropoff, ride.endMs);
+  if (!lead || !home) return null;
+  return {
+    pickup, dropoff, startMs: ride.startMs, endMs: ride.endMs,
+    leadMs: pickupDriveSeconds(lead.seconds, env.ctx.opts) * 1000,
+    homeMs: emptyDriveSeconds(home.seconds, env.ctx.opts) * 1000,
+  };
+}
+
+/** The environment with every ride's places worked out once. */
+interface PlacedEnv extends NoteRideEnv { located: ReadonlyMap<string, TypedPlaces | null> }
 
 /** One placed duty: its shifts (one part, or two around the break) and every ride in them. */
 export interface NoteDuty {
@@ -136,26 +175,40 @@ interface Layout {
 
 type LayoutResult = { ok: true; layout: Layout } | { ok: false; reason: 'day_cap_exceeded' | 'break_impossible' };
 
+/** The drives around one typed ride a duty is laid out with: from the base before it, and home after it. */
+export interface RideDrives { leadMs: number; homeMs: number }
+
 /**
  * One driver-day's typed rides (time order) as a duty: one part up to 360
  * minutes, else two parts around the 30-minute break, which sits in a gap
  * between two typed rides and never inside one. Work is the span less the break.
+ *
+ * A ride at the base anchor is opened `leadMs` before it and needs no drive home.
+ * One with located places (`drives`, 28.12.2026) is opened its own drive from the
+ * base before it, and a break after it starts when the car is home; with
+ * `returnHome` (the company's rule) the duty's end waits for the car too.
  */
-export function layoutDuty(rides: readonly NoteRide[], leadMs: number): LayoutResult {
-  const startMs = rides[0].startMs - leadMs;
-  const endMs = rides[rides.length - 1].endMs;
+export function layoutDuty(
+  rides: readonly NoteRide[], leadMs: number, drives?: (ride: NoteRide) => RideDrives | null, returnHome = false,
+): LayoutResult {
+  const lead = (r: NoteRide): number => drives?.(r)?.leadMs ?? leadMs;
+  const home = (r: NoteRide): number => drives?.(r)?.homeMs ?? 0;
+  const last = rides[rides.length - 1];
+  const startMs = rides[0].startMs - lead(rides[0]);
+  const endMs = last.endMs + (returnHome ? home(last) : 0);
   const span = (endMs - startMs) / MINUTE;
   if (span <= MAX_PART_MINUTES) return { ok: true, layout: { startMs, endMs, breakAt: null, workMinutes: span } };
   const fits = (i: number): boolean => {
-    const breakStart = rides[i].endMs;
+    const breakStart = rides[i].endMs + home(rides[i]);
     const breakEnd = breakStart + BREAK_MINUTES * MINUTE;
-    return breakEnd + leadMs <= rides[i + 1].startMs
+    return breakEnd + lead(rides[i + 1]) <= rides[i + 1].startMs
       && (breakStart - startMs) / MINUTE <= MAX_PART_MINUTES && (endMs - breakEnd) / MINUTE <= MAX_PART_MINUTES;
   };
   if (span - BREAK_MINUTES > MAX_DAY_WORK_MINUTES) return { ok: false, reason: 'day_cap_exceeded' };
   for (let i = 0; i < rides.length - 1; i++) {
     if (fits(i)) {
-      const breakAt = { startMs: rides[i].endMs, endMs: rides[i].endMs + BREAK_MINUTES * MINUTE };
+      const breakStart = rides[i].endMs + home(rides[i]);
+      const breakAt = { startMs: breakStart, endMs: breakStart + BREAK_MINUTES * MINUTE };
       return { ok: true, layout: { startMs, endMs, breakAt, workMinutes: span - BREAK_MINUTES } };
     }
   }
@@ -236,8 +289,10 @@ function classify(rides: readonly NoteRide[], env: NoteRideEnv): Tally {
  * reserved vehicle window. Groups are taken in day and driver order, so the plan
  * never depends on the order the rides were read in.
  */
-function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv): void {
+function planGroups(t: Tally & { groups?: Map<string, Group> }, env: PlacedEnv): void {
   const lead = pickupDriveSeconds(0, env.ctx.opts) * 1000;
+  const drives = (r: NoteRide): RideDrives | null => env.located.get(r.id) ?? null;
+  const returnHome = env.ctx.returnToBase === true;
   const restMs = env.ctx.opts.minDriverRestMinutes * MINUTE;
   const reserved = new Map<string, Busy[]>();
   const lastEnd = new Map<string, number>();
@@ -247,7 +302,7 @@ function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv
     const weekKey = `${group.driverId}|${isoWeekStart(group.day)}`;
     const accepted: NoteRide[] = [];
     for (const ride of group.rides) {
-      const trial = layoutDuty([...accepted, ride], lead);
+      const trial = layoutDuty([...accepted, ride], lead, drives, returnHome);
       if (!trial.ok) { t.reasons.set(ride.id, trial.reason); continue; }
       // The whole duty, gaps between the rides included, must stay clear of every OTHER blocking note.
       if (noteVerdict(group.driverId, trial.layout.startMs, trial.layout.endMs, foreign).blocking) { t.reasons.set(ride.id, 'blocked_by_other_note'); continue; }
@@ -255,7 +310,7 @@ function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv
       accepted.push(ride);
     }
     if (accepted.length === 0) continue;
-    const layout = (layoutDuty(accepted, lead) as { ok: true; layout: Layout }).layout;
+    const layout = (layoutDuty(accepted, lead, drives, returnHome) as { ok: true; layout: Layout }).layout;
     // The rest is measured duty end to duty start, so a typed duty after another is refused here, never let through.
     const previous = lastEnd.get(group.driverId);
     if (previous !== undefined && layout.startMs - previous < restMs) {
@@ -278,8 +333,12 @@ function planGroups(t: Tally & { groups?: Map<string, Group> }, env: NoteRideEnv
   }
 }
 
-/** The ride exactly as typed. Only the fare, the payment and the order's clock come from the simulator, and from its own stream. */
-function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver: SimDriver, ctx: Context, partStartMs: number): SimRide {
+/**
+ * The ride exactly as typed. Only the fare, the payment and the order's clock come from the simulator, and from its own
+ * stream. Its places are the located points of its addresses when it has them (28.12.2026), and the car is then where its
+ * pickup is when the order comes; otherwise both are the base anchor, as before.
+ */
+function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver: SimDriver, ctx: Context, partStartMs: number, places: TypedPlaces | null): SimRide {
   const { rng } = ctx;
   const seconds = (ride.endMs - ride.startMs) / 1000;
   // The order is transmitted inside the duty (an ordinary first ride's order never precedes its shift): the
@@ -287,6 +346,7 @@ function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver:
   const leadSeconds = Math.min(rng.int(60, 300), Math.max(0, Math.floor((ride.startMs - partStartMs) / 1000)));
   const transmitMs = ride.startMs - leadSeconds * 1000;
   const anchor = (label: string) => ({ label, lat: ctx.base.lat, lon: ctx.base.lon });
+  const position: GeoPoint = places ? { lat: places.pickup.lat, lon: places.pickup.lon } : { lat: ctx.base.lat, lon: ctx.base.lon };
   return {
     shiftId,
     vehicle,
@@ -295,9 +355,9 @@ function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver:
     ...orderTimes(ctx, transmitMs, ride.startMs),
     startMs: ride.startMs,
     endMs: ride.endMs,
-    vehiclePosition: { lat: ctx.base.lat, lon: ctx.base.lon },
-    pickup: anchor(ride.fromAddress),
-    dropoff: anchor(ride.toAddress),
+    vehiclePosition: position,
+    pickup: places ? places.pickup : anchor(ride.fromAddress),
+    dropoff: places ? places.dropoff : anchor(ride.toAddress),
     fare: fareFor(rng, ride.km, seconds, ctx.fareTariff),
     tip: 0,
     km: ride.km,
@@ -378,10 +438,20 @@ function extendPlans(t: Tally, env: NoteRideEnv): void {
   });
 }
 
-/** Simulated neighbours between fixed points: ordinary shifts, each ending at the base because the typed ride starts there. */
-function fill(env: NoteRideEnv, vehicle: NoteVehicle, day: string, from: number, to: number, endAtBase: boolean, owner: { shiftId: string; driver: SimDriver }): { rides: SimRide[]; endMs: number } {
+/** Where a stretch between fixed points must leave the car: at the base, at a located typed ride's pickup, or anywhere. */
+type FillEnd = { endAtBase: true } | { endAt: PoolAddress } | Record<string, never>;
+
+/**
+ * Simulated neighbours between fixed points: ordinary shifts. One before a typed ride at the base anchor ends at the
+ * base; one before a located typed ride ends where the car reaches its pickup in time, and one after a located typed
+ * ride opens at its drop-off (28.12.2026).
+ */
+function fill(
+  env: NoteRideEnv, vehicle: NoteVehicle, day: string, from: number, to: number, end: FillEnd,
+  after: FixedRidePlaces | null, owner: { shiftId: string; driver: SimDriver },
+): { rides: SimRide[]; endMs: number } {
   if (to - from < 20 * MINUTE) return { rides: [], endMs: from };
-  const plan: PlannedShift = { vehicle, startMs: from, plannedEndMs: to, operatingDay: day, ...(endAtBase ? { endAtBase: true } : {}) };
+  const plan: PlannedShift = { vehicle, startMs: from, plannedEndMs: to, operatingDay: day, ...end, ...(after ? { after } : {}) };
   const run = runShift(env.ctx, plan, { shiftId: owner.shiftId, vehicle, driver: owner.driver });
   return run ? { rides: run.rides, endMs: run.endMs } : { rides: [], endMs: from };
 }
@@ -398,24 +468,30 @@ function partsOf(planned: Planned, layout: Layout, id: string): PartSpec[] {
   ];
 }
 
-function buildPart(env: NoteRideEnv, planned: Planned, spec: PartSpec, driver: SimDriver, last: boolean): { rides: SimRide[]; endMs: number } {
+function buildPart(env: PlacedEnv, planned: Planned, spec: PartSpec, driver: SimDriver, last: boolean): { rides: SimRide[]; endMs: number } {
   const { vehicle, group } = planned;
   const rides: SimRide[] = [];
   let cursor = spec.startMs;
   let endMs = spec.startMs;
+  // The located typed ride the car has just left, or null: at the duty's start, and after a ride at the base anchor, it is at the base.
+  let after: TypedPlaces | null = null;
   const owner = { shiftId: spec.id, driver };
   for (const typed of spec.typed) {
-    const head = fill(env, vehicle, group.day, cursor, typed.startMs, true, owner);
-    rides.push(...head.rides, typedRide(typed, spec.id, vehicle, driver, env.ctx, spec.startMs));
+    const places = env.located.get(typed.id) ?? null;
+    const head = fill(env, vehicle, group.day, cursor, typed.startMs, places ? { endAt: places.pickup } : { endAtBase: true }, after, owner);
+    rides.push(...head.rides, typedRide(typed, spec.id, vehicle, driver, env.ctx, spec.startMs, places));
     cursor = typed.endMs;
     endMs = typed.endMs;
+    after = places;
   }
-  const tail = fill(env, vehicle, group.day, cursor, spec.endMs, !last, owner);
+  const tail = fill(env, vehicle, group.day, cursor, spec.endMs, last ? {} : { endAtBase: true }, after, owner);
   rides.push(...tail.rides);
-  return { rides, endMs: Math.max(endMs, tail.endMs) };
+  // A part that must end at the base and ends with a located typed ride lasts until the car is home (the layout holds that drive).
+  const home = tail.rides.length === 0 && after && (!last || env.ctx.returnToBase === true) ? after.homeMs : 0;
+  return { rides, endMs: Math.max(endMs + home, tail.endMs) };
 }
 
-function buildDuty(env: NoteRideEnv, planned: Planned, id: string): NoteDuty {
+function buildDuty(env: PlacedEnv, planned: Planned, id: string): NoteDuty {
   const { group, vehicle } = planned;
   const driver = env.drivers.find(d => d.id === group.driverId) as SimDriver;
   const { layout } = planned;
@@ -442,18 +518,21 @@ function buildDuty(env: NoteRideEnv, planned: Planned, id: string): NoteDuty {
  */
 export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): { duties: NoteDuty[]; report: NoteRidesReport } {
   if (rides.length === 0) return { duties: [], report: noNoteRides() };
-  const t = classify(rides, env);
-  planGroups(t, env);
-  extendPlans(t, env);
-  const duties = t.plans.map((planned, i) => buildDuty(env, planned, `N${i + 1}`));
+  const withPlaces: PlacedEnv = { ...env, located: new Map(rides.map(r => [r.id, placesOf(r, env)])) };
+  const t = classify(rides, withPlaces);
+  planGroups(t, withPlaces);
+  extendPlans(t, withPlaces);
+  const duties = t.plans.map((planned, i) => buildDuty(withPlaces, planned, `N${i + 1}`));
   const rows = [...rides].sort(compareRides).map((ride): NoteRideRow => {
     const reason = t.reasons.get(ride.id) ?? null;
     const vehicle = env.vehicles.find(v => v.id === ride.carId);
     return {
       ride, day: t.days.get(ride.id) ?? null, placed: reason === null, reason,
       driverName: env.drivers.find(d => d.id === ride.driverId)?.name ?? '', plate: vehicle?.plate ?? '',
+      ...(withPlaces.located.get(ride.id) ? { located: true as const } : {}),
     };
   });
   const placed = rows.filter(r => r.placed).length;
-  return { duties, report: { seen: rows.length, placed, notPlaced: rows.length - placed, rows } };
+  const located = rows.filter(r => r.located).length;
+  return { duties, report: { seen: rows.length, placed, notPlaced: rows.length - placed, ...(located > 0 ? { located } : {}), rows } };
 }

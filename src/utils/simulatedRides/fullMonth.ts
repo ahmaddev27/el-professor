@@ -29,6 +29,7 @@ import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange
 import type { BoundCarCause, NoteObligation } from './noteObligations';
 import { buildNoteObligations, buildRequiredDays, isMustNote } from './noteObligationBuild';
 import { noteClockWindow } from '../noteClockWindow';
+import type { AddressPoints } from './fixedPlaces';
 import { NOTE_RIDE_REASON_TEXT, notesWithout, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
 import { fnv1a, fnv1a32 } from './hash';
 import { createRng } from './rng';
@@ -261,6 +262,12 @@ export interface FullMonthInput {
    */
   noteRides?: readonly NoteRide[];
   /**
+   * The located points of the fixed rides' addresses (typed rides and real trips), by address text
+   * (`fixedPlaces.addressKey`), as the browser's geocoding pass found them (28.12.2026). Their legs to
+   * and from the routed pool must be in `travel`. Absent: every typed ride stands at the base anchor.
+   */
+  addressPoints?: AddressPoints;
+  /**
    * The company's live links of must-include notes (`driver_note_trips`,
    * `removed_at is null`): note id to the trip ids it links. A linked trip in
    * `realTrips` decides the note's operating day (noteObligations.ts).
@@ -420,7 +427,7 @@ export interface Provenance {
    */
   vehicleBindings: { seen: number; honoured: number; notHonoured: number };
   /** Present only when the month had typed rides: how many, and how many were placed. */
-  noteRides?: { seen: number; placed: number; notPlaced: number };
+  noteRides?: { seen: number; placed: number; notPlaced: number; located?: number };
   /** Plates whose Fahrzeugtyp column is the word `Mietwagen` because the car records no type. */
   vehiclesWithoutType: string[];
   /**
@@ -1016,6 +1023,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     vehicleGapMs: opts.minVehicleGapMinutes * 60_000,
     dayPlan: (driverId, day) => dayPlanOf.get(`${driverId}|${day}`),
     ctx: noteCtx,
+    ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}),
   });
   const noteDutiesOn = new Map<string, typeof noteMonth.duties>();
   const driverReal = typedRides.length > 0 ? new Map(realHeld.byDriver) : realHeld.byDriver;
@@ -1421,7 +1429,11 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     studyMode: studyModeProvenance,
     ...(grossUpProvenance ? { grossUp: grossUpProvenance } : {}),
     vehicleBindings: bindingTally(binds, bindingReviews),
-    ...(noteMonth.report.seen > 0 ? { noteRides: { seen: noteMonth.report.seen, placed: noteMonth.report.placed, notPlaced: noteMonth.report.notPlaced } } : {}),
+    ...(noteMonth.report.seen > 0 ? { noteRides: {
+      seen: noteMonth.report.seen, placed: noteMonth.report.placed, notPlaced: noteMonth.report.notPlaced,
+      // Only a month whose typed rides were located names it, so a month without keeps the id it had (28.12.2026).
+      ...(noteMonth.report.located ? { located: noteMonth.report.located } : {}),
+    } } : {}),
     vehiclesWithoutType: [...(input.vehiclesWithoutType ?? [])],
     runId: '',
   };

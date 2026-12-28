@@ -5,6 +5,7 @@ import { isUniqueWallTime, localHour } from './time';
 import { emptyDriveSeconds, isPreferredLeg, pickupDriveSeconds, type MarginOptions } from './repositioning';
 import { ESTIMATE_TRAVEL_MODEL, pointKey, type TravelLeg, type TravelModel } from './travelModel';
 import { STANDARD_FARE_TARIFF, type FareTariff } from './fareTariff';
+import { isAnchoredNoteRide } from './fixedPlaces';
 import { isNoteRide, type GeneratedMonth, type GeneratorOptions, type GeoPoint, type PoolAddress, type SimDriver, type SimRide, type SimShift, type SimVehicle } from './types';
 
 /**
@@ -76,6 +77,18 @@ export interface PlannedShift {
    */
   endAtBase?: boolean;
   /**
+   * The car must be at this point by the planned end: the pickup of a fixed ride (a ride typed on a note, or a
+   * real trip) that follows this stretch of the duty (28.12.2026). The last drop-off is then one from which the
+   * drive there, with a pickup's margin, ends by the planned end. Wins over `endAtBase`. Absent: today's behaviour.
+   */
+  endAt?: PoolAddress;
+  /**
+   * The fixed ride the car leaves when this stretch opens (28.12.2026): the first order reaches the car on its
+   * route or after it, and the first drive starts at its drop-off, never at the base. Absent: the car opens at
+   * the base, as before.
+   */
+  after?: FixedRidePlaces;
+  /**
    * Instants a driver's note names inside this shift, ascending (owner,
    * 18.12.2026). The shift is steered so a completed ride runs at each: the
    * wait before the next order is shortened, never lengthened, so the ride
@@ -95,8 +108,17 @@ export interface PlannedShift {
   dutyStartMs?: number;
 }
 
-/** The shift ends with the car at the base: the company's rule, or the part's own. */
-const mustReturn = (ctx: Context, plan: PlannedShift): boolean => ctx.returnToBase === true || plan.endAtBase === true;
+/** A fixed ride as the generator sees it: where it starts and ends, and when. */
+export interface FixedRidePlaces { pickup: PoolAddress; dropoff: PoolAddress; startMs: number; endMs: number }
+
+/**
+ * Where the car must be by the planned end, and whether it arrives there for a pickup: a fixed ride's pickup,
+ * the base (the company's rule, or the part's own), or nowhere (null).
+ */
+function endPoint(ctx: Context, plan: PlannedShift): { point: GeoPoint; pickup: boolean } | null {
+  if (plan.endAt) return { point: plan.endAt, pickup: true };
+  return ctx.returnToBase === true || plan.endAtBase === true ? { point: ctx.base, pickup: false } : null;
+}
 
 export interface Context {
   rng: Rng;
@@ -228,12 +250,17 @@ export const newAddressUse = (): AddressUse => ({ labels: new Set(), pending: ne
 const addressTaken = (use: AddressUse, label: string, avoid: readonly (string | undefined)[] = []): boolean =>
   use.labels.has(label) || use.pending.has(label) || avoid.includes(label);
 
-/** True when a ride ending at `dropoff` after `rideSeconds` leaves the drive home and its margin room before `dueMs`. */
-function homeInTime(ctx: Context, startMs: number, dueMs: number): (dropoff: PoolAddress, leg: TravelLeg) => boolean {
+/**
+ * True when a ride ending at `dropoff` leaves the drive to `target` and its margin room before `dueMs`: the drive
+ * home, or (`pickup`) the drive to a fixed ride's pickup, whose margin holds the hand-over too.
+ */
+function homeInTime(ctx: Context, startMs: number, dueMs: number, target: { point: GeoPoint; pickup: boolean }): (dropoff: PoolAddress, leg: TravelLeg) => boolean {
   return (dropoff, leg) => {
     const endMs = startMs + leg.seconds * 1000;
-    const home = returnDrive(travelOf(ctx), ctx.base, dropoff, endMs);
-    return home !== null && endMs + emptyDriveSeconds(home.seconds, ctx.opts) * 1000 <= dueMs;
+    const home = returnDrive(travelOf(ctx), target.point, dropoff, endMs);
+    if (home === null) return false;
+    const needed = target.pickup ? pickupDriveSeconds(home.seconds, ctx.opts) : emptyDriveSeconds(home.seconds, ctx.opts);
+    return endMs + needed * 1000 <= dueMs;
   };
 }
 
@@ -716,7 +743,8 @@ type StepRefusal = ShiftEnd;
 export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): ShiftRun | null {
   const { rng, opts } = ctx;
   const rides: SimRide[] = [];
-  let prev: PrevRide | null = null;
+  // After a fixed ride the car stands at its drop-off (28.12.2026); otherwise at the base, as before.
+  let prev: PrevRide | null = plan.after ?? null;
   let endedBy: ShiftEnd = 'no_approach';
   const refusedSteps: Partial<Record<StepRefusal, number>> = {};
   const use = ctx.addressUse;
@@ -728,7 +756,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
   // Stops (26.12.2026): the car's state between segments. Without stops none of this is read.
   const stops = [...(plan.stops ?? [])].filter(x => x.startMs < plan.plannedEndMs && x.endMs > plan.startMs).sort((a, b) => a.startMs - b.startMs);
   let stopIdx = 0;
-  let standing = null as PrevRide | null;
+  let standing = (plan.after ?? null) as PrevRide | null;
   let openMs = plan.startMs;
   let afterStop = false;
 
@@ -763,7 +791,8 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
         if (budget < MIN_RIDE_BUDGET_SECONDS) refusal = 'no_budget';
         else {
           // The way home is asked in the last segment only.
-          const home = mustReturn(ctx, plan) && !ahead ? homeInTime(ctx, approach.startMs, plan.plannedEndMs) : undefined;
+          const target = ahead ? null : endPoint(ctx, plan);
+          const home = target ? homeInTime(ctx, approach.startMs, plan.plannedEndMs, target) : undefined;
           const fits = at === undefined ? home : keepsNoteTime(approach.startMs, at, home);
           const chosen = chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
           if (!chosen) refusal = 'no_dropoff';
@@ -845,11 +874,12 @@ function keepsNoteTime(
   };
 }
 
-/** The last ride's end, or with return to base the car's arrival there (the drop-off was chosen so it has a route). */
+/** The last ride's end, or the car's arrival where it must be: the base, or a fixed ride's pickup (the drop-off was chosen so it has a route). */
 function shiftEnd(ctx: Context, plan: PlannedShift, last: PrevRide | null): number {
   if (!last) return plan.startMs;
-  if (!mustReturn(ctx, plan)) return last.endMs;
-  const home = returnDrive(travelOf(ctx), ctx.base, last.dropoff, last.endMs);
+  const target = endPoint(ctx, plan);
+  if (!target) return last.endMs;
+  const home = returnDrive(travelOf(ctx), target.point, last.dropoff, last.endMs);
   return home === null ? last.endMs : last.endMs + home.seconds * 1000;
 }
 
@@ -918,25 +948,44 @@ function checkVehicleDays(shifts: readonly SimShift[]): string[] {
 }
 
 /**
- * A ride typed on a note has no measured places, so nothing about its own route is
- * checked. What is checked is the boundary the generator promised: a car that
- * leaves a simulated ride for a typed one is at the base in time, and one that
- * leaves a typed ride for a simulated one drives from the base. Two typed rides
- * side by side hold nothing between them but the office's own times.
+ * Nothing about a typed ride's own route is checked: its times and km are the
+ * office's. What is checked is the boundary the generator promised. A typed ride
+ * without located places stands at the base anchor: a car that leaves a simulated
+ * ride for it is at the base in time, and one that leaves it drives from the base.
+ * One with located places (28.12.2026) is driven to: the car reaches its pickup in
+ * time, with a pickup's margin, and the ride after it starts from its drop-off.
+ * Two typed rides side by side hold nothing between them but the office's own times.
  */
 function checkNoteBoundary(travel: TravelModel, margins: MarginOptions, base: GeoPoint, shiftId: string, nth: number, prev: SimRide, next: SimRide, gap: number): string[] {
   if (isNoteRide(prev) && isNoteRide(next)) return [];
   const hour = localHour(prev.endMs as number);
   if (isNoteRide(next)) {
-    const leg = travel.drive(prev.dropoff, base, hour);
-    if (!leg) return [`${shiftId}: no ${travel.source} route from the drop-off to the base before the typed ride ${nth}`];
-    const needed = emptyDriveSeconds(leg.seconds, margins);
-    return gap < needed ? [`${shiftId}: the car is not back at the base ${needed - gap}s before the typed ride ${nth}`] : [];
+    const located = !isAnchoredNoteRide(next, base);
+    const leg = travel.drive(prev.dropoff, located ? next.pickup : base, hour);
+    if (!leg) {
+      return [located
+        ? `${shiftId}: no ${travel.source} route from the drop-off to the pickup of the typed ride ${nth}`
+        : `${shiftId}: no ${travel.source} route from the drop-off to the base before the typed ride ${nth}`];
+    }
+    const needed = located ? pickupDriveSeconds(leg.seconds, margins) : emptyDriveSeconds(leg.seconds, margins);
+    if (gap >= needed) return [];
+    return [located
+      ? `${shiftId}: the car reaches the pickup of the typed ride ${nth} ${needed - gap}s late`
+      : `${shiftId}: the car is not back at the base ${needed - gap}s before the typed ride ${nth}`];
   }
-  const leg = travel.drive(base, next.pickup, hour);
-  if (!leg) return [`${shiftId}: no ${travel.source} route from the base to the pickup after the typed ride ${nth - 1}`];
+  // An unlocated typed ride's drop-off is the base's point, so this is the drive from the base, as it always was.
+  const located = !isAnchoredNoteRide(prev, base);
+  const leg = travel.drive(prev.dropoff, next.pickup, hour);
+  if (!leg) {
+    return [located
+      ? `${shiftId}: no ${travel.source} route from the drop-off of the typed ride ${nth - 1} to the next pickup`
+      : `${shiftId}: no ${travel.source} route from the base to the pickup after the typed ride ${nth - 1}`];
+  }
   const needed = pickupDriveSeconds(leg.seconds, margins);
-  return gap < needed ? [`${shiftId}: ride ${nth} starts ${gap}s after the typed ride, short of the ${needed}s from the base`] : [];
+  if (gap >= needed) return [];
+  return [located
+    ? `${shiftId}: ride ${nth} starts ${gap}s after the typed ride, short of the ${needed}s from its drop-off`
+    : `${shiftId}: ride ${nth} starts ${gap}s after the typed ride, short of the ${needed}s from the base`];
 }
 
 /**
@@ -981,8 +1030,9 @@ function checkOpeningLegs(shifts: readonly SimShift[], rides: readonly SimRide[]
   return shifts.flatMap(s => {
     const ride = first.get(s.id);
     // A typed first ride starts where the office says; the duty opens early enough by construction and `layoutDuty` holds that lead.
-    if (!ride || isNoteRide(ride)) return [];
-    const leg = travel.drive(base, ride.pickup, localHour(s.startMs));
+    // One with a located pickup (28.12.2026) is driven to from the base: that drive is asked at the ride's own hour, as the layout asks it.
+    if (!ride || isAnchoredNoteRide(ride, base)) return [];
+    const leg = travel.drive(base, ride.pickup, localHour(isNoteRide(ride) ? ride.startMs as number : s.startMs));
     if (!leg) return [`${s.id}: no ${travel.source} route from the base to the first pickup`];
     const gap = ((ride.startMs as number) - s.startMs) / 1000;
     const needed = pickupDriveSeconds(leg.seconds, margins);
@@ -1004,7 +1054,8 @@ function checkClosingLegs(shifts: readonly SimShift[], rides: readonly SimRide[]
   }
   return shifts.flatMap(s => {
     const ride = last.get(s.id);
-    if (!ride || isNoteRide(ride)) return [];
+    // A typed last ride at the base anchor ends at the base; one with a located drop-off (28.12.2026) is driven home like any other.
+    if (!ride || isAnchoredNoteRide(ride, base)) return [];
     const endMs = ride.endMs as number;
     const leg = returnDrive(travel, base, ride.dropoff, endMs);
     if (!leg) return [`${s.id}: no ${travel.source} route from the last drop-off back to the base`];
