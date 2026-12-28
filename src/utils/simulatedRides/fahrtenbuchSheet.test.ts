@@ -176,13 +176,22 @@ const PIN: Record<string, [number, string]> = {
   'C Summe je Fahrer': [5, 'f48c2d5126daf3cc3122500ba9ffe40e1857945895be2d3d93caf95fff40faf5'],
   'D Summe je Fahrzeug': [4, '03aaf858baad7e437dfabb5c19a93478c7271c4a1a93ccc928d18bf0cb65bd58'],
   'E Stornierungen': [34, 'cfe1074f129402ae7f8d27cfde77053495c543c67c5d936a8ead2d04bcfe4870'],
-  'F Pruefung und Grenzen': [53, '4f561f446c0382b0c3a334b300b850e57ee36001f612947144ada338c8d741b7'],
+  'F Pruefung und Grenzen': [53, '499ea195db90d20b768d2b6b23d10880890c37b8c98bdb572e38db6e5e351366'],
   'G Routenpruefung': [622, '8576d9d107d93713080ee53def9596ffd15283b1f1801c59071110ca2b2a29fa'],
   'H Ereignisse': [5, 'ab10b76d82aa2dd82ee1ddf21a27848b77ddf7b3aebd96471751fb91057b5b38'],
   'H2 Schichtentscheidungen': [105, 'cd81278f492e54a93d55b3fe5132a597efc31f2207d4016810d25dc8bd4af7a7'],
   'I Quelle und Einstellungen': [84, 'f314645ca13bb0bcb5072df3b0857aa32a51bb4b8420ad257aa20c1748a84751'],
 };
 
+/**
+ * 28.12.2026 (real trips built into a duty): one cell of sheet F moved and nothing else. The export check
+ * `real_trips_kept` is labelled "Echte Fahrten unveraendert, eingebettete in ihrer Schicht, uebrige mit Ruhezeit
+ * freigehalten" (was "..., ihre Fahrertage nicht simuliert", wrong since #613 cut a real trip's day instead of
+ * blocking it). That is row 15 of F, read in a dump of every sheet on b96ec0c4 and on this branch; the fixture reads
+ * no real trip, so its detail ("keine echten Fahrten im Monat"), every ride and every other sheet kept their rows
+ * byte for byte. The hash is the new actual value, taken after that diff; the same dump reproduces the old pin on
+ * b96ec0c4.
+ */
 /**
  * 20.12.2026 (full-month/4.16.0): per-ISO-week duty variance. A driver whose week caps summed
  * above MAX_WEEK_WORK_MINUTES had that week divided into equal days (~411 min), so varyDurations

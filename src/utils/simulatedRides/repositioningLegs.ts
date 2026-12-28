@@ -9,6 +9,7 @@ import {
 import type { RouteVerificationStatus } from './routeCheck';
 import { localHour } from './time';
 import { pointKey, type TravelModel } from './travelModel';
+import { isAnchoredNoteRide } from './fixedPlaces';
 import { isNoteRide, type GeoPoint, type PoolAddress, type SimRide, type SimShift } from './types';
 
 /**
@@ -203,9 +204,11 @@ export function buildRepositioningLegs(
   for (const shift of [...shifts].sort((a, b) => a.startMs - b.startMs || a.id.localeCompare(b.id))) {
     const list = (byShift.get(shift.id) ?? []).sort((a, b) => (a.startMs as number) - (b.startMs as number));
     if (list.length === 0) continue;
-    // A typed ride has no measured places: nothing is driven to or from it but the base, which the cases below say.
+    // A typed ride at the base anchor has no measured places: nothing is driven to or from it but the base, which the
+    // cases below say. One with located places (28.12.2026) is driven to and from like any other ride.
+    const anchored = (r: SimRide): boolean => isAnchoredNoteRide(r, ctx.base);
     const leaveBase = leaveAfterStops(ctx, shift.driver.id, shift.startMs, Math.min(list[0].orderTransmittedMs, list[0].startMs as number));
-    if (!isNoteRide(list[0])) specs.push({
+    if (!anchored(list[0])) specs.push({
       purpose: 'from_base', shift, previous: null, next: list[0],
       from: placeOf(ctx.base, ctx.baseLabel), to: placeOf(list[0].pickup, 'Abholort'),
       departMs: leaveBase, dueMs: list[0].startMs as number, hourMs: shift.startMs,
@@ -215,14 +218,21 @@ export function buildRepositioningLegs(
       const next = list[i];
       const rideEnd = prev.endMs as number;
       const prevEnd = leaveAfterStops(ctx, shift.driver.id, prev.endMs as number, Math.min(next.orderTransmittedMs, next.startMs as number));
-      if (isNoteRide(prev) || isNoteRide(next)) {
-        // The car goes to the base before a typed ride and leaves from it after one: the only legs there are.
+      // Two typed rides side by side hold nothing between them but the office's own times.
+      if (isNoteRide(prev) && isNoteRide(next)) continue;
+      if (anchored(prev) || anchored(next)) {
+        // The car goes to the base before an anchored typed ride and leaves from it after one: the only legs there are.
         const home = placeOf(ctx.base, ctx.baseLabel);
-        if (isNoteRide(next) && !isNoteRide(prev)) {
+        if (anchored(next)) {
           specs.push({ purpose: 'to_base', shift, previous: prev, next, from: placeOf(prev.dropoff, 'Zielort'), to: home, departMs: prevEnd, dueMs: next.startMs as number, hourMs: rideEnd });
-        } else if (!isNoteRide(next)) {
+        } else {
           specs.push({ purpose: 'from_base', shift, previous: prev, next, from: home, to: placeOf(next.pickup, 'Abholort'), departMs: prevEnd, dueMs: next.startMs as number, hourMs: rideEnd });
         }
+        continue;
+      }
+      // A located typed ride's own order clock is the office's: the car drives straight from the drop-off to its pickup.
+      if (isNoteRide(next)) {
+        specs.push({ purpose: 'to_pickup', shift, previous: prev, next, from: placeOf(prev.dropoff, 'Zielort'), to: placeOf(next.pickup, 'Abholort'), departMs: prevEnd, dueMs: next.startMs as number, hourMs: rideEnd });
         continue;
       }
       const dropoff = placeOf(prev.dropoff, 'Zielort');
@@ -239,7 +249,7 @@ export function buildRepositioningLegs(
     }
     const last = list[list.length - 1];
     const home = placeOf(ctx.base, ctx.baseLabel);
-    if ((ctx.returnToBase || shift.endsAtBase) && !isNoteRide(last)) {
+    if ((ctx.returnToBase || shift.endsAtBase) && !anchored(last)) {
       const lastEnd = leaveAfterStops(ctx, shift.driver.id, last.endMs as number, shift.plannedEndMs ?? shift.endMs);
       specs.push({
         purpose: 'to_base', shift, previous: last, next: null,

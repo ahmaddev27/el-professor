@@ -7402,7 +7402,7 @@ export const de = {
   'simrides.cal.check.code.ridesGenerated': 'Mindestens eine abgeschlossene Fahrt erzeugt',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.check.code.realTripsKept': 'Echte Fahrten unverändert, ihre Fahrertage nicht simuliert',
+  'simrides.cal.check.code.realTripsKept': 'Echte Fahrten unverändert, eingebettete in ihrer Schicht, übrige mit Ruhezeit freigehalten',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.check.code.tipsBacked':    'Trinkgeld nur aus Uber-Zahlen, in ganzen Euro',

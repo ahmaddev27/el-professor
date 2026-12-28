@@ -7035,7 +7035,7 @@ export const ar: PartialDictionary = {
   'simrides.cal.error.base.noBase': 'لم يُعدّ مقر الشركة (Betriebssitz). احفظه في تحليل الرحلات، أو أدخل عنوان الشركة مع رقم المبنى في الإعدادات. لم يتم إنشاء شيء.',
   'simrides.field.cityHintCalendar': 'تحدد المدينة العناوين. تبدأ كل وردية من مقر الشركة (Betriebssitz): النقطة المحفوظة في تحليل الرحلات، وإلا فعنوان الشركة من الإعدادات. تُحمَّل العناوين مرة واحدة وتُحفظ في هذا المتصفح لمدة 90 يومًا.',
   'simrides.cal.check.code.ridesGenerated': 'إنشاء رحلة مكتملة واحدة على الأقل',
-  'simrides.cal.check.code.realTripsKept': 'الرحلات الحقيقية دون تغيير، وأيام سائقيها بلا محاكاة',
+  'simrides.cal.check.code.realTripsKept': 'الرحلات الحقيقية دون تغيير: المدمجة داخل ورديتها، والباقية محجوزة مع وقت الراحة',
   'simrides.cal.check.code.tipsBacked': 'الإكرامية من أرقام Uber فقط، بيوروهات كاملة',
   'simrides.cal.fin.reason.hand_rows': 'صفوف Uber المُدخلة يدويًا لا تُطابَق',
   'simrides.cal.fin.reason.no_uber_figures': 'لا تذكر Uber أي أرقام لهذا الشهر',

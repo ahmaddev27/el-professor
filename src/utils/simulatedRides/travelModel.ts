@@ -265,6 +265,57 @@ export function selectRoutingPairs(
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** A fixed ride's two located places, and whether its own drive is measured too (a real trip without stored kilometres). */
+export interface FixedRidePoints { pickup: GeoPoint; dropoff: GeoPoint; ownLeg?: boolean }
+
+/**
+ * The ordered pairs that let a month already routed over `points` drive to and from its fixed rides
+ * (28.12.2026): rides typed on a note and real trips whose two addresses were located. A fixed ride gets
+ * - the drive from the base to its pickup and from its drop-off to the base, which open, close and break a duty;
+ * - the drive to its pickup from its `near` nearest routed points and `spread` more across the rest, because the
+ *   ride before it must end where the car can still reach the pickup in time;
+ * - the drive from its drop-off to as many, because the ride after it is searched among the drop-off's nearest;
+ * - its own drive, when `ownLeg` asks for it.
+ * Two fixed rides side by side keep the times they have, so no pair joins two of them. A pair is asked once,
+ * and the choice does not depend on the order the rides or the points come in.
+ */
+export function selectFixedRidePairs(
+  rides: readonly FixedRidePoints[],
+  points: readonly GeoPoint[],
+  base: GeoPoint,
+  options: { near: number; spread: number },
+): RoutingPair[] {
+  const baseKey = pointKey(base);
+  const routed = new Map<string, GeoPoint>();
+  for (const p of points) if (pointKey(p) !== baseKey && !routed.has(pointKey(p))) routed.set(pointKey(p), p);
+  const targets = [...routed.entries()].sort(([a], [b]) => compareText(a, b)).map(([, p]) => p);
+  const ranked = (from: GeoPoint): GeoPoint[] => targets
+    .filter(to => pointKey(to) !== pointKey(from))
+    .map(to => ({ to, km: roadKm(from, to), key: pointKey(to) }))
+    .sort((x, y) => x.km - y.km || compareText(x.key, y.key))
+    .map(x => x.to);
+  const pairs = new Map<string, RoutingPair>();
+  const add = (from: GeoPoint, to: GeoPoint): void => {
+    if (pointKey(from) === pointKey(to)) return;
+    const key = `${pointKey(from)}>${pointKey(to)}`;
+    if (!pairs.has(key)) pairs.set(key, { from, to });
+  };
+  // A place that is already a routed point has all of this in the month's own matrix.
+  const isNew = (p: GeoPoint): boolean => pointKey(p) !== baseKey && !routed.has(pointKey(p));
+  for (const ride of rides) {
+    if (ride.ownLeg) add(ride.pickup, ride.dropoff);
+    if (isNew(ride.pickup)) {
+      add(base, ride.pickup);
+      for (const from of nearAndSpread(ranked(ride.pickup), options.near, options.spread)) add(from, ride.pickup);
+    }
+    if (isNew(ride.dropoff)) {
+      add(ride.dropoff, base);
+      for (const to of nearAndSpread(ranked(ride.dropoff), options.near, options.spread)) add(ride.dropoff, to);
+    }
+  }
+  return [...pairs.entries()].sort(([a], [b]) => compareText(a, b)).map(([, pair]) => pair);
+}
+
 /** The first `near` of a ranked list and `spread` more at even steps through the rest; all of it when that is no more. */
 function nearAndSpread<T>(ranked: readonly T[], near: number, spread: number): T[] {
   const rest = ranked.slice(Math.max(0, near));

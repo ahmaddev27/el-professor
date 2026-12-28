@@ -335,6 +335,8 @@ describe('two window notes on one day, far apart', () => {
 });
 
 describe('a stop note, and a real ride on the day', () => {
+  // The run is given no located addresses (`addressPoints`), so the real ride cannot be built into a duty (28.12.2026):
+  // the day keeps the #613 rule these tests pin. The located case is `realTripsInDuty.test.ts`.
   const DAY = '2026-09-08';
   const realRow = (): RealTripRow => ({
     id: 'real-1', import_id: 'imp', trip_date: DAY, start_at: '2026-09-08T10:00:00Z', end_at: '2026-09-08T10:25:00Z',

@@ -7,14 +7,18 @@ import type { RealTrip } from './realTrips';
 import { reideyRowInUberWords } from './reideyRowWords';
 import { formatStamp } from './time';
 import type { FullMonthResult } from './fullMonth';
-import type { SimRide } from './types';
+import { hasStoredKilometres } from './fixedPlaces';
+import type { EmbeddedTrip, SimRide, SimShift } from './types';
 
 /**
  * The real rides of a month as rows of the downloaded Fahrtenbuch (brief 26.12.2026, D1 to D3).
  *
  * A real ride stands in the book as it was stored: the 18 cells of the imported file's own row, then the
  * label IMPORTIERT. Nothing is corrected here: no tariff, no calibration, no plate formatting, no other
- * driver name. One row is read before it is written: a trip from Reidey stored in the writer's old words
+ * driver name; the one exception is a trip a duty was built around (`SimShift.embedded`, 28.12.2026, see
+ * `embeddedBookRow`), whose plate, car type and driver name are our records' so they agree with the engine and
+ * the driver's hours, whose two clock times are written as a generated row writes them, and whose empty
+ * Kilometer cell gets the routed kilometres; its label stays IMPORTIERT and every other cell stays as stored. One row is read before it is written: a trip from Reidey stored in the writer's old words
  * (before 20261227180000) is read into the words of Uber's own file (`reideyRowInUberWords`), so it looks
  * like every other row; its plate, driver, date, position and addresses are not touched. These rows are
  * added only when the book's rows are built, so `month.rides`, the totals, the verification and the run id
@@ -90,6 +94,37 @@ export function realBookRow(t: RealTrip): Row {
   return [...cells, REAL_BOOK_LABEL];
 }
 
+/** The shift that carries a real trip, with the embedded trip's own data. */
+export interface EmbeddingOf { shift: SimShift; trip: EmbeddedTrip }
+
+/** The embedded trips of the month by trip id. */
+export function embeddingsByTripId(shifts: readonly SimShift[]): Map<string, EmbeddingOf> {
+  const out = new Map<string, EmbeddingOf>();
+  for (const shift of shifts) for (const trip of shift.embedded ?? []) out.set(trip.tripId, { shift, trip });
+  return out;
+}
+
+/**
+ * The row of a real trip a duty was built around: the stored row, label IMPORTIERT, with only these cells ours:
+ * plate, car type and driver name (the embedding shift's, so they agree with the engine and the driver's hours),
+ * the two instants (formatted as a generated row formats its stamps), the completed word, and the Kilometer cell
+ * when the stored one is EMPTY (the routed kilometres, or the null marker without a route; a stored value, 0
+ * included, stays). Fare, tip, payment, addresses, order times, position and prebooking are as stored.
+ */
+export function embeddedBookRow(t: RealTrip, e: EmbeddingOf): Row {
+  const own: Record<string, Cell> = {
+    Fahrtstatus: STATUS_WORD.completed,
+    'Uhrzeit des Fahrtbeginns': formatStamp(e.trip.startMs, false),
+    'Uhrzeit des Fahrtendes': formatStamp(e.trip.endMs, false),
+    Kennzeichen: e.shift.vehicle.plate,
+    Fahrzeugtyp: e.shift.vehicle.type || FAHRTENBUCH_NO_VALUE,
+    Fahrername: e.shift.driver.name,
+  };
+  if (!hasStoredKilometres(t)) own.Kilometer = e.trip.routeKm ?? FAHRTENBUCH_NO_VALUE;
+  const row = realBookRow(t);
+  return FAHRTENBUCH_ORIGINAL_COLUMNS.map((column, i): Cell => (column in own ? own[column] : row[i])).concat(REAL_BOOK_LABEL);
+}
+
 interface Keyed { day: string; at: number }
 
 /**
@@ -102,8 +137,12 @@ export function mergeBookRows(
   result: FullMonthResult,
 ): Row[] {
   const s = result.provenance.settings;
+  const embedded = embeddingsByTripId(result.month.shifts);
   const real = bookRealTrips(result)
-    .map(t => ({ day: t.operatingDay, at: t.startMs ?? Infinity, id: t.tripId, row: realBookRow(t) }))
+    .map(t => {
+      const e = embedded.get(t.tripId);
+      return { day: t.operatingDay, at: e?.trip.startMs ?? t.startMs ?? Infinity, id: t.tripId, row: e ? embeddedBookRow(t, e) : realBookRow(t) };
+    })
     .sort((a, b) => a.day.localeCompare(b.day) || a.at - b.at || a.id.localeCompare(b.id));
   const out: Row[] = [];
   let next = 0;
