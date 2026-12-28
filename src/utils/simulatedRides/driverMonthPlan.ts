@@ -14,6 +14,7 @@ import { createRng, type Rng } from './rng';
 import { fnv1a32 } from './hash';
 import type { SimulationTenantSettings } from './tenantSettings';
 import type { UberMonthImport } from './uberImport';
+import type { RealTrip } from './realTrips';
 
 /**
  * One driver's month, planned from the Drivers page and nothing else (Round 8,
@@ -180,6 +181,20 @@ export interface DriverMonthInputs {
   uberWeeklyOnly: ReadonlySet<string>;
   /** Chosen days only: drivers with any income on them, whether or not it gives a salary. */
   rangeIncome?: ReadonlySet<string>;
+  /**
+   * The month's real trips, by driver UUID and operating day, with their
+   * instants. A driver-day that holds one is planned as usual, but its window
+   * is cut around each trip minus the driver's rest (§4, owner 28.12.2026):
+   * simulated trips fill before and after the real one, and the real one stays
+   * as `IMPORTIERT`. Trips with no readable instants cannot cut a window, so
+   * they leave the day as it was.
+   */
+  realTrips?: readonly RealTrip[];
+  /**
+   * The driver's minimum rest between duties and a real trip, in minutes
+   * (`minDriverRestMinutes`). The window cut keeps this much around each trip.
+   */
+  minDriverRestMinutes?: number;
   /** Operating days that already hold real trips, by driver UUID (section 4). */
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
   /**
@@ -299,6 +314,25 @@ export function noteExclusions(
 }
 
 type OperatingDaySettings = Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
+
+/**
+ * The driver's real trips on one operating day, as busy instants, each minus
+ * the driver's rest (§4). Trips with no readable instants are skipped: they
+ * cannot cut a window. The map is keyed by the operating day the trip belongs
+ * to (`RealTrip.operatingDay`), not by its calendar date.
+ */
+function realTripBusyByDay(trips: readonly RealTrip[], restMinutes: number): Map<string, readonly { start: number; end: number }[]> {
+  const out = new Map<string, { start: number; end: number }[]>();
+  const rest = restMinutes * 60_000;
+  for (const t of trips) {
+    // A cancelled trip is a record, not a driving job: the driver was free then.
+    if (t.canceled) continue;
+    if (t.startMs === null || t.endMs === null) continue;
+    const list = out.get(t.operatingDay) ?? [];
+    out.set(t.operatingDay, [...list, { start: t.startMs - rest, end: t.endMs + rest }]);
+  }
+  return out;
+}
 
 /** The operating day's own bounds (the settings' cut, not the driver's work window), or null on a clock gap. */
 function operatingDayBounds(date: string, settings: OperatingDaySettings): { start: number; end: number } | null {
@@ -646,6 +680,13 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     : calendar.map(date => ({ date, startMs: null, endMs: null }));
 
   const discrepancies: DriverDiscrepancy[] = noteConflicts(confirmed, notes.filter(n => n.note_planning_behavior === 'must_include_in_plan'), calendar, inputs.settings);
+  // The real trips' busy instants, per operating day, each cut by the driver's rest.
+  const realBusyByDay = realTripBusyByDay(inputs.realTrips ?? [], inputs.minDriverRestMinutes ?? 0);
+  const realTripsByDriver = new Map<string, readonly RealTrip[]>();
+  for (const t of inputs.realTrips ?? []) {
+    if (t.driverId === null) continue;
+    realTripsByDriver.set(t.driverId, [...(realTripsByDriver.get(t.driverId) ?? []), t]);
+  }
   const days: DriverDayPlan[] = windows.map(w => {
     const isoWeekday = isoWeekdayOf(w.date);
     const day: DriverDayPlan = {
@@ -655,25 +696,54 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     };
     const allowed = config.allowedWeekdays;
     if (allowed && allowed.length > 0 && !allowed.includes(isoWeekday)) return { ...day, status: 'weekday_not_allowed' };
-    if (realDays?.has(w.date)) {
-      // The day keeps its status and the trips stay as imported. Recorded here
-      // because the trips' times are unknown, so the whole operating day counts.
-      const blocker = confirmed.find(n => intervalsOverlapDay(exclusionsOf(n), w.date, inputs.settings));
-      if (blocker) discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: blocker.id ?? null, noteType: blocker.note_type });
-      return { ...day, status: 'real_trips' };
-    }
     if (w.startMs == null || w.endMs == null) return { ...day, status: 'clock_unreadable' };
 
-    const blockingHere = confirmed.filter(n => exclusionsOf(n).some(iv => iv.start < w.endMs! && iv.end > w.startMs!));
-    day.reviewNotes = unconfirmed.filter(n => exclusionsOf(n).some(iv => iv.start < w.endMs! && iv.end > w.startMs!)).map(ref);
+    // We only know this day holds real trips, not when: block it entirely.
+    // When real trip times are available they cut the window instead (below).
+    if (realDays?.has(w.date) && !realBusyByDay.has(w.date)) {
+      const blocker = confirmed.find(n => intervalsOverlapDay(exclusionsOf(n), w.date, inputs.settings));
+      if (blocker) {
+        discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: blocker.id ?? null, noteType: blocker.note_type });
+      }
+      return { ...day, status: 'real_trips' };
+    }
+
+    // Real trips cut the window: the shift must lie in a free stretch between
+    // them, each cut by the driver's rest (§4, owner 28.12.2026). The largest
+    // free stretch wins, so the driver still gets one shift around the real
+    // trips; with no readable instants the day is not cut and is not blocked.
     let start = w.startMs;
     let end = w.endMs;
+    const busy = realBusyByDay.get(w.date) ?? [];
+    if (busy.length > 0) {
+      // Segments: before the first, between each pair, after the last.
+      const segments: { start: number; end: number }[] = [];
+      let segStart = w.startMs;
+      for (const b of [...busy].sort((a, b2) => a.start - b2.start)) {
+        if (b.start > segStart) segments.push({ start: segStart, end: b.start });
+        segStart = Math.max(segStart, b.end);
+      }
+      if (segStart < w.endMs) segments.push({ start: segStart, end: w.endMs });
+      if (segments.length > 0) {
+        const best = segments.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
+        start = best.start;
+        end = best.end;
+      }
+    }
+    // A blocking note still cuts the window; the block wins over the real trip
+    // when they overlap, and the discrepancy says so for a person to settle.
+    const blockingHere = confirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start));
+    day.reviewNotes = unconfirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start)).map(ref);
     if (blockingHere.length > 0) {
       day.blockingNote = ref(blockingHere[0]);
       const free = freeStretch(start, end, blockingHere.flatMap(n => exclusionsOf(n)));
       if (!free) return { ...day, status: 'absent', windowStartMs: null, windowEndMs: null };
       start = free.start;
       end = free.end;
+      // A blocking note that also covers real trips: a person has to look.
+      if (busy.some(b => b.start < end && b.end > start)) {
+        discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: day.blockingNote.id, noteType: day.blockingNote.type });
+      }
     }
     const length = Math.floor((end - start) / 60_000);
     if (length < MIN_DAY_MINUTES) {

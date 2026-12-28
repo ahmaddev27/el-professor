@@ -618,6 +618,9 @@ function realTripWindows(trips: readonly RealTrip[]): { byPlate: Map<string, Bus
   const byPlate = new Map<string, Busy[]>();
   const byDriver = new Map<string, Busy[]>();
   for (const t of trips) {
+    // A cancelled trip is a record, not a driving job: the driver and the
+    // vehicle were free then, so it never cuts a window (owner 28.12.2026).
+    if (t.canceled) continue;
     if (t.startMs === null || t.endMs === null || t.endMs < t.startMs) continue;
     const held = { start: t.startMs, end: t.endMs };
     if (t.plate) byPlate.set(plateKey(t.plate), [...(byPlate.get(plateKey(t.plate)) ?? []), held]);
@@ -643,9 +646,8 @@ export function checkRealTrips(month: GeneratedMonth, real: RealTripsRead | null
     const driverId = s.driver.id;
     // Never produced in calendar mode; if it were, the rules below could not be checked, so it is reported, not passed.
     if (driverId === undefined) out.push(`${s.id}: the shift names no driver id, so it cannot be checked against the real trips`);
-    else if (real.days.get(driverId)?.has(s.operatingDay)) {
-      out.push(`${s.id}: driver ${driverId} has real trips on ${s.operatingDay} and was simulated over`);
-    }
+    // A shift on a real driver-day is allowed now (owner 28.12.2026): it must only
+    // avoid the real trips themselves, with the vehicle gap and the driver's rest.
     if (clash(held.byPlate.get(plateKey(s.vehicle.plate)), s.startMs, end, gapMs)) {
       out.push(`${s.id}: vehicle ${s.vehicle.plate} is held by a real trip during the shift`);
     }
@@ -920,6 +922,8 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     notes: notesInPeriod,
     uberActiveDays: uber.activeDays,
     uberWeeklyOnly: uber.weeklyOnly,
+    realTrips: input.realTrips?.trips ?? [],
+    minDriverRestMinutes: opts.minDriverRestMinutes,
     realTripDays: input.realTrips?.days ?? input.realTripDays,
   }));
   const planByDriver = new Map(driverPlans.map(p => [p.driverId, p]));
@@ -1755,7 +1759,6 @@ function dayRefusal(day: string, driverId: string, d: DriverDayPlan, plan: Drive
     case 'clock_unreadable': return { day, reason: 'driver_window_unreadable', driverId };
     case 'no_uber_activity': return { day, reason: 'driver_no_uber_activity', driverId };
     case 'no_range_income': return { day, reason: 'driver_no_range_income', driverId };
-    case 'real_trips': return { day, reason: 'driver_has_real_trips', driverId };
     case 'not_needed': return { day, reason: 'driver_not_needed', driverId };
     case 'driver_not_planned':
       return plan?.notPlannedReason === 'configuration_required' ? { day, reason: 'driver_configuration_required', driverId } : null;

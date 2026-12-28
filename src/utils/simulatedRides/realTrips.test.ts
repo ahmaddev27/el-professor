@@ -201,16 +201,24 @@ const ALPHA_DAY = [
   row({ id: 'r-4', trip_date: '2026-09-08', start_at: '2026-09-08T23:30:00Z', end_at: '2026-09-09T00:20:00Z', car_identifier: 'XX-TB1' }),
 ];
 const realRead = deepFreeze(read(ALPHA_DAY));
-const withReal = run({ realTrips: realRead });
+const withReal = run({ realTrips: realRead, options: { minDriverRestMinutes: 30 } });
 
 describe('class 17: a real driver-day is actual, never simulated over', () => {
   it('without real trips Alpha is simulated on 8 September (the control)', () => {
     expect(without.month.shifts.some(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-08')).toBe(true);
   });
 
-  it('with them, Alpha has no simulated shift that day, and the refusal says why', () => {
-    expect(withReal.month.shifts.filter(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-08')).toEqual([]);
-    expect(withReal.refusals).toContainEqual({ day: '2026-09-08', reason: 'driver_has_real_trips', driverId: ALPHA });
+  it('with them, Alpha is simulated around the real trips, and no shift holds the vehicle in a real window', () => {
+    const shifts = withReal.month.shifts.filter(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-08');
+    expect(shifts.length).toBeGreaterThan(0);
+    const gap = withReal.provenance.options.minVehicleGapMinutes * 60_000;
+    const realWindows = ALPHA_DAY.map(r => [Date.parse(r.start_at!), Date.parse(r.end_at!)]);
+    for (const s of shifts) {
+      const end = s.plannedEndMs ?? s.endMs;
+      for (const [a, b] of realWindows) expect(s.startMs < b + gap && end > a - gap).toBe(false);
+    }
+    // The real trips stay as IMPORTIERT, untouched.
+    expect(withReal.realTrips).toBe(realRead);
   });
 
   it('no simulated shift holds XX-TB1 while a real trip ran in it, the vehicle gap included', () => {
@@ -322,22 +330,35 @@ describe('negatives: what the month cannot see is not validated', () => {
 describe('the read-back refuses a month that touched a real trip', () => {
   const alphaShift = without.month.shifts.find(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-08')!;
   const forge = (shift: SimShift) => ({ ...without.month, shifts: [shift] });
+  const shortRest = { ...without.provenance.options, minDriverRestMinutes: 30 };
 
-  it('a shift on a real driver-day', () => {
-    expect(checkRealTrips(forge(alphaShift), realRead, without.provenance.options))
-      .toContain(`${alphaShift.id}: driver ${ALPHA} has real trips on 2026-09-08 and was simulated over`);
+  it('a shift on a real driver-day is fine when it avoids the real trips', () => {
+    // The real trips on 2026-09-08 are 08:00-08:25Z, 09:10-09:40Z, 13:00-13:20Z (cancelled) and 23:30Z-00:20Z (next day).
+    // A shift at 14:00Z-18:00Z avoids all of them with 30 min rest, so it is allowed (owner 28.12.2026).
+    const ok: SimShift = { ...alphaShift, id: 'S-ok', startMs: Date.parse('2026-09-08T14:00:00Z'), endMs: Date.parse('2026-09-08T18:00:00Z'), plannedEndMs: Date.parse('2026-09-08T18:00:00Z') };
+    expect(checkRealTrips(forge(ok), realRead, shortRest)).toEqual([]);
+  });
+
+  it('a shift on a real driver-day that overlaps a real trip is refused', () => {
+    // 07:00Z-08:00Z overlaps trip 1 (08:00-08:25Z) within its 30-min rest before.
+    const bad: SimShift = { ...alphaShift, id: 'S-bad', startMs: Date.parse('2026-09-08T07:00:00Z'), endMs: Date.parse('2026-09-08T08:00:00Z'), plannedEndMs: Date.parse('2026-09-08T08:00:00Z') };
+    expect(checkRealTrips(forge(bad), realRead, shortRest)).toContain(
+      `${bad.id}: driver ${ALPHA} has a real trip within the rest before or after the shift`
+    );
   });
 
   it("another driver's shift on the vehicle while a real trip ran in it", () => {
     const start = Date.parse('2026-09-08T07:00:00Z');
     const beta: SimShift = { ...alphaShift, id: 'S-forged', driver: { ...alphaShift.driver, id: BETA }, vehicle: VEHICLES[0], startMs: start, endMs: start + 3 * 3_600_000, plannedEndMs: start + 3 * 3_600_000 };
-    expect(checkRealTrips(forge(beta), realRead, without.provenance.options)).toEqual(['S-forged: vehicle XX-TB1 is held by a real trip during the shift']);
+    expect(checkRealTrips(forge(beta), realRead, shortRest)).toEqual(['S-forged: vehicle XX-TB1 is held by a real trip during the shift']);
   });
 
   it("Alpha's shift on the next day inside his rest after the real trip", () => {
-    const start = Date.parse('2026-09-09T02:30:00Z');
+    // Trip 4 ends at 00:20Z; with 30 min rest the driver rests until 00:50Z.
+    // A shift at 00:30Z-01:30Z is inside the rest window.
+    const start = Date.parse('2026-09-09T00:30:00Z');
     const early: SimShift = { ...alphaShift, id: 'S-early', operatingDay: '2026-09-09', vehicle: VEHICLES[1], startMs: start, endMs: start + 3_600_000, plannedEndMs: start + 3_600_000 };
-    expect(checkRealTrips(forge(early), realRead, without.provenance.options)).toEqual([`S-early: driver ${ALPHA} has a real trip within the rest before or after the shift`]);
+    expect(checkRealTrips(forge(early), realRead, shortRest)).toEqual([`S-early: driver ${ALPHA} has a real trip within the rest before or after the shift`]);
   });
 
   it('a simulated ride that carries a real trip id fails the verdict', () => {
