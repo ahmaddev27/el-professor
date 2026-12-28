@@ -1,6 +1,7 @@
 import type { StructuredNote } from '../monatsplanungPhase3';
 import { fareFor, orderTimes, returnDrive, runShift, travelOf, type Context, type FixedRidePlaces, type PlannedShift } from './generator';
 import { pointOfAddress, type AddressPoints } from './fixedPlaces';
+import type { EmbeddableTrip, EmbeddedTripRow, TripNotEmbeddedReason } from './embeddedTrips';
 import {
   BREAK_MINUTES, isoWeekStart, MAX_DAY_WORK_MINUTES, MAX_PART_MINUTES, MAX_WEEK_WORK_MINUTES, type DriverDayPlan,
 } from './driverMonthPlan';
@@ -9,7 +10,7 @@ import { emptyDriveSeconds, pickupDriveSeconds } from './repositioning';
 import { noteVerdict, stopRunInto, vehicleVerdict } from './simulationConstraints';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import { localHour } from './time';
-import type { GeoPoint, PoolAddress, SimDriver, SimRide, SimShift, SimVehicle } from './types';
+import type { EmbeddedTrip, GeoPoint, PoolAddress, SimDriver, SimRide, SimShift, SimVehicle } from './types';
 
 /**
  * A ride the office typed on a driver note (`driver_note_rides`), as the loader
@@ -121,6 +122,11 @@ export interface NoteRideEnv {
    * any other ride stands at the base anchor, as before. Absent: every ride stands at the base anchor.
    */
   addressPoints?: AddressPoints;
+  /**
+   * The real trips that may be built into a duty (28.12.2026; `selectEmbeddable`): a whole driver-day or none. They are
+   * placed first, alone; a trip not placed is held by the caller's guard like any real trip.
+   */
+  embeddable?: readonly EmbeddableTrip[];
 }
 
 /**
@@ -130,7 +136,10 @@ export interface NoteRideEnv {
  */
 export interface TypedPlaces extends FixedRidePlaces { leadMs: number; homeMs: number }
 
-function placesOf(ride: NoteRide, env: NoteRideEnv): TypedPlaces | null {
+/** What a fixed ride's places are worked out from: its two address texts and its times. */
+export interface PlaceQuery { fromAddress: string; toAddress: string; startMs: number; endMs: number }
+
+export function placesOf(ride: PlaceQuery, env: { addressPoints?: AddressPoints; ctx: Context }): TypedPlaces | null {
   const from = pointOfAddress(env.addressPoints, ride.fromAddress);
   const to = pointOfAddress(env.addressPoints, ride.toAddress);
   if (!from || !to) return null;
@@ -224,20 +233,46 @@ export function notesWithout(
   return out;
 }
 
-interface Group { driverId: string; day: string; rides: NoteRide[] }
+/**
+ * One driver-day's fixed rides. `pinned` is set once the day's real trips were placed on their own (phase A): typed rides
+ * of that day then join the same duty (phase B), and the real trips are never refused again.
+ */
+interface Group { driverId: string; day: string; rides: NoteRide[]; pinned?: Planned }
+
+/** A real trip as the planner sees it: a ride with the trip's own times, texts and car. */
+type Fixed = NoteRide & { real?: EmbeddableTrip };
+const realOf = (r: NoteRide): EmbeddableTrip | undefined => (r as Fixed).real;
+const isReal = (r: NoteRide): boolean => realOf(r) !== undefined;
+
+function realFixed(e: EmbeddableTrip): Fixed {
+  const { trip } = e;
+  return {
+    id: trip.tripId, noteId: `real:${trip.tripId}`, driverId: trip.driverId as string, carId: e.vehicle.id,
+    fromAddress: trip.pickup as string, toAddress: trip.destination as string, km: 0,
+    startMs: trip.startMs as number, endMs: trip.endMs as number, real: e,
+  };
+}
+
+/** A real trip is refused with the typed rides' reasons, or with the day's: another trip of its driver-day was refused. */
+type FixedReason = NoteRideNotPlacedReason | 'day_refused';
 
 const compareRides = (a: NoteRide, b: NoteRide): number => a.startMs - b.startMs || (a.id < b.id ? -1 : 1);
+const dayKey = (day: string, driverId: string): string => `${day}|${driverId}`;
 
 /** The reason one ride cannot be placed on its own, or null. Everything here reads the ride and the month, never another ride. */
-function standaloneReason(ride: NoteRide, env: NoteRideEnv): { day: string | null; reason: NoteRideNotPlacedReason | null } {
-  const day = operatingDayIn(ride.startMs, env.timeZone, env.operatingDayStartHour);
+function standaloneReason(
+  ride: NoteRide, env: NoteRideEnv, pinnedDays: ReadonlySet<string>,
+): { day: string | null; reason: NoteRideNotPlacedReason | null } {
+  const real = realOf(ride);
+  const day = real ? real.trip.operatingDay : operatingDayIn(ride.startMs, env.timeZone, env.operatingDayStartHour);
   if (!env.period.some(p => p.day === day)) return { day, reason: 'outside_month' };
   const vehicle = ride.carId === null ? null : env.vehicles.find(v => v.id === ride.carId);
   const refuse = (reason: NoteRideNotPlacedReason) => ({ day, reason });
   if (ride.carId === null) return refuse('note_without_vehicle');
   if (!vehicle) return refuse('vehicle_not_in_fleet');
   if (!env.drivers.some(d => d.id === ride.driverId)) return refuse('driver_not_found');
-  if (env.realDays.get(ride.driverId)?.has(day)) return refuse('imported_trip_on_day');
+  // A typed ride joins the duty built around the day's real trips; on any other real day it is refused, as before.
+  if (!real && env.realDays.get(ride.driverId)?.has(day) && !pinnedDays.has(dayKey(day, ride.driverId))) return refuse('imported_trip_on_day');
   const other = noteVerdict(ride.driverId, ride.startMs, ride.endMs, env.notes).blocking;
   if (other && other.id !== ride.noteId) return refuse('blocked_by_other_note');
   if (stopRunInto(ride.driverId, ride.startMs, ride.endMs, env.notes, env, ride.noteId)) return refuse('blocked_by_other_note');
@@ -253,83 +288,154 @@ const overlapsAny = (ride: NoteRide, list: readonly NoteRide[]): boolean =>
 interface Planned { group: Group; layout: Layout; vehicle: NoteVehicle }
 
 interface Tally {
-  placed: NoteRide[];
-  reasons: Map<string, NoteRideNotPlacedReason>;
+  reasons: Map<string, FixedReason>;
   days: Map<string, string | null>;
   plans: Planned[];
   weekMinutes: Map<string, number>;
-  vehiclePlan: Map<string, NoteRide[]>;
+  groups: Map<string, Group>;
 }
 
-/** Splits the rides into placeable groups (one driver, one operating day) and the ones that cannot be placed, with the reason. */
-function classify(rides: readonly NoteRide[], env: NoteRideEnv): Tally {
-  const t: Tally = { placed: [], reasons: new Map(), days: new Map(), plans: [], weekMinutes: new Map(), vehiclePlan: new Map() };
-  const groups = new Map<string, Group>();
+const emptyTally = (): Tally => ({ reasons: new Map(), days: new Map(), plans: [], weekMinutes: new Map(), groups: new Map() });
+
+/**
+ * Splits the rides into placeable groups (one driver, one operating day) and the ones that cannot be placed, with the
+ * reason. Real trips (`whole`) are judged by the driver-day: one refusal refuses every trip of it, and its group is gone.
+ */
+function classify(rides: readonly NoteRide[], env: NoteRideEnv, t: Tally, whole: boolean): void {
+  const pinnedDays = new Set([...t.groups.values()].filter(g => g.pinned).map(g => dayKey(g.day, g.driverId)));
+  const failed = new Map<string, FixedReason>();
   for (const ride of [...rides].sort(compareRides)) {
-    const { day, reason } = standaloneReason(ride, env);
+    const { day, reason } = standaloneReason(ride, env, pinnedDays);
     t.days.set(ride.id, day);
-    if (reason || day === null) { t.reasons.set(ride.id, reason ?? 'outside_month'); continue; }
-    const key = `${day}|${ride.driverId}`;
-    const group = groups.get(key) ?? { driverId: ride.driverId, day, rides: [] };
-    groups.set(key, group);
-    const taken = [...groups.values()].flatMap(g => g.rides);
+    const key = dayKey(day ?? '', ride.driverId);
+    if (reason || day === null) { t.reasons.set(ride.id, reason ?? 'outside_month'); if (whole) failed.set(key, reason ?? 'outside_month'); continue; }
+    const group = t.groups.get(key) ?? { driverId: ride.driverId, day, rides: [] };
+    t.groups.set(key, group);
+    const taken = [...t.groups.values()].flatMap(g => g.rides);
     if (overlapsAny(ride, taken.filter(o => o.driverId === ride.driverId || o.carId === ride.carId))) {
       t.reasons.set(ride.id, 'overlaps_typed_ride');
+      if (whole) failed.set(key, 'overlaps_typed_ride');
       continue;
     }
-    if (group.rides.some(o => o.carId !== ride.carId)) { t.reasons.set(ride.id, 'other_vehicle_same_day'); continue; }
+    if (group.rides.some(o => o.carId !== ride.carId)) {
+      t.reasons.set(ride.id, 'other_vehicle_same_day');
+      if (whole) failed.set(key, 'other_vehicle_same_day');
+      continue;
+    }
     group.rides.push(ride);
   }
-  return Object.assign(t, { groups });
+  for (const key of failed.keys()) refuseDay(t, key, rides);
+}
+
+/** Every real trip of one driver-day is refused: the ones with no reason of their own carry `day_refused`. */
+function refuseDay(t: Tally, key: string, rides: readonly NoteRide[]): void {
+  t.groups.delete(key);
+  for (const r of rides) {
+    if (dayKey(t.days.get(r.id) ?? '', r.driverId) === key && !t.reasons.has(r.id)) t.reasons.set(r.id, 'day_refused');
+  }
+}
+
+/** The constants a layout is worked out with, the same for every group of a run. */
+interface Kit {
+  lead: number;
+  drives: (r: NoteRide) => RideDrives | null;
+  returnHome: boolean;
+  restMs: number;
+}
+
+const kitOf = (env: PlacedEnv): Kit => ({
+  lead: pickupDriveSeconds(0, env.ctx.opts) * 1000,
+  drives: r => env.located.get(r.id) ?? null,
+  returnHome: env.ctx.returnToBase === true,
+  restMs: env.ctx.opts.minDriverRestMinutes * MINUTE,
+});
+
+type Attempt =
+  | { ok: true; planned: Planned }
+  /** `refused` are the rides the reason belongs to; empty when every refusal was already recorded one by one. */
+  | { ok: false; reason: NoteRideNotPlacedReason; refused: readonly NoteRide[] };
+
+const sortedRides = (list: readonly NoteRide[]): NoteRide[] => [...list].sort(compareRides);
+
+/** The driver's other duties and (for a group holding real trips) the real trips left on the host must lie a rest away. */
+function restClash(layout: Layout, group: Group, others: readonly Planned[], env: NoteRideEnv, restMs: number): boolean {
+  const near = (b: Busy): boolean => layout.startMs < b.end + restMs && b.start < layout.endMs + restMs;
+  if (others.some(p => p.group.driverId === group.driverId && near({ start: p.layout.startMs, end: p.layout.endMs }))) return true;
+  return group.rides.some(isReal) && (env.realByDriver?.get(group.driverId) ?? []).some(near);
+}
+
+/** The duty cannot take the car: a real trip holds it, or another duty of the run has it, each with the vehicle gap. */
+function vehicleClash(layout: Layout, vehicle: NoteVehicle, others: readonly Planned[], env: NoteRideEnv): NoteRideNotPlacedReason | null {
+  const imports = env.realByPlate.get(env.plateKey(vehicle.plate)) ?? [];
+  const reserved = others.filter(p => p.vehicle.plate === vehicle.plate).map(p => ({ start: p.layout.startMs, end: p.layout.endMs }));
+  const busy = [...imports, ...reserved].some(b => layout.startMs < b.end + env.vehicleGapMs && layout.endMs > b.start - env.vehicleGapMs);
+  if (!busy) return null;
+  return imports.some(b => layout.startMs < b.end && layout.endMs > b.start) ? 'vehicle_busy' : 'overlaps_typed_ride';
 }
 
 /**
- * The placement plan: per group, the rides that fit one duty under the caps (a
- * later ride that does not fit is refused with its reason), the layout and the
- * reserved vehicle window. Groups are taken in day and driver order, so the plan
- * never depends on the order the rides were read in.
+ * One group as a duty: the rides that fit under the caps (a typed ride that does not is refused with its reason; a real
+ * trip that does not refuses the whole day, `whole`), then the rest and the vehicle. A pinned group starts from its real
+ * trips, which are never refused here: when the typed rides do not fit the duty stays as it was.
  */
-function planGroups(t: Tally & { groups?: Map<string, Group> }, env: PlacedEnv): void {
-  const lead = pickupDriveSeconds(0, env.ctx.opts) * 1000;
-  const drives = (r: NoteRide): RideDrives | null => env.located.get(r.id) ?? null;
-  const returnHome = env.ctx.returnToBase === true;
-  const restMs = env.ctx.opts.minDriverRestMinutes * MINUTE;
-  const reserved = new Map<string, Busy[]>();
-  const lastEnd = new Map<string, number>();
-  const ordered = [...(t.groups?.values() ?? [])].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.driverId < b.driverId ? -1 : 1));
-  for (const group of ordered) {
-    const foreign = notesWithout(env.notes, new Set(group.rides.map(r => r.noteId)));
-    const weekKey = `${group.driverId}|${isoWeekStart(group.day)}`;
-    const accepted: NoteRide[] = [];
-    for (const ride of group.rides) {
-      const trial = layoutDuty([...accepted, ride], lead, drives, returnHome);
-      if (!trial.ok) { t.reasons.set(ride.id, trial.reason); continue; }
+function tryGroup(group: Group, env: PlacedEnv, t: Tally, kit: Kit, whole: boolean): Attempt {
+  const foreign = notesWithout(env.notes, new Set(group.rides.map(r => r.noteId)));
+  const weekKey = `${group.driverId}|${isoWeekStart(group.day)}`;
+  const others = t.plans.filter(p => p !== group.pinned);
+  const weekBase = others.filter(p => `${p.group.driverId}|${isoWeekStart(p.group.day)}` === weekKey).reduce((n, p) => n + p.layout.workMinutes, 0);
+  const accepted: NoteRide[] = whole ? [] : group.rides.filter(isReal);
+  for (const ride of group.rides.filter(r => whole || !isReal(r))) {
+    const trial = layoutDuty(sortedRides([...accepted, ride]), kit.lead, kit.drives, kit.returnHome);
+    const reason: NoteRideNotPlacedReason | null = !trial.ok ? trial.reason
       // The whole duty, gaps between the rides included, must stay clear of every OTHER blocking note.
-      if (noteVerdict(group.driverId, trial.layout.startMs, trial.layout.endMs, foreign).blocking) { t.reasons.set(ride.id, 'blocked_by_other_note'); continue; }
-      if ((t.weekMinutes.get(weekKey) ?? 0) + trial.layout.workMinutes > MAX_WEEK_WORK_MINUTES) { t.reasons.set(ride.id, 'week_cap_exceeded'); continue; }
-      accepted.push(ride);
-    }
-    if (accepted.length === 0) continue;
-    const layout = (layoutDuty(accepted, lead, drives, returnHome) as { ok: true; layout: Layout }).layout;
-    // The rest is measured duty end to duty start, so a typed duty after another is refused here, never let through.
-    const previous = lastEnd.get(group.driverId);
-    if (previous !== undefined && layout.startMs - previous < restMs) {
-      for (const r of accepted) t.reasons.set(r.id, 'rest_below_minimum');
+      : noteVerdict(group.driverId, trial.layout.startMs, trial.layout.endMs, foreign).blocking ? 'blocked_by_other_note'
+        : weekBase + trial.layout.workMinutes > MAX_WEEK_WORK_MINUTES ? 'week_cap_exceeded' : null;
+    if (reason && whole) return { ok: false, reason, refused: group.rides };
+    if (reason) { t.reasons.set(ride.id, reason); continue; }
+    accepted.push(ride);
+  }
+  if (accepted.length === 0) return { ok: false, reason: 'break_impossible', refused: [] };
+  const sorted = sortedRides(accepted);
+  const layout = (layoutDuty(sorted, kit.lead, kit.drives, kit.returnHome) as { ok: true; layout: Layout }).layout;
+  const vehicle = env.vehicles.find(v => v.id === sorted[0].carId) as NoteVehicle;
+  const planned: Planned = { group: { ...group, rides: sorted }, layout, vehicle };
+  // The rest is measured duty end to duty start, so a typed duty after another is refused here, never let through.
+  if (restClash(layout, group, others, env, kit.restMs)) return { ok: false, reason: 'rest_below_minimum', refused: sorted };
+  const clash = vehicleClash(layout, vehicle, others, env);
+  return clash ? { ok: false, reason: clash, refused: sorted } : { ok: true, planned };
+}
+
+const byDayAndDriver = (a: Group, b: Group): number =>
+  (a.day < b.day ? -1 : a.day > b.day ? 1 : a.driverId < b.driverId ? -1 : a.driverId > b.driverId ? 1 : 0);
+
+/**
+ * The placement plan: per group, the rides that fit one duty under the caps, the layout and the reserved vehicle window.
+ * Groups are taken in day and driver order, so the plan never depends on the order the rides were read in. `real` is
+ * phase A (real trips alone, a refused day leaves the plan), the other phase B (typed rides, joining a pinned group).
+ */
+function planGroups(t: Tally, env: PlacedEnv, phase: 'real' | 'typed'): void {
+  const kit = kitOf(env);
+  const whole = phase === 'real';
+  for (const group of [...t.groups.values()].sort(byDayAndDriver)) {
+    if (!whole && group.pinned && group.rides.every(isReal)) continue;
+    const attempt = tryGroup(group, env, t, kit, whole);
+    if (!attempt.ok) {
+      for (const r of attempt.refused) if (whole || !isReal(r)) t.reasons.set(r.id, attempt.reason);
+      if (whole) t.groups.delete(dayKey(group.day, group.driverId));
       continue;
     }
-    const vehicle = env.vehicles.find(v => v.id === accepted[0].carId) as NoteVehicle;
-    const held = [...(env.realByPlate.get(env.plateKey(vehicle.plate)) ?? []), ...(reserved.get(vehicle.plate) ?? [])];
-    const busy = held.some(b => layout.startMs < b.end + env.vehicleGapMs && layout.endMs > b.start - env.vehicleGapMs);
-    if (busy) {
-      const importBusy = (env.realByPlate.get(env.plateKey(vehicle.plate)) ?? []).some(b => layout.startMs < b.end && layout.endMs > b.start);
-      for (const r of accepted) t.reasons.set(r.id, importBusy ? 'vehicle_busy' : 'overlaps_typed_ride');
-      continue;
-    }
-    reserved.set(vehicle.plate, [...(reserved.get(vehicle.plate) ?? []), { start: layout.startMs, end: layout.endMs }]);
-    lastEnd.set(group.driverId, layout.endMs);
-    t.weekMinutes.set(weekKey, (t.weekMinutes.get(weekKey) ?? 0) + layout.workMinutes);
-    t.plans.push({ group: { ...group, rides: accepted }, layout, vehicle });
-    t.placed.push(...accepted);
+    if (group.pinned) t.plans[t.plans.indexOf(group.pinned)] = attempt.planned;
+    else t.plans.push(attempt.planned);
+    if (whole) group.pinned = attempt.planned;
+  }
+}
+
+/** Minutes each driver-week holds in the placed duties: what an extension's budget is counted from. */
+function tallyWeeks(t: Tally): void {
+  t.weekMinutes = new Map();
+  for (const p of t.plans) {
+    const key = `${p.group.driverId}|${isoWeekStart(p.group.day)}`;
+    t.weekMinutes.set(key, (t.weekMinutes.get(key) ?? 0) + p.layout.workMinutes);
   }
 }
 
@@ -468,27 +574,45 @@ function partsOf(planned: Planned, layout: Layout, id: string): PartSpec[] {
   ];
 }
 
-function buildPart(env: PlacedEnv, planned: Planned, spec: PartSpec, driver: SimDriver, last: boolean): { rides: SimRide[]; endMs: number } {
+interface BuiltPart { rides: SimRide[]; endMs: number; embedded: EmbeddedTrip[] }
+
+/** The route kilometres of an embedded trip: pickup to drop-off at the trip's hour, two decimals as a generated ride's km are; null without a route. */
+function routeKmOf(places: TypedPlaces, ctx: Context): number | null {
+  const leg = travelOf(ctx).drive(places.pickup, places.dropoff, localHour(places.startMs));
+  return leg ? Math.round(leg.km * 100) / 100 : null;
+}
+
+function embeddedTripOf(e: EmbeddableTrip, ctx: Context): EmbeddedTrip {
+  const { places } = e;
+  return { tripId: e.trip.tripId, pickup: places.pickup, dropoff: places.dropoff, startMs: places.startMs, endMs: places.endMs, routeKm: routeKmOf(places, ctx) };
+}
+
+function buildPart(env: PlacedEnv, planned: Planned, spec: PartSpec, driver: SimDriver, last: boolean): BuiltPart {
   const { vehicle, group } = planned;
   const rides: SimRide[] = [];
+  const embedded: EmbeddedTrip[] = [];
   let cursor = spec.startMs;
   let endMs = spec.startMs;
-  // The located typed ride the car has just left, or null: at the duty's start, and after a ride at the base anchor, it is at the base.
+  // The located fixed ride the car has just left, or null: at the duty's start, and after a ride at the base anchor, it is at the base.
   let after: TypedPlaces | null = null;
   const owner = { shiftId: spec.id, driver };
   for (const typed of spec.typed) {
     const places = env.located.get(typed.id) ?? null;
     const head = fill(env, vehicle, group.day, cursor, typed.startMs, places ? { endAt: places.pickup } : { endAtBase: true }, after, owner);
-    rides.push(...head.rides, typedRide(typed, spec.id, vehicle, driver, env.ctx, spec.startMs, places));
+    rides.push(...head.rides);
+    // A real trip makes no ride of the month: the shift carries it, and the rides before and after are driven around it.
+    const real = realOf(typed);
+    if (real) embedded.push(embeddedTripOf(real, env.ctx));
+    else rides.push(typedRide(typed, spec.id, vehicle, driver, env.ctx, spec.startMs, places));
     cursor = typed.endMs;
     endMs = typed.endMs;
     after = places;
   }
   const tail = fill(env, vehicle, group.day, cursor, spec.endMs, last ? {} : { endAtBase: true }, after, owner);
   rides.push(...tail.rides);
-  // A part that must end at the base and ends with a located typed ride lasts until the car is home (the layout holds that drive).
+  // A part that must end at the base and ends with a located fixed ride lasts until the car is home (the layout holds that drive).
   const home = tail.rides.length === 0 && after && (!last || env.ctx.returnToBase === true) ? after.homeMs : 0;
-  return { rides, endMs: Math.max(endMs + home, tail.endMs) };
+  return { rides, endMs: Math.max(endMs + home, tail.endMs), embedded };
 }
 
 function buildDuty(env: PlacedEnv, planned: Planned, id: string): NoteDuty {
@@ -506,25 +630,89 @@ function buildDuty(env: PlacedEnv, planned: Planned, id: string): NoteDuty {
       id: spec.id, vehicle, driver, operatingDay: group.day, startMs: spec.startMs, endMs: built.endMs, plannedEndMs: spec.endMs, fromNote: true,
       ...(two ? { dutyId: id, part: (i + 1) as 1 | 2 } : {}),
       ...(two && i === 0 ? { breakAfter: layout.breakAt as { startMs: number; endMs: number }, endsAtBase: true as const } : {}),
+      ...(built.embedded.length > 0 ? { embedded: built.embedded } : {}),
     });
   });
   return { day: group.day, driverId: group.driverId, vehicle, shifts, rides, startMs: layout.startMs, endMs: layout.endMs };
 }
 
+/** The real-trip windows with the refused trips added: a duty never grows into, or stands on, a trip the guard keeps. */
+function withHeld(env: NoteRideEnv, refused: readonly EmbeddableTrip[]): NoteRideEnv {
+  if (refused.length === 0) return env;
+  const byPlate = new Map(env.realByPlate);
+  const byDriver = new Map(env.realByDriver ?? []);
+  for (const { trip, vehicle } of refused) {
+    const held = { start: trip.startMs as number, end: trip.endMs as number };
+    byPlate.set(env.plateKey(vehicle.plate), [...(byPlate.get(env.plateKey(vehicle.plate)) ?? []), held]);
+    byDriver.set(trip.driverId as string, [...(byDriver.get(trip.driverId as string) ?? []), held]);
+  }
+  return { ...env, realByPlate: byPlate, realByDriver: byDriver };
+}
+
 /**
- * Every typed ride of the month: placed duties, and a row per ride that says
- * whether it was placed and, when not, why. Nothing here draws from the base
- * random stream, and a month with no typed rides returns at once.
+ * Phase A: the real trips on their own, a whole driver-day or nothing. A trip refused here is held by the guard like any
+ * other real trip, so the run is repeated with its window held until no placed duty stands on a refused trip.
  */
-export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): { duties: NoteDuty[]; report: NoteRidesReport } {
-  if (rides.length === 0) return { duties: [], report: noNoteRides() };
-  const withPlaces: PlacedEnv = { ...env, located: new Map(rides.map(r => [r.id, placesOf(r, env)])) };
-  const t = classify(rides, withPlaces);
-  planGroups(t, withPlaces);
+function placeRealTrips(embeddable: readonly EmbeddableTrip[], env: PlacedEnv): { t: Tally; refused: Map<string, FixedReason> } {
+  const refused = new Map<string, FixedReason>();
+  for (;;) {
+    const live = embeddable.filter(e => !refused.has(e.trip.tripId));
+    const held = withHeld(env, embeddable.filter(e => refused.has(e.trip.tripId))) as PlacedEnv;
+    const t = emptyTally();
+    classify(live.map(realFixed), held, t, true);
+    planGroups(t, held, 'real');
+    const fresh = live.filter(e => !t.plans.some(p => p.group.rides.some(r => r.id === e.trip.tripId)));
+    for (const e of fresh) refused.set(e.trip.tripId, t.reasons.get(e.trip.tripId) ?? 'day_refused');
+    const clash = fresh.some(e => t.plans.some(p => standsOn(p, e, env)));
+    if (!clash) return { t, refused };
+  }
+}
+
+/** A placed duty stands on a refused real trip: on its car (with the vehicle gap) or within its driver's rest. */
+function standsOn(p: Planned, e: EmbeddableTrip, env: NoteRideEnv): boolean {
+  const rest = env.ctx.opts.minDriverRestMinutes * MINUTE;
+  const { trip } = e;
+  const start = trip.startMs as number;
+  const end = trip.endMs as number;
+  const car = env.plateKey(p.vehicle.plate) === env.plateKey(e.vehicle.plate)
+    && p.layout.startMs < end + env.vehicleGapMs && p.layout.endMs > start - env.vehicleGapMs;
+  return car || (p.group.driverId === trip.driverId && p.layout.startMs < end + rest && p.layout.endMs > start - rest);
+}
+
+/** What became of every real trip offered: `null` when it stands in a duty, else why not. */
+export type EmbedVerdicts = Map<string, TripNotEmbeddedReason | null>;
+
+export interface NoteRidesPlan {
+  duties: NoteDuty[];
+  report: NoteRidesReport;
+  /** One entry per real trip offered (`env.embeddable`); empty when none was. */
+  verdicts: EmbedVerdicts;
+  /** The refused real trips' rows are the caller's (`embeddedReport`); this is the placed and refused trips in one list. */
+  rows: EmbeddedTripRow[];
+}
+
+/**
+ * Every typed ride of the month, and every real trip offered for embedding: placed duties, and a row per ride that says
+ * whether it was placed and, when not, why. Nothing here draws from the base random stream, and a month with neither
+ * returns at once. Real trips are placed first, alone (phase A); typed rides then join their day's duty or form their own.
+ */
+export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): NoteRidesPlan {
+  const offered = env.embeddable ?? [];
+  if (rides.length === 0 && offered.length === 0) return { duties: [], report: noNoteRides(), verdicts: new Map(), rows: [] };
+  const located = new Map<string, TypedPlaces | null>([
+    ...rides.map(r => [r.id, placesOf(r, env)] as const), ...offered.map(e => [e.trip.tripId, e.places] as const),
+  ]);
+  const base: PlacedEnv = { ...env, located };
+  const { t, refused } = placeRealTrips(offered, base);
+  const withPlaces = withHeld(base, offered.filter(e => refused.has(e.trip.tripId))) as PlacedEnv;
+  classify(rides, withPlaces, t, false);
+  planGroups(t, withPlaces, 'typed');
+  t.plans.sort((a, b) => byDayAndDriver(a.group, b.group));
+  tallyWeeks(t);
   extendPlans(t, withPlaces);
   const duties = t.plans.map((planned, i) => buildDuty(withPlaces, planned, `N${i + 1}`));
   const rows = [...rides].sort(compareRides).map((ride): NoteRideRow => {
-    const reason = t.reasons.get(ride.id) ?? null;
+    const reason = (t.reasons.get(ride.id) ?? null) as NoteRideNotPlacedReason | null;
     const vehicle = env.vehicles.find(v => v.id === ride.carId);
     return {
       ride, day: t.days.get(ride.id) ?? null, placed: reason === null, reason,
@@ -533,6 +721,23 @@ export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): { d
     };
   });
   const placed = rows.filter(r => r.placed).length;
-  const located = rows.filter(r => r.located).length;
-  return { duties, report: { seen: rows.length, placed, notPlaced: rows.length - placed, ...(located > 0 ? { located } : {}), rows } };
+  const nLocated = rows.filter(r => r.located).length;
+  const report: NoteRidesReport = rides.length === 0 ? noNoteRides()
+    : { seen: rows.length, placed, notPlaced: rows.length - placed, ...(nLocated > 0 ? { located: nLocated } : {}), rows };
+  return { duties, report, ...embedOutcome(offered, t, env) };
+}
+
+function embedOutcome(offered: readonly EmbeddableTrip[], t: Tally, env: NoteRideEnv): { verdicts: EmbedVerdicts; rows: EmbeddedTripRow[] } {
+  const verdicts: EmbedVerdicts = new Map();
+  const rows: EmbeddedTripRow[] = [];
+  for (const { trip, vehicle } of offered) {
+    const inDuty = t.plans.some(p => p.group.rides.some(r => r.id === trip.tripId));
+    const reason = inDuty ? null : (t.reasons.get(trip.tripId) ?? 'day_refused') as TripNotEmbeddedReason;
+    verdicts.set(trip.tripId, reason);
+    rows.push({
+      tripId: trip.tripId, driverId: trip.driverId as string, driverName: env.drivers.find(d => d.id === trip.driverId)?.name ?? '',
+      plate: vehicle.plate, day: trip.operatingDay, startMs: trip.startMs as number, endMs: trip.endMs as number, placed: inDuty, reason,
+    });
+  }
+  return { verdicts, rows };
 }

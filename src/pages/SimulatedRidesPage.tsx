@@ -33,7 +33,7 @@ import { poolWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
 import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
-import { calendarMonthInput, fixedRideTexts, fullSalaryBlocked, locatedFixedRides, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing, type FullSalaryBlockReason } from '../utils/simulatedRides/calendarRun';
+import { calendarMonthInput, fixedRideTexts, fullSalaryBlocked, locatedFixedRides, readMonthRealTrips, savedBasePoint, type CalendarCar, type CalendarEvents, type CalendarSourcing, type FixedRealTrips, type FullSalaryBlockReason } from '../utils/simulatedRides/calendarRun';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm, type CalendarForm, type CalendarFormField } from '../utils/simulatedRides/calendarForm';
 import { generateFullMonth, type FullMonthFailure, type FullMonthResult } from '../utils/simulatedRides/fullMonth';
 import { loadUberMonth } from '../utils/simulatedRides/uberImportLoader';
@@ -50,6 +50,7 @@ import { buildOperationalReport } from '../utils/simulatedRides/operationalRepor
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
 import type { AddressPoints } from '../utils/simulatedRides/fixedPlaces';
+import type { LocateStop } from '../lib/fixedRideRouting';
 import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
 import { loadNoteTripLinks } from '../utils/simulatedRides/noteTripLinksLoader';
 import { ExportServiceError, fetchWorkbook } from '../lib/exportService';
@@ -394,10 +395,15 @@ export default function SimulatedRidesPage() {
   };
 
   /** The sourcing with the fixed rides' places and their drives under its model; unchanged when none was located or routing failed. */
-  const withFixedPlaces = async (sourcing: Sourcing, events: RunEvents, points: AddressPoints, origin: GeoPoint): Promise<Sourcing> => {
+  const withFixedPlaces = async (
+    base: Sourcing, events: RunEvents, real: FixedRealTrips, fixed: { points: AddressPoints; stop: LocateStop | null }, origin: GeoPoint,
+  ): Promise<Sourcing> => {
+    // The stop reaches the engine even when no place was located; a month without one is the input it always was.
+    const sourcing = fixed.stop ? { ...base, fixedPlacesStop: fixed.stop } : base;
+    const points = fixed.points;
     if (points.size === 0) return sourcing;
     try {
-      const rides = locatedFixedRides(events, points);
+      const rides = locatedFixedRides(events, points, real);
       const travel = await routeFixedRides({ rides, routed: sourcing.points, base: origin, travel: sourcing.travel, router: createTravelRouteClient(), pauseMs: SERVICE_PAUSE_MS });
       return { ...sourcing, travel, addressPoints: points };
     } catch (err) {
@@ -456,7 +462,9 @@ export default function SimulatedRidesPage() {
       let want = ROUTING_START_POINTS;
       // The fixed rides' addresses (28.12.2026), located once on the default lane; their drives are routed
       // against each point set the loop below tries. A failure leaves them where they stood before.
-      const fixed = await locateFixedAddresses(fixedRideTexts(events), addressLocator);
+      const realTripsRead = readMonthRealTrips({ ...period, events, cars, form: parsed });
+      const real: FixedRealTrips = { read: realTripsRead, cars };
+      const fixed = await locateFixedAddresses(fixedRideTexts(events, real), addressLocator);
       if (fixed.stop) console.warn('Fahrten simulieren: fixed-ride addresses not located', fixed.stop, fixed.asked);
       let sourcing: Sourcing | null;
       let outcome: ReturnType<typeof generateFullMonth>;
@@ -464,13 +472,13 @@ export default function SimulatedRidesPage() {
       for (;;) {
         sourcing = await sourcePoints(pool, origin, want);
         if (!sourcing) return;
-        sourcing = await withFixedPlaces(sourcing, events, fixed.points, origin);
+        sourcing = await withFixedPlaces(sourcing, events, real, fixed, origin);
         setPhase('generating');
         await nextTick();
         const input = calendarMonthInput({
           ...period, ...(range ? { range } : {}), seed: drawRunSeed(), tenantId: companyId,
           base: { point: origin, source: located.source, label: located.label },
-          cars, carIds, drivers, events, sourcing, form: parsed,
+          cars, carIds, drivers, events, sourcing, form: parsed, ...(realTripsRead ? { realTripsRead } : {}),
         });
         blocked = fullSalaryBlocked(input);
         setSalaryBlocked(blocked);

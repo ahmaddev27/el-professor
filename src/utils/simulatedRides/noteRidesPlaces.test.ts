@@ -137,9 +137,12 @@ describe('a located typed ride is driven to and from', () => {
 });
 
 describe('a duty whose only ride is a located typed one', () => {
-  // A Saturday: the plan has no window, so the duty is the ride and the drives around it, nothing else.
+  // A driver whose planning is off: the plan gives the day no minutes to grow to (since 28.12.2026 every fixed ride asks
+  // its day of the plan, so a driver with hours would get rides around it, see realTripsInDuty.test.ts), so the duty is
+  // the ride and the drives around it, nothing else.
+  const idle = { drivers: DRIVERS.map(d => ({ ...d, planning_enabled: false })) };
   const sat = typed({ startMs: Date.parse('2026-09-12T08:00:00Z'), endMs: Date.parse('2026-09-12T08:30:00Z') });
-  const r = run([sat], { addressPoints: POINTS });
+  const r = run([sat], { addressPoints: POINTS, ...idle });
   const ride = typedIn(r)[0];
   const shift = r.month.shifts.find(s => s.id === ride.shiftId)!;
 
@@ -150,7 +153,7 @@ describe('a duty whose only ride is a located typed one', () => {
   });
 
   it('with return to base the duty lasts until the car is home from the typed drop-off', () => {
-    const r2 = run([sat], { addressPoints: POINTS, returnToBase: true });
+    const r2 = run([sat], { addressPoints: POINTS, returnToBase: true, ...idle });
     const ride2 = typedIn(r2)[0];
     const shift2 = r2.month.shifts.find(s => s.id === ride2.shiftId)!;
     const home = ESTIMATE_TRAVEL_MODEL.drive(TO_POINT, BASE, localHour(sat.endMs))!;
@@ -215,5 +218,58 @@ describe('a typed ride without located places is the ride it was', () => {
     expect(r.provenance.runId).not.toBe(plain.provenance.runId);
     expect(typedIn(r).every(x => sameKey(x.pickup, FROM_POINT))).toBe(true);
     expect(typedIn(plain).every(x => sameKey(x.pickup, BASE) && sameKey(x.dropoff, BASE))).toBe(true);
+  });
+});
+
+/**
+ * 28.12.2026, from the mutation controls of b96ec0c4: three rules no test above pinned. Two located typed rides in one part
+ * (every test above has one per part), and the read-back's opening and closing legs of a located typed ride, which the tests
+ * above only meet through "no violation", a result a weaker check never breaks.
+ */
+describe('between two located typed rides in one part', () => {
+  const days = ['2026-09-08', '2026-09-09', '2026-09-10'];
+  const rides = days.flatMap(d => [
+    typed({ startMs: Date.parse(`${d}T07:00:00Z`), endMs: Date.parse(`${d}T07:30:00Z`) }),
+    typed({ startMs: Date.parse(`${d}T09:00:00Z`), endMs: Date.parse(`${d}T09:30:00Z`) }),
+  ]);
+  const r = run(rides, { addressPoints: POINTS });
+
+  it('the ride after the first one leaves from its drop-off, never from the base', () => {
+    const between = typedIn(r).map(x => ({ x, ...around(r, x) }))
+      .filter(({ list, at }) => at >= 0 && at < list.length - 1 && !isNoteRide(list[at + 1]) && list.slice(at + 1).some(isNoteRide));
+    expect(between.length).toBeGreaterThan(0);
+    for (const { x, list, at } of between) {
+      const next = list[at + 1];
+      expect(sameKey(next.vehiclePosition, BASE)).toBe(false);
+      const leg = ESTIMATE_TRAVEL_MODEL.drive(x.dropoff, next.pickup, localHour(x.endMs as number))!;
+      expect((next.startMs as number) - (x.endMs as number)).toBeGreaterThanOrEqual(pickupDriveSeconds(leg.seconds, DEFAULT_OPTIONS) * 1000);
+    }
+    expect(r.violations).toEqual([]);
+  });
+});
+
+describe('the read-back of a duty whose only ride is a located typed one', () => {
+  // Planning off, so the duty is the typed ride alone and that ride both opens and closes its shift.
+  const IDLE = { drivers: DRIVERS.map(d => ({ ...d, planning_enabled: false })) };
+  const sat = typed({ startMs: Date.parse('2026-09-12T08:00:00Z'), endMs: Date.parse('2026-09-12T08:30:00Z') });
+
+  it('catches a duty that opens too late for the drive from the base to the typed pickup', () => {
+    const r = run([sat], { addressPoints: POINTS, ...IDLE });
+    const shift = r.month.shifts.find(s => s.id === typedIn(r)[0].shiftId)!;
+    const late = { ...shift, startMs: sat.startMs - 60_000 };
+    const month = { ...r.month, shifts: r.month.shifts.map(s => (s === shift ? late : s)) };
+    const found = validateRides(month, BASE, ESTIMATE_TRAVEL_MODEL, DEFAULT_OPTIONS, undefined, false)
+      .filter(v => v.startsWith(`${shift.id}: the first ride starts`));
+    expect(found).toHaveLength(1);
+  });
+
+  it('with return to base, catches a duty that ends before the car is home from the typed drop-off', () => {
+    const r = run([sat], { addressPoints: POINTS, returnToBase: true, ...IDLE });
+    const shift = r.month.shifts.find(s => s.id === typedIn(r)[0].shiftId)!;
+    const early = { ...shift, endMs: sat.endMs, plannedEndMs: sat.endMs };
+    const month = { ...r.month, shifts: r.month.shifts.map(s => (s === shift ? early : s)) };
+    const found = validateRides(month, BASE, ESTIMATE_TRAVEL_MODEL, DEFAULT_OPTIONS, undefined, true)
+      .filter(v => v.startsWith(`${shift.id}: `) && /back at the base|drive back to the base/.test(v));
+    expect(found).toHaveLength(2);
   });
 });

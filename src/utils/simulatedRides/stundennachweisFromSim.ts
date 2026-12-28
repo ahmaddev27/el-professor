@@ -256,13 +256,22 @@ function withRealBlocks(
   return { ...simPlan, drivers, blocks: [...simPlan.blocks, ...blocks.map(b => realStoredBlock(b, nameOf(b.driverId)))] };
 }
 
+/**
+ * The trips a simulated duty holds (`SimShift.embedded`). Their minutes are the duty's own, inside its one span, so
+ * the real side must not count them a second time: no block, no imported minutes or day, no left-out line.
+ */
+function embeddedTripIds(result: FullMonthResult): Set<string> {
+  return new Set(result.month.shifts.flatMap(s => (s.embedded ?? []).map(e => e.tripId)));
+}
+
 /** The real side of the sheets: the blocks and left-out rides of the run's real trips, and how a driver is named. */
 function realSideOf(result: FullMonthResult, simPlan: StoredMonthlyPlan): {
   real: ReturnType<typeof realTripBlocks>;
   nameOf: (driverId: string) => string;
 } {
   // The book's real trips (`bookRealTrips`) make the blocks; the read's declined orders come along only to be named.
-  const trips = result.realTrips?.trips ?? [];
+  const embedded = embeddedTripIds(result);
+  const trips = (result.realTrips?.trips ?? []).filter(t => !embedded.has(t.tripId));
   const findName = driverNameFinder(result, simPlan);
   const storedNames = new Map(trips.flatMap(t => (t.driverId !== null ? [[t.driverId, t.driverName.trim()] as const] : [])));
   return {

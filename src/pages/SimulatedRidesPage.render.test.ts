@@ -672,7 +672,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     const before = fake.calls.length;
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
-    expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, ihre Fahrertage nicht simuliert: 1 echte Fahrten (IMPORTIERT) unveraendert, 1 Fahrertage nicht simuliert');
+    expect(collect(renderer.root)).toContain('Echte Fahrten unverändert, eingebettete in ihrer Schicht, übrige mit Ruhezeit freigehalten: 1 echte Fahrten (IMPORTIERT) unveraendert, 0 in ihrer Schicht eingebettet, 1 uebrige mit Ruhezeit freigehalten');
     // Follow-up to #598, point 1: a month holding a real ride adds the IMPORTIERT sentence under the download hint.
     // Control: the RealRows sentence never drawn (CalendarResult.tsx) fails here.
     expect(collect(renderer.root)).toContain('Zeilen mit IMPORTIERT sind echte, importierte Fahrten und stehen dort unverändert.');

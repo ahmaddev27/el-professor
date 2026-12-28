@@ -27,10 +27,11 @@ import {
 } from './driverMonthPlan';
 import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange, type PeriodDay } from './period';
 import type { BoundCarCause, NoteObligation } from './noteObligations';
-import { buildNoteObligations, buildRequiredDays, isMustNote } from './noteObligationBuild';
+import { buildNoteObligations, buildRequiredDays, fixedRideRequiredDays, isMustNote } from './noteObligationBuild';
 import { noteClockWindow } from '../noteClockWindow';
 import type { AddressPoints } from './fixedPlaces';
-import { NOTE_RIDE_REASON_TEXT, notesWithout, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
+import { NOTE_RIDE_REASON_TEXT, notesWithout, placesOf, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
+import { embeddedReport, selectEmbeddable, TRIP_NOT_EMBEDDED_TEXT, type EmbeddedTripRow, type EmbeddedTripsReport, type TripNotEmbeddedReason } from './embeddedTrips';
 import { fnv1a, fnv1a32 } from './hash';
 import { createRng } from './rng';
 import { countRevenue, type RevenueBreakdown } from './revenue';
@@ -67,7 +68,7 @@ import {
 } from './simulationConstraints';
 import { wallAt } from '../fahrtenbuchImportParser';
 import { ESTIMATE_TRAVEL_MODEL, type TravelModel } from './travelModel';
-import { startsDuty, type GeneratedMonth, type GeneratorOptions, type GeoPoint, type PoolAddress, type SimRide, type SimShift, type SimVehicle } from './types';
+import { isNoteRide, startsDuty, type GeneratedMonth, type GeneratorOptions, type GeoPoint, type PoolAddress, type SimRide, type SimShift, type SimVehicle } from './types';
 import type { BaseSource } from './baseSelection';
 import { unavailableDuring, type UnavailabilityWindow } from './vehicleAvailability';
 import { plateKey, realTripsInRange, type RealTrip, type RealTripsRead } from './realTrips';
@@ -267,6 +268,8 @@ export interface FullMonthInput {
    * and from the routed pool must be in `travel`. Absent: every typed ride stands at the base anchor.
    */
   addressPoints?: AddressPoints;
+  /** Why the browser located no place (28.12.2026): the owner's switch for the locator is off, or the locator failed. */
+  fixedPlacesStop?: 'locator_off' | 'locator_failed';
   /**
    * The company's live links of must-include notes (`driver_note_trips`,
    * `removed_at is null`): note id to the trip ids it links. A linked trip in
@@ -428,6 +431,8 @@ export interface Provenance {
   vehicleBindings: { seen: number; honoured: number; notHonoured: number };
   /** Present only when the month had typed rides: how many, and how many were placed. */
   noteRides?: { seen: number; placed: number; notPlaced: number; located?: number };
+  /** Present only when real trips were built into duties (28.12.2026): how many. */
+  embeddedTrips?: number;
   /** Plates whose Fahrzeugtyp column is the word `Mietwagen` because the car records no type. */
   vehiclesWithoutType: string[];
   /**
@@ -512,6 +517,8 @@ export interface FullMonthResult {
   realTrips: RealTripsRead | null;
   /** Rides typed on notes, and what became of each (empty when the month had none). */
   noteRides: NoteRidesReport;
+  /** What became of each real trip the embedding was tried for (28.12.2026); absent when none was tried. */
+  embeddedTrips?: EmbeddedTripsReport;
   /**
    * The money against Uber (section 5 and 6): the tips' allocation, the share
    * per driver-day and the financial status. Separate from the export verdict
@@ -636,6 +643,17 @@ interface Busy {
 const clash = (list: readonly Busy[] | undefined, s: number, e: number, buffer: number): boolean =>
   (list ?? []).some(b => s < b.end + buffer && e > b.start - buffer);
 
+/** The driver-days of `days` without the ones in `drop` (`driver|day`): the map itself when none is dropped. */
+function withoutDays<T extends ReadonlyMap<string, ReadonlySet<string>>>(days: T | undefined, drop: ReadonlySet<string>): T | undefined {
+  if (!days || drop.size === 0) return days;
+  const out = new Map<string, Set<string>>();
+  for (const [driverId, held] of days) {
+    const kept = [...held].filter(day => !drop.has(`${driverId}|${day}`));
+    if (kept.length > 0) out.set(driverId, new Set(kept));
+  }
+  return out as unknown as T;
+}
+
 /**
  * The instants real trips occupy, by plate key and by driver. A trip without
  * both instants holds nothing here; its driver-day is still excluded by day.
@@ -655,21 +673,41 @@ function realTripWindows(trips: readonly RealTrip[]): { byPlate: Map<string, Bus
   return { byPlate, byDriver };
 }
 
+/** The trip ids built into each duty (a two-part duty is one), by duty id. */
+function embeddedByDuty(shifts: readonly SimShift[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const s of shifts) {
+    if (!s.embedded?.length) continue;
+    const key = s.dutyId ?? s.id;
+    out.set(key, new Set([...(out.get(key) ?? []), ...s.embedded.map(e => e.tripId)]));
+  }
+  return out;
+}
+
 /**
  * The read-back for §4: a simulated shift never lies on a real driver-day,
  * never takes a vehicle while a real trip ran in it (with the vehicle gap),
  * never cuts the driver's rest before or after a real trip, and no simulated
- * ride carries a real trip's id. Returns one line per broken rule.
+ * ride carries a real trip's id. A duty may hold the real trips built into it
+ * (an embedded trip lies inside its shift); every other shift is still read
+ * against them. Returns one line per broken rule.
  */
 export function checkRealTrips(month: GeneratedMonth, real: RealTripsRead | null, opts: GeneratorOptions): string[] {
   if (!real || real.trips.length === 0) return [];
   const out: string[] = [];
-  const held = realTripWindows(real.trips);
+  const allHeld = realTripWindows(real.trips);
   const gapMs = opts.minVehicleGapMinutes * 60_000;
   const restMs = opts.minDriverRestMinutes * 60_000;
+  const embeddedOf = embeddedByDuty(month.shifts);
   for (const s of month.shifts) {
     const end = s.plannedEndMs ?? s.endMs;
     const driverId = s.driver.id;
+    // A duty may hold the trips built into it (all its parts); every other shift is read against them like any real trip.
+    const own = embeddedOf.get(s.dutyId ?? s.id);
+    const held = own ? realTripWindows(real.trips.filter(t => !own.has(t.tripId))) : allHeld;
+    for (const e of s.embedded ?? []) {
+      if (e.startMs < s.startMs || e.endMs > end) out.push(`${s.id}: the embedded trip ${e.tripId} lies outside its shift`);
+    }
     // Never produced in calendar mode; if it were, the rules below could not be checked, so it is reported, not passed.
     if (driverId === undefined) out.push(`${s.id}: the shift names no driver id, so it cannot be checked against the real trips`);
     // A shift on a real driver-day is allowed now (owner 28.12.2026): it must only
@@ -862,9 +900,46 @@ interface MonthPass {
   countOnly?: boolean;
 }
 
+/** What one pass is told and tells about the real trips it builds into duties (28.12.2026). */
+interface EmbedPass {
+  /** Trips a previous pass refused, by trip id, with the placement's reason: not tried again. */
+  excluded: ReadonlyMap<string, TripNotEmbeddedReason>;
+  /** Filled by the pass: the trips it chose but could not place, with the reason. */
+  refused: Map<string, TripNotEmbeddedReason>;
+  /** Located typed rides a previous pass could not place, by ride id: their day is not asked of the plan again. */
+  unaskedTyped: ReadonlySet<string>;
+  /** Filled by the pass: the typed rides that asked their day of the plan and were not placed. */
+  refusedTyped: Set<string>;
+}
+
+/** Passes at most: each one that refuses a chosen trip or an asking typed ride is followed by one without it. */
+const EMBED_PASSES = 3;
+
 function runFullMonth(input: FullMonthInput, pass: MonthPass & { countOnly: true }): FullMonthOutcome | MonthCount;
 function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome;
+/**
+ * A real trip is chosen for a duty before the plan, and the planner may still refuse it (a cap, the rest, the vehicle).
+ * The plan was then made without that trip, so its day was planned whole instead of being cut around the trip and the
+ * driver's rest (#613). The month is therefore built again with the refused trips out of the choice: their days take
+ * the #613 path, and the report keeps the planner's reason. A located typed ride that asked its day of the plan and was
+ * not placed stops asking, so its month is planned as before 28.12.2026. Without a refusal there is one pass, as before.
+ * A refusal still fresh in the last pass stays held by the guard on a day planned whole: no overlap, at worst a day
+ * short of its planned minutes (reported as a missed duty).
+ */
 function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome | MonthCount {
+  let excluded = new Map<string, TripNotEmbeddedReason>();
+  let unaskedTyped = new Set<string>();
+  for (let n = 1; ; n++) {
+    const embed: EmbedPass = { excluded, refused: new Map(), unaskedTyped, refusedTyped: new Set() };
+    const out = runMonthPass(input, pass, embed);
+    const fresh = [...embed.refused].filter(([id]) => !excluded.has(id));
+    if ((fresh.length === 0 && embed.refusedTyped.size === 0) || n >= EMBED_PASSES) return out;
+    excluded = new Map([...excluded, ...fresh]);
+    unaskedTyped = new Set([...unaskedTyped, ...embed.refusedTyped]);
+  }
+}
+
+function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass): FullMonthOutcome | MonthCount {
   if (!Number.isInteger(input.month) || input.month < 1 || input.month > 12) {
     return { ok: false, failure: { kind: 'month_out_of_range' } };
   }
@@ -921,7 +996,19 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   // A real trip holds its vehicle while it ran and is part of its driver's
   // working time: a simulated shift keeps the vehicle gap and the driver's rest
   // from both, exactly as from a simulated shift.
-  const realHeld = realTripWindows(input.realTrips?.trips ?? []);
+  // The trips built into a duty are not held here: their duty holds the car and the driver, and a trip the duty
+  // cannot take is added back below, once the placement has said so.
+  const selection = selectEmbeddable(realRead?.trips ?? [], {
+    vehicles: input.vehicles,
+    ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}),
+    ...(input.fixedPlacesStop ? { fixedPlacesStop: input.fixedPlacesStop } : {}),
+    ...(embed.excluded.size > 0 ? { excluded: embed.excluded } : {}),
+    ctx,
+  });
+  const embeddableIds = new Set(selection.embeddable.map(e => e.trip.tripId));
+  const embeddableDays = new Set(selection.embeddable.map(e => `${e.trip.driverId}|${e.trip.operatingDay}`));
+  const planTrips = (input.realTrips?.trips ?? []).filter(t => !embeddableIds.has(t.tripId));
+  const realHeld = realTripWindows(planTrips);
   for (const v of input.vehicles) {
     const held = realHeld.byPlate.get(plateKey(v.plate));
     if (held) vehicleBusy.set(v.plate, [...held]);
@@ -941,7 +1028,8 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     : { activeDays: new Map<string, Set<string>>(), weeklyOnly: new Set<string>() };
   const rangeIncome = new Set(range ? input.drivers.filter(d => hasRangeIncome(input.uber, d)).map(d => d.id) : []);
   // Must-include notes (owner, 26.12.2026): the stops of the stopping ones, and the days each note needs worked.
-  // A note carrying typed rides keeps today's behaviour completely. With none of either, nothing below is added.
+  // A note carrying typed rides asks nothing of the plan as a note (its rides are the duty); each fixed ride, typed or real,
+  // asks its own day below (28.12.2026). With none of any, nothing below is added.
   const noteDayEnv = {
     notes: notesInPeriod,
     period: { firstDay: period[0]?.day ?? '', lastDay: period[period.length - 1]?.day ?? '' },
@@ -954,6 +1042,15 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     ? noteStops(notesInPeriod, input.vehicles, noteDayEnv.period, settings, typedNoteIds)
     : new Map<string, Map<string, NoteStop[]>>();
   const requiredOf = period.length > 0 ? buildRequiredDays({ ...noteDayEnv, stops: stopsOf }) : new Map();
+  // Only a typed ride with both places located asks its day of the plan; one the locator could not place leaves its
+  // day as it was (owner, 28.12.2026), and so does one an earlier pass could not place.
+  const placeEnv = { ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}), ctx };
+  const askingTyped = (input.noteRides ?? []).filter(r => !embed.unaskedTyped.has(r.id) && placesOf(r, placeEnv) !== null);
+  if (period.length > 0) {
+    fixedRideRequiredDays(askingTyped, selection.embeddable.map(e => e.trip), settings, noteDayEnv.period, requiredOf);
+  }
+  // The driver-days whose real trips are built into a duty are planned whole: no window cut, no blocked day.
+  const planDays = withoutDays(input.realTrips?.days ?? input.realTripDays, embeddableDays);
   const driverPlans = input.drivers.map(d => planDriverMonth(planConfigOf(d), {
     ...(stopsOf.has(d.id) ? { stopSpans: stopsOf.get(d.id) } : {}),
     seed: input.seed,
@@ -964,9 +1061,9 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     notes: notesInPeriod,
     uberActiveDays: uber.activeDays,
     uberWeeklyOnly: uber.weeklyOnly,
-    realTrips: input.realTrips?.trips ?? [],
+    realTrips: planTrips,
     minDriverRestMinutes: opts.minDriverRestMinutes,
-    realTripDays: input.realTrips?.days ?? input.realTripDays,
+    realTripDays: planDays,
     ...(requiredOf.size > 0 ? { requiredDays: requiredOf } : {}),
   }));
   const planByDriver = new Map(driverPlans.map(p => [p.driverId, p]));
@@ -1024,9 +1121,20 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
     dayPlan: (driverId, day) => dayPlanOf.get(`${driverId}|${day}`),
     ctx: noteCtx,
     ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}),
+    embeddable: selection.embeddable,
   });
   const noteDutiesOn = new Map<string, typeof noteMonth.duties>();
-  const driverReal = typedRides.length > 0 ? new Map(realHeld.byDriver) : realHeld.byDriver;
+  const driverReal = typedRides.length > 0 || selection.embeddable.length > 0 ? new Map(realHeld.byDriver) : realHeld.byDriver;
+  // A real trip the duties could not take goes back to the guard, as every real trip was held before, and is
+  // reported to the caller, which builds the month again without it (runFullMonth).
+  const asked = new Set(askingTyped.map(r => r.id));
+  for (const row of noteMonth.report.rows) if (!row.placed && asked.has(row.ride.id)) embed.refusedTyped.add(row.ride.id);
+  for (const { trip, vehicle } of selection.embeddable.filter(e => noteMonth.verdicts.get(e.trip.tripId) !== null)) {
+    embed.refused.set(trip.tripId, noteMonth.verdicts.get(trip.tripId) ?? 'day_refused');
+    const held = { start: trip.startMs as number, end: trip.endMs as number };
+    vehicleBusy.set(vehicle.plate, [...(vehicleBusy.get(vehicle.plate) ?? []), held]);
+    driverReal.set(trip.driverId as string, [...(driverReal.get(trip.driverId as string) ?? []), held]);
+  }
   for (const duty of noteMonth.duties) {
     noteDutiesOn.set(duty.day, [...(noteDutiesOn.get(duty.day) ?? []), duty]);
     const window = { start: duty.startMs, end: duty.endMs };
@@ -1057,7 +1165,9 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
         accepted.push({
           day: day.day, dutyId: shift.dutyId, part: shift.part, plate: duty.vehicle.plate, vehicleId: duty.vehicle.id ?? null,
           driverId: duty.driverId, outcome: 'accepted', code: 'accepted_note_ride',
-          reason: 'Schicht um eine auf der Notiz erfasste Fahrt gebaut', eventRef: null, certainty: null,
+          reason: duty.rides.some(isNoteRide) || !duty.shifts.some(sh => sh.embedded)
+            ? 'Schicht um eine auf der Notiz erfasste Fahrt gebaut' : 'Schicht um eine importierte Fahrt gebaut',
+          eventRef: null, certainty: null,
           startMs: shift.startMs, endMs: shift.endMs, count: 1,
         });
       }
@@ -1377,8 +1487,10 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
   const bindingRows = vehicleBindingRows(binds.conflicts, bindingReviews, driverById);
   const timeRows = noteTimeRows(timeReviews, driverById, clock);
   const noteRideRows = noteRideDecisionRows(noteMonth.report);
+  const embeddedTrips = embeddedReport(realRead?.trips ?? [], selection, noteMonth.verdicts, id => driverById.get(id)?.name ?? '');
+  const embeddedRows = embeddedTrips ? embeddedDecisionRows(embeddedTrips.rows) : [];
   const mustNoteRows = [...noteStopRows(stopsOf, driverById, noteDayEnv.period.firstDay), ...contradictoryTimeRows(notesInPeriod, noteDayEnv.period, driverById)];
-  const constraints = [...eventRows, ...conflicts, ...bindingRows, ...timeRows, ...noteRideRows, ...mustNoteRows];
+  const constraints = [...eventRows, ...conflicts, ...bindingRows, ...timeRows, ...noteRideRows, ...embeddedRows, ...mustNoteRows];
 
   const days = summariseDays(period, month, refusals, settings);
   const driverIds = new Set(input.drivers.map(d => d.id));
@@ -1434,6 +1546,8 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       // Only a month whose typed rides were located names it, so a month without keeps the id it had (28.12.2026).
       ...(noteMonth.report.located ? { located: noteMonth.report.located } : {}),
     } } : {}),
+    // Only a month that built a real trip into a duty names it, so a month without keeps the id it had (28.12.2026).
+    ...(embeddedTrips && embeddedTrips.placed > 0 ? { embeddedTrips: embeddedTrips.placed } : {}),
     vehiclesWithoutType: [...(input.vehiclesWithoutType ?? [])],
     runId: '',
   };
@@ -1499,6 +1613,7 @@ function runFullMonth(input: FullMonthInput, pass: MonthPass): FullMonthOutcome 
       vehicleUnavailability: [...unavailability],
       realTrips: realRead ?? null,
       noteRides: noteMonth.report,
+      ...(embeddedTrips ? { embeddedTrips } : {}),
       financial,
     },
   };
@@ -1612,6 +1727,30 @@ function noteRideDecisionRows(report: NoteRidesReport): ConstraintDecision[] {
     needsHumanReview: true,
     reason: `${NOTE_RIDE_REASON_TEXT[r.reason as NoteRideNotPlacedReason]} (${r.reason}) - die Fahrt steht nicht in der Datei, bitte Notiz oder Fahrt korrigieren`,
     noteId: r.ride.noteId,
+  }));
+}
+
+/** A real trip built into a duty, or kept as it was with the reason, for sheet H (28.12.2026). */
+function embeddedDecisionRows(rows: readonly EmbeddedTripRow[]): ConstraintDecision[] {
+  return rows.map(r => ({
+    subject: 'driver' as const,
+    subjectId: r.driverId,
+    subjectLabel: r.driverName,
+    identityMatch: 'uuid' as const,
+    event: r.placed ? 'real_trip_embedded' : 'real_trip_not_embedded',
+    eventLabel: r.placed ? 'Importierte Fahrt in die Schicht eingebaut' : 'Importierte Fahrt nicht eingebaut',
+    source: 'driver_note' as const,
+    certainty: 'reported' as const,
+    effect: r.placed ? 'none' as const : 'human_review' as const,
+    windowStart: r.day,
+    windowEnd: r.day,
+    windowStartTime: null,
+    windowEndTime: null,
+    windowFromNoticeDate: false,
+    needsHumanReview: !r.placed,
+    reason: r.placed
+      ? 'Die importierte Fahrt steht mit ihren Zeiten in der Schicht; davor und danach fahren simulierte Fahrten (SIMULIERT)'
+      : `${TRIP_NOT_EMBEDDED_TEXT[r.reason as keyof typeof TRIP_NOT_EMBEDDED_TEXT]} (${r.reason}) - der Tag bleibt wie bisher: Fenster um die Fahrt, Ruhezeit des Fahrers`,
   }));
 }
 
@@ -1804,6 +1943,8 @@ function runIdOf(p: Provenance): string {
     ...(p.vehicleBindings.seen > 0 ? [p.vehicleBindings] : []),
     // Same rule for typed rides: a month without any keeps the id it had.
     ...(p.noteRides ? [p.noteRides] : []),
+    // And for real trips built into duties (28.12.2026).
+    ...(p.embeddedTrips ? [{ embeddedTrips: p.embeddedTrips }] : []),
     // And for the gross-up (13.12.2026): a month that has none keeps the id it had.
     ...(p.grossUp ? [p.grossUp] : []),
     // And for chosen days (24.12.2026): a whole month keeps the id it had.

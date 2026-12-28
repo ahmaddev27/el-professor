@@ -22,7 +22,7 @@ import {
   type NoteObligation,
   type NoteObligationCause,
 } from './noteObligations';
-import type { NoteRidesReport } from './noteRides';
+import type { NoteRide, NoteRidesReport } from './noteRides';
 import { operatingDayIn } from './period';
 import type { RealTrip } from './realTrips';
 import { realTripBlocks } from './realTripBlocks';
@@ -144,6 +144,24 @@ export function buildRequiredDays(env: RequiredDaysEnv): Map<string, RequiredDay
     }
   }
   return out;
+}
+
+/**
+ * Every fixed ride, typed on a note or a real trip to be built into a duty, asks its own operating day of the plan
+ * (28.12.2026): `{ noteId: 'fixed:<id>', days: [day], oneDay: true, from: its start, to: its end, stop: false }`.
+ * The plan then keeps the day, opens its weekday and widens its window around the ride, so the duty can grow to the
+ * day's planned minutes instead of standing alone. Added into `into`, the notes' own days.
+ */
+export function fixedRideRequiredDays(
+  typed: readonly NoteRide[], embeddable: readonly RealTrip[], settings: NoteSettings, period: Period, into: Map<string, RequiredDay[]>,
+): void {
+  const add = (id: string, driverId: string, day: string, startMs: number, endMs: number): void => {
+    if (day < period.firstDay || day > period.lastDay) return;
+    const row: RequiredDay = { noteId: `fixed:${id}`, days: [day], oneDay: true, fromMs: startMs, toMs: endMs, stop: false };
+    into.set(driverId, [...(into.get(driverId) ?? []), row]);
+  };
+  for (const r of typed) add(r.id, r.driverId, operatingDayIn(r.startMs, settings.timeZone, settings.operatingDayStartHour), r.startMs, r.endMs);
+  for (const t of embeddable) add(t.tripId, t.driverId as string, t.operatingDay, t.startMs as number, t.endMs as number);
 }
 
 export interface ObligationEnv extends RequiredDaysEnv {

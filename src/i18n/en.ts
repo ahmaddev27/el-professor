@@ -7328,7 +7328,7 @@ export const en: PartialDictionary = {
   'simrides.cal.check.code.ridesGenerated': 'At least one completed ride generated',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
-  'simrides.cal.check.code.realTripsKept': 'Real trips unchanged, their driver-days not simulated',
+  'simrides.cal.check.code.realTripsKept': 'Real trips unchanged, embedded ones inside their shift, the others kept clear with the rest',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
   'simrides.cal.check.code.tipsBacked':    'Tips only from Uber figures, in whole euros',

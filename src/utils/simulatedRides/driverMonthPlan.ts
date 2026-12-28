@@ -201,7 +201,9 @@ export interface DriverMonthInputs {
    * is cut around each trip minus the driver's rest (§4, owner 28.12.2026):
    * simulated trips fill before and after the real one, and the real one stays
    * as `IMPORTIERT`. Trips with no readable instants cannot cut a window, so
-   * they leave the day as it was.
+   * they leave the day as it was. Only the driver's OWN trips cut his window.
+   * The caller leaves out the trips it builds into a duty (28.12.2026): their
+   * driver-days are planned whole, and the duty is laid out around them.
    */
   realTrips?: readonly RealTrip[];
   /**
@@ -855,13 +857,8 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     : calendar.map(date => ({ date, startMs: null, endMs: null }));
 
   const discrepancies: DriverDiscrepancy[] = noteConflicts(confirmed, notes.filter(n => n.note_planning_behavior === 'must_include_in_plan'), calendar, inputs.settings);
-  // The real trips' busy instants, per operating day, each cut by the driver's rest.
-  const realBusyByDay = realTripBusyByDay(inputs.realTrips ?? [], inputs.minDriverRestMinutes ?? 0);
-  const realTripsByDriver = new Map<string, readonly RealTrip[]>();
-  for (const t of inputs.realTrips ?? []) {
-    if (t.driverId === null) continue;
-    realTripsByDriver.set(t.driverId, [...(realTripsByDriver.get(t.driverId) ?? []), t]);
-  }
+  // This driver's own real trips' busy instants, per operating day, each cut by his rest. Another driver's trip cuts nothing here.
+  const realBusyByDay = realTripBusyByDay((inputs.realTrips ?? []).filter(t => t.driverId === config.id), inputs.minDriverRestMinutes ?? 0);
   const days: DriverDayPlan[] = windows.map(w => {
     const isoWeekday = isoWeekdayOf(w.date);
     const day: DriverDayPlan = {
@@ -883,16 +880,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     }
     if (w.startMs == null || w.endMs == null) return { ...day, status: 'clock_unreadable' };
 
-    // We only know this day holds real trips, not when: block it entirely.
-    // When real trip times are available they cut the window instead (below).
-    if (realDays?.has(w.date) && !realBusyByDay.has(w.date)) {
-      const blocker = confirmed.find(n => intervalsOverlapDay(exclusionsOf(n), w.date, inputs.settings));
-      if (blocker) {
-        discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: blocker.id ?? null, noteType: blocker.note_type });
-      }
-      return { ...day, status: 'real_trips' };
-    }
-
+    // When the day's real trips have readable instants they cut the window instead (below).
     // Real trips cut the window: the shift must lie in a free stretch between
     // them, each cut by the driver's rest (§4, owner 28.12.2026). The largest
     // free stretch wins, so the driver still gets one shift around the real
