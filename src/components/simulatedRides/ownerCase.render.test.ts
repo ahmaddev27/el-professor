@@ -6,6 +6,7 @@ import { translate } from '../../i18n';
 import type { StructuredNote } from '../../utils/monatsplanungPhase3';
 import { bookRows } from '../../utils/simulatedRides/monthWorkbook';
 import { readRealTrips, type RealTripRow } from '../../utils/simulatedRides/realTrips';
+import { shiftsIntoRealTripRest } from '../../test-utils/realTripRest';
 
 /**
  * Brief 26.12.2026, test 15: the owner's case as one fixture. A kontrolle note that must be in the plan,
@@ -86,9 +87,9 @@ describe('test 15: the owner case, end to end', () => {
     expect(real).toHaveLength(1);
     expect(real[0][10]).toBe(DRIVER.name);
     expect(String(real[0][6])).toBe('2026-10-12 05:11:00.000');
-    // Nothing is made up around it: this driver has no generated ride that day.
-    const sameDay = rows.slice(1).filter(r => r[10] === DRIVER.name && String(r[6]).startsWith('2026-10-12') && r[18] === 'SIMULIERT');
-    expect(sameDay).toHaveLength(0);
+    // Simulated rides may fill that day around it (28.12.2026), never over it or the driver's rest.
+    expect(result.realTrips?.trips.filter(t => t.driverId === DRIVER.id)).toHaveLength(1);
+    expect(shiftsIntoRealTripRest(result, DRIVER.id)).toEqual([]);
   });
 
   it('the outcome is real_rides, flagged for the contradictory time', async () => {

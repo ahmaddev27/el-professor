@@ -16,6 +16,7 @@ import { DEFAULT_CALENDAR_FORM, parseCalendarForm } from './calendarForm';
 import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
 import type { GeoPoint, PoolAddress } from './types';
 import { syntheticPool } from '../../test-utils/syntheticPool';
+import { shiftsIntoRealTripRest } from '../../test-utils/realTripRest';
 
 /**
  * 24.12.2026: the operator may generate only some days of the month. Invented
@@ -102,7 +103,8 @@ describe('the chosen days', () => {
     });
     const r = run({ range: HALF, realTrips });
     expect((r.realTrips?.trips ?? []).map(t => t.tripId)).toEqual(['in']);
-    expect(r.month.shifts.filter(s => s.driver.id === ALPHA && s.operatingDay === '2026-09-08')).toEqual([]);
+    // The day may be simulated around the trip (28.12.2026), never over it or the driver's rest.
+    expect(shiftsIntoRealTripRest(r, ALPHA)).toEqual([]);
   });
 });
 
