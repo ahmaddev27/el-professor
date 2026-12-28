@@ -32,7 +32,7 @@ This file holds what every change needs. The detail of each area is in `.claude/
 | trips exported from Reidey, the doorbell, `partner-intake` | `reidey-trips.md` |
 | drivers, cars, Reidey links, the driver delete guard | `drivers-cars-links.md` |
 | Uber earnings, the history rebuild, `income` | `uber-earnings.md` |
-| the Uber revenue invoice | `revenue-invoices.md` |
+| the Uber income export for the accountant (Umsatzübersicht, formerly the numbered Umsatzrechnung) | `revenue-invoices.md` |
 | the Abrechnung, handovers, Belege, the 04:00 rule | `abrechnung-receipts.md` |
 | salaries, the Gehaltsquittung, the Kassenbuch | `salary-cash-receipts.md` |
 | driver notes, protected trips, rides typed on a note | `driver-notes.md` |
@@ -124,7 +124,7 @@ Each rule has its reason and its exceptions in the topic file.
 
 **Languages**
 
-- German (`src/i18n/de.ts`) is the source and the fallback; English and Arabic stand beside it. A new key goes into all three through `node scripts/i18n-merge.mjs <file>`.
+- German (`src/i18n/de.ts`) is the source and the fallback; English and Arabic stand beside it. A new key goes into all three through `node scripts/i18n-merge.mjs <dir>`.
 - Numbers, money and dates keep the German format and Latin digits in every language.
 - Write layout classes logically (`ms-`, `pe-`, `start-`, `text-start`), because Arabic runs right to left. `src/rtlClasses.test.ts` fails a physical one.
 - The pure engines under `src/utils/` never call `t(...)`: a message keeps its German text and carries a `messageKey` beside it.

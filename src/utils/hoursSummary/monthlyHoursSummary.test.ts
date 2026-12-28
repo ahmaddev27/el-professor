@@ -95,6 +95,69 @@ describe('1. the nine columns', () => {
   });
 });
 
+/**
+ * Review 2 of 27.12.2026: the header counted the columns of before Arbeitstage went (a79ecd77), so the box
+ * "davon (Zuschlagsstunden …)" began one column to the right and the five lines of "Nacht 23–06 Uhr" ran out of
+ * their cell. Read from what the page draws: its rectangles and text lines, in mm from the top left of the page.
+ */
+describe('1a. the table header is drawn over the columns there are', () => {
+  const K = 72 / 25.4;
+  const PAGE_H = 297;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  const firstPage = (): string => {
+    const raw = buildMonthlyHoursSummaryDoc(buildMonthlyHoursSummary(input())).output();
+    return [...raw.matchAll(/stream\n([\s\S]*?)\nendstream/g)].map(m => m[1]).find(s => s.includes('BT')) ?? '';
+  };
+  const rectsOf = (page: string) => [...page.matchAll(/([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) re/g)]
+    .map(m => m.slice(1).map(Number))
+    .map(([x, y, w, h]) => ({ x: x / K, top: PAGE_H - y / K, w: w / K, h: -h / K }));
+  /** The text lines drawn, with their baseline; WinAnsi's en dash read back as one. */
+  const linesOf = (page: string) => [...page.matchAll(/([\d.-]+) ([\d.-]+) Td\n\(((?:\\.|[^\\)])*)\) Tj/g)]
+    .map(m => ({ x: Number(m[1]) / K, y: PAGE_H - Number(m[2]) / K, text: m[3].replace(/\\(.)/g, '$1').replace(/\x96/g, '–') }));
+
+  function header() {
+    const page = firstPage();
+    const rects = rectsOf(page);
+    const left = Math.min(...rects.map(r => r.x));
+    const top = rects.find(r => near(r.x, left))!.top;
+    const row = rects.filter(r => near(r.top, top));
+    const full = Math.max(...row.map(r => r.h));
+    const group = row.find(r => r.h < full)!;
+    const cells = rects.filter(r => near(r.top, top + group.h));
+    return { page, row, full, group, cells, right: Math.max(...row.map(r => r.x + r.w)) };
+  }
+
+  it('the box "davon" begins at the first subset column and spans to the right edge', () => {
+    const { row, full, group, cells, right } = header();
+    expect(cells).toHaveLength(HOURS_SUMMARY_COLUMNS.filter(c => c.subset).length);
+    expect(row.filter(r => near(r.h, full))).toHaveLength(HOURS_SUMMARY_COLUMNS.filter(c => !c.subset).length);
+    expect(group.x).toBeCloseTo(Math.min(...cells.map(c => c.x)), 2);
+    expect(group.x).toBeCloseTo(Math.max(...row.filter(r => near(r.h, full)).map(r => r.x + r.w)), 2);
+    expect(group.x + group.w).toBeCloseTo(right, 2);
+    expect(Math.max(...cells.map(c => c.x + c.w))).toBeCloseTo(right, 2);
+  });
+
+  it('the header is as high as the longest subset header needs, and each one\'s lines stay in its cell', () => {
+    const { page, cells } = header();
+    const subset = HOURS_SUMMARY_COLUMNS.filter(c => c.subset);
+    const drawn = linesOf(page);
+    const rows = cells.map((c, i) => {
+      const own = drawn.filter(l => l.x >= c.x && l.x <= c.x + c.w && Math.abs(l.y - (c.top + c.h / 2)) < 20 && subset[i].header.includes(l.text));
+      expect(own.map(l => l.text).join(' '), `column ${i}`).toBe(subset[i].header);
+      return own.map(l => l.y);
+    });
+    const lineH = Math.min(...rows.flatMap(ys => ys.slice(1).map((y, i) => y - ys[i])));
+    const most = Math.max(...rows.map(ys => ys.length));
+    // "Nacht 23–06 Uhr (ohne LA 1501 · LA 1500)", the first subset column, needs the most lines.
+    expect(rows[0]).toHaveLength(most);
+    cells.forEach((c, i) => {
+      expect(rows[i].length * lineH, `column ${i}`).toBeLessThanOrEqual(c.h);
+      for (const y of rows[i]) expect(y > c.top && y < c.top + c.h, `column ${i} at ${y.toFixed(2)}`).toBe(true);
+    });
+    expect(cells[0].h).toBeLessThan((most + 1) * lineH);
+  });
+});
+
 describe('1b. the statute box reads the rate table of the product', () => {
   it('prints the five rows with the two afternoons named', () => {
     expect(STATUTE_BOX.rows).toEqual([

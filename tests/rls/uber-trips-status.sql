@@ -187,24 +187,24 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM fahrtenbuch_trips WHERE company_id = co AND trip_date = DATE '2026-06-11' AND uber_trip_uuid IS NOT NULL));
 
   v_t := _utk_row('55555555-5555-4555-8555-5555555555a1');
-  PERFORM _utk_ok('ruled: completed is completed, Abgeschlossen, the word verbatim',
-    v_t.trip_status = 'completed' AND NOT v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Abgeschlossen'
-    AND v_t.source_status = 'Abgeschlossen' AND v_t.raw_data_json ->> 'uber_trip_status' = 'completed');
+  PERFORM _utk_ok('ruled: completed is completed, abgeschlossen, the word verbatim',
+    v_t.trip_status = 'completed' AND NOT v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'abgeschlossen'
+    AND v_t.source_status = 'abgeschlossen' AND v_t.raw_data_json ->> 'uber_trip_status' = 'completed');
   v_t := _utk_row('55555555-5555-4555-8555-5555555555a2');
-  PERFORM _utk_ok('ruled: rider_cancelled is cancelled, Storniert, the word verbatim',
-    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
-    AND v_t.source_status = 'Storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'rider_cancelled');
+  PERFORM _utk_ok('ruled: rider_cancelled is cancelled, storniert, the word verbatim',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert'
+    AND v_t.source_status = 'storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'rider_cancelled');
   v_t := _utk_row('55555555-5555-4555-8555-5555555555a3');
-  PERFORM _utk_ok('ruled: driver_cancelled is cancelled, Storniert, the word verbatim',
-    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
-    AND v_t.source_status = 'Storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'driver_cancelled');
+  PERFORM _utk_ok('ruled: driver_cancelled is cancelled, storniert, the word verbatim',
+    v_t.trip_status = 'cancelled' AND v_t.is_canceled AND v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert'
+    AND v_t.source_status = 'storniert' AND v_t.raw_data_json ->> 'uber_trip_status' = 'driver_cancelled');
 END $$;
 
 -- ─── 3b. the three failed/split words store as a plain cancellation ──────────
 
 -- delivery_failed, failed and fare_split are ruled since 20261222120000: each is
 -- stored exactly as the two named cancellations — trip_status cancelled,
--- is_canceled true, Storniert, no clock times, the word kept verbatim in
+-- is_canceled true, storniert, no clock times, the word kept verbatim in
 -- uber_trip_status — and never carries the review reason unknown_status (section
 -- 4 pins that no pulled row does). status_suspect is gated to the two named
 -- cancellations, so these words are never flagged even with completion traces.
@@ -230,21 +230,21 @@ BEGIN
     AND (r -> 'days' -> 0 ->> 'needs_review')::int = 0);
 
   v_t := _utk_row('55555555-5555-4555-8555-5555555555b1');
-  PERFORM _utk_ok('ruled: delivery_failed is cancelled, Storniert, unflagged, the word verbatim, no times',
+  PERFORM _utk_ok('ruled: delivery_failed is cancelled, storniert, unflagged, the word verbatim, no times',
     v_t.trip_status = 'cancelled' AND v_t.is_canceled AND NOT v_t.needs_review
-    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert' AND v_t.source_status = 'Storniert'
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert' AND v_t.source_status = 'storniert'
     AND v_t.raw_data_json ->> 'uber_trip_status' = 'delivery_failed'
     AND v_t.start_at IS NULL AND v_t.end_at IS NULL AND v_t.plausibility_status = 'canceled');
   v_t := _utk_row('55555555-5555-4555-8555-5555555555b2');
-  PERFORM _utk_ok('ruled: failed is cancelled, Storniert, unflagged, the word verbatim',
+  PERFORM _utk_ok('ruled: failed is cancelled, storniert, unflagged, the word verbatim',
     v_t.trip_status = 'cancelled' AND v_t.is_canceled AND NOT v_t.needs_review
-    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert' AND v_t.source_status = 'Storniert'
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert' AND v_t.source_status = 'storniert'
     AND v_t.raw_data_json ->> 'uber_trip_status' = 'failed');
   v_t := _utk_row('55555555-5555-4555-8555-5555555555b3');
   PERFORM _utk_ok('ruled: fare_split with completion traces is still cancelled and unflagged (suspect is gated to the two named words)',
     v_t.trip_status = 'cancelled' AND v_t.is_canceled AND NOT v_t.needs_review
     AND NOT ('status_suspect' = ANY (v_t.review_reasons))
-    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert'
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert'
     AND v_t.raw_data_json ->> 'uber_trip_status' = 'fare_split'
     AND v_t.start_at IS NULL AND v_t.end_at IS NULL);
 END $$;
@@ -622,7 +622,7 @@ BEGIN
   PERFORM _utk_ok('suspect: both times flag the cancellation, still stored as cancelled',
     v_t.review_reasons = ARRAY['status_suspect']::text[] AND v_t.needs_review AND v_t.is_canceled
     AND v_t.trip_status = 'cancelled' AND v_t.plausibility_status = 'canceled'
-    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'Storniert' AND v_t.source_status = 'Storniert');
+    AND v_t.raw_data_json ->> 'Fahrtstatus' = 'storniert' AND v_t.source_status = 'storniert');
   PERFORM _utk_ok('suspect: the clock columns stay empty and the money zero, the raw record keeps the payload''s times',
     v_t.start_time IS NULL AND v_t.end_time IS NULL AND v_t.start_at IS NULL
     AND v_t.cash_amount = 0 AND v_t.online_amount = 0);

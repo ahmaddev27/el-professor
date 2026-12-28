@@ -5,6 +5,7 @@ import {
   type RouteBatchAnswer,
   type RoutePair,
 } from '../../../supabase/functions/_shared/travel-route-core';
+import { labelHash, orderForVerification } from '../../../supabase/functions/_shared/sim-address-order';
 import { MAX_SNAP_METERS, osrmSourceLabel } from '../travelRouting/estimate';
 import type { TravelRouter } from '../travelRouting/prefetch';
 import { driveSeconds, rideSeconds, roadKm } from './geo';
@@ -176,16 +177,6 @@ export function layeredTravelModel(first: TravelModel, second: TravelModel): Tra
   };
 }
 
-/** FNV-1a over a label: stable across runs and machines, independent of any seed. */
-function labelHash(text: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h;
-}
-
 /**
  * The addresses that get routed: `max` of the pool, chosen by a hash of their
  * label.
@@ -218,15 +209,12 @@ export function selectRoutingPoints(pool: readonly PoolAddress[], max: number): 
  * the geocoder's own points (`prepareRouting`). For a pool whose labels and
  * points are all distinct this is `selectRoutingPoints(pool, pool.length)`
  * exactly, so its verification chunks, and their cache keys, are unchanged.
+ *
+ * The rule lives in `supabase/functions/_shared/sim-address-order.ts` (26.12.2026), the
+ * one copy the pre-warmer job reads too; it sorts one packed number per label instead
+ * of an object per label, with the same output.
  */
-export function orderForVerification(pool: readonly PoolAddress[]): PoolAddress[] {
-  const unique = new Map<string, PoolAddress>();
-  for (const a of pool) if (!unique.has(a.label)) unique.set(a.label, a);
-  return [...unique.values()]
-    .map(a => ({ a, h: labelHash(a.label) }))
-    .sort((x, y) => x.h - y.h || x.a.label.localeCompare(y.a.label))
-    .map(x => x.a);
-}
+export { orderForVerification };
 
 /** One ordered pair to route: from where, to where. */
 export interface RoutingPair { from: GeoPoint; to: GeoPoint }

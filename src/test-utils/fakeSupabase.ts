@@ -24,6 +24,8 @@ export interface FakeCall {
   op: FakeOp;
   /** Filter methods applied, in order, as `eq:company_id` style tags. */
   filters: string[];
+  /** The same filter calls with their arguments, for a fake that must apply a bound. */
+  filterArgs?: [string, ...unknown[]][];
   /** What an insert or update was given, so a test can say what was sent. Absent for a read or a delete. */
   payload?: unknown;
 }
@@ -61,6 +63,7 @@ export function createFakeSupabase(answer: (call: FakeCall) => FakeReply) {
             single.on = true;
           } else if (prop !== 'select') {
             call.filters.push(`${prop}:${String(args[0])}`);
+            (call.filterArgs ??= []).push([prop, ...args]);
           }
           return builder(call, single);
         };
@@ -79,6 +82,15 @@ export function createFakeSupabase(answer: (call: FakeCall) => FakeReply) {
       const call: FakeCall = { table, op: 'select', filters: [] };
       calls.push(call);
       return builder(call, { on: false });
+    },
+    // An edge function call is recorded as the table `fn:<name>` with its options as the payload; the answer is
+    // what `functions.invoke` resolves to ({ data, error }).
+    functions: {
+      invoke: (name: string, options?: unknown): Promise<FakeAnswer> => {
+        const call: FakeCall = { table: `fn:${name}`, op: 'select', filters: [], payload: options };
+        calls.push(call);
+        return Promise.resolve(answer(call));
+      },
     },
   };
 

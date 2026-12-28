@@ -5,6 +5,8 @@ import { supabase } from '../../lib/supabase';
 import { loadProtectedTripLinks } from '../../lib/protectedTripLinks';
 import { insertNoteTripLinks, loadNoteTrips, removeNoteTripLink } from '../../lib/noteTripsClient';
 import { loadTripExportMarks } from '../../lib/tripExports';
+import { useTripExportsOnOpen } from '../../hooks/useTripExportsOnOpen';
+import { ourTripsAnswerNote } from '../../utils/noteTripAnswer';
 import { offeredForLinking, type TripExportMarks, type TripExportState } from '../../utils/tripExports';
 import { TripExportBadge } from '../TripExportBadge';
 import {
@@ -24,6 +26,7 @@ import {
   type DataTableColumn,
 } from '../ui';
 import { controlFrameClass } from '../ui/Input';
+import { NoteTimeRange } from './NoteTimeRange';
 
 export interface NoteTripsDialogNote {
   id: string;
@@ -48,6 +51,11 @@ export interface NoteTripsDialogProps {
   onClose: () => void;
   /** The links changed; the Notes page reads its counts again. */
   onChanged: () => void;
+  /**
+   * The company is connected to Reidey. Then, and only for a person who may edit notes, a note our own trips do not
+   * answer asks Reidey once for newly exported trips (`hooks/useTripExportsOnOpen.ts`).
+   */
+  reideyConnected?: boolean;
 }
 
 /** `YYYY-MM-DD` as `DD.MM.YYYY`, without a time zone in between. */
@@ -61,7 +69,9 @@ const textareaClass = cn(controlFrameClass, 'h-auto resize-none py-2 [@media(poi
  * database refuses anything the rules do not allow, and its refusal is shown
  * in the user's language.
  */
-export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onClose, onChanged }: NoteTripsDialogProps) {
+export function NoteTripsDialog({
+  note, companyId, mayEdit, proposals = [], onClose, onChanged, reideyConnected = false,
+}: NoteTripsDialogProps) {
   const { t, tPlural } = useTranslation();
   const { showToast } = useToast();
   const [trips, setTrips] = useState<NoteTripListFields[]>([]);
@@ -82,11 +92,40 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   const askedProposalIds = useRef<ReadonlySet<string>>(new Set());
   const proposalKey = proposals.map(proposal => proposal.trip_id).join(',');
 
-  const load = useCallback(async (isCurrent: () => boolean, proposalTripIds: readonly string[]) => {
+  // One counter for every read: only the read that STARTED last writes anything, `loading` included. Reads overlap
+  // (the opening, a proposal, a save, Reidey's answer, a return to the tab); without it a read that started before a
+  // save would show a linked ride as free. Closing or another note moves it too.
+  const readSeq = useRef(0);
+  // Moves on every opening: the plate filter is seeded by the first successful read of an opening only, and a failed
+  // silent read is a failed load only while nothing was loaded for it.
+  const opening = useRef(0);
+  const seededFor = useRef(-1);
+  const loadedFor = useRef(-1);
+  const proposalsRef = useRef(proposals);
+  proposalsRef.current = proposals;
+  const silentRead = useRef<() => Promise<void>>(async () => {});
+
+  const tripExports = useTripExportsOnOpen({
+    noteId: note?.id ?? null,
+    enabled: reideyConnected && mayEdit,
+    read: () => silentRead.current(),
+    onChanged,
+  });
+  const report = tripExports.report;
+
+  /**
+   * Reads the note's trips, links and export marks. A silent read draws no skeleton and keeps the list, the ticks and
+   * the filters; one that fails keeps what is on the screen.
+   */
+  const load = useCallback(async (proposalTripIds: readonly string[], silent: boolean) => {
     if (!note) return;
+    const seq = ++readSeq.current;
+    const thisOpening = opening.current;
     askedProposalIds.current = new Set(proposalTripIds);
-    setLoading(true);
-    setLoadFailed(false);
+    if (!silent) {
+      setLoading(true);
+      setLoadFailed(false);
+    }
     try {
       const label = t('noteTrips.loadLabel');
       const live = await loadProtectedTripLinks(supabase, companyId, { label });
@@ -96,19 +135,33 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       });
       // Every trip the dialog can show, the proposals included: a withdrawn proposal must not be offered either.
       const exportMarks = await loadTripExportMarks(supabase, companyId, [...rows.map(row => row.id), ...proposalTripIds]);
-      if (!isCurrent()) return;
+      if (seq !== readSeq.current) return;
       setMarks(exportMarks);
       setLinks(live);
       setTrips(rows);
-      setFilter(prev => (prev.plate ? prev : { ...prev, plate: preselectedPlate(note.plate, platesOf(rows)) }));
+      // "All plates" is the empty value, so a later read must not seed it again over the person's choice.
+      if (seededFor.current !== thisOpening) {
+        seededFor.current = thisOpening;
+        setFilter(prev => (prev.plate ? prev : { ...prev, plate: preselectedPlate(note.plate, platesOf(rows)) }));
+      }
+      loadedFor.current = thisOpening;
+      setLoadFailed(false);
+      report(ourTripsAnswerNote({
+        note, links: live, proposals: proposalTripIds.map(trip_id => ({ trip_id })), trips: rows, marks: exportMarks,
+      }));
     } catch {
-      if (isCurrent()) setLoadFailed(true);
+      if (seq !== readSeq.current) return;
+      // An empty list would say "no trips": a silent read that fails before anything was loaded is a failed load.
+      if (!silent || loadedFor.current !== thisOpening) setLoadFailed(true);
+      report(null);
     } finally {
-      if (isCurrent()) setLoading(false);
+      if (seq === readSeq.current) setLoading(false);
     }
-  }, [note, companyId, tripWindow, t]);
+  }, [note, companyId, tripWindow, t, report]);
+  silentRead.current = () => load(proposalsRef.current.map(proposal => proposal.trip_id), true);
 
   useEffect(() => {
+    opening.current += 1;
     setSelected(new Set());
     setProblem('');
     setRemoving(null);
@@ -116,21 +169,19 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
     setTrips([]);
     setMarks(new Map());
     if (!note) return;
-    let current = true;
-    void load(() => current, proposals.map(proposal => proposal.trip_id));
-    return () => { current = false; };
+    void load(proposals.map(proposal => proposal.trip_id), false);
+    return () => { readSeq.current += 1; };
     // Reload only when another note is opened; `load` changes with the language.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.id]);
 
-  // Proposals that arrive while the dialog is open are read again; ones already asked about, or gone, are not.
+  // Proposals that arrive while the dialog is open are read again, silently; ones already asked about, or gone, are
+  // not. A proposal that arrives later is not an opening: its read never asks Reidey.
   useEffect(() => {
     if (!note) return;
     const ids = proposalKey ? proposalKey.split(',') : [];
     if (ids.every(id => askedProposalIds.current.has(id))) return;
-    let current = true;
-    void load(() => current, ids);
-    return () => { current = false; };
+    void load(ids, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposalKey]);
 
@@ -180,9 +231,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
   });
 
   const refresh = async () => {
-    let current = true;
-    await load(() => current, proposals.map(proposal => proposal.trip_id));
-    current = false;
+    await load(proposals.map(proposal => proposal.trip_id), false);
     onChanged();
   };
 
@@ -252,9 +301,7 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
       header: t('noteTrips.col.time'),
       className: 'whitespace-nowrap tabular-nums',
       cell: trip => (
-        <LtrFigure>
-          {trip.start_time ? trip.start_time.slice(0, 5) : '—'}–{trip.end_time ? trip.end_time.slice(0, 5) : '—'}
-        </LtrFigure>
+        <NoteTimeRange start={trip.start_time} end={trip.end_time} />
       ),
     },
     {
@@ -335,6 +382,8 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
           </div>
         )}
 
+        {tripExports.line && <p role="status" className="text-sm text-fg-muted">{t(tripExports.line)}</p>}
+
         {loadFailed ? (
           <Alert tone="critical">{t('noteTrips.loadFailed')}</Alert>
         ) : (
@@ -352,9 +401,10 @@ export function NoteTripsDialog({ note, companyId, mayEdit, proposals = [], onCl
               <EmptyState
                 size="sm"
                 title={t(allWithheld ? 'noteTrips.empty.withheldTitle'
-                  : allHidden ? 'noteTrips.empty.filteredTitle' : 'noteTrips.empty.title')}
+                  : allHidden ? 'noteTrips.empty.filteredTitle'
+                    : reideyConnected ? 'noteTrips.empty.reideyTitle' : 'noteTrips.empty.title')}
                 description={allWithheld ? withheldLine : allHidden ? t('noteTrips.empty.filteredHint') : tripWindow
-                  ? t('noteTrips.empty.hint', {
+                  ? t(reideyConnected ? 'noteTrips.empty.reideyHint' : 'noteTrips.empty.hint', {
                       driver: note?.driverName ?? '',
                       from: germanDate(tripWindow.from),
                       to: germanDate(tripWindow.to),
@@ -477,9 +527,7 @@ function ProposalDetails({ proposal, exported, reasonKey, t }: {
     <div className="grid gap-0.5 ps-[26px] text-xs text-fg-muted">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <LtrFigure>{germanDate(proposal.trip_date)}</LtrFigure>
-        <LtrFigure>
-          {proposal.start_time ? proposal.start_time.slice(0, 5) : '—'}–{proposal.end_time ? proposal.end_time.slice(0, 5) : '—'}
-        </LtrFigure>
+        <NoteTimeRange start={proposal.start_time} end={proposal.end_time} />
         {proposal.car_identifier && <LtrFigure>{proposal.car_identifier}</LtrFigure>}
         {driver && <span>{driver}</span>}
         <span>

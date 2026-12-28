@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from './fahrtenbuchExport';
+import { STATUS_WORD } from './simulatedRides/bookLeaf';
 import { tripDay, KNOWN_TRIP_STATUSES, TRIP_STATUS_MAX_CODEPOINTS, isStorableTripStatus } from '../../supabase/functions/_shared/uber-trips-core';
 
 // The pull writes the importer's own 18 columns plus eight uber_* keys into
@@ -28,6 +29,7 @@ const RAW = newestDefining('FUNCTION app_private.uber_trip_raw');
 const VALID = newestDefining('FUNCTION app_private.uber_trip_valid');
 const CONTRACT = newestDefining('FUNCTION app_private.uber_trip_contract_valid');
 const SUSPECT = newestDefining('FUNCTION app_private.uber_trip_status_suspect');
+const APPLY = newestDefining('FUNCTION public.fahrtenbuch_uber_trips_apply');
 
 const EXTRA_KEYS = [
   'uber_trip_uuid', 'uber_driver_uuid', 'uber_vehicle_uuid', 'uber_service_type',
@@ -55,15 +57,55 @@ function missingKeys(text: string): string[] {
   return [...FAHRTENBUCH_ORIGINAL_COLUMNS, ...EXTRA_KEYS].filter(k => !body.includes(`'${k}'`));
 }
 
-// The status word of the raw record: Abgeschlossen for completed, Storniert for
-// the rest. A status without a rule never reaches the record (the writer holds
-// the day first), so the source's own text is never copied into it.
+// The status word of the raw record is the word of Uber's own file, the one the
+// simulated book writes too (STATUS_WORD, 20261227180000): abgeschlossen for
+// completed, storniert for the rest. A status without a rule never reaches the
+// record (the writer holds the day first), so the source's own text is never
+// copied into it.
 function statusWordProblems(body: string): string[] {
   const problems: string[] = [];
-  if (!body.includes("'Abgeschlossen'")) problems.push('no Abgeschlossen');
-  if (!body.includes("'Storniert'")) problems.push('no Storniert');
+  if (!body.includes(`THEN '${STATUS_WORD.completed}'`)) problems.push(`no ${STATUS_WORD.completed}`);
   if (/ELSE t ->> 'status'/.test(body)) problems.push('an unruled status is copied verbatim');
-  if (!/ELSE 'Storniert'/.test(body)) problems.push('the other branch is not Storniert');
+  if (!body.includes(`ELSE '${STATUS_WORD.cancelled}'`)) problems.push(`the other branch is not ${STATUS_WORD.cancelled}`);
+  if (/'Abgeschlossen'|'Storniert'/.test(body)) problems.push('a word of its own instead of Uber\'s');
+  return problems;
+}
+
+// The other cells Uber's file writes in its own form (20261227180000): the
+// payment words, the fare and the distance as numbers, the clock times with
+// milliseconds, and no product in Fahrzeugtyp (the writer fills the car's type).
+const WALL_COLUMNS: Record<string, string> = {
+  'Datum/Uhrzeit Auftragseingang': 'ordered_at', 'Uhrzeit der Auftragsuebermittlung': 'dispatched_at',
+  'Uhrzeit des Fahrtbeginns': 'started_at', 'Uhrzeit des Fahrtendes': 'arrived_at',
+};
+function uberFormProblems(body: string): string[] {
+  const norm = body.replace(/\s+/g, ' ');
+  const problems: string[] = [];
+  if (!norm.includes("= 'cash' THEN 'Bar' ELSE 'App' END")) problems.push('the payment words are not Bar and App');
+  if (/'Bargeld'|'Uber App'/.test(norm)) problems.push('a payment word of its own');
+  if (!norm.includes("'Fahrpreis', coalesce(to_jsonb(trim_scale((t ->> 'fare_cents')::numeric::bigint / 100.0)), 'null'::jsonb)")) {
+    problems.push('the fare is not a JSON number');
+  }
+  if (!norm.includes("THEN to_jsonb(trim_scale((t ->> 'distance_km')::numeric)) ELSE 'null'::jsonb END")) problems.push('the distance is not a JSON number');
+  for (const [column, key] of Object.entries(WALL_COLUMNS)) {
+    if (!norm.includes(`'${column}', app_private.uber_trip_wall_millis(t -> '${key}')`)) problems.push(`${column} has no milliseconds`);
+  }
+  if (!norm.includes("'Fahrzeugtyp', 'null'::jsonb")) problems.push('Fahrzeugtyp is not left to the writer');
+  if (!norm.includes("'uber_product_type', t -> 'product_type'")) problems.push('the product is no longer kept');
+  return problems;
+}
+
+// The writer sets Fahrzeugtyp from the company's own car it found, before the row is written.
+function carTypeProblems(apply: string): string[] {
+  const lookup = apply.indexOf('IF v_car_n <> 1 THEN v_car := NULL; END IF;');
+  const fill = apply.indexOf("v_raw := jsonb_set(v_raw, '{Fahrzeugtyp}',");
+  const insert = apply.indexOf('INSERT INTO public.fahrtenbuch_trips');
+  const problems: string[] = [];
+  if (fill < 0) problems.push('Fahrzeugtyp is not set');
+  else if (!(lookup >= 0 && lookup < fill && fill < insert)) problems.push('Fahrzeugtyp is not set between the car lookup and the insert');
+  if (!apply.includes("coalesce((SELECT to_jsonb(c.fahrzeugtyp) FROM public.cars c WHERE c.id = v_car), 'null'::jsonb)")) {
+    problems.push('Fahrzeugtyp is not the found car\'s type, else null');
+  }
   return problems;
 }
 
@@ -142,7 +184,7 @@ describe('the Uber trips pull raw record', () => {
     expect(headerList(broken)).not.toEqual(FAHRTENBUCH_ORIGINAL_COLUMNS);
   });
 
-  it('Fahrtstatus is Abgeschlossen or Storniert and never the source text', () => {
+  it('Fahrtstatus is abgeschlossen or storniert, the book\'s own words, and never the source text', () => {
     const body = rawBody(RAW.text);
     expect(statusWordProblems(body)).toEqual([]);
     const keys = [...body.matchAll(/^\s+'([^']+)',/gm)].map(m => m[1]);
@@ -151,10 +193,52 @@ describe('the Uber trips pull raw record', () => {
 
   it('control: a copy that copies an unruled status verbatim is caught', () => {
     const body = rawBody(RAW.text);
-    const broken = body.replace(/ELSE 'Storniert'/, "ELSE t ->> 'status'");
+    const broken = body.replace(`ELSE '${STATUS_WORD.cancelled}'`, "ELSE t ->> 'status'");
     expect(broken).not.toBe(body);
     expect(statusWordProblems(broken)).toContain('an unruled status is copied verbatim');
-    expect(statusWordProblems(broken)).toContain('the other branch is not Storniert');
+    expect(statusWordProblems(broken)).toContain('the other branch is not storniert');
+  });
+
+  it('control: a copy with the old capitalised words is caught', () => {
+    const body = rawBody(RAW.text);
+    const broken = body.replace(`THEN '${STATUS_WORD.completed}'`, "THEN 'Abgeschlossen'");
+    expect(broken).not.toBe(body);
+    expect(statusWordProblems(broken)).toEqual(['no abgeschlossen', 'a word of its own instead of Uber\'s']);
+  });
+
+  it('writes Bar and App, the fare and the distance as numbers, the times with milliseconds, no product as the type', () => {
+    expect(uberFormProblems(rawBody(RAW.text))).toEqual([]);
+  });
+
+  it('control: each old form of a cell is caught', () => {
+    const body = rawBody(RAW.text);
+    const mutate = (from: string, to: string) => {
+      const out = body.replace(from, to);
+      expect(out, from).not.toBe(body);
+      return uberFormProblems(out);
+    };
+    expect(mutate("THEN 'Bar' ELSE 'App' END", "THEN 'Bargeld' ELSE 'Uber App' END")).toEqual(
+      ['the payment words are not Bar and App', 'a payment word of its own']);
+    expect(mutate("to_jsonb(trim_scale((t ->> 'fare_cents')::numeric::bigint / 100.0))",
+      "to_jsonb(app_private.uber_trip_cents_text((t ->> 'fare_cents')::numeric::bigint))")).toEqual(['the fare is not a JSON number']);
+    expect(mutate("to_jsonb(trim_scale((t ->> 'distance_km')::numeric))", "to_jsonb(t ->> 'distance_km')")).toEqual(['the distance is not a JSON number']);
+    expect(mutate("app_private.uber_trip_wall_millis(t -> 'started_at')", "t -> 'started_at'")).toEqual(['Uhrzeit des Fahrtbeginns has no milliseconds']);
+    expect(mutate("'Fahrzeugtyp', 'null'::jsonb", "'Fahrzeugtyp', t -> 'product_type'")).toEqual(['Fahrzeugtyp is not left to the writer']);
+  });
+
+  it('the writer gives Fahrzeugtyp the type of the company\'s own car of the plate, else null', () => {
+    expect(carTypeProblems(APPLY.text.slice(APPLY.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply')))).toEqual([]);
+  });
+
+  it('control: a writer that sets the type before the car is found, or from the product, is caught', () => {
+    const apply = APPLY.text.slice(APPLY.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
+    const fill = apply.slice(apply.indexOf('        -- Uber\'s file names the car\'s model'), apply.indexOf('        v_price :='));
+    const early = apply.replace(fill, '').replace('        v_completed := ', `${fill}        v_completed := `);
+    expect(early).not.toBe(apply);
+    expect(carTypeProblems(early)).toEqual(['Fahrzeugtyp is not set between the car lookup and the insert']);
+    const product = apply.replace('(SELECT to_jsonb(c.fahrzeugtyp) FROM public.cars c WHERE c.id = v_car)', "(v_t -> 'product_type')");
+    expect(product).not.toBe(apply);
+    expect(carTypeProblems(product)).toEqual(['Fahrzeugtyp is not the found car\'s type, else null']);
   });
 });
 
@@ -165,7 +249,8 @@ describe('the status rule: the writer and the edge job agree', () => {
   it('is read from the newest migration that defines each function', () => {
     expect(VALID.file).toBe('20261222120000_uber_trips_rule_failed_statuses.sql');
     expect(CONTRACT.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
-    expect(RAW.file).toBe('20261209120000_uber_trips_status_vocabulary.sql');
+    expect(RAW.file).toBe('20261227180000_reidey_trip_raw_uber_words.sql');
+    expect(APPLY.file).toBe('20261227180000_reidey_trip_raw_uber_words.sql');
     expect(SUSPECT.file).toBe('20261209110000_uber_trips_status_tolerant.sql');
   });
 
@@ -195,7 +280,7 @@ describe('the status rule: the writer and the edge job agree', () => {
   });
 
   it('the apply reads completed and the two named cancellations by name', () => {
-    const apply = VALID.text.slice(VALID.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
+    const apply = APPLY.text.slice(APPLY.text.indexOf('FUNCTION public.fahrtenbuch_uber_trips_apply'));
     expect(apply).toContain("v_t ->> 'status' IN ('rider_cancelled', 'driver_cancelled')");
     expect(apply).toContain("v_t ->> 'status' = 'completed'");
     // is_canceled follows NOT completed, so a newly-ruled cancellation stores consistently.

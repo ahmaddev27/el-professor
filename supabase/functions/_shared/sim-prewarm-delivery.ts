@@ -7,20 +7,19 @@
  * keeps the state between steps and paces them:
  *
  *   plan     each approved, active company's city once
- *   pool     one city's ordered address pool (public Nominatim + Overpass, as the browser)
- *   geocode  one batch of that pool through our geocoder, stored in the shared cache
- *   route    one slice of a routed set's pool-to-pool legs on osrm-sim, stored likewise
+ *   pool     one city's first labels in the page's order (public Nominatim + Overpass, as the page)
+ *   geocode  one batch of those labels through our geocoder, stored in the shared cache
  *
- * The two writing steps use the service-role client of geocode-address and travel-route
- * (sim-cache-rpc.ts) and never ridy's gateway. The answer is coordinates, labels and counts
- * for the wrapper; the log line is counts and codes only.
+ * The writing step uses the service-role client of geocode-address (sim-cache-rpc.ts).
+ * No leg is routed here since 26.12.2026. The answer is labels and counts for the
+ * wrapper; the log line is counts and codes only.
  */
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { GEOCODER_ORIGIN } from './geocode-core.ts';
 import { simCacheRpc } from './sim-cache-rpc.ts';
 import { distinctCities } from './sim-prewarm-core.ts';
 import { parsePrewarmStep, prewarmStepWrites, type PrewarmStep } from './sim-prewarm-request.ts';
-import { geocodeBatch, poolStep, routeSlice, type PrewarmStepDeps } from './sim-prewarm-steps.ts';
+import { geocodeBatch, poolStep, type PrewarmStepDeps } from './sim-prewarm-steps.ts';
 import { prewarmLogCounts, prewarmWire, type PlanAnswer, type PrewarmAnswers, type PrewarmStepName } from './sim-prewarm-wire.ts';
 
 const FN = 'notify-expiries';
@@ -39,7 +38,6 @@ function stepDeps(): PrewarmStepDeps {
   return {
     fetchFn: fetch,
     rpc: simCacheRpc(),
-    simOrigin: Deno.env.get('OSRM_SIM_ORIGIN') ?? '',
     geocoderOrigin: GEOCODER_ORIGIN,
     now: Date.now,
     log: (entry) => console.log(JSON.stringify({ ...entry, fn: FN, job: 'sim_cache_prewarm' })),
@@ -75,12 +73,7 @@ async function runStep(admin: SupabaseClient, step: PrewarmStep): Promise<Prewar
     case 'pool':
       return poolStep(step.city, { fetchFn: fetch });
     case 'geocode':
-      return geocodeBatch(step.addresses, stepDeps());
-    case 'route':
-      return routeSlice(
-        { keptByChunk: step.keptByChunk, want: step.want, fromSource: step.fromSource, sourceCount: step.sourceCount },
-        stepDeps(),
-      );
+      return geocodeBatch(step.labels, stepDeps());
   }
 }
 

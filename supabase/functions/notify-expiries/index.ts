@@ -18,13 +18,12 @@
  * two lists.
  *
  * `{"job":"sim_cache_prewarm","step":…}` is one step of the simulator cache
- * pre-warmer (`_shared/sim-prewarm-delivery.ts`): `plan`, `pool`, `geocode` or
- * `route`, asked one at a time by the host wrapper `deploy/sim-cache-prewarm.py`,
- * which keeps the state and paces the steps against the box's load. The two
- * writing steps (`geocode`, `route`) fill only the shared simulator cache, through
- * the same service-role RPCs geocode-address and travel-route use, on our geocoder
- * and osrm-sim; outside `send` they answer `dry_run` and write nothing. That is why
- * this function's environment names OSRM_SIM_ORIGIN in `main/index.ts`.
+ * pre-warmer (`_shared/sim-prewarm-delivery.ts`): `plan`, `pool` or `geocode`,
+ * asked one at a time by the host wrapper `deploy/sim-cache-prewarm.py`, which
+ * keeps the state and paces the steps against the box's load. The writing step
+ * (`geocode`) fills only the shared simulator cache of geocoder answers, through
+ * the same service-role RPCs geocode-address uses; outside `send` it answers
+ * `dry_run` and writes nothing. No leg is routed (26.12.2026).
  *
  * ─── Three jobs, one door ────────────────────────────────────────────────────
  *
@@ -40,8 +39,8 @@
  * `{"job":"trip_exports"}` reads the trips each company's fleet manager
  * exported in Reidey and applies them to the Fahrtenbuch
  * (`_shared/trip-exports-delivery.ts`), with the same sealed token and the same
- * two variables as the earnings pull. Its cron line is its own, every ten
- * minutes (HANDOFF.md).
+ * two variables as the earnings pull. Its cron line is its own, hourly at
+ * minute 47 but never at 03:47, installed on production (HANDOFF.md).
  *
  * `{"job":"abrechnung"}` runs the scheduled weekly Abrechnung (drivers' mails and
  * the managers' summary, `_shared/abrechnung-delivery.ts`). It is a second job

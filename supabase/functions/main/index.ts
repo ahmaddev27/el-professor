@@ -112,9 +112,9 @@ const FUNCTION_ENV: ReadonlyMap<string, readonly string[]> = new Map<string, rea
   // check above admits any signed-in customer's token.
   // Also opens the sealed Reidey token for the scheduled Uber pull (15.10.2026),
   // so it holds the seal key and the endpoint, and not the pepper PARTNER_ENV adds.
-  // Since 19.12.2026 it runs the simulator cache pre-warmer's steps too, which route on
-  // osrm-sim, so it reads OSRM_SIM_ORIGIN as travel-route does (empty: nothing routed).
-  ['notify-expiries', [...BASE_ENV, ...SERVICE_ENV, ...SMTP_ENV, 'PARTNER_SEAL_KEY', 'PARTNER_REIDEY_BASE_URL', 'OSRM_SIM_ORIGIN']],
+  // Since 19.12.2026 it runs the simulator cache pre-warmer's steps too; since 26.12.2026
+  // they only check addresses (no leg is routed), so it no longer reads OSRM_SIM_ORIGIN.
+  ['notify-expiries', [...BASE_ENV, ...SERVICE_ENV, ...SMTP_ENV, 'PARTNER_SEAL_KEY', 'PARTNER_REIDEY_BASE_URL']],
   // Google sign-in: calls the oauth_* RPCs as service_role for the signed-in
   // caller. Needs a session, so it is deliberately not in PUBLIC_FUNCTIONS.
   ['oauth-account', [...BASE_ENV, ...SERVICE_ENV]],
@@ -147,6 +147,13 @@ const FUNCTION_ENV: ReadonlyMap<string, readonly string[]> = new Map<string, rea
   // sealed token), and it writes nothing. The rows are written by the database's
   // income_import_uber with the caller's own session.
   ['uber-earnings-pull', [...BASE_ENV, ...SERVICE_ENV, ...PARTNER_ENV]],
+  // A person opened a note's trips and none of ours fits: one question to the trip
+  // exports feed, through the same claim, cursor and writer as the ring and the hourly
+  // job (26.12.2026). Needs a session, so it is deliberately not in PUBLIC_FUNCTIONS;
+  // the company is the session's and the notes page right is asked inside. It opens the
+  // sealed token, so it holds the seal key and the endpoint, and not the pepper
+  // PARTNER_ENV adds (it hashes no inbound key).
+  ['trip-exports-fetch', [...BASE_ENV, ...SERVICE_ENV, 'PARTNER_SEAL_KEY', 'PARTNER_REIDEY_BASE_URL']],
   // Road time between coordinate pairs, asked of our own OSRM container for the
   // Fahrtenanalyse. Needs a session, so it is deliberately not in PUBLIC_FUNCTIONS:
   // the router's check admits the anon key too, and the function asks GoTrue for a

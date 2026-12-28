@@ -167,6 +167,20 @@ export interface DriverPlanConfig {
 /** What Uber reported for the driver in the month, as `uberImport.ts` read it. */
 export type UberDriverDetail = 'daily' | 'weekly_only' | 'none';
 
+/** A day a must-include note needs worked (owner, 26.12.2026). Absent `requiredDays` = today's plan. */
+export interface RequiredDay {
+  noteId: string;
+  /** The operating days it may fall on: one for a one-day note, several for a range (any one satisfies it). */
+  days: readonly string[];
+  /** The note's own dates name one day, whatever is left of them in the month; absent reads as `days.length === 1`. */
+  oneDay?: boolean;
+  /** One-day note only: the instant or stop it names; the day's window widens to +-60 minutes around it. */
+  fromMs: number | null;
+  toMs: number | null;
+  /** True for a stopping note: a stop over 120 minutes is cut out of the day, a shorter one is placed around. */
+  stop: boolean;
+}
+
 export interface DriverMonthInputs {
   year: number;
   month: number;
@@ -197,6 +211,10 @@ export interface DriverMonthInputs {
   minDriverRestMinutes?: number;
   /** Operating days that already hold real trips, by driver UUID (section 4). */
   realTripDays?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Days must-include notes need worked, by driver UUID. Absent: the plan is what it was. */
+  requiredDays?: ReadonlyMap<string, readonly RequiredDay[]>;
+  /** This driver's stops by the day they begin (a stop reaching into another operating day is kept free there too). */
+  stopSpans?: ReadonlyMap<string, readonly { startMs: number; endMs: number; noteId?: string }[]>;
   /**
    * The run's seed. When set, the per-day minutes are varied day to day
    * (`varyDurations`) so worked days are not identical; the month's total and
@@ -499,6 +517,162 @@ export function spreadMinutes(caps: readonly number[], target: number): number[]
   return out;
 }
 
+/** A stop longer than this is cut out of the day; a shorter one is placed around (owner, 26.12.2026). */
+export const LONG_STOP_MINUTES = 120;
+/** A required instant widens its day's window by this much each side, cut to the operating day. */
+const REQUIRED_MARGIN_MS = 60 * 60_000;
+
+/** One day by the note's own dates (point 8 of the review of 26.12.2026). */
+const isOneDay = (r: RequiredDay): boolean => r.oneDay ?? r.days.length === 1;
+
+const isLongStop = (r: RequiredDay): boolean =>
+  r.stop && r.fromMs !== null && r.toMs !== null && r.toMs - r.fromMs > LONG_STOP_MINUTES * 60_000;
+
+/** The day's window, widened to hold +-60 minutes around each required instant or stop, never past its operating day. */
+function widenForRequired(
+  startMs: number, endMs: number, here: readonly RequiredDay[], day: string,
+  settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>,
+): { start: number; end: number } {
+  const from = operatingDayStartIn(day, settings.timeZone, settings.operatingDayStartHour);
+  const to = operatingDayStartIn(shiftDate(day, 1), settings.timeZone, settings.operatingDayStartHour);
+  let start = startMs;
+  let end = endMs;
+  for (const r of here) {
+    if (r.fromMs === null) continue;
+    start = Math.min(start, r.fromMs - REQUIRED_MARGIN_MS);
+    end = Math.max(end, (r.toMs ?? r.fromMs) + REQUIRED_MARGIN_MS);
+  }
+  if (from.kind === 'ok') start = Math.max(start, Math.min(from.ms, startMs));
+  if (to.kind === 'ok') end = Math.min(end, Math.max(to.ms, endMs));
+  return { start, end };
+}
+
+/** Per required note, the positions (in the open days) it may fall on. A note none of whose days is open is no group. */
+function requiredGroups(required: readonly RequiredDay[], openDates: readonly string[]): number[][] {
+  const groups: number[][] = [];
+  for (const r of required) {
+    const g = openDates.map((d, i) => (r.days.includes(d) ? i : -1)).filter(i => i >= 0);
+    if (g.length > 0) groups.push(g);
+  }
+  return groups;
+}
+
+/**
+ * `evenlyChosen`, then for each note none of whose days was chosen: take the
+ * middle one of its open days and give up the nearest chosen day no other note
+ * needs. When none can be given up the note stays unmet (its day reads
+ * `not_needed`, "hours too few"). No group is exactly `evenlyChosen`.
+ */
+export function chooseDays(n: number, k: number, groups: readonly (readonly number[])[]): number[] {
+  const chosen = evenlyChosen(n, k);
+  for (const g of groups) {
+    if (g.some(i => chosen.includes(i))) continue;
+    const target = g[Math.floor((g.length - 1) / 2)];
+    const needed = (c: number): boolean => groups.some(h => h !== g && h.includes(c) && h.every(i => i === c || !chosen.includes(i)));
+    const free = chosen.filter(c => !needed(c));
+    if (free.length === 0) continue;
+    const give = free.reduce((best, c) => (Math.abs(c - target) < Math.abs(best - target) ? c : best));
+    chosen.splice(chosen.indexOf(give), 1, target);
+    chosen.sort((a, b) => a - b);
+  }
+  return chosen;
+}
+
+const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
+
+/** A short stop gets this many minutes of ride around it; a note's window, half of it (27.12.2026). */
+const STOP_EXTRA_MINUTES = 60;
+const WINDOW_EXTRA_MINUTES = 30;
+
+/** The length of a one-day note's window (a note that is no stop and names a start and an end), or null. */
+const windowMinutesOf = (r: RequiredDay): number | null =>
+  !r.stop && r.fromMs !== null && r.toMs !== null && r.toMs > r.fromMs ? Math.ceil((r.toMs - r.fromMs) / 60_000) : null;
+
+/** The open day a note's window falls on and the minutes that day should get; null for every other note. */
+function windowDay(r: RequiredDay, dates: readonly string[]): { j: number; wanted: number } | null {
+  const window = windowMinutesOf(r);
+  const j = window === null || r.days.length !== 1 || !isOneDay(r) ? -1 : dates.indexOf(r.days[0]);
+  return j < 0 ? null : { j, wanted: window! + WINDOW_EXTRA_MINUTES };
+}
+
+/**
+ * The minutes the notes' windows ask for above the floor of their days. A driver with few hours works days of about
+ * one hour, and such days can spare nothing for a window; the month then gets fewer, longer days instead. 0 without
+ * a window, and the choice of days is then what it always was.
+ */
+function windowReserve(required: readonly RequiredDay[], dates: readonly string[], caps: readonly number[]): number {
+  const extra = new Map<number, number>();
+  for (const r of required) {
+    const w = windowDay(r, dates);
+    if (w) extra.set(w.j, Math.max(extra.get(w.j) ?? 0, Math.min(w.wanted, caps[w.j]) - MIN_DAY_MINUTES));
+  }
+  return sum([...extra.values()]);
+}
+
+/**
+ * Raise `out[j]` to `target` minutes with minutes taken from the other days that can spare them (never below the
+ * floor, never from a day in `keep`, largest spare first). The sum of `out` never changes; what cannot be found
+ * stays missing. With `weekKeys` a donor of another week gives only what the week of `j` still has under the week
+ * cap: a day above its own share (`varyDurations` may put it there) must not push its week over 2880 minutes.
+ */
+function takeFromDonors(
+  out: number[], j: number, target: number, dates: readonly string[], keep: ReadonlySet<string>, weekKeys?: readonly string[],
+): void {
+  let need = target - out[j];
+  const room = (): number => (weekKeys ? MAX_WEEK_WORK_MINUTES - out.reduce((n, m, i) => n + (weekKeys[i] === weekKeys[j] ? m : 0), 0) : Infinity);
+  const donors = out.map((m, i) => ({ i, spare: m - MIN_DAY_MINUTES })).filter(d => d.spare > 0 && !keep.has(dates[d.i])).sort((a, b) => b.spare - a.spare || a.i - b.i);
+  for (const d of donors) {
+    if (need <= 0) break;
+    const sameWeek = weekKeys?.[d.i] === weekKeys?.[j];
+    const take = Math.min(d.spare, need, sameWeek ? Infinity : Math.max(0, room()));
+    out[d.i] -= take; out[j] += take; need -= take;
+  }
+}
+
+/**
+ * A day holding a short must-include stop needs room for the stop and about 30
+ * minutes of ride on each side. Give such a day more of the same month total,
+ * taken from the other worked days that can spare it (never below the floor,
+ * never above the day's own cap). What cannot be found stays as it was: the
+ * placement then reports the note as partly met. The month's minutes never change.
+ *
+ * A one-day note that names a window (no stop, a start and an end) gets the window plus 30 minutes the same way
+ * (27.12.2026); `weekKeys` keeps that raise inside the week cap, and the stops' raise is left as it was.
+ *
+ * A note over several days repeats its stop on each of them: the first chosen day
+ * of its days with a short stop of its own beginning on it and lying inside that day's
+ * window (`stopsInWindow`, by day, matched by `noteId`) is raised the same way and kept from the donors
+ * (follow-up to #598, point 3). A range still opens no weekday and widens no window.
+ */
+export function raiseStopDays(
+  minutes: readonly number[], dates: readonly string[], caps: readonly number[], required: readonly RequiredDay[],
+  stopsInWindow?: ReadonlyMap<string, readonly { startMs: number; endMs: number; noteId?: string }[]>,
+  weekKeys?: readonly string[],
+): number[] {
+  const out = [...minutes];
+  const keep = new Set(required.filter(r => r.days.length === 1 && isOneDay(r)).map(r => r.days[0]));
+  const raises: { j: number; wanted: number; weekKeys?: readonly string[] }[] = [];
+  for (const r of required) {
+    if (!r.stop || isLongStop(r) || r.fromMs === null || r.toMs === null || r.days.length !== 1 || !isOneDay(r)) continue;
+    const j = dates.indexOf(r.days[0]);
+    if (j >= 0) raises.push({ j, wanted: Math.ceil((r.toMs - r.fromMs) / 60_000) + STOP_EXTRA_MINUTES });
+  }
+  for (const r of required) {
+    if (isOneDay(r)) continue;
+    const own = (d: string) => (stopsInWindow?.get(d) ?? []).filter(x => x.noteId === r.noteId);
+    const j = dates.findIndex(d => r.days.includes(d) && own(d).length > 0);
+    if (j < 0) continue;
+    keep.add(dates[j]);
+    raises.push({ j, wanted: Math.max(...own(dates[j]).map(x => Math.ceil((x.endMs - x.startMs) / 60_000))) + STOP_EXTRA_MINUTES });
+  }
+  for (const r of required) {
+    const w = windowDay(r, dates);
+    if (w) raises.push({ ...w, weekKeys });
+  }
+  for (const r of raises) takeFromDonors(out, r.j, Math.min(r.wanted, caps[r.j]), dates, keep, r.weekKeys);
+  return out;
+}
+
 /** Choose `k` of `n` days spread evenly over the month (indices, ascending). */
 function evenlyChosen(n: number, k: number): number[] {
   return Array.from({ length: k }, (_, i) => Math.floor(((i + 0.5) * n) / k));
@@ -664,6 +838,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
   const realDays = inputs.realTripDays?.get(config.id);
+  const required = inputs.requiredDays?.get(config.id) ?? [];
   const notes = inputs.notes.get(config.id) ?? [];
   // One predicate for what blocks, shared with the placement check
   // (`noteVerdict`): confirmed and not rejected. The rest of the blocking notes
@@ -695,7 +870,17 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
       blockingNote: null, reviewNotes: [],
     };
     const allowed = config.allowedWeekdays;
-    if (allowed && allowed.length > 0 && !allowed.includes(isoWeekday)) return { ...day, status: 'weekday_not_allowed' };
+    const requiredHere = required.filter(r => r.days.length === 1 && isOneDay(r) && r.days[0] === w.date);
+    // A one-day must-include note opens its weekday (owner, 26.12.2026); a range opens none.
+    if (allowed && allowed.length > 0 && !allowed.includes(isoWeekday) && requiredHere.length === 0) return { ...day, status: 'weekday_not_allowed' };
+    if (realDays?.has(w.date) && !realBusyByDay.has(w.date)) {
+      // We only know this day holds real trips, not when: block it entirely.
+      const blocker = confirmed.find(n => intervalsOverlapDay(exclusionsOf(n), w.date, inputs.settings));
+      if (blocker) {
+        discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: blocker.id ?? null, noteType: blocker.note_type });
+      }
+      return { ...day, status: 'real_trips' };
+    }
     if (w.startMs == null || w.endMs == null) return { ...day, status: 'clock_unreadable' };
 
     // We only know this day holds real trips, not when: block it entirely.
@@ -732,6 +917,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     }
     // A blocking note still cuts the window; the block wins over the real trip
     // when they overlap, and the discrepancy says so for a person to settle.
+    if (requiredHere.length > 0) ({ start, end } = widenForRequired(start, end, requiredHere, w.date, inputs.settings));
     const blockingHere = confirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start));
     day.reviewNotes = unconfirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start)).map(ref);
     if (blockingHere.length > 0) {
@@ -744,6 +930,20 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
       if (busy.some(b => b.start < end && b.end > start)) {
         discrepancies.push({ kind: 'real_trips_on_unavailable_day', date: w.date, noteId: day.blockingNote.id, noteType: day.blockingNote.type });
       }
+    }
+    // A stop over two hours leaves the day on either side of it; when that leaves less than a
+    // shift the window stays whole and the placement reports it (a note never empties its day).
+    // A stop that began on another operating day is cut out of this one whatever its length: it is kept free here too (review 26.12.2026, point 16).
+    // A long stop of this day is read from the stops too, so a range note's long stop is cut out as well (point 18);
+    // `requiredHere` holds one-day notes only, and the join below then only removes doubles.
+    const reaching = [...(inputs.stopSpans?.entries() ?? [])]
+      .flatMap(([startDay, list]) => list.filter(x => startDay !== w.date || x.endMs - x.startMs > LONG_STOP_MINUTES * 60_000))
+      .filter(x => x.startMs < end && x.endMs > start).map(x => ({ start: x.startMs, end: x.endMs }));
+    const longStops = [...requiredHere.filter(isLongStop).map(r => ({ start: r.fromMs!, end: r.toMs! })), ...reaching]
+      .filter((x, i, all) => all.findIndex(y => y.start === x.start && y.end === x.end) === i);
+    if (longStops.length > 0) {
+      const free = freeStretch(start, end, longStops);
+      if (free && Math.floor((free.end - free.start) / 60_000) >= MIN_DAY_MINUTES) ({ start, end } = free);
     }
     const length = Math.floor((end - start) / 60_000);
     if (length < MIN_DAY_MINUTES) {
@@ -806,8 +1006,26 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   let minutes = spreadMinutes(caps, goal);
   if (minutes.some(m => m < MIN_DAY_MINUTES)) {
     const k = Math.floor(goal / MIN_DAY_MINUTES);
-    chosen = k > 0 ? evenlyChosen(open.length, Math.min(k, open.length)) : [];
+    const kk = Math.min(k, open.length);
+    chosen = k > 0 ? evenlyChosen(open.length, kk) : [];
     minutes = spreadMinutes(chosen.map(k2 => caps[k2]), goal);
+    const groups = requiredGroups(required, open.map(x => x.d.date));
+    if (k > 0 && groups.length > 0) {
+      const wanted = chooseDays(open.length, kk, groups);
+      const wantedMinutes = spreadMinutes(wanted.map(k2 => caps[k2]), goal);
+      // Never trade the month's minutes for a note: a choice that leaves a day under the floor is not taken.
+      if (!wantedMinutes.some(m => m < MIN_DAY_MINUTES) && sum(wantedMinutes) === sum(minutes)) { chosen = wanted; minutes = wantedMinutes; }
+    }
+  }
+  const reserve = windowReserve(required, open.map(x => x.d.date), caps);
+  if (reserve > 0 && goal - reserve < chosen.length * MIN_DAY_MINUTES) {
+    const groups = requiredGroups(required, open.map(x => x.d.date));
+    // Never fewer days than notes: then `chooseDays` always finds a day to give up, and no note loses its own.
+    const k = Math.max(Math.floor((goal - reserve) / MIN_DAY_MINUTES), Math.min(groups.length, chosen.length));
+    const fewer = k < chosen.length ? chooseDays(open.length, k, groups) : chosen;
+    const longer = spreadMinutes(fewer.map(k2 => caps[k2]), goal);
+    // The month's minutes come first here too: fewer days that cannot hold them all are not taken.
+    if (!longer.some(m => m < MIN_DAY_MINUTES) && sum(longer) === sum(minutes)) { chosen = fewer; minutes = longer; }
   }
   // The base spread water-fills, so every worked day came out with nearly the
   // same minutes. When the run gives a seed, vary the minutes day to day - same
@@ -824,6 +1042,11 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     const rng = createRng(fnv1a32(`${inputs.seed}:driver-duration:${config.id}`));
     minutes = varyDurations(minutes, ceilings, MIN_DAY_MINUTES, rng, weekKeys);
   }
+  // A range note's short stop counts on a chosen day only when it begins there and lies inside that day's window.
+  const shortStopsInWindow = new Map(chosen.map(k2 => open[k2].d).map(d => [d.date, (inputs.stopSpans?.get(d.date) ?? []).filter(x =>
+    x.endMs - x.startMs <= LONG_STOP_MINUTES * 60_000 && d.windowStartMs !== null && d.windowEndMs !== null
+    && x.startMs >= d.windowStartMs && x.endMs <= d.windowEndMs)]));
+  minutes = raiseStopDays(minutes, chosen.map(k2 => open[k2].d.date), chosen.map(k2 => caps[k2]), required, shortStopsInWindow, chosen.map(k2 => isoWeekStart(open[k2].d.date)));
   const plannedByIndex = new Map(chosen.map((k2, j) => [open[k2].i, minutes[j]]));
   const plannedDays = days.map((d, i) => {
     if (d.status !== 'planned') return d;

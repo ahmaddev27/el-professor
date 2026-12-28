@@ -27,7 +27,7 @@ import type { WerkstattCheckRow } from '../utils/constraintDecisionLog';
 import { selectableDrivers } from '../utils/driverStatus';
 import { buildOverpassPool, readCachedOverpassPool, writeCachedOverpassPool } from '../utils/simulatedRides/overpassPool';
 import { PoolError, buildAddressPool, readCachedPool, writeCachedPool, type AddressPool } from '../utils/simulatedRides/addressPool';
-import { expandWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
+import { poolWithNeighbours } from '../utils/simulatedRides/addressNeighbours';
 import { drawRunSeed } from '../utils/simulatedRides/runSeed';
 import { addDays } from '../utils/simulatedRides/figures';
 import { resolveBase, type BaseRefusal } from '../utils/simulatedRides/baseSelection';
@@ -48,6 +48,7 @@ import { buildOperationalReport } from '../utils/simulatedRides/operationalRepor
 import type { ShareSetting } from '../utils/simulatedRides/monthlyRate';
 import type { GeoPoint } from '../utils/simulatedRides/types';
 import { deliverWorkbookPayload } from '../utils/serviceWorkbookDownload';
+import { loadNoteTripLinks } from '../utils/simulatedRides/noteTripLinksLoader';
 import { ExportServiceError, fetchWorkbook } from '../lib/exportService';
 import { reportExportFailure } from '../lib/exportFeedback';
 import { triggerDownload } from '../utils/browserDownload';
@@ -202,7 +203,7 @@ export default function SimulatedRidesPage() {
   const [runWasRange, setRunWasRange] = useState(false);
   // null while the read is under way: no note about the id is drawn until it has answered.
   const [uberOrgUuidRead, setUberOrgUuidRead] = useState<UberOrgUuidRead | null>(null);
-  const [zipNotice, setZipNotice] = useState<{ withheld: string[]; sheets: number; zoneOk: boolean } | null>(null);
+  const [zipNotice, setZipNotice] = useState<{ withheld: string[]; realLeftOut: { count: number; names: string[] }; sheets: number; zoneOk: boolean } | null>(null);
   const [form, setForm] = useState<CalendarForm>(DEFAULT_CALENDAR_FORM);
   const [formError, setFormError] = useState<CalendarFormField | null>(null);
   const [routingFailed, setRoutingFailed] = useState(false);
@@ -303,11 +304,13 @@ export default function SimulatedRidesPage() {
     const storage = typeof window === 'undefined' ? null : window.localStorage;
     // Overpass first: thousands of real addresses, enough for a month that never repeats one.
     // Nominatim's sixty or so are the fallback when Overpass is away or the city has too few.
-    const cachedOverpass = readCachedOverpassPool(city, storage);
+    // The list lives in IndexedDB (26.12.2026): a large city's does not fit localStorage.
+    const poolStore = defaultMatrixStore();
+    const cachedOverpass = await readCachedOverpassPool(city, poolStore, storage);
     if (cachedOverpass) return { pool: cachedOverpass, cached: true };
     try {
       const pool = await buildOverpassPool(city.trim(), { fetchFn: fetchJson });
-      writeCachedOverpassPool(pool, storage);
+      await writeCachedOverpassPool(pool, poolStore);
       return { pool, cached: false };
     } catch (err) {
       if (!(err instanceof PoolError)) throw err;
@@ -336,7 +339,7 @@ export default function SimulatedRidesPage() {
     const first = days?.from ?? bounds.first;
     const last = days?.to ?? bounds.last;
     try {
-      const [notes, facts, checks, unavailability, uber, realTrips, noteRideRead, tariffTrips, simulation] = await Promise.all([
+      const [notes, facts, checks, unavailability, uber, realTrips, noteRideRead, tariffTrips, simulation, noteTripLinks] = await Promise.all([
         loadDriverNotes(companyId, addDays(first, -7)),
         loadDriverPlanningFacts(companyId),
         calendar ? loadWerkstattChecks(companyId, first, last) : Promise.resolve([] as WerkstattCheckRow[]),
@@ -349,13 +352,14 @@ export default function SimulatedRidesPage() {
         // Read again for the run rather than taken from the panel: a month runs
         // on what is stored now, never on an unsaved draft or a stale copy.
         calendar ? loadSimulationSettings(companyId, supabase) : Promise.resolve(null),
+        calendar ? loadNoteTripLinks(companyId, supabase) : Promise.resolve(null),
       ]);
       // A ride typed on a note that cannot be read stops the run: a month without it looks like one that had none.
       // The sentences themselves reach the screen (in the UI language): the operator can fix a note, not a "reading failed".
       if (noteRideRead && noteRideRead.problems.length > 0) {
         throw new NoteRideReadStop(noteRideRead.problems.map(p => engineText(t, p.text, p.key, p.vars)).join(' '));
       }
-      return { notes, facts, checks, unavailability, uber, realTrips, noteRides: noteRideRead?.rides ?? null, tariffTrips, simulation };
+      return { notes, facts, checks, unavailability, uber, realTrips, noteRides: noteRideRead?.rides ?? null, noteTripLinks, tariffTrips, simulation };
     } catch (err) {
       if (err instanceof NoteRideReadStop) throw new Error(err.message);
       console.error('Fahrten simulieren: reading notes, vehicle facts, Uber figures, real trips, the tariff trips or the simulation settings failed', err);
@@ -419,11 +423,15 @@ export default function SimulatedRidesPage() {
       }
       if (events.simulation) setSimulationSettings(events.simulation);
       setPhase('pool');
+      // Yield once, so React can commit the status line before the expansion below runs
+      // without a pause. A zero timeout only gives the browser the chance to paint, it
+      // promises none; requestAnimationFrame would never fire in a hidden tab and stop here.
+      await nextTick();
       const { pool: rawPool } = await ensurePool();
       // More distinct addresses for a month that repeats none (15.12.2026): the house
       // numbers next to the mapped ones, offered to the same geocoder check and kept
       // only where it confirms a real house — up to the city's own building count.
-      const pool: AddressPool = { ...rawPool, addresses: expandWithNeighbours(rawPool.addresses) };
+      const pool = poolWithNeighbours(rawPool);
       const origin = located.base;
       // No fixed ceiling on the month (owner, 14.12.2026): route as many addresses as the month
       // uses, and when it used them all up route more, until it fits or the city has no more.
@@ -503,6 +511,7 @@ export default function SimulatedRidesPage() {
       triggerDownload(built.blob, built.fileName);
       setZipNotice({
         withheld: built.set.withheld.map(w => w.driverName),
+        realLeftOut: { count: built.set.realLeftOut.length, names: built.set.realLeftOutNames },
         sheets: built.set.sheets.length,
         zoneOk: built.set.browserZoneIsBerlin,
       });
@@ -624,6 +633,11 @@ export default function SimulatedRidesPage() {
           {zipNotice.sheets === 0 ? <Alert tone="caution" role="note">{t('simrides.cal.zip.noSheets')}</Alert> : null}
           {zipNotice.withheld.length > 0 ? (
             <Alert tone="caution" role="note">{t('simrides.cal.zip.withheld', { names: zipNotice.withheld.join(', ') })}</Alert>
+          ) : null}
+          {zipNotice.realLeftOut.count > 0 ? (
+            <Alert tone="caution" role="note">
+              {tPlural({ one: 'simrides.cal.zip.realLeftOut.one', other: 'simrides.cal.zip.realLeftOut.other' }, zipNotice.realLeftOut.count, { names: zipNotice.realLeftOut.names.join(', ') })}
+            </Alert>
           ) : null}
           {!zipNotice.zoneOk ? <Alert tone="caution" role="note">{t('simrides.cal.zip.zone')}</Alert> : null}
         </div>

@@ -131,7 +131,8 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // pages, whose module is their route's (App.tsx)
   'src/pages/OverviewPage.tsx':         'overview',
   'src/pages/AbrechnungPage.tsx':       'abrechnung',
-  'src/pages/BargeldbestandPage.tsx':   'bargeldbestand',
+  // The till's read, shared by the page and the accountant's Kassenbuch export (the dialog opens from this page).
+  'src/utils/cashBookExport/loadCashLedger.ts': 'bargeldbestand',
   'src/pages/FahrtenbuchPage.tsx':      'fahrtenbuch',
   'src/pages/MonthlyPlanPage.tsx':      'monatsplan',
   'src/pages/NotesPage.tsx':            'notes',
@@ -162,6 +163,8 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   // The rides the office typed on a driver note, read so the simulator's
   // Fahrtenbuch carries them as typed. Same module-less screen.
   'src/utils/simulatedRides/noteRidesLoader.ts': null,
+  // The live note-to-trip links of must-include notes, read so the book can tell a note whose rides are real. Same module-less screen.
+  'src/utils/simulatedRides/noteTripLinksLoader.ts': null,
 
   // components, whose module is the screen that mounts them
   'src/components/AbrechnungScheduleCard.tsx':             'abrechnung',
@@ -171,7 +174,6 @@ const READER_MODULE: Readonly<Record<string, string | null>> = {
   'src/components/DriverModal.tsx':                        'fahrer',
   'src/components/FixedCostsManagement.tsx':               'fixkosten',
   'src/components/IncomeManagement.tsx':                   'umsaetze',
-  'src/lib/incomeInvoiceClient.ts':                        'umsaetze',
   'src/components/UberEarningsImportModal.tsx':            'umsaetze',
   'src/components/SalariesManagement.tsx':                 'salaries',
   'src/components/SalaryDetailsModal.tsx':                 'salaries',

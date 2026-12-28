@@ -84,6 +84,19 @@ describe('calendarMonthInput: the one place the screen and the script build the 
     expect(read?.trips).toEqual([]);
   });
 
+  it('reads a Reidey trip\'s car type from the whole fleet, a car not chosen for the month included', () => {
+    const reidey = {
+      id: 'trip-r', import_id: 'import-r', trip_date: '2026-09-14', start_at: '2026-09-14T08:00:00Z', end_at: '2026-09-14T08:20:00Z',
+      start_time: '10:00', end_time: '10:20', original_driver_id: 'd-1', original_driver_name: 'Anna', car_identifier: 'W AB 1',
+      route_start: 'A', route_end: 'B', price_amount: '10.00', tip_amount: null, cash_amount: null, online_amount: null, action_amount: null,
+      is_canceled: false, trip_status: 'completed', declined_fee_cents: null, source_row_key: null, is_simulated: false,
+      raw_data_json: { uber_trip_uuid: '55555555-5555-4555-8555-555555555501', Zahlungsart: 'Bargeld' }, order_transmitted_at: null,
+    };
+    const fleet = [{ id: 'car-1', plate: 'W-AB 1', tuev: null, fahrzeugtyp: 'Testmodell Kombi' }, { id: 'car-2', plate: 'W-AB 2', tuev: null }];
+    const read = calendarMonthInput(args({ cars: fleet, carIds: ['car-2'], events: events({ realTrips: { rows: [reidey], drivers: [{ id: 'd-1', name: 'Anna' }] } }) })).realTrips;
+    expect(read?.trips.map(t => t.carType)).toEqual(['Testmodell Kombi']);
+  });
+
   it('typed rides reach the generator only when there are some, so a month without any is the month it was', () => {
     const ride = { id: 'nr-1', noteId: 'n-1', driverId: 'd-1', carId: 'c-1', fromAddress: 'A', toAddress: 'B', km: 1, startMs: 1, endMs: 2 };
     expect('noteRides' in calendarMonthInput(args())).toBe(false);

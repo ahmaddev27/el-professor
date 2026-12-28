@@ -66,17 +66,38 @@ export function operatingDayOf(moment: string): string | null {
 }
 
 /**
- * The note's window: `start_date..end_date`, else the operating day of
- * `note_date`, widened by one calendar day on each side (a ride shown to the
- * police may start just before or after the note's own day). Null when the
- * note carries no readable date at all.
+ * The note's own days: `start_date..end_date`, else the operating day of
+ * `note_date`. Null when the note carries no readable date at all. The list's
+ * window and the question "do our trips already answer this note" are both
+ * built on it, so the two can never name different days.
  */
-export function noteTripWindow(note: NoteWindowFields): TripWindow | null {
+export function noteOwnDays(note: NoteWindowFields): TripWindow | null {
   const start = note.start_date ? DATE_PART.exec(note.start_date)?.[1] : operatingDayOf(note.note_date);
   if (!start) return null;
   const end = (note.end_date ? DATE_PART.exec(note.end_date)?.[1] : undefined) ?? start;
-  const last = end < start ? start : end;
-  return { from: addDays(start, -1), to: addDays(last, 1) };
+  return { from: start, to: end < start ? start : end };
+}
+
+/**
+ * The note's window: its own days (`noteOwnDays`), widened by one calendar day
+ * on each side (a ride shown to the police may start just before or after the
+ * note's own day). Null when the note carries no readable date at all.
+ */
+export function noteTripWindow(note: NoteWindowFields): TripWindow | null {
+  const own = noteOwnDays(note);
+  return own ? { from: addDays(own.from, -1), to: addDays(own.to, 1) } : null;
+}
+
+/**
+ * The operating day a trip belongs to: its `trip_date`, or the day before for
+ * a ride that starts before 04:00 (`operatingDayOf`'s rule). Null without a
+ * readable start time, because then the day is a guess.
+ */
+export function tripOperatingDay(trip: { trip_date: string; start_time: string | null }): string | null {
+  const date = DATE_PART.exec(trip.trip_date)?.[1];
+  const time = /^(\d{2}):\d{2}/.exec(trip.start_time ?? '');
+  if (!date || !time) return null;
+  return operatingDayOf(`${date}T${time[1]}`);
 }
 
 /** Upper case, letters and digits only: `B-XX 1234` and `B-XX-1234` are one plate. */

@@ -20,12 +20,11 @@ It is a React SPA on a self-hosted Supabase stack (PostgreSQL, Auth, Storage, Ed
 ## Waiting on the owner
 
 - Whether the one pulled trip left on production goes too (a ride of 06.12.2026 a driver note protects), and whether the uncalled trip writer is dropped or reused by the list of Reidey's exported trips that replaces the scheduled trips pull, cancelled on 24.12.2026 (details in [HANDOFF.md](HANDOFF.md)).
-- The trip exports cron line (hourly at :47), once the load fixes and the ring receiver are live on production. Reidey's ring (ridy PR #648) is already live since 25.12.2026; until then EP answers it `unknown_kind` and nothing is lost (details in [HANDOFF.md](HANDOFF.md), 26.12.2026).
 - Two flags on the host's nightly backup, so the simulator's shared cache rows stay out of the dump (PR #541; the exact line is in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
-- Switching on the simulator cache pre-warmer on staging: copy the script to the host, set the flag, install the one-line cron (the steps are in [HANDOFF.md](HANDOFF.md) under *Waiting on the owner*).
+- Switching the simulator's address pre-warmer back on, staging first: reinstall the wrapper, the night-only cron line, then the flag (the steps are in [HANDOFF.md](HANDOFF.md), entry of 26.12.2026; it is off on production).
 - The Impressum and the privacy text, filled in `/admin` → settings (both were empty on production when last measured, 04.10.2026).
 - Rotating the secrets that were exposed in chat (listed in [HANDOFF.md](HANDOFF.md)).
-- Umsatzrechnungen: the title, the correction window and the number format, and the Steuerberater's confirmation of the wording, before any real invoice on production.
+- Nothing about the income export waits on the owner any more: since 26.12.2026 the Umsätze page offers "Export für den Steuerberater" (Umsatzübersicht, PDF and Excel, nothing issued or numbered); the issuing tables and functions stay in the database without a browser caller.
 - Whether a view-only support context may keep editing a subscription row.
 - The other open decisions and questions in [HANDOFF.md](HANDOFF.md), including how overlapping salary rows are merged.
 

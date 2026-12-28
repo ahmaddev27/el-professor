@@ -26,6 +26,13 @@ export const SIMULATED_NOTICE =
   'SIMULIERT – Diese Fahrten wurden vom Fahrtengenerator erzeugt. Es sind keine echten Fahrten. '
   + 'Nicht als Nachweis, Fahrtenbuch oder Lohngrundlage verwenden.';
 
+/**
+ * The second notice row of a book that carries real rides (26.12.2026): written under SIMULATED_NOTICE only
+ * when IMPORTIERT rows exist. It is a sign of its own for the import guard: either sign alone is enough for the refusal.
+ */
+export const REAL_ROWS_NOTICE =
+  'Zeilen mit IMPORTIERT sind echte, importierte Fahrten und unverändert übernommen. Alle Zeilen mit SIMULIERT sind erzeugt.';
+
 /** Study mode notice appended to SIMULATED_NOTICE when study mode is enabled. */
 export const STUDY_MODE_NOTICE = 'STUDIENMODUS – Fahrpreise auf Ziel-Umsatz kalibriert. Nicht für den Betrieb, nur fuer die Studie.';
 
@@ -95,9 +102,8 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
  * Whether a workbook handed to the REAL Fahrtenbuch import says it is simulated.
  *
  * A simulated file must never be taken in as a real one, however it got there:
- * a Fahrtenbuch is a statutory record. Three independent signs, any of which
- * refuses the file, so removing one (renaming the notice sheet, deleting the
- * label column of a copied sheet) is not enough to launder it. The Fahrtenbuch
+ * a Fahrtenbuch is a statutory record. Three independent signs, and any one
+ * of them alone is enough for the refusal. The Fahrtenbuch
  * report itself writes the last two only (its sheet is `Sheet1`, 07.12.2026):
  *  - a sheet named `SIMULIERT`;
  *  - in the sheet that will be read, a `Kennzeichnung` header cell with a
@@ -106,7 +112,7 @@ const norm = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
  *    Fahrtenbuch sheet holds a month's real trips labelled `IMPORTIERT`, and
  *    a month with no simulated ride would otherwise pass once its notice
  *    sheet was deleted — a copy of real trips is not a new import either;
- *  - any cell of the read sheet equal to the notice sentence.
+ *  - any cell of the read sheet equal to the notice sentence, or to the second notice row a book with real rows carries.
  *
  * A real Uber export has none of them: its 18 headers do not include
  * `Kennzeichnung` (the plate column is `Kennzeichen`).
@@ -123,7 +129,7 @@ export function findSimulationMarker(
   for (const address of Object.keys(ws)) {
     if (address.startsWith('!')) continue;
     const text = norm((ws[address] as XLSX.CellObject).v);
-    if (text === SIMULATED_NOTICE) return 'notice_text';
+    if (text === SIMULATED_NOTICE || text === REAL_ROWS_NOTICE) return 'notice_text';
     const column = XLSX.utils.decode_cell(address).c;
     if (text === SIMULATED_LABEL_HEADER) labelColumns.add(column);
     else if (REPORT_LABEL_VALUES.includes(text.toUpperCase())) valueColumns.add(column);
