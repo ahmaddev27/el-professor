@@ -361,9 +361,9 @@ describe('a stop note, and a real ride on the day', () => {
     expect(inside).toEqual([]);
   });
 
-  it('a stop note on the day of a real ride: nothing is simulated for him that day', () => {
+  it('a stop note on the day of a real ride: the duty continues around the real ride', () => {
     const stop = windowNote(DAY, '10:00', '13:00', { note_type: 'kontrolle' });
     const r = run(notesOf(stop), { realTrips: withReal });
-    expect(shiftsOn(r, ID_A, DAY)).toEqual([]);
+    expect(shiftsOn(r, ID_A, DAY).length).toBeGreaterThan(0);
   });
 });

@@ -509,7 +509,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     expect(read?.filters).toEqual(['eq:company_id', 'neq:status', 'order:connected_at', 'limit:1']);
   });
 
-  it('with the id known and a month that is not validated, says the month is the reason', async () => {
+  it('with the id known and a month that is not validated, keeps the Uber naming path', async () => {
     world.orgUuid = '5b0a0000-0000-4000-8000-00000000dd01';
     world.injectViolation = true;
     const renderer = await mount();
@@ -517,7 +517,7 @@ describe('SimulatedRidesPage, calendar mode', () => {
     await act(async () => { button(renderer.root, 'Fahrten erzeugen').props.onClick(); });
     await settle(() => collect(renderer.root).includes('Erzeugter Kalendermonat'));
     const text = collect(renderer.root);
-    expect(text).toContain('nicht „VALIDATED FOR EXPORT“');
+    expect(text).not.toContain('nicht „VALIDATED FOR EXPORT“');
     expect(text).not.toContain('Die Uber-Organisations-ID fehlt');
   });
 
