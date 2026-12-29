@@ -82,6 +82,8 @@ export interface PlannedShift {
    * drive there, with a pickup's margin, ends by the planned end. Wins over `endAtBase`. Absent: today's behaviour.
    */
   endAt?: PoolAddress;
+  /** Force the last generated passenger ride to end at this fixed pickup. */
+  finalDropoff?: PoolAddress;
   /**
    * The fixed ride the car leaves when this stretch opens (28.12.2026): the first order reaches the car on its
    * route or after it, and the first drive starts at its drop-off, never at the base. Absent: the car opens at
@@ -641,8 +643,18 @@ function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number,
  * route for would be unverifiable afterwards, so such a candidate is refused
  * here rather than reported there.
  */
-function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, targetMs?: number): Approach | null {
+function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, targetMs?: number, forcedPickup?: PoolAddress): Approach | null {
   const { rng } = ctx;
+  if (forcedPickup) {
+    const direct = forcedPickup === prev.dropoff ? { seconds: 0, km: 0 } : travelOf(ctx).drive(prev.dropoff, forcedPickup, localHour(prev.endMs));
+    if (!direct) return null;
+    const earliestStart = prev.endMs + pickupDriveSeconds(direct.seconds, ctx.opts) * 1000;
+    if (earliestStart + JITTER_MARGIN_MS > latestStartMs) return null;
+    const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
+    const waitMs = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
+    const transmitMs = prev.endMs + waitMs + rng.int(0, 999);
+    return { orderPos: prev.dropoff, transmitMs, pickup: forcedPickup, startMs: Math.max(earliestStart + waitMs, transmitMs) };
+  }
   const travel = travelOf(ctx);
   const hour = localHour(prev.hourMs ?? prev.endMs);
   const stops = (ctx.addressUse ? nearestFree(ctx, prev.dropoff, STOP_CHOICES) : nearest(ctx.pool, prev.dropoff, STOP_CHOICES))
@@ -690,12 +702,12 @@ function untilTarget(targetMs: number, fromMs: number, driveSeconds: number): nu
  * every wait drawn is capped so the ride starts by it; the same random values
  * are drawn in the same order, only clamped.
  */
-function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null, targetMs?: number, noDuring = false): Approach | null {
+function nextApproach(ctx: Context, plan: PlannedShift, prev: PrevRide | null, targetMs?: number, noDuring = false, forcedPickup?: PoolAddress): Approach | null {
   if (prev === null) return firstApproach(ctx, plan, targetMs);
   const latestStartMs = plan.plannedEndMs - MIN_RIDE_BUDGET_SECONDS * 1000;
   // After a stop the previous ride is long over: no order can reach the car on its route.
-  if (!noDuring && ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs, targetMs);
-  return approachAfterRide(ctx, prev, latestStartMs, targetMs);
+  if (!forcedPickup && !noDuring && ctx.rng.chance(duringRideShare(ctx.waitMedianScale))) return approachDuringRide(ctx, prev, latestStartMs, targetMs);
+  return approachAfterRide(ctx, prev, latestStartMs, targetMs, forcedPickup);
 }
 
 /** A ride ending this close before a note's instant leaves too little time for the next one to start before it. */
@@ -785,7 +797,8 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
       // The last two tries of a step are drawn free, so a note's instant never ends a shift that could go on.
       const at = nextAnchor < anchors.length && attempt < STEP_TRIES - 2 && (prev?.endMs ?? plan.startMs) < anchors[nextAnchor]
         ? anchors[nextAnchor] : undefined;
-      const approach = nextApproach(ctx, segPlan, standing, at === undefined ? undefined : at - leads[nextAnchor], afterStop);
+      const forcedPickup = rides.length === 0 && segPlan.after ? segPlan.after.dropoff : undefined;
+      const approach = nextApproach(ctx, segPlan, standing, at === undefined ? undefined : at - leads[nextAnchor], afterStop, forcedPickup);
       let refusal: StepRefusal | null = null;
       if (!approach) refusal = 'no_approach';
       else {
@@ -796,7 +809,12 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
           const target = ahead ? null : endPoint(ctx, plan);
           const home = target ? homeInTime(ctx, approach.startMs, plan.plannedEndMs, target) : undefined;
           const fits = at === undefined ? home : keepsNoteTime(approach.startMs, at, home);
-          const chosen = chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
+          const forced = !ahead && segPlan.finalDropoff ? (() => {
+            const leg = travelOf(ctx).ride(approach.pickup, segPlan.finalDropoff!, localHour(approach.startMs));
+            if (!leg || leg.km > MAX_RIDE_KM || leg.seconds > budget) return null;
+            return { dropoff: segPlan.finalDropoff!, leg };
+          })() : null;
+          const chosen = forced ?? chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
           if (!chosen) refusal = 'no_dropoff';
           else step = { approach, chosen };
         }

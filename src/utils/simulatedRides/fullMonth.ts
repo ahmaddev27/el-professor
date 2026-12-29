@@ -7,7 +7,7 @@ import {
   type ConstraintLogSummary,
   type WerkstattCheckRow,
 } from '../constraintDecisionLog';
-import { DEFAULT_OPTIONS, SHIFT_LIMITS, newAddressUse, runShift, validateRides, type Context, type PlannedShift, type ShiftEnd } from './generator';
+import { DEFAULT_OPTIONS, SHIFT_LIMITS, newAddressUse, runShift, validateRides, type Context, type FixedRidePlaces, type PlannedShift, type ShiftEnd } from './generator';
 import type { RangeAssessment } from '../monthlyPlan/hoursRange';
 import {
   assessPlanMinutes,
@@ -30,7 +30,7 @@ import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange
 import type { BoundCarCause, NoteObligation } from './noteObligations';
 import { buildNoteObligations, buildRequiredDays, fixedRideRequiredDays, isMustNote } from './noteObligationBuild';
 import { noteClockWindow } from '../noteClockWindow';
-import type { AddressPoints } from './fixedPlaces';
+import { pointOfAddress, type AddressPoints } from './fixedPlaces';
 import { NOTE_RIDE_REASON_TEXT, notesWithout, placesOf, planNoteRides, type NoteRide, type NoteRideNotPlacedReason, type NoteRidesReport } from './noteRides';
 import { embeddedReport, selectEmbeddable, TRIP_NOT_EMBEDDED_TEXT, type EmbeddedTripRow, type EmbeddedTripsReport, type TripNotEmbeddedReason } from './embeddedTrips';
 import { fnv1a, fnv1a32 } from './hash';
@@ -1284,7 +1284,24 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
         .map(r => ({ start: r.fromMs as number, end: r.toMs as number }));
       const realBridge = (input.realTrips?.trips ?? [])
         .filter(t => t.driverId === driver.id && t.operatingDay === day.day && t.plate !== null && t.startMs !== null && t.endMs !== null)
-        .map(t => ({ start: t.startMs as number, end: t.endMs as number, plate: t.plate as string, tripId: t.tripId }))
+        .map(t => {
+          const embedded = selection.embeddable.find(e => e.trip.tripId === t.tripId);
+          const pickupPoint = t.pickup ? pointOfAddress(input.addressPoints, t.pickup) : undefined;
+          const dropoffPoint = t.destination ? pointOfAddress(input.addressPoints, t.destination) : undefined;
+          const places = embedded?.places ?? (pickupPoint && dropoffPoint ? {
+            pickup: { label: t.pickup!, lat: pickupPoint.lat, lon: pickupPoint.lon },
+            dropoff: { label: t.destination!, lat: dropoffPoint.lat, lon: dropoffPoint.lon },
+            startMs: t.startMs as number,
+            endMs: t.endMs as number,
+          } : undefined);
+          return {
+            start: t.startMs as number,
+            end: t.endMs as number,
+            plate: t.plate as string,
+            tripId: t.tripId,
+            places,
+          };
+        })
         .find(real => {
           const named = anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at);
           const required = requiredWindows.some(w => real.start < w.end && real.end > w.start);
@@ -2098,7 +2115,7 @@ interface DriverShiftArgs {
   driverReal: ReadonlyMap<string, readonly Busy[]>;
   /** A real ride inside a required note window. Simulated rides are built in
    * two independent segments around it; the real row is merged later. */
-  realBridge?: { start: number; end: number; plate: string; tripId: string };
+  realBridge?: { start: number; end: number; plate: string; tripId: string; places?: FixedRidePlaces };
   refusals: CapacityRefusal[];
   shiftId: string;
   /**
@@ -2189,12 +2206,16 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
       const total = beforeMs + afterMs;
       const beforeMinutes = total > 0 ? Math.floor(blockMinutes * beforeMs / total) : 0;
       const afterMinutes = blockMinutes - beforeMinutes;
-      const makePart = (id: string, from: number, until: number, minutes: number, anchors: readonly number[]): PlacedPart | null => {
+      const makePart = (id: string, from: number, until: number, minutes: number, anchors: readonly number[], side: 'before' | 'after'): PlacedPart | null => {
         if (until - from < 20 * 60_000 || minutes <= 0) return null;
+        const fixed = bridge.places;
         const run = runShift(ctx, {
           vehicle, startMs: from, plannedEndMs: until, operatingDay: day.day,
           rideAtMs: anchors.filter(a => from <= a && a <= until),
           stops: args.stops ?? [],
+          ...(fixed && side === 'before' ? { endAt: fixed.pickup } : {}),
+          ...(fixed && side === 'before' ? { finalDropoff: fixed.pickup } : {}),
+          ...(fixed && side === 'after' ? { after: fixed } : {}),
         }, { shiftId: id, vehicle, driver });
         if (!run) return null;
         return {
@@ -2205,8 +2226,8 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
           plannedEndMs: until, endedBy: run.endedBy, refusedSteps: run.refusedSteps, rides: run.rides,
         };
       };
-      const first = makePart(args.shiftId + '.before', blockStart, bridge.start, beforeMinutes, args.anchors ?? []);
-      const second = makePart(args.shiftId + '.after', bridge.end, blockEnd, afterMinutes, args.anchors ?? []);
+      const first = makePart(args.shiftId + '.before', blockStart, bridge.start, beforeMinutes, args.anchors ?? [], 'before');
+      const second = makePart(args.shiftId + '.after', bridge.end, blockEnd, afterMinutes, args.anchors ?? [], 'after');
       const parts = [first, second].filter((p): p is PlacedPart => p !== null);
       if (parts.length > 0) {
         args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + parts.length);
