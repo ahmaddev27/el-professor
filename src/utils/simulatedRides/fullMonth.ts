@@ -24,6 +24,7 @@ import {
   type DriverDayPlan,
   type DriverMonthPlan,
   type DriverPlanConfig,
+  type RequiredDay,
 } from './driverMonthPlan';
 import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange, type PeriodDay } from './period';
 import type { BoundCarCause, NoteObligation } from './noteObligations';
@@ -1041,7 +1042,9 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
   const stopsOf = period.length > 0
     ? noteStops(notesInPeriod, input.vehicles, noteDayEnv.period, settings, typedNoteIds)
     : new Map<string, Map<string, NoteStop[]>>();
-  const requiredOf = period.length > 0 ? buildRequiredDays({ ...noteDayEnv, stops: stopsOf }) : new Map();
+  const requiredOf: Map<string, RequiredDay[]> = period.length > 0
+    ? buildRequiredDays({ ...noteDayEnv, stops: stopsOf })
+    : new Map<string, RequiredDay[]>();
   // Only a typed ride with both places located asks its day of the plan; one the locator could not place leaves its
   // day as it was (owner, 28.12.2026), and so does one an earlier pass could not place.
   const placeEnv = { ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}), ctx };
@@ -2178,8 +2181,6 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
           vehicle, startMs: from, plannedEndMs: until, operatingDay: day.day,
           rideAtMs: anchors.filter(a => from <= a && a <= until),
           stops: args.stops ?? [],
-          windows: args.windows ?? [],
-          dayStartMs: args.dayStartMs ?? null,
         }, { shiftId: id, vehicle, driver });
         if (!run) return null;
         return {
