@@ -332,6 +332,8 @@ export interface NoteTimeAnchor {
   /** The run's car the note names, or null for a note with no car (a Blitzer that names none rides any vehicle). */
   carId: string | null;
   plate: string | null;
+  /** Exact place of the note, when the owner recorded one. */
+  location?: { lat: number; lon: number };
 }
 
 /**
@@ -370,7 +372,13 @@ export function noteTimeAnchors(
       const endAt = window ? { endAt: window.endMs } : {};
       const namedAt = window && window.namedStartMs !== at ? { namedAt: window.namedStartMs } : {};
       const perDay = out.get(driverId) ?? new Map<string, NoteTimeAnchor[]>();
-      perDay.set(day, [...(perDay.get(day) ?? []), { at, ...endAt, ...namedAt, noteId: note.id, carId: note.car_id ?? null, plate }]);
+      const location = typeof note.latitude === 'number' && Number.isFinite(note.latitude)
+        && typeof note.longitude === 'number' && Number.isFinite(note.longitude)
+        ? { lat: note.latitude, lon: note.longitude } : undefined;
+      perDay.set(day, [...(perDay.get(day) ?? []), {
+        at, ...endAt, ...namedAt, noteId: note.id, carId: note.car_id ?? null, plate,
+        ...(location ? { location } : {}),
+      }]);
       out.set(driverId, perDay);
     }
   }

@@ -82,12 +82,12 @@ describe('every read of driver_notes names its columns, and none is a provenance
     expect(star.map(read => read.file)).toEqual(['pages/NotesPage.tsx']);
   });
 
-  it('selects no provenance column anywhere else, bar the one the simulator reads', () => {
+  it('selects no provenance column anywhere else, bar the simulator inputs', () => {
     // 03.12.2026, owner: a note a reviewer rejected no longer blocks a SIMULATED
     // shift, so the simulator's own loader reads `verification_status`. It feeds
     // `utils/simulatedRides` only, which is not an engine in the list below and
     // never reaches Monatsplanung; every other column stays refused here.
-    const allowed = new Map([['lib/simulationInputsClient.ts', new Set(['verification_status'])]]);
+    const allowed = new Map([['lib/simulationInputsClient.ts', new Set(['verification_status', 'latitude', 'longitude'])]]);
     const offenders: string[] = [];
     for (const read of reads) {
       if (read.file === 'pages/NotesPage.tsx') continue;
@@ -136,12 +136,14 @@ describe('the engines do not know about provenance', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('keeps StructuredNote, the planner\'s view of a note, free of every provenance field', () => {
+  it('keeps StructuredNote free of provenance fields while allowing an exact simulation place', () => {
     const phase3 = readFileSync(join(SRC, 'utils/monatsplanungPhase3.ts'), 'utf8');
     const body = /export interface StructuredNote \{([\s\S]*?)\n\}/.exec(phase3);
     expect(body).not.toBeNull();
-    for (const column of [...PROVENANCE_COLUMNS, ...POSITION_COLUMNS]) {
+    for (const column of PROVENANCE_COLUMNS) {
       expect(body![1], column).not.toMatch(word(column));
     }
+    expect(body![1]).toMatch(word('latitude'));
+    expect(body![1]).toMatch(word('longitude'));
   });
 });

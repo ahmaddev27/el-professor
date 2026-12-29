@@ -1306,6 +1306,7 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
         refusals,
         shiftId: `S${nextShift}`,
         anchors: anchors.map(a => a.at),
+        rideLocations: anchors.flatMap(a => a.location ? [{ at: a.at, location: a.location }] : []),
         windows: anchors.flatMap(a => (a.endAt === undefined ? [] : [{ startMs: a.at, endMs: a.endAt }])),
         dayStartMs: day.startMs,
         // A stop is the driver's, not the car's: every stop of the driver and day, whatever car the notes name.
@@ -2083,6 +2084,7 @@ interface DriverShiftArgs {
    * steered so a ride runs at the ones it holds. Absent or empty: drawn as before.
    */
   anchors?: readonly number[];
+  rideLocations?: readonly { at: number; location: { lat: number; lon: number } }[];
   /** The windows among those anchors (a note's start and end, 27.12.2026): the start covering most of them is preferred. */
   windows?: readonly { startMs: number; endMs: number }[];
   /** When the operating day begins: a duty that begins then holds a window that begins then. */
@@ -2433,6 +2435,7 @@ function runDuty(
     const planned: PlannedShift = {
       vehicle, startMs: from, plannedEndMs: until, operatingDay: day.day, ...extra,
       ...(rideAtMs.length > 0 ? { rideAtMs } : {}),
+      ...(args.rideLocations && args.rideLocations.length > 0 ? { rideLocations: args.rideLocations } : {}),
       ...(inPart.length > 0 ? { stops: inPart } : {}),
     };
     const run = runShift(ctx, planned, { shiftId, vehicle, driver });
