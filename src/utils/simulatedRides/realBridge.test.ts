@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateFullMonth, type FullMonthDriver, type FullMonthInput } from './fullMonth';
 import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
 import { syntheticPool } from '../../test-utils/syntheticPool';
-import type { StructuredNote } from '../../monatsplanungPhase3';
+import type { StructuredNote } from '../monatsplanungPhase3';
 import type { RealTripsRead } from './realTrips';
 
 const driverId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -17,7 +17,7 @@ const note: StructuredNote = {
 
 const realTrips: RealTripsRead = {
   trips: [{
-    label: 'IMPORTIERT', tripId: 'real-1', importId: null, tripDate: day,
+    label: 'IMPORTIERT', tripId: 'real-1', importId: 'import-real-1', tripDate: day,
     startMs: Date.parse(`${day}T05:11:00+01:00`), endMs: Date.parse(`${day}T05:22:00+01:00`),
     startTime: '05:11', endTime: '05:22', operatingDay: day, dayFrom: 'start_at',
     driverId, driverName: 'Ahmed Hemaid', identity: 'driver_id', plate,
@@ -43,7 +43,7 @@ describe('real bridge exact control case', () => {
     const out = generateFullMonth(input);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const rides = out.result.month.rides.filter(r => r.operatingDay === day && r.status === 'completed');
+    const rides = out.result.month.rides.filter(r => r.status === 'completed');
     const shifts = out.result.month.shifts.filter(s => s.operatingDay === day).sort((a, b) => a.startMs - b.startMs);
     const realStart = Date.parse(`${day}T05:11:00+01:00`);
     const realEnd = Date.parse(`${day}T05:22:00+01:00`);

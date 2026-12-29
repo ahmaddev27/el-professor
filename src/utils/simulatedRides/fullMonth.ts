@@ -2170,11 +2170,20 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
     const bridge = args.realBridge;
     const vehicle = args.vehicles.find(v => plateKey(v.plate) === plateKey(bridge.plate));
     if (vehicle && bridge.start > plan.windowStartMs && bridge.end < plan.windowEndMs) {
-      const beforeMs = bridge.start - plan.windowStartMs;
-      const afterMs = plan.windowEndMs - bridge.end;
+      // A real ride covered by a valid note belongs to one compact duty block,
+      // not to the driver's next arbitrary salary slot. Keep four hours around
+      // it and split that block into generated work before and after the real
+      // ride. The imported row is merged into the same chronological block by
+      // the Fahrtenbuch renderer.
+      const bridgeBlockMinutes = 4 * 60;
+      const bridgeBlockMs = bridgeBlockMinutes * 60_000;
+      const blockStart = Math.max(plan.windowStartMs, bridge.start - bridgeBlockMs / 2);
+      const blockEnd = Math.min(plan.windowEndMs, blockStart + bridgeBlockMs);
+      const beforeMs = bridge.start - blockStart;
+      const afterMs = blockEnd - bridge.end;
       const total = beforeMs + afterMs;
-      const beforeMinutes = Math.floor(plan.plannedMinutes * beforeMs / total);
-      const afterMinutes = plan.plannedMinutes - beforeMinutes;
+      const beforeMinutes = Math.floor(bridgeBlockMinutes * beforeMs / total);
+      const afterMinutes = bridgeBlockMinutes - beforeMinutes;
       const makePart = (id: string, from: number, until: number, minutes: number, anchors: readonly number[]): PlacedPart | null => {
         if (until - from < 20 * 60_000 || minutes <= 0) return null;
         const run = runShift(ctx, {
@@ -2188,8 +2197,8 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
           plannedEndMs: until, endedBy: run.endedBy, refusedSteps: run.refusedSteps, rides: run.rides,
         };
       };
-      const first = makePart(args.shiftId + '.before', plan.windowStartMs, bridge.start, beforeMinutes, args.anchors ?? []);
-      const second = makePart(args.shiftId + '.after', bridge.end, plan.windowEndMs, afterMinutes, args.anchors ?? []);
+      const first = makePart(args.shiftId + '.before', blockStart, bridge.start, beforeMinutes, args.anchors ?? []);
+      const second = makePart(args.shiftId + '.after', bridge.end, blockEnd, afterMinutes, args.anchors ?? []);
       const parts = [first, second].filter((p): p is PlacedPart => p !== null);
       if (parts.length > 0) {
         args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + parts.length);

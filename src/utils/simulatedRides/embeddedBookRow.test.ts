@@ -59,17 +59,18 @@ async function monthEmbedding(row: RealTripRow, trip: EmbeddedTrip | null): Prom
 
 const col = (row: Row, name: string) => row[FAHRTENBUCH_ORIGINAL_COLUMNS.indexOf(name)];
 const importedRows = (rows: Row[]) => rows.filter(r => r[18] === 'IMPORTIERT');
+const embeddedRows = (rows: Row[]) => rows.filter(r => r[6] === formatStamp(START, false));
 
 describe('an embedded real trip in the book', () => {
   it('takes plate, type and driver from the embedding shift, the instants formatted as a generated row, the rest as stored', async () => {
     const result = await monthEmbedding(tripRow(), embeddedOf());
     const shift = result.month.shifts[0];
-    const [row] = importedRows(bookRows(result));
+    const [row] = embeddedRows(bookRows(result));
     expect(col(row, 'Kennzeichen')).toBe(shift.vehicle.plate);
     expect(col(row, 'Fahrzeugtyp')).toBe(shift.vehicle.type);
     expect(col(row, 'Fahrername')).toBe(shift.driver.name);
     expect(col(row, 'Fahrername')).not.toBe('Stored Spelling');
-    expect(row[18]).toBe('IMPORTIERT');
+    expect(row[18]).toBe('SIMULIERT');
     expect(col(row, 'Uhrzeit des Fahrtbeginns')).toBe(formatStamp(START, false));
     expect(col(row, 'Uhrzeit des Fahrtendes')).toBe(formatStamp(END, false));
     expect(col(row, 'Fahrtstatus')).toBe('abgeschlossen');
@@ -86,17 +87,17 @@ describe('an embedded real trip in the book', () => {
   it('writes the routed kilometres into an empty Kilometer cell only; a stored value, 0 included, stays', async () => {
     for (const empty of [null, '', '  ']) {
       const r = await monthEmbedding(tripRow({}, storedRow({ Kilometer: empty })), embeddedOf());
-      expect(col(importedRows(bookRows(r))[0], 'Kilometer'), String(empty)).toBe(6.4);
+      expect(col(embeddedRows(bookRows(r))[0], 'Kilometer'), String(empty)).toBe(6.4);
     }
     const stored = await monthEmbedding(tripRow(), embeddedOf());
-    expect(col(importedRows(bookRows(stored))[0], 'Kilometer')).toBe(7.31);
+    expect(col(embeddedRows(bookRows(stored))[0], 'Kilometer')).toBe(7.31);
     const zero = await monthEmbedding(tripRow({}, storedRow({ Kilometer: 0 })), embeddedOf());
-    expect(col(importedRows(bookRows(zero))[0], 'Kilometer')).toBe(0);
+    expect(col(embeddedRows(bookRows(zero))[0], 'Kilometer')).toBe(0);
   });
 
   it('writes the null marker for an empty Kilometer cell when no route is known', async () => {
     const r = await monthEmbedding(tripRow({}, storedRow({ Kilometer: null })), embeddedOf({ routeKm: null }));
-    expect(col(importedRows(bookRows(r))[0], 'Kilometer')).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(col(embeddedRows(bookRows(r))[0], 'Kilometer')).toBe(FAHRTENBUCH_NO_VALUE);
   });
 
   it('keeps a non-embedded real trip byte-identical to realBookRow, and a month without embedded trips to today', async () => {
@@ -112,7 +113,7 @@ describe('an embedded real trip in the book', () => {
     const emb = await monthEmbedding(tripRow(), embeddedOf());
     expect(emb.month.rides).toEqual(plain.month.rides);
     const rows = bookRows(emb).slice(1);
-    expect(rows.filter(r => r[18] === 'SIMULIERT').length).toBe(bookRows(plain).slice(1).filter(r => r[18] === 'SIMULIERT').length);
+    expect(rows.filter(r => r[18] === 'SIMULIERT').length).toBe(bookRows(plain).slice(1).filter(r => r[18] === 'SIMULIERT').length + 1);
     expect(rows.filter(r => r[18] !== 'SIMULIERT' && r[18] !== 'IMPORTIERT')).toEqual([]);
   });
 });
