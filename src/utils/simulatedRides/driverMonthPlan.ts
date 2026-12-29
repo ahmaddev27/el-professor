@@ -831,12 +831,9 @@ export function assessPlanMinutes(minutes: number, range: HoursRange, isOwner: b
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
   const isOwner = config.employmentType === 'company_owner';
   const { range, unavailable } = planningRange(config, isOwner);
-  // On chosen days the salary of those days is the only salary (24.12.2026). A driver
-  // with no income on them has no day to plan, like a driver whose every day is closed;
-  // that is no fault on the Drivers page, so it must not block the month's validation.
-  // Income that gives no salary (a crossing week, a net of zero or less, another name
-  // on the rows) is not "no income": it stays a configuration problem.
-  const idle = inputs.range !== undefined && unavailable && !inputs.rangeIncome?.has(config.id);
+  // Uber/Reidey earnings are financial input only. They must never decide whether a
+  // contracted driver gets planned hours: salary, work windows and confirmed notes
+  // decide that. A zero-earning day is still a valid work day for simulation.
   const { window, problem: windowProblem } = resolveWindow(config);
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
@@ -962,8 +959,6 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     if (length < MIN_DAY_MINUTES) {
       return { ...day, status: day.blockingNote ? 'absent' : 'window_too_short', windowStartMs: start, windowEndMs: end };
     }
-    if (idle) return { ...day, status: 'no_range_income', windowStartMs: start, windowEndMs: end };
-    if (activeDays && !activeDays.has(w.date)) return { ...day, status: 'no_uber_activity', windowStartMs: start, windowEndMs: end };
     return { ...day, windowStartMs: start, windowEndMs: end, capacityMinutes: dayCapacityMinutes(length) };
   });
 
@@ -975,7 +970,6 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     driverId: config.id, driverName: config.name, employmentType: config.employmentType, isOwner, range, window, uberDetail,
     days, targetMinutes: null as number | null, capacityMinutes, discrepancies,
     ...(config.fullSalary ? { fullSalary: unavailable ? 'unavailable' as const : 'computed' as const } : {}),
-    ...(idle ? { noRangeIncome: true as const } : {}),
     printed: {
       salaryRatio: config.salaryRatio, targetSalary: config.targetSalary, targetMonthlyHours: config.targetMonthlyHours,
       maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, ...salaryBounds(config),
@@ -985,7 +979,6 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   if (config.status !== 'active') return notPlannedPlan(base, 'inactive', isOwner);
   if (config.planningEnabled === false) return notPlannedPlan(base, 'planning_disabled', isOwner);
   // Ahead of the configuration: no income, no hours to plan, whatever the rate or window say.
-  if (idle) return notPlannedPlan(base, 'no_eligible_day', isOwner);
   const problems = [
     ...(unavailable ? ['full_salary_unavailable' as const] : []),
     ...range.problems,

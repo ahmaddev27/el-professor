@@ -167,15 +167,14 @@ describe('class 24: a mismatch the configuration cannot resolve is a row, never 
   });
 });
 
-describe('the days Uber shows', () => {
-  it('daily Uber data restricts the plan to the days with activity, and names activity on a day the page forbids', () => {
+describe('Uber earnings are financial input, not a planning gate', () => {
+  it('daily Uber data does not restrict contracted hours to earning days', () => {
     const active = new Set(['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-05']); // 05 is a Saturday
     const p = planDriverMonth(ANNA, inputs({ uberActiveDays: new Map([[ANNA.id, active]]) }));
     expect(p.uberDetail).toBe('daily');
-    expect(planned(p).map(d => d.date)).toEqual(['2026-09-01', '2026-09-02', '2026-09-03']);
-    expect(p.days.find(d => d.date === '2026-09-04')!.status).toBe('no_uber_activity');
+    expect(planned(p).map(d => d.date)).toHaveLength(22);
+    expect(p.days.find(d => d.date === '2026-09-04')!.status).toBe('planned');
     expect(p.discrepancies).toContainEqual({ kind: 'uber_activity_on_unavailable_day', date: '2026-09-05', dayStatus: 'weekday_not_allowed' });
-    expect(p.discrepancies).toContainEqual({ kind: 'capacity_below_minimum', minMinutes: 6000, capacityMinutes: 1350 });
   });
 
   it('weekly-only data restricts nothing and is said', () => {
