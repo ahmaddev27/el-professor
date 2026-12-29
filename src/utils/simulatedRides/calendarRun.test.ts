@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALENDAR_FORM, parseCalendarForm } from './calendarForm';
 import type { DriverPlanningFacts } from '../../lib/simulationInputsClient';
-import { calendarMonthInput, fullSalaryBlocked, savedBasePoint, type CalendarEvents, type CalendarRunArgs } from './calendarRun';
+import { calendarMonthInput, fixedRideTexts, fullSalaryBlocked, locatedFixedRides, readMonthRealTrips, savedBasePoint, type CalendarEvents, type CalendarRunArgs } from './calendarRun';
 import { planDriverMonth } from './driverMonthPlan';
 import { planConfigOf } from './fullMonth';
+import { addressKey } from './fixedPlaces';
+import type { RealTripRow } from './realTrips';
 
 const form = parseCalendarForm(DEFAULT_CALENDAR_FORM);
 if (!form.ok) throw new Error('the default calendar form must parse');
@@ -185,5 +187,73 @@ describe('a driver planned on the full salary (24.12.2026)', () => {
     expect(withIncome).toMatchObject({ planning_min_salary: 700, planning_max_salary: 800 });
     const plan = planConfigOfInput(inputFor(plain));
     expect('fullSalary' in plan).toBe(false);
+  });
+});
+
+describe('real trips in the fixed rides (28.12.2026)', () => {
+  const DRIVER = '11111111-1111-4111-8111-111111111111';
+  const FROM = 'Teststraße 5, 42651 Teststadt';
+  const TO = 'Teststraße 9, 42651 Teststadt';
+  const fleet = [{ id: 'car-1', plate: 'XX-TEST-1', tuev: null }, { id: 'car-2', plate: 'XX-TEST-2', tuev: null }];
+  const trip = (over: Partial<RealTripRow> = {}): RealTripRow => ({
+    id: 'trip-1', import_id: 'import-1', trip_date: '2026-09-08', start_at: '2026-09-08T08:00:00Z', end_at: '2026-09-08T08:25:00Z',
+    start_time: '10:00:00', end_time: '10:25:00', original_driver_id: DRIVER, original_driver_name: 'Fahrer Alpha', car_identifier: 'XX-TEST-1',
+    route_start: FROM, route_end: TO, price_amount: '8.70', tip_amount: '0.00', cash_amount: '0.00', online_amount: '8.70', action_amount: '0.00',
+    is_canceled: false, trip_status: 'completed', declined_fee_cents: null, source_row_key: 'uber:abc', is_simulated: false, raw_data_json: null, ...over,
+  });
+  const withTrips = (rows: RealTripRow[], cars = fleet) => {
+    const e = events({ realTrips: { rows, drivers: [{ id: DRIVER, name: 'Fahrer Alpha' }] } });
+    return { e, real: { read: readMonthRealTrips(args({ events: e, cars })), cars } };
+  };
+  const asked = (rows: RealTripRow[], cars = fleet) => { const { e, real } = withTrips(rows, cars); return fixedRideTexts(e, real); };
+
+  it('asks the two texts of a candidate real trip', () => {
+    expect(asked([trip()])).toEqual([FROM, TO]);
+  });
+
+  it('asks nothing of a cancelled trip, one without instants, one without a driver id', () => {
+    expect(asked([trip({ is_canceled: true })])).toEqual([]);
+    expect(asked([trip({ start_at: null })])).toEqual([]);
+    expect(asked([trip({ original_driver_id: null, original_driver_name: null })])).toEqual([]);
+  });
+
+  it('asks nothing of a trip whose plate is not exactly one car of the fleet', () => {
+    expect(asked([trip({ car_identifier: 'XX-TEST-9' })])).toEqual([]);
+    expect(asked([trip()], [...fleet, { id: 'car-3', plate: 'xx test 1', tuev: null }])).toEqual([]);
+  });
+
+  it('gives ownLeg true only for an empty stored Kilometer cell', () => {
+    const points = new Map([[addressKey(FROM), { lat: 51.1, lon: 7.1 }], [addressKey(TO), { lat: 51.2, lon: 7.2 }]]);
+    const own = (raw: Record<string, unknown> | null) => {
+      const { e, real } = withTrips([trip({ raw_data_json: raw })]);
+      return locatedFixedRides(e, points, real).map(r => r.ownLeg);
+    };
+    expect(own(null)).toEqual([true]);
+    expect(own({ Kilometer: '' })).toEqual([true]);
+    expect(own({ Kilometer: 4.2 })).toEqual([false]);
+    expect(own({ Kilometer: 0 })).toEqual([false]);
+  });
+
+  it('leaves out a trip with one text not located', () => {
+    const { e, real } = withTrips([trip()]);
+    expect(locatedFixedRides(e, new Map([[addressKey(FROM), { lat: 51.1, lon: 7.1 }]]), real)).toEqual([]);
+  });
+
+  it('the stop reaches the input, and is absent when null', () => {
+    expect(calendarMonthInput(args({ sourcing: { points: [], travel: undefined, provenance: null, estimate: true, fixedPlacesStop: 'locator_off' } })).fixedPlacesStop).toBe('locator_off');
+    expect('fixedPlacesStop' in calendarMonthInput(args())).toBe(false);
+  });
+
+  it('a month without real trips or typed rides is the input it always was', () => {
+    const input = calendarMonthInput(args());
+    expect(fixedRideTexts(events())).toEqual([]);
+    expect(Object.keys(input)).not.toContain('addressPoints');
+    expect(Object.keys(input)).not.toContain('fixedPlacesStop');
+  });
+
+  it('a pre-read month is the one calendarMonthInput reads itself', () => {
+    const { e } = withTrips([trip()]);
+    const a = args({ events: e });
+    expect(calendarMonthInput({ ...a, realTripsRead: readMonthRealTrips(a) }).realTrips?.trips.length).toBe(calendarMonthInput(a).realTrips?.trips.length);
   });
 });

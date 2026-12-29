@@ -105,6 +105,28 @@ export interface SimShift {
    * that day. Absent on every other shift.
    */
   fromNote?: true;
+  /**
+   * The real trips this shift was built around (28.12.2026), in time order; absent on every other shift. They
+   * stand between its rides at their own times and are never in `month.rides`.
+   */
+  embedded?: EmbeddedTrip[];
+}
+
+/**
+ * A real trip a duty was built around (28.12.2026). Its times are the record's and its places are where its two
+ * stored addresses were located; nothing about the trip is changed. It is never in `month.rides`: the totals, the
+ * verification and the run id never count it.
+ */
+export interface EmbeddedTrip {
+  tripId: string;
+  /** `label` is the stored Abholort text. */
+  pickup: PoolAddress;
+  /** `label` is the stored Zielort text. */
+  dropoff: PoolAddress;
+  startMs: number;
+  endMs: number;
+  /** The routed kilometres from the pickup to the drop-off, for the book's empty Kilometer cell only; null without a route. */
+  routeKm: number | null;
 }
 
 /** One count per duty: a two-part duty counts at its first part only. */

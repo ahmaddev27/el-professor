@@ -158,13 +158,15 @@ function baseConfigured(result: FullMonthResult): VerificationCheck {
 }
 
 /**
- * §4 and §12 classes 16 and 17: real trips are carried unchanged and their
- * driver-days are not simulated over. The month can only claim that when the
- * real trips were read, every one of them belongs to a named driver and every
- * amount in them was readable; otherwise it says what it could not see.
+ * §4 and §12 classes 16 and 17: real trips are carried unchanged. A trip the
+ * planner embedded stands inside its driver's simulated duty (counted from
+ * the shifts' `embedded` lists); no other shift covers any real trip or the
+ * driver's rest around it. The month can only claim that when the real trips were read, every
+ * one of them belongs to a named driver and every amount in them was
+ * readable; otherwise it says what it could not see.
  */
 function realTripsKept(result: FullMonthResult): VerificationCheck {
-  const label = 'Echte Fahrten unveraendert, ihre Fahrertage nicht simuliert';
+  const label = 'Echte Fahrten unveraendert, eingebettete in ihrer Schicht, uebrige mit Ruhezeit freigehalten';
   const real = result.realTrips;
   if (!real) {
     return check('real_trips_kept', label, 'not_verified', 'echte Fahrten des Monats nicht gelesen - ob ein Fahrertag echt war, ist unbekannt');
@@ -181,9 +183,10 @@ function realTripsKept(result: FullMonthResult): VerificationCheck {
       `${real.unreadableAmounts.length} unlesbare Betraege in echten Fahrten - nicht geschaetzt`);
   }
   if (real.trips.length === 0) return check('real_trips_kept', label, 'passed', 'keine echten Fahrten im Monat');
-  const driverDays = [...real.days.values()].reduce((n, days) => n + days.size, 0);
+  const embedded = new Set(result.month.shifts.flatMap(s => (s.embedded ?? []).map(e => e.tripId)));
+  const inDuty = real.trips.filter(t => embedded.has(t.tripId)).length;
   return check('real_trips_kept', label, 'passed',
-    `${real.trips.length} echte Fahrten (IMPORTIERT) unveraendert, ${driverDays} Fahrertage nicht simuliert`);
+    `${real.trips.length} echte Fahrten (IMPORTIERT) unveraendert, ${inDuty} in ihrer Schicht eingebettet, ${real.trips.length - inDuty} uebrige mit Ruhezeit freigehalten`);
 }
 
 /**

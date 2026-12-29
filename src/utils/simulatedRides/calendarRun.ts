@@ -11,9 +11,10 @@ import { measureFareTariff, notReadFareTariff, type TariffTripRow } from './fare
 import type { FullMonthInput, RoutingProvenance, SettingsSource } from './fullMonth';
 import type { ShareSetting } from './monthlyRate';
 import type { NoteRide } from './noteRides';
-import { readRealTrips, type RealTripDriverRef, type RealTripRow } from './realTrips';
+import { readRealTrips, type RealTrip, type RealTripDriverRef, type RealTripRow, type RealTripsRead } from './realTrips';
 import { resolveSettings } from './tenantSettings';
-import type { TravelModel } from './travelModel';
+import { fleetPlateKeys, hasStoredKilometres, isEmbeddingCandidate, pointOfAddress, type AddressPoints } from './fixedPlaces';
+import type { FixedRidePoints, TravelModel } from './travelModel';
 import type { GeoPoint, PoolAddress } from './types';
 import { hasRangeIncome, type UberMonthImport } from './uberImport';
 import { readUnavailability, type VehicleUnavailabilityRow } from './vehicleAvailability';
@@ -75,6 +76,45 @@ export interface CalendarSourcing {
   estimate: boolean;
   /** True when every address of the city's pool was drawn: routing more would add none. */
   poolDrawnInFull?: boolean;
+  /** The located places of the fixed rides' addresses (28.12.2026); `travel` then holds their drives. */
+  addressPoints?: AddressPoints;
+  /** Why no fixed place was located (28.12.2026); it travels with `addressPoints`, beside the model the places sit in. */
+  fixedPlacesStop?: 'locator_off' | 'locator_failed';
+}
+
+/** The month's real trips and the fleet's plates: what decides which real trips are asked of the locator. */
+export interface FixedRealTrips {
+  read: RealTripsRead | undefined;
+  cars: readonly { plate: string }[];
+}
+
+/** The real trips that may be built into a duty: candidates whose plate names exactly one car of the whole fleet. */
+function embeddingCandidates(real: FixedRealTrips | undefined): RealTrip[] {
+  if (!real?.read) return [];
+  const fleet = fleetPlateKeys(real.cars.map(c => c.plate));
+  return real.read.trips.filter(t => isEmbeddingCandidate(t, fleet));
+}
+
+/** The address texts of the month's fixed rides that the screen asks the locator for (28.12.2026): typed rides and embedding candidates. */
+export function fixedRideTexts(events: Pick<CalendarEvents, 'noteRides'>, real?: FixedRealTrips): string[] {
+  return [
+    ...(events.noteRides ?? []).flatMap(r => [r.fromAddress, r.toAddress]),
+    ...embeddingCandidates(real).flatMap(t => [t.pickup ?? '', t.destination ?? '']),
+  ];
+}
+
+/**
+ * The fixed rides whose two addresses were both located: what their drives are routed for. A real trip's own drive
+ * is measured only when its Kilometer cell is empty, the one cell the route kilometres may fill.
+ */
+export function locatedFixedRides(events: Pick<CalendarEvents, 'noteRides'>, points: AddressPoints, real?: FixedRealTrips): FixedRidePoints[] {
+  const typed = (events.noteRides ?? []).map(r => ({ from: r.fromAddress, to: r.toAddress, ownLeg: undefined as boolean | undefined }));
+  const recorded = embeddingCandidates(real).map(t => ({ from: t.pickup ?? '', to: t.destination ?? '', ownLeg: !hasStoredKilometres(t) }));
+  return [...typed, ...recorded].flatMap(r => {
+    const pickup = pointOfAddress(points, r.from);
+    const dropoff = pointOfAddress(points, r.to);
+    return pickup && dropoff ? [{ pickup, dropoff, ...(r.ownLeg === undefined ? {} : { ownLeg: r.ownLeg }) }] : [];
+  });
 }
 
 export interface CalendarRunArgs {
@@ -95,6 +135,22 @@ export interface CalendarRunArgs {
   form: Extract<CalendarFormResult, { ok: true }>;
   /** Where `events.simulation` came from; the screen always reads the company's. */
   settingsSource?: SettingsSource;
+  /** The month's real trips as `readMonthRealTrips` read them; absent: read here. The screen reads once and passes it. */
+  realTripsRead?: RealTripsRead;
+}
+
+/**
+ * The month's real trips, read one way for the input and for the locator's questions: the month's own time zone and
+ * operating-day start, the whole fleet for a Reidey trip's car type. Undefined without trips or without valid settings.
+ */
+export function readMonthRealTrips(a: Pick<CalendarRunArgs, 'year' | 'month' | 'events' | 'cars' | 'form'>): RealTripsRead | undefined {
+  const cut = resolveSettings(a.form.settings);
+  if (!a.events.realTrips || !cut.ok) return undefined;
+  return readRealTrips({
+    year: a.year, month: a.month, ...a.events.realTrips, timeZone: cut.settings.timeZone, operatingDayStartHour: cut.settings.operatingDayStartHour,
+    // The whole fleet, not only the cars chosen: a Reidey trip's car type is read from the car of its plate.
+    cars: a.cars.map(c => ({ plate: c.plate, fahrzeugtyp: c.fahrzeugtyp ?? null })),
+  });
 }
 
 /**
@@ -156,14 +212,7 @@ export function fullSalaryBlocked(input: FullMonthInput): { id: string; name: st
 export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
   // Real trips are kept as read and their driver-days are not simulated
   // over; their operating day is cut the way the month's settings cut it.
-  const cut = resolveSettings(a.form.settings);
-  const realTrips = a.events.realTrips && cut.ok
-    ? readRealTrips({
-      year: a.year, month: a.month, ...a.events.realTrips, timeZone: cut.settings.timeZone, operatingDayStartHour: cut.settings.operatingDayStartHour,
-      // The whole fleet, not only the cars chosen: a Reidey trip's car type is read from the car of its plate.
-      cars: a.cars.map(c => ({ plate: c.plate, fahrzeugtyp: c.fahrzeugtyp ?? null })),
-    })
-    : undefined;
+  const realTrips = a.realTripsRead ?? readMonthRealTrips(a);
   // Edit 3 (owner, 11.12.2026): the month's real imported Uber earnings that the
   // fares are calibrated to — the daily rows plus the period rows wholly inside
   // the month, in cents. Zero when no Uber month was read.
@@ -215,5 +264,8 @@ export function calendarMonthInput(a: CalendarRunArgs): FullMonthInput {
     settingsSource: a.settingsSource ?? 'company_settings',
     settings: a.form.settings, options: a.form.options, shiftsPerVehicleDay: a.form.shiftsPerVehicleDay,
     travel: a.sourcing.travel, routing: a.sourcing.provenance ?? undefined, tenantId: a.tenantId,
+    // Left out when nothing was located, so such a month is the input it always was.
+    ...(a.sourcing.addressPoints && a.sourcing.addressPoints.size > 0 ? { addressPoints: a.sourcing.addressPoints } : {}),
+    ...(a.sourcing.fixedPlacesStop ? { fixedPlacesStop: a.sourcing.fixedPlacesStop } : {}),
   };
 }
