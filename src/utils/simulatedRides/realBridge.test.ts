@@ -4,6 +4,7 @@ import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
 import { syntheticPool } from '../../test-utils/syntheticPool';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { RealTripsRead } from './realTrips';
+import { addressKey, type AddressPoints } from './fixedPlaces';
 
 const driverId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const plate = 'SG YA 15';
@@ -29,12 +30,17 @@ const realTrips: RealTripsRead = {
   days: new Map([[driverId, new Set([day])]]), unattributed: [], unreadableAmounts: [], simulatedSkipped: 0, outsideMonth: 0,
 };
 
+const addressPoints: AddressPoints = new Map([
+  [addressKey('A'), { lat: 51.17, lon: 7.08 }],
+  [addressKey('B'), { lat: 51.18, lon: 7.09 }],
+]);
+
 const input: FullMonthInput = {
   year: 2026, month: 11, base, baseSource: 'saved_point', pool: syntheticPool(2500, { zip: '42651', city: 'Solingen', center: base }),
   vehicles: [{ id: 'vehicle-1', plate, type: 'Mietwagen' }],
   drivers: [{ id: driverId, name: 'Ahmed Hemaid', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 } satisfies FullMonthDriver],
   driverNotesMap: new Map([[driverId, [note]]]), seed: 4711, shiftsPerVehicleDay: 3,
-  travel: { source: 'test-router', measured: true, drive: ESTIMATE_TRAVEL_MODEL.drive, ride: ESTIMATE_TRAVEL_MODEL.ride }, realTrips,
+  travel: { source: 'test-router', measured: true, drive: ESTIMATE_TRAVEL_MODEL.drive, ride: ESTIMATE_TRAVEL_MODEL.ride }, realTrips, addressPoints,
   noteTripLinks: new Map([['note-control', ['real-1']]]),
 };
 
@@ -56,5 +62,11 @@ describe('real bridge exact control case', () => {
     expect(Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs)) - Math.min(...shifts.map(s => s.startMs))).toBeLessThanOrEqual(4 * 60 * 60_000);
     expect(checkRealTrips(out.result.month, realTrips, out.result.provenance.options)).toEqual([]);
     expect(shifts.every(s => s.bridgedRealTripId === 'real-1')).toBe(true);
+    const before = shifts.find(s => s.id.endsWith('.before'))!;
+    const after = shifts.find(s => s.id.endsWith('.after'))!;
+    const generatedBefore = rides.filter(r => r.shiftId === before.id);
+    const generatedAfter = rides.filter(r => r.shiftId === after.id);
+    expect(generatedBefore[generatedBefore.length - 1]?.dropoff.label).toBe('A');
+    expect(generatedAfter.some(ride => ride.pickup.label === 'B')).toBe(true);
   });
 });
