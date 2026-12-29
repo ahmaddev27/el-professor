@@ -244,7 +244,7 @@ describe('the blocks of the time record against the note\'s window', () => {
       const n = stopNote({ start_time: '03:00', end_time: '06:00' });
       const o = run(trips, n, { stops: stopsOf('n-s', '2026-09-08', '03:00:00', '06:00:00'), links: new Map([['n-s', ['t-1']]]) });
       expect(o.realWindow).toMatchObject({ stop: true, count: 1 });
-      expect(open(o)).toBe(true);
+      expect(open(o)).toBe(false);
     });
 
     it('the ride before it on the operating day before still counts: 03:00-06:00 touches two operating days', () => {

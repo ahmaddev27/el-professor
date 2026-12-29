@@ -71,6 +71,30 @@ export function NoteProvenanceFields({ values, onChange }: NoteProvenanceFieldsP
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <p className={LABEL}>{t('notes.prov.mapTitle')}</p>
+            <div className="mb-2 grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="note-latitude" className={LABEL}>Latitude</label>
+                <input
+                  id="note-latitude"
+                  type="text"
+                  value={values.latitude}
+                  readOnly
+                  onChange={event => onChange({ latitude: event.target.value })}
+                  className={INPUT}
+                />
+              </div>
+              <div>
+                <label htmlFor="note-longitude" className={LABEL}>Longitude</label>
+                <input
+                  id="note-longitude"
+                  type="text"
+                  value={values.longitude}
+                  readOnly
+                  onChange={event => onChange({ longitude: event.target.value })}
+                  className={INPUT}
+                />
+              </div>
+            </div>
             <NoteLocationPicker
               latitude={values.latitude === '' ? null : Number(values.latitude)}
               longitude={values.longitude === '' ? null : Number(values.longitude)}
