@@ -920,7 +920,13 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     // A blocking note still cuts the window; the block wins over the real trip
     // when they overlap, and the discrepancy says so for a person to settle.
     if (requiredHere.length > 0) ({ start, end } = widenForRequired(start, end, requiredHere, w.date, inputs.settings));
-    const blockingHere = confirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start));
+    // A real imported ride inside a valid control window is evidence that the
+    // driver was present there. Do not remove that window as an absence before
+    // the full-month builder gets a chance to build the simulated parts around
+    // the imported ride; otherwise the planner silently moves the duty to a
+    // later work-window slot.
+    const blockingHere = confirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start &&
+      !busy.some(real => real.start < iv.end && real.end > iv.start)));
     day.reviewNotes = unconfirmed.filter(n => exclusionsOf(n).some(iv => iv.start < end && iv.end > start)).map(ref);
     if (blockingHere.length > 0) {
       day.blockingNote = ref(blockingHere[0]);
@@ -942,6 +948,10 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
       .flatMap(([startDay, list]) => list.filter(x => startDay !== w.date || x.endMs - x.startMs > LONG_STOP_MINUTES * 60_000))
       .filter(x => x.startMs < end && x.endMs > start).map(x => ({ start: x.startMs, end: x.endMs }));
     const longStops = [...requiredHere.filter(isLongStop).map(r => ({ start: r.fromMs!, end: r.toMs! })), ...reaching]
+      // A real ride inside a control window is the evidence for that window;
+      // cutting the long stop out here would discard the bridge we just kept
+      // and move the simulated duty to the next available hours.
+      .filter(x => !busy.some(real => real.start < x.end && real.end > x.start))
       .filter((x, i, all) => all.findIndex(y => y.start === x.start && y.end === x.end) === i);
     if (longStops.length > 0) {
       const free = freeStretch(start, end, longStops);

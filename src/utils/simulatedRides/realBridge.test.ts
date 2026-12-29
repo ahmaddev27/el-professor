@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { generateFullMonth, type FullMonthDriver, type FullMonthInput } from './fullMonth';
+import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
+import { syntheticPool } from '../../test-utils/syntheticPool';
+import type { StructuredNote } from '../../monatsplanungPhase3';
+import type { RealTripsRead } from './realTrips';
+
+const driverId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const plate = 'SG YA 15';
+const day = '2026-11-28';
+const base = { lat: 51.1657, lon: 7.0671 };
+const note: StructuredNote = {
+  id: 'note-control', driver_id: driverId, note_type: 'kontrolle', note_text: 'Kontrolle',
+  note_planning_behavior: 'must_include_in_plan', is_full_day: false,
+  start_date: day, end_date: day, start_time: '03:00', end_time: '06:00', note_date: null,
+};
+
+const realTrips: RealTripsRead = {
+  trips: [{
+    label: 'IMPORTIERT', tripId: 'real-1', importId: null, tripDate: day,
+    startMs: Date.parse(`${day}T05:11:00+01:00`), endMs: Date.parse(`${day}T05:22:00+01:00`),
+    startTime: '05:11', endTime: '05:22', operatingDay: day, dayFrom: 'start_at',
+    driverId, driverName: 'Ahmed Hemaid', identity: 'driver_id', plate,
+    pickup: 'A', destination: 'B', fareCents: 1000, tipCents: 0, fareStoredCents: 1000,
+    tipStoredCents: 0, cashCents: 0, onlineCents: 1000, actionCents: 0,
+    status: 'completed', canceled: false, declinedFeeCents: 0, sourceRowKey: null,
+    raw: null, orderTransmittedMs: null,
+  }],
+  days: new Map([[driverId, new Set([day])]]), unattributed: [], unreadableAmounts: [], simulatedSkipped: 0, outsideMonth: 0,
+};
+
+const input: FullMonthInput = {
+  year: 2026, month: 11, base, baseSource: 'saved_point', pool: syntheticPool(2500, { zip: '42651', city: 'Solingen', center: base }),
+  vehicles: [{ id: 'vehicle-1', plate, type: 'Mietwagen' }],
+  drivers: [{ id: driverId, name: 'Ahmed Hemaid', planning_min_salary: 600, planning_max_salary: 1200, planning_hourly_rate: 13 } satisfies FullMonthDriver],
+  driverNotesMap: new Map([[driverId, [note]]]), seed: 4711, shiftsPerVehicleDay: 3,
+  travel: { source: 'test-router', measured: true, drive: ESTIMATE_TRAVEL_MODEL.drive, ride: ESTIMATE_TRAVEL_MODEL.ride }, realTrips,
+  noteTripLinks: new Map([['note-control', ['real-1']]]),
+};
+
+describe('real bridge exact control case', () => {
+  it('keeps the generated duty around the imported 05:11-05:22 ride', () => {
+    const out = generateFullMonth(input);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const rides = out.result.month.rides.filter(r => r.operatingDay === day && r.status === 'completed');
+    const shifts = out.result.month.shifts.filter(s => s.operatingDay === day).sort((a, b) => a.startMs - b.startMs);
+    const realStart = Date.parse(`${day}T05:11:00+01:00`);
+    const realEnd = Date.parse(`${day}T05:22:00+01:00`);
+    expect(shifts.some(s => s.endMs <= realStart)).toBe(true);
+    expect(shifts.some(s => s.startMs >= realEnd)).toBe(true);
+    expect(rides.every(r => r.startMs === null || r.endMs === null || r.endMs <= realStart || r.startMs >= realEnd)).toBe(true);
+  });
+});
