@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TRAVEL_ESTIMATOR_FLAG, locatorPlan, type LocatorContext } from './locatorPlan';
+import { TRAVEL_ESTIMATOR_FLAG, fixedRideLocatorPlan, locatorPlan, type LocatorContext } from './locatorPlan';
 
 const member: LocatorContext = { flagOn: true, effectiveCompanyId: 'co-1', membershipCompanyId: 'co-1', isAdmin: true };
 
@@ -32,5 +32,24 @@ describe('locatorPlan', () => {
 
   it('names the flag the owner switches in the platform settings', () => {
     expect(TRAVEL_ESTIMATOR_FLAG).toBe('travel_estimator');
+  });
+});
+
+describe('fixedRideLocatorPlan (the simulator\'s fixed rides)', () => {
+  const who = { effectiveCompanyId: 'co-1', membershipCompanyId: 'co-1', isAdmin: true };
+
+  it('locates while the Fahrtanalyse\'s switch is off', () => {
+    expect(locatorPlan({ ...member, flagOn: false })).toEqual({ enabled: false });
+    expect(fixedRideLocatorPlan(who)).toEqual({ enabled: true, companyId: 'co-1', canWrite: true });
+  });
+
+  it('keeps the Fahrtanalyse\'s rights: only the company\'s own administrator writes', () => {
+    expect(fixedRideLocatorPlan({ ...who, isAdmin: false })).toEqual({ enabled: true, companyId: 'co-1', canWrite: false });
+    expect(fixedRideLocatorPlan({ ...who, membershipCompanyId: null })).toEqual({ enabled: true, companyId: 'co-1', canWrite: false });
+    expect(fixedRideLocatorPlan({ ...who, membershipCompanyId: 'co-2' })).toEqual({ enabled: true, companyId: 'co-1', canWrite: false });
+  });
+
+  it('is off while there is no company to look up for', () => {
+    expect(fixedRideLocatorPlan({ ...who, effectiveCompanyId: null })).toEqual({ enabled: false });
   });
 });

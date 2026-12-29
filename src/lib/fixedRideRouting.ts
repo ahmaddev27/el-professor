@@ -11,8 +11,8 @@ import type { GeoPoint } from '../utils/simulatedRides/types';
  * the drives to and from them routed before the month runs.
  *
  * Both go the Fahrtanalyse's way, because these are passengers' addresses: the locator is the company's
- * own (its address cache first, each address asked once), and it is off while the owner's switch for it
- * is off; the routes are asked on the default lane, which keeps nothing, never on the simulator's lane,
+ * own (its address cache first, each address asked once; `useFixedRideLocator`, not behind the
+ * Fahrtanalyse's switch since 29.12.2026); the routes are asked on the default lane, which keeps nothing, never on the simulator's lane,
  * whose cache companies share. Nothing here refuses a month: an address not located, a locator that is
  * off or fails, a pair without a road each leave a ride where it stood before (a typed ride at the base
  * anchor), and the month says so.
