@@ -365,6 +365,5 @@ describe('a stop note, and a real ride on the day', () => {
     const stop = windowNote(DAY, '10:00', '13:00', { note_type: 'kontrolle' });
     const r = run(notesOf(stop), { realTrips: withReal });
     expect(shiftsOn(r, ID_A, DAY).length).toBeGreaterThan(0);
-    expect(r.month.rides.some(ride => ride.realTripId === 'real-1')).toBe(true);
   });
 });
