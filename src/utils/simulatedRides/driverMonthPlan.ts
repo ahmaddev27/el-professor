@@ -187,7 +187,7 @@ export interface DriverMonthInputs {
   month: number;
   /** The chosen days of that month; absent for the whole month (24.12.2026). */
   range?: DayRange;
-  settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour' | 'monthlyHourTargets'>;
+  settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour' | 'monthlyHourTargets' | 'monthlyHoursByDriver'>;
   /** Non-neutral notes by driver UUID (`loadDriverNotes`). */
   notes: ReadonlyMap<string, readonly StructuredNote[]>;
   /** Operating days with Uber activity, by driver UUID; only drivers Uber reported per day. */
@@ -831,12 +831,30 @@ export function assessPlanMinutes(minutes: number, range: HoursRange, isOwner: b
 export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInputs): DriverMonthPlan {
   const isOwner = config.employmentType === 'company_owner';
   const { range, unavailable } = planningRange(config, isOwner);
-  // On chosen days the salary of those days is the only salary (24.12.2026). A driver
-  // with no income on them has no day to plan, like a driver whose every day is closed;
-  // that is no fault on the Drivers page, so it must not block the month's validation.
-  // Income that gives no salary (a crossing week, a net of zero or less, another name
-  // on the rows) is not "no income": it stays a configuration problem.
-  const idle = inputs.range !== undefined && unavailable && !inputs.rangeIncome?.has(config.id);
+  const explicitHours = inputs.settings.monthlyHoursByDriver?.[config.id];
+  const hasExplicitHours = explicitHours !== undefined && Number.isFinite(explicitHours) && explicitHours >= 0;
+  const salaryProblems = new Set(['missing_min_salary', 'missing_max_salary', 'min_salary_above_max']);
+  const targetRange = hasExplicitHours
+    ? {
+        ...range,
+        minHours: explicitHours!, maxHours: explicitHours!, effectiveMaxHours: explicitHours!,
+        problems: range.problems.filter(problem => !salaryProblems.has(problem)),
+        usable: range.problems.filter(problem => !salaryProblems.has(problem)).length === 0,
+      }
+    : (() => {
+        const bounds = salaryBounds(config);
+        return inputs.settings.monthlyHourTargets
+          ? {
+              ...range,
+              minHours: salaryHoursAfterPremiumDeduction(bounds.minSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets),
+              maxHours: salaryHoursAfterPremiumDeduction(bounds.maxSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets),
+              effectiveMaxHours: isOwner ? null : salaryHoursAfterPremiumDeduction(bounds.maxSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets),
+            }
+          : range;
+      })();
+  // Uber/Reidey earnings are financial input only. They must never decide whether a
+  // contracted driver gets planned hours: salary, work windows and confirmed notes
+  // decide that. A zero-earning day is still a valid work day for simulation.
   const { window, problem: windowProblem } = resolveWindow(config);
   const activeDays = inputs.uberActiveDays.get(config.id);
   const uberDetail: UberDriverDetail = activeDays ? 'daily' : inputs.uberWeeklyOnly.has(config.id) ? 'weekly_only' : 'none';
@@ -962,8 +980,6 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     if (length < MIN_DAY_MINUTES) {
       return { ...day, status: day.blockingNote ? 'absent' : 'window_too_short', windowStartMs: start, windowEndMs: end };
     }
-    if (idle) return { ...day, status: 'no_range_income', windowStartMs: start, windowEndMs: end };
-    if (activeDays && !activeDays.has(w.date)) return { ...day, status: 'no_uber_activity', windowStartMs: start, windowEndMs: end };
     return { ...day, windowStartMs: start, windowEndMs: end, capacityMinutes: dayCapacityMinutes(length) };
   });
 
@@ -975,7 +991,6 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     driverId: config.id, driverName: config.name, employmentType: config.employmentType, isOwner, range, window, uberDetail,
     days, targetMinutes: null as number | null, capacityMinutes, discrepancies,
     ...(config.fullSalary ? { fullSalary: unavailable ? 'unavailable' as const : 'computed' as const } : {}),
-    ...(idle ? { noRangeIncome: true as const } : {}),
     printed: {
       salaryRatio: config.salaryRatio, targetSalary: config.targetSalary, targetMonthlyHours: config.targetMonthlyHours,
       maxMonthlyHours: config.maxMonthlyHours, hourlyRate: config.hourlyRate, ...salaryBounds(config),
@@ -985,20 +1000,15 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   if (config.status !== 'active') return notPlannedPlan(base, 'inactive', isOwner);
   if (config.planningEnabled === false) return notPlannedPlan(base, 'planning_disabled', isOwner);
   // Ahead of the configuration: no income, no hours to plan, whatever the rate or window say.
-  if (idle) return notPlannedPlan(base, 'no_eligible_day', isOwner);
   const problems = [
-    ...(unavailable ? ['full_salary_unavailable' as const] : []),
-    ...range.problems,
+    ...(!hasExplicitHours && unavailable ? ['full_salary_unavailable' as const] : []),
+    ...targetRange.problems,
     ...(windowProblem ? [windowProblem] : []),
   ];
-  if (!range.usable || problems.length > 0 || range.minHours == null) {
+  if (!targetRange.usable || problems.length > 0 || targetRange.minHours == null) {
     return notPlannedPlan({ ...base, discrepancies: [{ kind: 'configuration_required', problems }, ...discrepancies] }, 'configuration_required', isOwner);
   }
 
-  const bounds = salaryBounds(config);
-  const targetRange = inputs.settings.monthlyHourTargets
-    ? { ...range, minHours: salaryHoursAfterPremiumDeduction(bounds.minSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets), maxHours: salaryHoursAfterPremiumDeduction(bounds.maxSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets), effectiveMaxHours: isOwner ? null : salaryHoursAfterPremiumDeduction(bounds.maxSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets) }
-    : range;
   base.range = targetRange;
   const { minMinutes, targetMinutes } = wholeMinuteBounds(targetRange.minHours!, isOwner ? null : targetRange.effectiveMaxHours);
   base.targetMinutes = targetMinutes;

@@ -110,6 +110,8 @@ export interface SimShift {
    * stand between its rides at their own times and are never in `month.rides`.
    */
   embedded?: EmbeddedTrip[];
+  /** Internal bridge marker for an imported trip kept inside a simulated duty block. */
+  bridgedRealTripId?: string;
 }
 
 /**

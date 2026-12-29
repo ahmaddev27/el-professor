@@ -49,6 +49,14 @@ const at = (day: string, hh: number, mm = 0): number => {
 const planned = (p: ReturnType<typeof planDriverMonth>) => p.days.filter(d => d.plannedMinutes > 0);
 
 describe('class 1: each driver is planned from his own salary settings', () => {
+  it('uses an explicitly saved driver-hour target even when salary bounds are absent', () => {
+    const p = planDriverMonth({ ...ANNA, minSalary: null, maxSalary: null }, inputs({
+      settings: { ...SETTINGS, monthlyHoursByDriver: { [ANNA.id]: 80 } },
+    }));
+    expect(p.planned).toBe(true);
+    expect(p.range).toMatchObject({ minHours: 80, maxHours: 80, effectiveMaxHours: 80 });
+    expect(p.plannedMinutes).toBe(80 * 60);
+  });
   it('plans the middle of the range, exactly, spread evenly over the allowed weekdays inside the window', () => {
     const p = planDriverMonth(ANNA, inputs());
     expect(p.planned).toBe(true);
@@ -167,15 +175,14 @@ describe('class 24: a mismatch the configuration cannot resolve is a row, never 
   });
 });
 
-describe('the days Uber shows', () => {
-  it('daily Uber data restricts the plan to the days with activity, and names activity on a day the page forbids', () => {
+describe('Uber earnings are financial input, not a planning gate', () => {
+  it('daily Uber data does not restrict contracted hours to earning days', () => {
     const active = new Set(['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-05']); // 05 is a Saturday
     const p = planDriverMonth(ANNA, inputs({ uberActiveDays: new Map([[ANNA.id, active]]) }));
     expect(p.uberDetail).toBe('daily');
-    expect(planned(p).map(d => d.date)).toEqual(['2026-09-01', '2026-09-02', '2026-09-03']);
-    expect(p.days.find(d => d.date === '2026-09-04')!.status).toBe('no_uber_activity');
+    expect(planned(p).map(d => d.date)).toHaveLength(22);
+    expect(p.days.find(d => d.date === '2026-09-04')!.status).toBe('planned');
     expect(p.discrepancies).toContainEqual({ kind: 'uber_activity_on_unavailable_day', date: '2026-09-05', dayStatus: 'weekday_not_allowed' });
-    expect(p.discrepancies).toContainEqual({ kind: 'capacity_below_minimum', minMinutes: 6000, capacityMinutes: 1350 });
   });
 
   it('weekly-only data restricts nothing and is said', () => {

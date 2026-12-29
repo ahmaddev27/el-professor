@@ -678,9 +678,13 @@ function realTripWindows(trips: readonly RealTrip[]): { byPlate: Map<string, Bus
 function embeddedByDuty(shifts: readonly SimShift[]): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const s of shifts) {
-    if (!s.embedded?.length) continue;
+    if (!s.embedded?.length && !s.bridgedRealTripId) continue;
     const key = s.dutyId ?? s.id;
-    out.set(key, new Set([...(out.get(key) ?? []), ...s.embedded.map(e => e.tripId)]));
+    out.set(key, new Set([
+      ...(out.get(key) ?? []),
+      ...(s.embedded?.map(e => e.tripId) ?? []),
+      ...(s.bridgedRealTripId ? [s.bridgedRealTripId] : []),
+    ]));
   }
   return out;
 }
@@ -1280,7 +1284,7 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
         .map(r => ({ start: r.fromMs as number, end: r.toMs as number }));
       const realBridge = (input.realTrips?.trips ?? [])
         .filter(t => t.driverId === driver.id && t.operatingDay === day.day && t.plate !== null && t.startMs !== null && t.endMs !== null)
-        .map(t => ({ start: t.startMs as number, end: t.endMs as number, plate: t.plate as string }))
+        .map(t => ({ start: t.startMs as number, end: t.endMs as number, plate: t.plate as string, tripId: t.tripId }))
         .find(real => {
           const named = anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at);
           const required = requiredWindows.some(w => real.start < w.end && real.end > w.start);
@@ -2094,7 +2098,7 @@ interface DriverShiftArgs {
   driverReal: ReadonlyMap<string, readonly Busy[]>;
   /** A real ride inside a required note window. Simulated rides are built in
    * two independent segments around it; the real row is merged later. */
-  realBridge?: { start: number; end: number; plate: string };
+  realBridge?: { start: number; end: number; plate: string; tripId: string };
   refusals: CapacityRefusal[];
   shiftId: string;
   /**
@@ -2194,7 +2198,10 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
         }, { shiftId: id, vehicle, driver });
         if (!run) return null;
         return {
-          shift: { id, vehicle, driver, operatingDay: day.day, startMs: from, endMs: run.endMs, plannedEndMs: until },
+          shift: {
+            id, vehicle, driver, operatingDay: day.day, startMs: from, endMs: run.endMs, plannedEndMs: until,
+            bridgedRealTripId: bridge.tripId,
+          },
           plannedEndMs: until, endedBy: run.endedBy, refusedSteps: run.refusedSteps, rides: run.rides,
         };
       };
@@ -2203,6 +2210,10 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
       const parts = [first, second].filter((p): p is PlacedPart => p !== null);
       if (parts.length > 0) {
         args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + parts.length);
+        args.vehicleBusy.set(vehicle.plate, [
+          ...(args.vehicleBusy.get(vehicle.plate) ?? []),
+          ...parts.map(p => ({ start: p.shift.startMs, end: p.plannedEndMs })),
+        ]);
         args.driverLastEnd.set(driver.id, parts[parts.length - 1].plannedEndMs);
         return { ok: true, parts, vehicle, review: [] };
       }
