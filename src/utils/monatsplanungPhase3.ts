@@ -67,6 +67,9 @@ export interface StructuredNote {
   note_date: string | null;   // ISO timestamp fallback
   start_time: string | null;  // HH:MM
   end_time: string | null;    // HH:MM
+  /** Optional exact place entered with the note. */
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export const DEFAULT_PHASE3_OPTIONS: Required<Omit<Phase3Options, 'driverNotesMap' | 'planningRunId' | 'protectedDriverPool'>> = {

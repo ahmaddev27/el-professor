@@ -106,10 +106,10 @@ describe('realWindowCovered', () => {
     expect(realWindowCovered(win([[540, 660], [661, 780]], false))).toBe(false);
   });
 
-  it('a stop needs the earliest block to begin at or before it and the latest to end at or after it', () => {
+  it('a stop is covered by a real ride inside its window, or by surrounding blocks', () => {
     expect(realWindowCovered(win([[480, 570], [810, 900]], true, 600, 780))).toBe(true);
     expect(realWindowCovered(win([[480, 570]], true, 600, 780))).toBe(false);
-    expect(realWindowCovered(win([[630, 660]], true, 600, 780))).toBe(false);
+    expect(realWindowCovered(win([[630, 660]], true, 600, 780))).toBe(true);
   });
 
   it('no block never covers, and the obligation is open only on a day of real rides', () => {

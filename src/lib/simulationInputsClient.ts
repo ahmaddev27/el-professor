@@ -42,7 +42,7 @@ export async function loadDriverNotes(companyId: string, fromDate: string): Prom
   const rows = await fetchAll<StructuredNote & { car_id?: string | null; ride_start_at?: string | null; verification_status?: string | null }>((from, to) =>
     supabase
       .from('driver_notes')
-      .select('id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, ride_start_at, verification_status')
+      .select('id, driver_id, note_type, note_text, note_planning_behavior, is_full_day, start_date, end_date, note_date, start_time, end_time, car_id, ride_start_at, verification_status, latitude, longitude')
       .eq('company_id', companyId)
       .neq('note_planning_behavior', 'neutral')
       .or(`end_date.is.null,end_date.gte.${fromDate}`)

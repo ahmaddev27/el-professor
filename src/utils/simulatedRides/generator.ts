@@ -96,6 +96,8 @@ export interface PlannedShift {
    * of it is not chosen. Absent or empty: the shift is drawn exactly as before.
    */
   rideAtMs?: readonly number[];
+  /** Exact positions for anchored rides, keyed by the note instant they cover. */
+  rideLocations?: readonly { at: number; location: GeoPoint }[];
   /**
    * Times inside this shift in which no ride and no empty drive runs (a must-include
    * breakdown, control or accident note, owner 26.12.2026). The shift is worked in
@@ -828,7 +830,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
       ...orderTimes(ctx, transmitMs, startMs),
       startMs,
       endMs,
-      vehiclePosition: orderPos,
+      vehiclePosition: plan.rideLocations?.find(x => startMs <= x.at && x.at <= endMs)?.location ?? orderPos,
       pickup,
       dropoff,
       fare: fareFor(rng, km, (endMs - startMs) / 1000, ctx.fareTariff),
