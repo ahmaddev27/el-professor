@@ -898,9 +898,23 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
       }
       if (segStart < w.endMs) segments.push({ start: segStart, end: w.endMs });
       if (segments.length > 0) {
-        const best = segments.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
-        start = best.start;
-        end = best.end;
+        const requiredFrom = Math.min(...requiredHere.filter(r => r.fromMs !== null).map(r => r.fromMs as number), Infinity);
+        const requiredTo = Math.max(...requiredHere.filter(r => r.toMs !== null).map(r => r.toMs as number), -Infinity);
+        const overlapsRequiredReal = requiredFrom !== Infinity
+          && busy.some(b => b.start < requiredTo && b.end > requiredFrom);
+        // Keep the whole window when the required control window contains a
+        // real ride. The scheduler will create simulated rides on both sides.
+        if (overlapsRequiredReal) {
+          start = w.startMs;
+          end = w.endMs;
+        } else {
+          const covering = requiredFrom !== Infinity
+            ? segments.filter(s => s.start <= requiredFrom && requiredTo <= s.end)
+            : [];
+          const best = covering[0] ?? segments.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
+          start = best.start;
+          end = best.end;
+        }
       }
     }
     // A blocking note still cuts the window; the block wins over the real trip

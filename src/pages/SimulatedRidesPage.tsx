@@ -10,7 +10,7 @@ import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
 import { Link } from 'react-router-dom';
 import { useTranslation } from '../contexts/LanguageContext';
-import { useAppAddressLocator } from '../hooks/useAppAddressLocator';
+import { useFixedRideLocator } from '../hooks/useAppAddressLocator';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { createGeocodeClient } from '../lib/geocodeClient';
 import { loadDriverNotes, loadDriverPlanningFacts, loadVehicleUnavailability, loadWerkstattChecks } from '../lib/simulationInputsClient';
@@ -174,8 +174,9 @@ export default function SimulatedRidesPage() {
   const { t, tPlural } = useTranslation();
   const { showToast } = useToast();
   const { effectiveCompanyId: companyId } = useSuperAdmin();
-  // The Fahrtanalyse's locator, for the fixed rides' addresses (28.12.2026); null while its switch is off.
-  const addressLocator = useAppAddressLocator();
+  // The company's locator for the fixed rides' addresses (28.12.2026), not behind the Fahrtanalyse's
+  // switch (29.12.2026): with it off, every fixed ride stood alone.
+  const addressLocator = useFixedRideLocator();
   const { settings } = useCompanySettings();
   const scope = useCompanyScope();
   const { isAdmin } = useAuth();

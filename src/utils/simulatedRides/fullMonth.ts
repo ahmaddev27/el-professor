@@ -1231,7 +1231,7 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
     // month it was.
     // A day holding his real rides is not a failure to plan: his rides stand in the book (the owner's case).
     const hasRealTripsOn = (driverId: string, date: string): boolean =>
-      planByDriver.get(driverId)?.days.find(d => d.date === date)?.status === 'real_trips';
+      (input.realTrips?.trips ?? []).some(t => t.driverId === driverId && t.operatingDay === date && !t.canceled);
     const boundOf = (driverId: string): VehicleBinding | undefined => binds.bindings.get(driverId)?.get(day.day);
     if (planned.some(p => boundOf(p.driver.id))) {
       const bound = planned.filter(p => boundOf(p.driver.id));
@@ -1263,7 +1263,15 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
       // The times his notes name today: any vehicle for a note with no car, the bound car for one that names it.
       // A time on a car he is not bound to (two notes naming different cars) is the conflict row's, not a target.
       const anchors = (anchorsOf.get(driver.id)?.get(day.day) ?? []).filter(a => a.carId === null || a.carId === binding?.carId);
+      const realBridge = (input.realTrips?.trips ?? [])
+        .filter(t => t.driverId === driver.id && t.operatingDay === day.day && t.plate !== null && t.startMs !== null && t.endMs !== null)
+        .map(t => ({ start: t.startMs as number, end: t.endMs as number, plate: t.plate as string }))
+        .find(real => anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at));
       const noDuty = (cause: CapacityReason): void => {
+        // A real ride already accounts for this driver's day. A refusal caused
+        // by the real ride's rest window must not be reported as if the bound
+        // note or its clock had failed; the imported ride is the evidence.
+        if (hasRealTripsOn(driver.id, day.day)) return;
         if (binding) bindingReviews.push({ kind: 'vehicle_bound_no_duty', driverId: driver.id, day: day.day, binding, cause });
         for (const anchor of anchors) {
           if (anchor.carId === null) timeReviews.push({ driverId: driver.id, day: day.day, anchor, window: null, cause });
@@ -1294,6 +1302,7 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
         vehicleBusy,
         driverLastEnd,
         driverReal,
+        ...(realBridge ? { realBridge } : {}),
         refusals,
         shiftId: `S${nextShift}`,
         anchors: anchors.map(a => a.at),
@@ -2063,6 +2072,9 @@ interface DriverShiftArgs {
   driverLastEnd: Map<string, number>;
   /** The driver's real trips, as instants: rest is kept from them as from a shift. */
   driverReal: ReadonlyMap<string, readonly Busy[]>;
+  /** A real ride inside a required note window. Simulated rides are built in
+   * two independent segments around it; the real row is merged later. */
+  realBridge?: { start: number; end: number; plate: string };
   refusals: CapacityRefusal[];
   shiftId: string;
   /**
@@ -2133,6 +2145,37 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
     return { ok: false, reason };
   };
   if (plan.windowStartMs === null || plan.windowEndMs === null) return refuse('driver_window_unreadable');
+  if (args.realBridge) {
+    const bridge = args.realBridge;
+    const vehicle = args.vehicles.find(v => plateKey(v.plate) === plateKey(bridge.plate));
+    if (vehicle && bridge.start > plan.windowStartMs && bridge.end < plan.windowEndMs) {
+      const beforeMs = bridge.start - plan.windowStartMs;
+      const afterMs = plan.windowEndMs - bridge.end;
+      const total = beforeMs + afterMs;
+      const beforeMinutes = Math.floor(plan.plannedMinutes * beforeMs / total);
+      const afterMinutes = plan.plannedMinutes - beforeMinutes;
+      const makePart = (id: string, from: number, until: number, minutes: number, anchors: readonly number[]): PlacedPart | null => {
+        if (until - from < 20 * 60_000 || minutes <= 0) return null;
+        const run = runShift(ctx, {
+          vehicle, startMs: from, plannedEndMs: until, operatingDay: day.day,
+          rideAtMs: anchors.filter(a => from <= a && a <= until),
+        }, { shiftId: id, vehicle, driver });
+        if (!run) return null;
+        return {
+          shift: { id, vehicle, driver, operatingDay: day.day, startMs: from, endMs: run.endMs, plannedEndMs: until },
+          plannedEndMs: until, endedBy: run.endedBy, refusedSteps: run.refusedSteps, rides: run.rides,
+        };
+      };
+      const first = makePart(args.shiftId + '.before', plan.windowStartMs, bridge.start, beforeMinutes, args.anchors ?? []);
+      const second = makePart(args.shiftId + '.after', bridge.end, plan.windowEndMs, afterMinutes, args.anchors ?? []);
+      const parts = [first, second].filter((p): p is PlacedPart => p !== null);
+      if (parts.length > 0) {
+        args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + parts.length);
+        args.driverLastEnd.set(driver.id, parts[parts.length - 1].plannedEndMs);
+        return { ok: true, parts, vehicle, review: [] };
+      }
+    }
+  }
   const twoParts = plan.plannedMinutes > MAX_PART_MINUTES;
   const workMs = plan.plannedMinutes * 60_000;
   const breakMs = twoParts ? BREAK_MINUTES * 60_000 : 0;
