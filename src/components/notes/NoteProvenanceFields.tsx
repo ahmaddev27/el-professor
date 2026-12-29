@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { ProvenanceFormValues } from '../../utils/noteProvenance';
 import { controlFrameClass } from '../ui/Input';
+import { NoteLocationPicker } from './NoteLocationPicker';
 
 /**
  * The optional part of the Notizen form that says when the event happened, when
@@ -68,29 +69,19 @@ export function NoteProvenanceFields({ values, onChange }: NoteProvenanceFieldsP
       <fieldset className="mt-3">
         <legend className="mb-1 text-xs font-medium text-fg-muted">{t('notes.prov.position')}</legend>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label htmlFor="note-latitude" className={LABEL}>{t('notes.prov.latitude')}</label>
-            <input
-              id="note-latitude"
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              value={values.latitude}
-              onChange={event => onChange({ latitude: event.target.value })}
-              className={INPUT}
+          <div className="sm:col-span-2">
+            <p className={LABEL}>{t('notes.prov.mapTitle')}</p>
+            <NoteLocationPicker
+              latitude={values.latitude === '' ? null : Number(values.latitude)}
+              longitude={values.longitude === '' ? null : Number(values.longitude)}
+              onChange={(latitude, longitude) => onChange({ latitude: String(latitude), longitude: String(longitude) })}
             />
-          </div>
-          <div>
-            <label htmlFor="note-longitude" className={LABEL}>{t('notes.prov.longitude')}</label>
-            <input
-              id="note-longitude"
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              value={values.longitude}
-              onChange={event => onChange({ longitude: event.target.value })}
-              className={INPUT}
-            />
+            {(values.latitude !== '' || values.longitude !== '') && (
+              <button type="button" className="mt-2 text-xs text-fg-muted underline" onClick={() => onChange({ latitude: '', longitude: '' })}>
+                {t('notes.prov.clearLocation')}
+              </button>
+            )}
+            <p className={HINT}>{t('notes.prov.mapHint')}</p>
           </div>
           <div>
             <label htmlFor="note-accuracy" className={LABEL}>{t('notes.prov.accuracy')}</label>
