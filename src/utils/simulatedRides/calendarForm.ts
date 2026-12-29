@@ -32,6 +32,7 @@ export interface CalendarForm {
   night00To04Hours: string;
   sundayHours: string;
   holidayHours: string;
+  monthlyHoursByDriver: Record<string, string>;
 }
 
 export const DEFAULT_CALENDAR_FORM: CalendarForm = {
@@ -43,12 +44,13 @@ export const DEFAULT_CALENDAR_FORM: CalendarForm = {
   marginSeconds: String(DEFAULT_OPTIONS.repositioningMarginSeconds),
   marginPercent: String(DEFAULT_OPTIONS.repositioningMarginPercent),
   night23To00And04To06Hours: '', night00To04Hours: '', sundayHours: '', holidayHours: '',
+  monthlyHoursByDriver: {},
 };
 
 export type CalendarFormField =
   | 'timeZone' | 'operatingDayStartHour' | 'shiftsPerVehicleDay' | 'cancellationFee'
   | 'marginSeconds' | 'marginPercent' | 'night23To00And04To06Hours' | 'night00To04Hours'
-  | 'sundayHours' | 'holidayHours';
+  | 'sundayHours' | 'holidayHours' | 'monthlyHoursByDriver';
 
 export type CalendarFormResult =
   | {
@@ -88,6 +90,12 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
   };
   const hourValues = [form.night23To00And04To06Hours, form.night00To04Hours, form.sundayHours, form.holidayHours].map(optionalHours);
   if (hourValues.some(value => value === null)) return { ok: false, field: 'night23To00And04To06Hours' };
+  const monthlyHoursByDriver: Record<string, number> = {};
+  for (const [driverId, text] of Object.entries(form.monthlyHoursByDriver)) {
+    const value = optionalHours(text);
+    if (value === null) return { ok: false, field: 'monthlyHoursByDriver' };
+    if (text.trim() !== '') monthlyHoursByDriver[driverId] = value;
+  }
   const options = { repositioningMarginSeconds: marginSeconds, repositioningMarginPercent: marginPercent };
   const problem = marginProblem(options);
   if (problem) return { ok: false, field: problem === 'margin_seconds_invalid' ? 'marginSeconds' : 'marginPercent' };
@@ -104,6 +112,7 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
       operatingDayStartHour: hour,
       cancellationFeeEnabled: form.cancellationFeeEnabled,
       cancellationFeeCents: cancellationFee,
+      ...(Object.keys(monthlyHoursByDriver).length > 0 ? { monthlyHoursByDriver } : {}),
       ...(hasMonthlyHourTargets(monthlyHourTargets) ? { monthlyHourTargets } : {}),
     },
   };

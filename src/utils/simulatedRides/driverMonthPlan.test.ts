@@ -49,6 +49,14 @@ const at = (day: string, hh: number, mm = 0): number => {
 const planned = (p: ReturnType<typeof planDriverMonth>) => p.days.filter(d => d.plannedMinutes > 0);
 
 describe('class 1: each driver is planned from his own salary settings', () => {
+  it('uses an explicitly saved driver-hour target even when salary bounds are absent', () => {
+    const p = planDriverMonth({ ...ANNA, minSalary: null, maxSalary: null }, inputs({
+      settings: { ...SETTINGS, monthlyHoursByDriver: { [ANNA.id]: 80 } },
+    }));
+    expect(p.planned).toBe(true);
+    expect(p.range).toMatchObject({ minHours: 80, maxHours: 80, effectiveMaxHours: 80 });
+    expect(p.plannedMinutes).toBe(80 * 60);
+  });
   it('plans the middle of the range, exactly, spread evenly over the allowed weekdays inside the window', () => {
     const p = planDriverMonth(ANNA, inputs());
     expect(p.planned).toBe(true);

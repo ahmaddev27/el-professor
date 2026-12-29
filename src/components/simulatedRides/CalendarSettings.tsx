@@ -1,4 +1,5 @@
-import { Field, Input } from '../ui';
+import { useEffect, useState } from 'react';
+import { Button, Field, Input } from '../ui';
 import { useTranslation } from '../../contexts/LanguageContext';
 import type { TranslationKey } from '../../i18n';
 import type { CalendarForm, CalendarFormField } from '../../utils/simulatedRides/calendarForm';
@@ -24,6 +25,7 @@ interface Props {
   onChange: (patch: Partial<CalendarForm>) => void;
   disabled: boolean;
   errorField: CalendarFormField | null;
+  drivers: readonly { id: string; name: string }[];
 }
 
 function Check({ checked, onChange, disabled, label, hint }: {
@@ -40,14 +42,28 @@ function Check({ checked, onChange, disabled, label, hint }: {
   );
 }
 
-export function CalendarSettings({ form, onChange, disabled, errorField }: Props) {
+export function CalendarSettings({ form, onChange, disabled, errorField, drivers }: Props) {
   const { t } = useTranslation();
+  const [drafts, setDrafts] = useState<Record<string, string>>(form.monthlyHoursByDriver);
+  useEffect(() => setDrafts(current => ({ ...current, ...form.monthlyHoursByDriver })), [form.monthlyHoursByDriver]);
   const error = (field: CalendarFormField) => {
     const key = FIELD_ERROR_KEYS[field];
     return errorField === field && key ? t(key) : undefined;
   };
   return (
     <div className="grid grid-cols-1 gap-4">
+      <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0" disabled={disabled}>
+        <legend className="mb-1 text-[13px] font-medium text-fg-muted">Stunden je Fahrer</legend>
+        <p className="text-xs text-fg-subtle">Optional: Diese Monatsstunden ersetzen für den ausgewählten Fahrer die Gehalts-Spanne. Der Stundenlohn bleibt der vorhandene Stundenlohn des Fahrers.</p>
+        <div className="grid grid-cols-1 gap-2">
+          {drivers.map(driver => (
+            <div key={driver.id} className="flex flex-wrap items-end gap-2 rounded border border-line p-2">
+              <div className="min-w-[12rem] flex-1"><Field label={driver.name}><Input inputMode="decimal" placeholder="z. B. 160" value={drafts[driver.id] ?? ''} onChange={e => setDrafts(current => ({ ...current, [driver.id]: e.target.value }))} /></Field></div>
+              <Button type="button" variant="secondary" disabled={disabled} onClick={() => onChange({ monthlyHoursByDriver: { ...form.monthlyHoursByDriver, [driver.id]: drafts[driver.id] ?? '' } })}>Speichern</Button>
+            </div>
+          ))}
+        </div>
+      </fieldset>
       <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0" disabled={disabled}>
         <legend className="mb-1 text-[13px] font-medium text-fg-muted">{t('simrides.cal.cancellation.title')}</legend>
         <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">

@@ -28,6 +28,11 @@ describe('parseCalendarForm', () => {
     });
   });
 
+  it('parses monthly hours saved for individual drivers', () => {
+    const result = parseCalendarForm(form({ monthlyHoursByDriver: { driverA: '160', driverB: '120,5' } }));
+    expect(result.ok && result.settings.monthlyHoursByDriver).toEqual({ driverA: 160, driverB: 120.5 });
+  });
+
   it('reads the safety margin, and refuses one out of range', () => {
     expect(parseCalendarForm(form({ marginSeconds: '0', marginPercent: '0' })))
       .toMatchObject({ ok: true, options: { repositioningMarginSeconds: 0, repositioningMarginPercent: 0 } });
