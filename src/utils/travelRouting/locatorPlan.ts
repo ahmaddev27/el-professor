@@ -16,6 +16,8 @@
  *     session's writes are recorded row by row in the audit log with their values,
  *     and a passenger's coordinates have no business in it. It still reads.
  * Both are the browser's copy of rules the database enforces on its own.
+ *
+ * The simulator's fixed rides use the same rights without the switch: fixedRideLocatorPlan.
  */
 
 export const TRAVEL_ESTIMATOR_FLAG = 'travel_estimator';
@@ -36,7 +38,20 @@ export type LocatorPlan =
   | { readonly enabled: true; readonly companyId: string; readonly canWrite: boolean };
 
 export function locatorPlan(context: LocatorContext): LocatorPlan {
-  if (!context.flagOn || !context.effectiveCompanyId) return { enabled: false };
+  if (!context.flagOn) return { enabled: false };
+  return fixedRideLocatorPlan(context);
+}
+
+/**
+ * The simulator's locator for its fixed rides (29.12.2026): the same company, cache and rights as
+ * the Fahrtanalyse's, but not behind its switch. The switch keeps the Fahrtanalyse's travel checks
+ * from asking the geocoder for every trip of a month; the simulator asks only for the addresses of
+ * its fixed rides (rides typed on a note and the real trips it builds into a duty), on the same
+ * default lane that already locates the Betriebssitz. Behind the switch, no fixed ride was ever
+ * located while it was off, so none was built into a duty: each stood alone, as before 28.12.2026.
+ */
+export function fixedRideLocatorPlan(context: Omit<LocatorContext, 'flagOn'>): LocatorPlan {
+  if (!context.effectiveCompanyId) return { enabled: false };
   const ownCompany = context.membershipCompanyId !== null && context.membershipCompanyId === context.effectiveCompanyId;
   return { enabled: true, companyId: context.effectiveCompanyId, canWrite: context.isAdmin && ownCompany };
 }
