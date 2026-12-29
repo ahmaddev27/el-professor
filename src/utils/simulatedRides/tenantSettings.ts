@@ -21,6 +21,8 @@ import type { MonthlyHourTargets } from './monthlyHourTargets';
  * the interface).
  */
 export interface SimulationTenantSettings {
+  /** Explicit monthly worked-hour targets entered per driver on the simulation page. */
+  monthlyHoursByDriver?: Readonly<Record<string, number>>;
   /** Optional monthly premium-hour targets for the generated Fahrtenbuch. */
   monthlyHourTargets?: MonthlyHourTargets;
   // ── Section 2: the period ────────────────────────────────────────────────

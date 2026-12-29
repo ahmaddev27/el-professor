@@ -56,12 +56,12 @@ describe('1: a driver with no income on the chosen days', () => {
   const drivers = (beta: FullMonthDriver): FullMonthDriver[] => [DRIVERS[0], beta];
   const planned = (r: FullMonthResult) => verifyMonth(r).checks.find(c => c.code === 'drivers_planned');
 
-  it('is listed and not planned, and is no configuration problem', () => {
-    const r = run({ range: HALF, drivers: drivers(onFullSalary(null)) });
-    expect(r.driverPlans.find(p => p.driverId === BETA)).toMatchObject({ planned: false, notPlannedReason: 'no_eligible_day' });
-    expect(r.month.shifts.filter(s => s.driver.id === BETA)).toEqual([]);
+  it('is planned from the salary even when the chosen days have no income', () => {
+    const r = run({ range: HALF, drivers: drivers(onFullSalary(500)) });
+    expect(r.driverPlans.find(p => p.driverId === BETA)).toMatchObject({ planned: true });
+    expect(r.month.shifts.filter(s => s.driver.id === BETA).length).toBeGreaterThan(0);
     expect(planned(r)?.outcome).toBe('passed');
-    expect(JSON.stringify(buildMonthClosing(r).payload.sheets)).toContain('keine Uber-Einnahmen an den gewaehlten Tagen');
+    expect(JSON.stringify(buildMonthClosing(r).payload.sheets)).not.toContain('keine Uber-Einnahmen an den gewaehlten Tagen');
   });
 
   it('control: with income and no hourly rate, or in a whole month with no figures, stays a configuration problem', () => {
@@ -128,12 +128,13 @@ describe('2: a hand-typed row stands for its Monday-to-Sunday week', () => {
     for (const row of listed) expect(row.slice(6, -2).every(cell => cell === '')).toBe(true);
   });
 
-  it('is no sign of Uber activity: the driver is planned on the days Uber shows alone', () => {
+  it('ignores the earning days and plans the salary contract across the chosen range', () => {
     const days = ['2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17', '2026-09-18'].map((day, i) => uberRow(10 + i, day, 100));
     const uber = readUberMonth(2026, 9, [handRow(1, '2026-09-10', 30), ...days], [ALPHA_REF], [], EDGES);
     const r = run({ range: EDGES, drivers: [DRIVERS[0]], uber });
     expect(r.month.shifts.length).toBeGreaterThan(0);
-    expect(r.month.shifts.filter(s => s.operatingDay < '2026-09-14' || s.operatingDay > '2026-09-18')).toEqual([]);
+    expect(r.month.shifts.some(s => s.operatingDay < '2026-09-14')).toBe(true);
+    expect(r.month.shifts.some(s => s.operatingDay > '2026-09-18')).toBe(true);
   });
 });
 
@@ -239,7 +240,7 @@ describe('9: only a driver with no income at all has "no income" on the chosen d
   it('control: another driver\'s income does not count as this one\'s', () => {
     const uber = reading({ days: [{ ...activeDay, driverId: ALPHA, driverName: 'Fahrer Alpha' }] });
     expect(hasRangeIncome(uber, BETA_REF)).toBe(false);
-    expect(run({ range: HALF, drivers, uber }).driverPlans.find(p => p.driverId === BETA)?.notPlannedReason).toBe('no_eligible_day');
+    expect(run({ range: HALF, drivers, uber }).driverPlans.find(p => p.driverId === BETA)?.notPlannedReason).toBe('configuration_required');
     expect(fullSalaryBlocked(input({ range: HALF, drivers, uber }))).toEqual([{ id: BETA, name: 'Fahrer Beta', reason: 'no_figures' }]);
   });
 });

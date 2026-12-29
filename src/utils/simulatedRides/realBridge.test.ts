@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateFullMonth, type FullMonthDriver, type FullMonthInput } from './fullMonth';
+import { checkRealTrips, generateFullMonth, type FullMonthDriver, type FullMonthInput } from './fullMonth';
 import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
 import { syntheticPool } from '../../test-utils/syntheticPool';
 import type { StructuredNote } from '../monatsplanungPhase3';
@@ -54,5 +54,7 @@ describe('real bridge exact control case', () => {
     expect(rides.every(r => r.startMs === null || r.endMs === null || r.endMs <= realStart || r.startMs >= realEnd)).toBe(true);
     expect(shifts.every(s => s.vehicle.type === 'Mietwagen' && s.operatingDay === day)).toBe(true);
     expect(Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs)) - Math.min(...shifts.map(s => s.startMs))).toBeLessThanOrEqual(4 * 60 * 60_000);
+    expect(checkRealTrips(out.result.month, realTrips, out.result.provenance.options)).toEqual([]);
+    expect(shifts.every(s => s.bridgedRealTripId === 'real-1')).toBe(true);
   });
 });

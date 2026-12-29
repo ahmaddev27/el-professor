@@ -615,7 +615,7 @@ export default function SimulatedRidesPage() {
             </Alert>
           ) : null}
           <CalendarSettings form={form} onChange={patch => setForm(current => ({ ...current, ...patch }))}
-            disabled={busy} errorField={formError} />
+            disabled={busy} errorField={formError} drivers={drivers.map(driver => ({ id: driver.id, name: driver.name }))} />
           {range ? (
             <Alert tone="neutral" role="note">{t('simrides.cal.range.hoursNote', { from: germanDay(range.from), to: germanDay(range.to) })}</Alert>
           ) : null}
