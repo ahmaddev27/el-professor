@@ -15,6 +15,7 @@ import { fnv1a32 } from './hash';
 import type { SimulationTenantSettings } from './tenantSettings';
 import type { UberMonthImport } from './uberImport';
 import type { RealTrip } from './realTrips';
+import { salaryHoursAfterPremiumDeduction } from './monthlyHourTargets';
 
 /**
  * One driver's month, planned from the Drivers page and nothing else (Round 8,
@@ -186,7 +187,7 @@ export interface DriverMonthInputs {
   month: number;
   /** The chosen days of that month; absent for the whole month (24.12.2026). */
   range?: DayRange;
-  settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour'>;
+  settings: Pick<SimulationTenantSettings, 'timeZone' | 'operatingDayStartHour' | 'monthlyHourTargets'>;
   /** Non-neutral notes by driver UUID (`loadDriverNotes`). */
   notes: ReadonlyMap<string, readonly StructuredNote[]>;
   /** Operating days with Uber activity, by driver UUID; only drivers Uber reported per day. */
@@ -994,7 +995,12 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
     return notPlannedPlan({ ...base, discrepancies: [{ kind: 'configuration_required', problems }, ...discrepancies] }, 'configuration_required', isOwner);
   }
 
-  const { minMinutes, targetMinutes } = wholeMinuteBounds(range.minHours, isOwner ? null : range.effectiveMaxHours);
+  const bounds = salaryBounds(config);
+  const targetRange = inputs.settings.monthlyHourTargets
+    ? { ...range, minHours: salaryHoursAfterPremiumDeduction(bounds.minSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets), maxHours: salaryHoursAfterPremiumDeduction(bounds.maxSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets), effectiveMaxHours: isOwner ? null : salaryHoursAfterPremiumDeduction(bounds.maxSalary!, config.hourlyRate!, inputs.settings.monthlyHourTargets) }
+    : range;
+  base.range = targetRange;
+  const { minMinutes, targetMinutes } = wholeMinuteBounds(targetRange.minHours!, isOwner ? null : targetRange.effectiveMaxHours);
   base.targetMinutes = targetMinutes;
   const open = days.map((d, i) => ({ d, i })).filter(x => x.d.status === 'planned');
   if (open.length === 0) return notPlannedPlan(base, 'no_eligible_day', isOwner);
@@ -1068,7 +1074,7 @@ export function planDriverMonth(config: DriverPlanConfig, inputs: DriverMonthInp
   const plannedMinutes = plannedDays.reduce((s, d) => s + d.plannedMinutes, 0);
   return {
     ...base, days: plannedDays, targetMinutes, planned: true, notPlannedReason: null, plannedMinutes,
-    assessment: assessPlanMinutes(plannedMinutes, range, isOwner),
+    assessment: assessPlanMinutes(plannedMinutes, targetRange, isOwner),
   };
 }
 

@@ -2175,15 +2175,16 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
       // it and split that block into generated work before and after the real
       // ride. The imported row is merged into the same chronological block by
       // the Fahrtenbuch renderer.
-      const bridgeBlockMinutes = 4 * 60;
-      const bridgeBlockMs = bridgeBlockMinutes * 60_000;
-      const blockStart = Math.max(plan.windowStartMs, bridge.start - bridgeBlockMs / 2);
-      const blockEnd = Math.min(plan.windowEndMs, blockStart + bridgeBlockMs);
+      const requestedBlockMinutes = 4 * 60;
+      const requestedBlockMs = requestedBlockMinutes * 60_000;
+      const blockStart = Math.max(plan.windowStartMs, bridge.start - requestedBlockMs / 2);
+      const blockEnd = Math.min(plan.windowEndMs, blockStart + requestedBlockMs);
       const beforeMs = bridge.start - blockStart;
       const afterMs = blockEnd - bridge.end;
+      const blockMinutes = Math.floor((blockEnd - blockStart) / 60_000);
       const total = beforeMs + afterMs;
-      const beforeMinutes = Math.floor(bridgeBlockMinutes * beforeMs / total);
-      const afterMinutes = bridgeBlockMinutes - beforeMinutes;
+      const beforeMinutes = total > 0 ? Math.floor(blockMinutes * beforeMs / total) : 0;
+      const afterMinutes = blockMinutes - beforeMinutes;
       const makePart = (id: string, from: number, until: number, minutes: number, anchors: readonly number[]): PlacedPart | null => {
         if (until - from < 20 * 60_000 || minutes <= 0) return null;
         const run = runShift(ctx, {

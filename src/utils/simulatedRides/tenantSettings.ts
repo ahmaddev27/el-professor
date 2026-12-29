@@ -1,4 +1,5 @@
 import { SOURCE_TIME_ZONE } from '../fahrtenbuchImportParser';
+import type { MonthlyHourTargets } from './monthlyHourTargets';
 
 /**
  * The per-tenant settings of the simulation scenario (external audit round 3,
@@ -20,6 +21,8 @@ import { SOURCE_TIME_ZONE } from '../fahrtenbuchImportParser';
  * the interface).
  */
 export interface SimulationTenantSettings {
+  /** Optional monthly premium-hour targets for the generated Fahrtenbuch. */
+  monthlyHourTargets?: MonthlyHourTargets;
   // ── Section 2: the period ────────────────────────────────────────────────
   /**
    * The zone the generated wall-clock times are read in. It defaults to

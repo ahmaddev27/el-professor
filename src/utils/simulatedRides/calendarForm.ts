@@ -2,6 +2,7 @@ import { parseGermanAmountToCents } from '../money';
 import { DEFAULT_OPTIONS, SHIFT_LIMITS } from './generator';
 import { marginProblem } from './repositioning';
 import { isKnownTimeZone, type SimulationTenantSettings } from './tenantSettings';
+import { hasMonthlyHourTargets, type MonthlyHourTargets } from './monthlyHourTargets';
 import type { GeneratorOptions } from './types';
 
 /**
@@ -27,6 +28,10 @@ export interface CalendarForm {
   cancellationFee: string;
   marginSeconds: string;
   marginPercent: string;
+  night23To00And04To06Hours: string;
+  night00To04Hours: string;
+  sundayHours: string;
+  holidayHours: string;
 }
 
 export const DEFAULT_CALENDAR_FORM: CalendarForm = {
@@ -37,11 +42,13 @@ export const DEFAULT_CALENDAR_FORM: CalendarForm = {
   cancellationFee: '6,00',
   marginSeconds: String(DEFAULT_OPTIONS.repositioningMarginSeconds),
   marginPercent: String(DEFAULT_OPTIONS.repositioningMarginPercent),
+  night23To00And04To06Hours: '', night00To04Hours: '', sundayHours: '', holidayHours: '',
 };
 
 export type CalendarFormField =
   | 'timeZone' | 'operatingDayStartHour' | 'shiftsPerVehicleDay' | 'cancellationFee'
-  | 'marginSeconds' | 'marginPercent';
+  | 'marginSeconds' | 'marginPercent' | 'night23To00And04To06Hours' | 'night00To04Hours'
+  | 'sundayHours' | 'holidayHours';
 
 export type CalendarFormResult =
   | {
@@ -54,6 +61,7 @@ export type CalendarFormResult =
 
 const UP_TO_TWO_DIGITS = /^\d{1,2}$/;
 const UP_TO_THREE_DIGITS = /^\d{1,3}$/;
+const OPTIONAL_HOURS = /^\d{1,4}(?:[.,]\d{1,2})?$/;
 
 const wholeNumber = (text: string, pattern: RegExp = UP_TO_TWO_DIGITS): number | null =>
   (pattern.test(text.trim()) ? Number(text.trim()) : null);
@@ -71,9 +79,22 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
   if (marginSeconds === null) return { ok: false, field: 'marginSeconds' };
   const marginPercent = wholeNumber(form.marginPercent, UP_TO_THREE_DIGITS);
   if (marginPercent === null) return { ok: false, field: 'marginPercent' };
+  const optionalHours = (text: string): number | null => {
+    const trimmed = text.trim();
+    if (trimmed === '') return 0;
+    if (!OPTIONAL_HOURS.test(trimmed)) return null;
+    const value = Number(trimmed.replace(',', '.'));
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  };
+  const hourValues = [form.night23To00And04To06Hours, form.night00To04Hours, form.sundayHours, form.holidayHours].map(optionalHours);
+  if (hourValues.some(value => value === null)) return { ok: false, field: 'night23To00And04To06Hours' };
   const options = { repositioningMarginSeconds: marginSeconds, repositioningMarginPercent: marginPercent };
   const problem = marginProblem(options);
   if (problem) return { ok: false, field: problem === 'margin_seconds_invalid' ? 'marginSeconds' : 'marginPercent' };
+  const monthlyHourTargets: MonthlyHourTargets = {
+    night23To00And04To06: hourValues[0]!, night00To04: hourValues[1]!,
+    sunday: hourValues[2]!, holiday: hourValues[3]!,
+  };
   return {
     ok: true,
     shiftsPerVehicleDay: shifts,
@@ -83,6 +104,7 @@ export function parseCalendarForm(form: CalendarForm): CalendarFormResult {
       operatingDayStartHour: hour,
       cancellationFeeEnabled: form.cancellationFeeEnabled,
       cancellationFeeCents: cancellationFee,
+      ...(hasMonthlyHourTargets(monthlyHourTargets) ? { monthlyHourTargets } : {}),
     },
   };
 }

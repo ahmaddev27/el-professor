@@ -43,12 +43,16 @@ describe('real bridge exact control case', () => {
     const out = generateFullMonth(input);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const rides = out.result.month.rides.filter(r => r.status === 'completed');
+    const dayStart = Date.parse(`${day}T00:00:00+01:00`);
+    const dayEnd = Date.parse(`${day}T24:00:00+01:00`);
+    const rides = out.result.month.rides.filter(r => r.startMs !== null && r.startMs >= dayStart && r.startMs < dayEnd);
     const shifts = out.result.month.shifts.filter(s => s.operatingDay === day).sort((a, b) => a.startMs - b.startMs);
     const realStart = Date.parse(`${day}T05:11:00+01:00`);
     const realEnd = Date.parse(`${day}T05:22:00+01:00`);
     expect(shifts.some(s => s.endMs <= realStart)).toBe(true);
     expect(shifts.some(s => s.startMs >= realEnd)).toBe(true);
     expect(rides.every(r => r.startMs === null || r.endMs === null || r.endMs <= realStart || r.startMs >= realEnd)).toBe(true);
+    expect(shifts.every(s => s.vehicle.type === 'Mietwagen' && s.operatingDay === day)).toBe(true);
+    expect(Math.max(...shifts.map(s => s.plannedEndMs ?? s.endMs)) - Math.min(...shifts.map(s => s.startMs))).toBeLessThanOrEqual(4 * 60 * 60_000);
   });
 });
