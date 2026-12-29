@@ -378,10 +378,15 @@ function realWindowOf(
   const looked = new Set([...daySet, ...daysTouched(env, window)]);
   const trips = bookTripsOf(env, driverId);
   const dayOf = new Map(trips.map(t => [t.tripId, t.operatingDay] as const));
-  const blocks = realTripBlocks(trips).blocks.filter(b => b.driverId === driverId && b.tripIds.some(id => looked.has(dayOf.get(id) ?? '')));
+  const realBlocks = realTripBlocks(trips).blocks.filter(b => b.driverId === driverId && b.tripIds.some(id => looked.has(dayOf.get(id) ?? '')));
+  const simulatedBlocks = env.shifts
+    .filter(s => s.driver.id === driverId && looked.has(s.operatingDay))
+    .map(s => ({ startMs: s.startMs, endMs: s.plannedEndMs ?? s.endMs }));
+  const blocks = [...realBlocks.map(b => ({ startMs: b.startMs, endMs: b.endMs })), ...simulatedBlocks]
+    .sort((a, b) => a.startMs - b.startMs);
   return {
-    count: blocks.reduce((n, b) => n + b.tripIds.length, 0),
-    blocks: blocks.map(b => ({ startMs: b.startMs, endMs: b.endMs })).sort((a, b) => a.startMs - b.startMs),
+    count: realBlocks.reduce((n, b) => n + b.tripIds.length, 0),
+    blocks,
     stop,
     noteStartMs: window.startMs,
     noteEndMs: window.endMs,

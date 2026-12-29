@@ -318,6 +318,9 @@ export function realWindowCovered(w: RealWindow): boolean {
   const to = wholeMinute(w.noteEndMs);
   if (w.blocks.length === 0) return false;
   if (!w.stop) return w.blocks.some(b => b.startMs <= from && to <= b.endMs);
+  // For a control/accident window, a real ride inside the window is evidence
+  // that the driver's car was present there. It must not be reported as a gap.
+  if (w.blocks.some(b => b.startMs < to && b.endMs > from)) return true;
   return Math.min(...w.blocks.map(b => b.startMs)) <= from && Math.max(...w.blocks.map(b => b.endMs)) >= to;
 }
 

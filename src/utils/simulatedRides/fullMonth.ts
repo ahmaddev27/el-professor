@@ -24,6 +24,7 @@ import {
   type DriverDayPlan,
   type DriverMonthPlan,
   type DriverPlanConfig,
+  type RequiredDay,
 } from './driverMonthPlan';
 import { buildPeriod, dayInRange, dayRangeOfMonth, operatingDayIn, type DayRange, type PeriodDay } from './period';
 import type { BoundCarCause, NoteObligation } from './noteObligations';
@@ -1041,7 +1042,9 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
   const stopsOf = period.length > 0
     ? noteStops(notesInPeriod, input.vehicles, noteDayEnv.period, settings, typedNoteIds)
     : new Map<string, Map<string, NoteStop[]>>();
-  const requiredOf = period.length > 0 ? buildRequiredDays({ ...noteDayEnv, stops: stopsOf }) : new Map();
+  const requiredOf: Map<string, RequiredDay[]> = period.length > 0
+    ? buildRequiredDays({ ...noteDayEnv, stops: stopsOf })
+    : new Map<string, RequiredDay[]>();
   // Only a typed ride with both places located asks its day of the plan; one the locator could not place leaves its
   // day as it was (owner, 28.12.2026), and so does one an earlier pass could not place.
   const placeEnv = { ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}), ctx };
@@ -1049,8 +1052,17 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
   if (period.length > 0) {
     fixedRideRequiredDays(askingTyped, selection.embeddable.map(e => e.trip), settings, noteDayEnv.period, requiredOf);
   }
-  // The driver-days whose real trips are built into a duty are planned whole: no window cut, no blocked day.
-  const planDays = withoutDays(input.realTrips?.days ?? input.realTripDays, embeddableDays);
+  // A valid must-include note also opens a real-trip day. The real rides remain
+  // held by `planTrips` and still cut the usable window; the note only prevents
+  // the day from being discarded as "real trips, no simulated duty".
+  const noteDays = new Set<string>();
+  for (const [driverId, required] of requiredOf) {
+    for (const row of required) for (const day of row.days) noteDays.add(`${driverId}|${day}`);
+  }
+  // The driver-days whose real trips are built into a duty are planned whole;
+  // note days are opened as well, so the scheduler can complete the duty around
+  // the imported rides without changing those rides.
+  const planDays = withoutDays(input.realTrips?.days ?? input.realTripDays, new Set([...embeddableDays, ...noteDays]));
   const driverPlans = input.drivers.map(d => planDriverMonth(planConfigOf(d), {
     ...(stopsOf.has(d.id) ? { stopSpans: stopsOf.get(d.id) } : {}),
     seed: input.seed,
@@ -1263,10 +1275,17 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
       // The times his notes name today: any vehicle for a note with no car, the bound car for one that names it.
       // A time on a car he is not bound to (two notes naming different cars) is the conflict row's, not a target.
       const anchors = (anchorsOf.get(driver.id)?.get(day.day) ?? []).filter(a => a.carId === null || a.carId === binding?.carId);
+      const requiredWindows = (requiredOf.get(driver.id) ?? [])
+        .filter(r => r.days.includes(day.day) && r.fromMs !== null && r.toMs !== null)
+        .map(r => ({ start: r.fromMs as number, end: r.toMs as number }));
       const realBridge = (input.realTrips?.trips ?? [])
         .filter(t => t.driverId === driver.id && t.operatingDay === day.day && t.plate !== null && t.startMs !== null && t.endMs !== null)
         .map(t => ({ start: t.startMs as number, end: t.endMs as number, plate: t.plate as string }))
-        .find(real => anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at));
+        .find(real => {
+          const named = anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at);
+          const required = requiredWindows.some(w => real.start < w.end && real.end > w.start);
+          return (named || required) && (!binding || plateKey(real.plate) === plateKey(binding.plate));
+        });
       const noDuty = (cause: CapacityReason): void => {
         // A real ride already accounts for this driver's day. A refusal caused
         // by the real ride's rest window must not be reported as if the bound
@@ -2161,6 +2180,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
         const run = runShift(ctx, {
           vehicle, startMs: from, plannedEndMs: until, operatingDay: day.day,
           rideAtMs: anchors.filter(a => from <= a && a <= until),
+          stops: args.stops ?? [],
         }, { shiftId: id, vehicle, driver });
         if (!run) return null;
         return {
