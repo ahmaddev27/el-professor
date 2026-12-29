@@ -723,14 +723,14 @@ const UBER_ORG_UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 export type ReportNameBasis = 'uber' | 'org_uuid_missing' | 'not_validated';
 
 /**
- * Why the report carries the name it does. Uber's name needs both a uuid of the
- * stored shape and a month that passed every mandatory check; a missing id is
- * named first because the operator can fix it and the verdict is the month's.
+ * Why the report carries the name it does. When the company's Uber organisation
+ * uuid is known, the Fahrtenbuch keeps Uber's filename even if the month still
+ * carries a verification warning; the warning remains in the workbook itself.
  */
-export function reportNameBasis(verification: MonthVerification, naming?: ReportNaming | null): ReportNameBasis {
+export function reportNameBasis(_verification: MonthVerification, naming?: ReportNaming | null): ReportNameBasis {
   const uuid = naming?.uberOrgUuid ?? null;
   if (uuid === null || !UBER_ORG_UUID_SHAPE.test(uuid)) return 'org_uuid_missing';
-  return verification.verdict === 'VALIDATED_FOR_EXPORT' ? 'uber' : 'not_validated';
+  return 'uber';
 }
 
 /**

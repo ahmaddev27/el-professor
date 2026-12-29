@@ -16,6 +16,18 @@ describe('parseCalendarForm', () => {
     });
   });
 
+  it('keeps optional premium targets absent when all fields are blank', () => {
+    const result = parseCalendarForm(form());
+    expect(result.ok && result.settings.monthlyHourTargets).toBeUndefined();
+  });
+
+  it('parses decimal premium targets only when the operator opts in', () => {
+    const result = parseCalendarForm({ ...form(), night23To00And04To06Hours: '12,5', holidayHours: '2' });
+    expect(result.ok && result.settings.monthlyHourTargets).toEqual({
+      night23To00And04To06: 12.5, night00To04: 0, sunday: 0, holiday: 2,
+    });
+  });
+
   it('reads the safety margin, and refuses one out of range', () => {
     expect(parseCalendarForm(form({ marginSeconds: '0', marginPercent: '0' })))
       .toMatchObject({ ok: true, options: { repositioningMarginSeconds: 0, repositioningMarginPercent: 0 } });
