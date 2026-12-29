@@ -46,9 +46,9 @@ describe('reportNameBasis', () => {
     expect(reportNameBasis(verdictOf('NOT_VALIDATED'), { uberOrgUuid: null })).toBe('org_uuid_missing');
   });
 
-  it('is not_validated for a known uuid and any other verdict', () => {
-    expect(reportNameBasis(verdictOf('VERIFICATION_INCOMPLETE'), { uberOrgUuid: UUID })).toBe('not_validated');
-    expect(reportNameBasis(verdictOf('NOT_VALIDATED'), { uberOrgUuid: UUID })).toBe('not_validated');
+  it('uses Uber\'s name for a known uuid and any verdict', () => {
+    expect(reportNameBasis(verdictOf('VERIFICATION_INCOMPLETE'), { uberOrgUuid: UUID })).toBe('uber');
+    expect(reportNameBasis(verdictOf('NOT_VALIDATED'), { uberOrgUuid: UUID })).toBe('uber');
   });
 
   it('treats an upper-case or malformed uuid as missing', () => {
@@ -83,11 +83,11 @@ describe('the report built with a naming', () => {
     expect(buildMonthReport(r, VALID, { uberOrgUuid: UUID }).payload).toEqual(plain.payload);
   });
 
-  it('keeps the old name for an incomplete verification even with a uuid', async () => {
+  it('uses Uber\'s name for an incomplete verification when the uuid is known', async () => {
     const r = await month(2026, 11);
     const v = { ...verdictOf('VERIFICATION_INCOMPLETE'), routing: 'estimate' as const };
     expect(buildMonthReport(r, v, { uberOrgUuid: UUID }).fileName)
-      .toBe('SIMULIERT_Monatsbericht_2026-11_4711_VERIFICATION_INCOMPLETE_ESTIMATE_ONLY.xlsx');
+      .toBe(`2026-11-01_2026-11-30_Fahrtenbuch_${UUID}.xlsx`);
   });
 
   it('keeps the old name for an upper-case and for a malformed uuid', async () => {

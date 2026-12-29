@@ -2,6 +2,7 @@ import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import { classifyTimestampCell, formatWall, parseDate, parseTime } from '../fahrtenbuchImportParser';
 import { bookRealTrips } from './realTrips';
 import { FAHRTENBUCH_NO_VALUE, STATUS_WORD, dayOfRide } from './bookLeaf';
+import { SIMULATED_LABEL_VALUE } from './marker';
 import type { Cell, Row } from './monthWorkbook';
 import type { RealTrip } from './realTrips';
 import { reideyRowInUberWords } from './reideyRowWords';
@@ -122,7 +123,7 @@ export function embeddedBookRow(t: RealTrip, e: EmbeddingOf): Row {
   };
   if (!hasStoredKilometres(t)) own.Kilometer = e.trip.routeKm ?? FAHRTENBUCH_NO_VALUE;
   const row = realBookRow(t);
-  return FAHRTENBUCH_ORIGINAL_COLUMNS.map((column, i): Cell => (column in own ? own[column] : row[i])).concat(REAL_BOOK_LABEL);
+  return FAHRTENBUCH_ORIGINAL_COLUMNS.map((column, i): Cell => (column in own ? own[column] : row[i])).concat(SIMULATED_LABEL_VALUE);
 }
 
 interface Keyed { day: string; at: number }
