@@ -1231,7 +1231,7 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
     // month it was.
     // A day holding his real rides is not a failure to plan: his rides stand in the book (the owner's case).
     const hasRealTripsOn = (driverId: string, date: string): boolean =>
-      planByDriver.get(driverId)?.days.find(d => d.date === date)?.status === 'real_trips';
+      (input.realTrips?.trips ?? []).some(t => t.driverId === driverId && t.operatingDay === date && !t.canceled);
     const boundOf = (driverId: string): VehicleBinding | undefined => binds.bindings.get(driverId)?.get(day.day);
     if (planned.some(p => boundOf(p.driver.id))) {
       const bound = planned.filter(p => boundOf(p.driver.id));
@@ -1268,6 +1268,10 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
         .map(t => ({ start: t.startMs as number, end: t.endMs as number, plate: t.plate as string }))
         .find(real => anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at));
       const noDuty = (cause: CapacityReason): void => {
+        // A real ride already accounts for this driver's day. A refusal caused
+        // by the real ride's rest window must not be reported as if the bound
+        // note or its clock had failed; the imported ride is the evidence.
+        if (hasRealTripsOn(driver.id, day.day)) return;
         if (binding) bindingReviews.push({ kind: 'vehicle_bound_no_duty', driverId: driver.id, day: day.day, binding, cause });
         for (const anchor of anchors) {
           if (anchor.carId === null) timeReviews.push({ driverId: driver.id, day: day.day, anchor, window: null, cause });
