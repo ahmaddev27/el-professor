@@ -171,7 +171,7 @@ describe('the real Fahrtenbuch import refuses the file', () => {
 });
 
 const PIN: Record<string, [number, string]> = {
-  'A Fahrten': [347, 'c745e0999f9c32c7c0e86cc3ebd31d05c147a7fdfb553ed99e1084a290bcdab1'],
+  'A Fahrten': [347, 'bb3c9270435d694803a84c2922f454f0349ae90b0509bfd8a57cb18d9c1c8fa1'],
   'B Monatsuebersicht': [33, 'c0029de312fa6c29a7d37520e7a54f6f35d5465b5bed49cf1c130119c39fc46a'],
   'C Summe je Fahrer': [5, 'f48c2d5126daf3cc3122500ba9ffe40e1857945895be2d3d93caf95fff40faf5'],
   'D Summe je Fahrzeug': [4, '03aaf858baad7e437dfabb5c19a93478c7271c4a1a93ccc928d18bf0cb65bd58'],

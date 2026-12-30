@@ -1,5 +1,5 @@
 import type { Rng } from './rng';
-import { PICKUP_HANDLING_SECONDS, interpolate } from './geo';
+import { haversineKm, PICKUP_HANDLING_SECONDS, interpolate } from './geo';
 import { byDistance } from './nearestFirst';
 import { isUniqueWallTime, localHour } from './time';
 import { emptyDriveSeconds, isPreferredLeg, pickupDriveSeconds, type MarginOptions } from './repositioning';
@@ -507,16 +507,17 @@ function uniqueTransmit(ctx: Context, ms: number): number {
 
 export type OrderTimes = Pick<SimRide, 'orderReceivedMs' | 'orderTransmittedMs' | 'plannedPickupMs' | 'prebooked'>;
 
-export function orderTimes(ctx: Context, transmitMs: number, startMs: number): OrderTimes {
+export function orderTimes(ctx: Context, transmitMs: number, startMs: number, orderPosition: GeoPoint, pickup: GeoPoint): OrderTimes {
   const orderTransmittedMs = uniqueTransmit(ctx, transmitMs);
-  const prebooked = ctx.rng.chance(ctx.opts.prebookedShare);
+  const nearby = haversineKm(orderPosition, pickup) <= MAX_PREBOOKED_APPROACH_KM;
+  const prebooked = nearby && ctx.rng.chance(ctx.opts.prebookedShare);
   if (!prebooked) {
-    return { orderTransmittedMs, orderReceivedMs: Math.floor(orderTransmittedMs / 1000) * 1000, plannedPickupMs: null, prebooked };
+    return { orderTransmittedMs, orderReceivedMs: orderTransmittedMs - 1, plannedPickupMs: null, prebooked };
   }
   const aheadMs = ctx.rng.int(3 * 3600, 30 * 3600) * 1000;
   return {
     orderTransmittedMs,
-    orderReceivedMs: Math.floor((orderTransmittedMs - aheadMs) / 1000) * 1000,
+    orderReceivedMs: orderTransmittedMs - aheadMs - 1,
     plannedPickupMs: Math.ceil(startMs / 300_000) * 300_000,
     prebooked,
   };
@@ -531,7 +532,7 @@ function cancelledRide(ctx: Context, owner: ShiftOwner, at: number, position: Ge
   return {
     ...owner,
     status: 'cancelled',
-    orderReceivedMs: Math.floor(orderTransmittedMs / 1000) * 1000,
+    orderReceivedMs: orderTransmittedMs - 1,
     orderTransmittedMs,
     plannedPickupMs: null,
     startMs: null,
@@ -587,6 +588,15 @@ const STOP_CHOICES = 6;
 /** Room kept for the 0 to 40 s of hand-over jitter, so the last ride still gets its full minimum budget. */
 const JITTER_MARGIN_MS = 41_000;
 
+/** A booking is only credible when the car is already nearby. */
+export const MAX_PREBOOKED_APPROACH_KM = 20;
+
+/** Uber timestamps normally carry a real millisecond remainder; zero is rare. */
+function timestampMillis(ctx: Context): number {
+  const value = ctx.rng.int(0, 999);
+  return value === 0 ? 1 : value;
+}
+
 /** Where the car stands, when the order arrives, and when the passenger gets in. */
 interface Approach { orderPos: GeoPoint; transmitMs: number; pickup: PoolAddress; startMs: number; stop?: PoolAddress }
 
@@ -605,7 +615,7 @@ function firstApproach(ctx: Context, plan: PlannedShift, targetMs?: number): App
   const room = Math.max(0, Math.floor((plan.plannedEndMs - plan.startMs - JITTER_MARGIN_MS) / 1000 - drive - MIN_RIDE_BUDGET_SECONDS));
   const wait = clampSeconds(logNormal(ctx.rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
   const leadIn = targetMs === undefined ? Math.min(wait, room) : Math.min(wait, room, untilTarget(targetMs, plan.startMs, drive));
-  const transmitMs = plan.startMs + leadIn * 1000 + ctx.rng.int(0, 999);
+  const transmitMs = plan.startMs + leadIn * 1000 + timestampMillis(ctx);
   // Measured from the order, rounded up to the second, like approachAfterRide.
   const fromOrder = Math.ceil((transmitMs + drive * 1000) / 1000) * 1000;
   return { orderPos: ctx.base, transmitMs, pickup: chosen.pickup, startMs: fromOrder + ctx.rng.int(0, 40) * 1000 };
@@ -627,7 +637,7 @@ function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number,
   // wrote `25.441.665771484375` for it. Rounded here, where the value is made,
   // rather than only where it is printed — the printer is the second wall.
   const early = Math.round(logNormal(rng, EARLY_MEDIAN_SECONDS, EARLY_SIGMA) * 1000);
-  const transmitMs = Math.max(prev.startMs + 60_000, prev.endMs - early) + rng.int(0, 999);
+  const transmitMs = Math.max(prev.startMs + 60_000, prev.endMs - early) + timestampMillis(ctx);
   return { orderPos: positionDuring(prev, transmitMs), transmitMs, pickup, startMs: prev.endMs + (drive + slack) * 1000 };
 }
 
@@ -652,7 +662,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, 
     if (earliestStart + JITTER_MARGIN_MS > latestStartMs) return null;
     const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
     const waitMs = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
-    const transmitMs = prev.endMs + waitMs + rng.int(0, 999);
+    const transmitMs = prev.endMs + waitMs + timestampMillis(ctx);
     return { orderPos: prev.dropoff, transmitMs, pickup: forcedPickup, startMs: Math.max(earliestStart + waitMs, transmitMs) };
   }
   const travel = travelOf(ctx);
@@ -677,7 +687,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, 
   const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
   const fitted = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
   const waitMs = targetMs === undefined ? fitted : Math.min(fitted, untilTarget(targetMs, earliestStart, 0) * 1000);
-  const transmitMs = prev.endMs + legOne * 1000 + waitMs + rng.int(0, 999);
+  const transmitMs = prev.endMs + legOne * 1000 + waitMs + timestampMillis(ctx);
   // The drive to the Abholort starts when the order comes, so it is measured
   // from the transmission, whose sub-second jitter would otherwise eat into it.
   // Rounded up to the second: a ride's start is printed to the second, and a
@@ -845,7 +855,7 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
     rides.push({
       ...owner,
       status: 'completed',
-      ...orderTimes(ctx, transmitMs, startMs),
+      ...orderTimes(ctx, transmitMs, startMs, orderPos, pickup),
       startMs,
       endMs,
       vehiclePosition: plan.rideLocations?.find(x => startMs <= x.at && x.at <= endMs)?.location ?? orderPos,
