@@ -803,7 +803,7 @@ function bookRow(ride: SimRide, s: SimulationTenantSettings): Row {
     formatStamp(ride.orderReceivedMs, true), formatStamp(ride.orderTransmittedMs, true),
     stampOrNoValue(ride.plannedPickupMs, true), formatStamp(ride.orderTransmittedMs, false).slice(0, 10),
     STATUS_WORD[ride.status], ride.note ? '' : positionText(ride.vehiclePosition),
-    stampOrNoValue(ride.startMs), stampOrNoValue(ride.endMs), ride.vehicle.plate,
+    stampOrNoValue(ride.startMs, true), stampOrNoValue(ride.endMs, true), ride.vehicle.plate,
     ride.vehicle.type || FAHRTENBUCH_NO_VALUE, ride.driver.name,
     done ? ride.fare : euro(fee ?? 0), done ? ride.tip : 0, done ? ride.km : 0,
     BOOK_PAYMENT_WORD[ride.payment], ride.pickup.label, done ? ride.dropoff.label : FAHRTENBUCH_NO_VALUE,
