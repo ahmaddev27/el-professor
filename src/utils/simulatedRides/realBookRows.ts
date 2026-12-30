@@ -60,6 +60,7 @@ function storedCell(column: string, value: unknown): Cell {
 
 const msOrNothing = (ms: number | null, millis: boolean): Cell => (ms === null ? FAHRTENBUCH_NO_VALUE : formatStamp(ms, millis));
 const centsOrNothing = (cents: number | null): Cell => (cents === null ? FAHRTENBUCH_NO_VALUE : cents / 100);
+const wholeEuroCentsOrNothing = (cents: number | null): Cell => (cents === null ? FAHRTENBUCH_NO_VALUE : Math.round(cents / 100));
 const textOrNothing = (text: string | null): Cell => (text === null || text.trim() === '' ? FAHRTENBUCH_NO_VALUE : text);
 
 function typedStatus(t: RealTrip): Cell {
@@ -73,8 +74,8 @@ function typedCells(t: RealTrip): Record<string, Cell> {
     'Uhrzeit der Auftragsuebermittlung': msOrNothing(t.orderTransmittedMs, true),
     [DATE_COLUMN]: textOrNothing(t.tripDate),
     Fahrtstatus: typedStatus(t),
-    'Uhrzeit des Fahrtbeginns': t.startMs !== null ? msOrNothing(t.startMs, false) : textOrNothing(t.startTime),
-    'Uhrzeit des Fahrtendes': t.endMs !== null ? msOrNothing(t.endMs, false) : textOrNothing(t.endTime),
+    'Uhrzeit des Fahrtbeginns': t.startMs !== null ? msOrNothing(t.startMs, true) : textOrNothing(t.startTime),
+    'Uhrzeit des Fahrtendes': t.endMs !== null ? msOrNothing(t.endMs, true) : textOrNothing(t.endTime),
     Kennzeichen: textOrNothing(t.plate),
     Fahrername: textOrNothing(t.driverName),
     Fahrpreis: centsOrNothing(t.fareStoredCents),
@@ -115,8 +116,10 @@ export function embeddingsByTripId(shifts: readonly SimShift[]): Map<string, Emb
 export function embeddedBookRow(t: RealTrip, e: EmbeddingOf): Row {
   const own: Record<string, Cell> = {
     Fahrtstatus: STATUS_WORD.completed,
-    'Uhrzeit des Fahrtbeginns': formatStamp(e.trip.startMs, false),
-    'Uhrzeit des Fahrtendes': formatStamp(e.trip.endMs, false),
+    'Uhrzeit des Fahrtbeginns': formatStamp(e.trip.startMs, true),
+    'Uhrzeit des Fahrtendes': formatStamp(e.trip.endMs, true),
+    Trinkgeld: wholeEuroCentsOrNothing(t.tipStoredCents),
+    'Vorreservierte Fahrt': 'Nein',
     Kennzeichen: e.shift.vehicle.plate,
     Fahrzeugtyp: e.shift.vehicle.type || FAHRTENBUCH_NO_VALUE,
     Fahrername: e.shift.driver.name,
