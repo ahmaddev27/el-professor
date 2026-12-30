@@ -60,6 +60,7 @@ function storedCell(column: string, value: unknown): Cell {
 
 const msOrNothing = (ms: number | null, millis: boolean): Cell => (ms === null ? FAHRTENBUCH_NO_VALUE : formatStamp(ms, millis));
 const centsOrNothing = (cents: number | null): Cell => (cents === null ? FAHRTENBUCH_NO_VALUE : cents / 100);
+const wholeEuroCentsOrNothing = (cents: number | null): Cell => (cents === null ? FAHRTENBUCH_NO_VALUE : Math.round(cents / 100));
 const textOrNothing = (text: string | null): Cell => (text === null || text.trim() === '' ? FAHRTENBUCH_NO_VALUE : text);
 
 function typedStatus(t: RealTrip): Cell {
@@ -73,8 +74,8 @@ function typedCells(t: RealTrip): Record<string, Cell> {
     'Uhrzeit der Auftragsuebermittlung': msOrNothing(t.orderTransmittedMs, true),
     [DATE_COLUMN]: textOrNothing(t.tripDate),
     Fahrtstatus: typedStatus(t),
-    'Uhrzeit des Fahrtbeginns': t.startMs !== null ? msOrNothing(t.startMs, false) : textOrNothing(t.startTime),
-    'Uhrzeit des Fahrtendes': t.endMs !== null ? msOrNothing(t.endMs, false) : textOrNothing(t.endTime),
+    'Uhrzeit des Fahrtbeginns': t.startMs !== null ? msOrNothing(t.startMs, true) : textOrNothing(t.startTime),
+    'Uhrzeit des Fahrtendes': t.endMs !== null ? msOrNothing(t.endMs, true) : textOrNothing(t.endTime),
     Kennzeichen: textOrNothing(t.plate),
     Fahrername: textOrNothing(t.driverName),
     Fahrpreis: centsOrNothing(t.fareStoredCents),
@@ -112,18 +113,31 @@ export function embeddingsByTripId(shifts: readonly SimShift[]): Map<string, Emb
  * when the stored one is EMPTY (the routed kilometres, or the null marker without a route; a stored value, 0
  * included, stays). Fare, tip, payment, addresses, order times, position and prebooking are as stored.
  */
+function storedKilometres(t: RealTrip): number | null {
+  const value = t.raw?.Kilometer;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value.replace(',', '.'));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/** Render the embedded source ride with the exact same row shape as generated rides. */
 export function embeddedBookRow(t: RealTrip, e: EmbeddingOf): Row {
-  const own: Record<string, Cell> = {
-    Fahrtstatus: STATUS_WORD.completed,
-    'Uhrzeit des Fahrtbeginns': formatStamp(e.trip.startMs, false),
-    'Uhrzeit des Fahrtendes': formatStamp(e.trip.endMs, false),
-    Kennzeichen: e.shift.vehicle.plate,
-    Fahrzeugtyp: e.shift.vehicle.type || FAHRTENBUCH_NO_VALUE,
-    Fahrername: e.shift.driver.name,
-  };
-  if (!hasStoredKilometres(t)) own.Kilometer = e.trip.routeKm ?? FAHRTENBUCH_NO_VALUE;
-  const row = realBookRow(t);
-  return FAHRTENBUCH_ORIGINAL_COLUMNS.map((column, i): Cell => (column in own ? own[column] : row[i])).concat(SIMULATED_LABEL_VALUE);
+  const start = e.trip.startMs;
+  const transmitted = t.orderTransmittedMs ?? start - 60_000;
+  const received = transmitted - 60_000;
+  const kilometres = hasStoredKilometres(t) ? storedKilometres(t) : e.trip.routeKm;
+  const payment = (t.cashCents ?? 0) > 0 ? 'Bar' : 'App';
+  return [
+    formatStamp(received, true), formatStamp(transmitted, true), formatStamp(start, true), formatStamp(start, false).slice(0, 10),
+    typedStatus(t), `${e.trip.pickup.lat.toFixed(6)} ${e.trip.pickup.lon.toFixed(6)}`,
+    formatStamp(start, true), formatStamp(e.trip.endMs, true), e.shift.vehicle.plate,
+    e.shift.vehicle.type || FAHRTENBUCH_NO_VALUE, e.shift.driver.name,
+    centsOrNothing(t.fareStoredCents), wholeEuroCentsOrNothing(t.tipStoredCents), kilometres ?? FAHRTENBUCH_NO_VALUE,
+    payment, e.trip.pickup.label, e.trip.dropoff.label, 'Nein', SIMULATED_LABEL_VALUE,
+  ];
 }
 
 interface Keyed { day: string; at: number }
