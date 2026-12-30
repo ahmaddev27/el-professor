@@ -76,12 +76,13 @@ describe('an embedded real trip in the book', () => {
     expect(col(row, 'Fahrtstatus')).toBe('abgeschlossen');
     expect(col(row, 'Fahrpreis')).toBe(77.77);
     expect(col(row, 'Trinkgeld')).toBe(3);
-    expect(col(row, 'Zahlungsart')).toBe('Bar');
+    expect(col(row, 'Zahlungsart')).toBe('App');
     expect(col(row, 'Abholort')).toBe('Testweg 2, 40210 Demostadt');
     expect(col(row, 'Zielort')).toBe('Testweg 9, 40210 Demostadt');
     expect(col(row, 'Vorreservierte Fahrt')).toBe('Nein');
-    expect(col(row, 'Standort des Fahrzeugs bei Auftragsuebermittlung')).toBe('51.101000 7.002000');
+    expect(col(row, 'Standort des Fahrzeugs bei Auftragsuebermittlung')).toBe('51.100000 7.000000');
     expect(col(row, 'Uhrzeit der Auftragsuebermittlung')).toBe('2026-10-12 10:05:00.250');
+    expect(col(row, 'Datum/Uhrzeit Auftragseingang')).toBe('2026-10-12 10:04:00.250');
   });
 
   it('writes the routed kilometres into an empty Kilometer cell only; a stored value, 0 included, stays', async () => {
