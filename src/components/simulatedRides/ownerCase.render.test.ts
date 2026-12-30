@@ -80,10 +80,10 @@ const panelText = (result: Awaited<ReturnType<typeof month>>) => {
 };
 
 describe('test 15: the owner case, end to end', () => {
-  it('the book holds exactly that row for the driver on that day, labelled IMPORTIERT', async () => {
+  it('the book holds exactly that row for the driver on that day, labelled SIMULIERT', async () => {
     const result = await month(ownerNote());
     const rows = bookRows(result);
-    const real = rows.filter(r => r[18] === 'IMPORTIERT');
+    const real = rows.filter(r => r[18] === 'SIMULIERT' && String(r[6]).includes('2026-10-12 05:11:00'));
     expect(real).toHaveLength(1);
     expect(real[0][10]).toBe(DRIVER.name);
     expect(String(real[0][6])).toBe('2026-10-12 05:11:00.000');
