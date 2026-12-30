@@ -96,6 +96,29 @@ export function realBookRow(t: RealTrip): Row {
   return [...cells, REAL_BOOK_LABEL];
 }
 
+/** A source ride as it appears in the simulated book when it has no embedding shift. */
+export function simulatedRealBookRow(t: RealTrip): Row {
+  const start = t.startMs;
+  const transmitted = t.orderTransmittedMs ?? (start === null ? 0 : start - 60_000);
+  const received = transmitted - 60_000;
+  const rawPosition = t.raw?.['Standort des Fahrzeugs bei Auftragsuebermittlung'];
+  const position = typeof rawPosition === 'string' && rawPosition.trim() !== '' ? rawPosition : FAHRTENBUCH_NO_VALUE;
+  const kilometres = hasStoredKilometres(t) ? storedKilometres(t) : null;
+  const payment = (t.cashCents ?? 0) > 0 ? 'Bar' : 'App';
+  return [
+    start === null ? textOrNothing(t.tripDate) : formatStamp(received, true),
+    formatStamp(transmitted, true),
+    start === null ? FAHRTENBUCH_NO_VALUE : formatStamp(start, true),
+    start === null ? textOrNothing(t.tripDate) : formatStamp(start, false).slice(0, 10),
+    typedStatus(t), position,
+    start === null ? textOrNothing(t.startTime) : formatStamp(start, true),
+    t.endMs === null ? textOrNothing(t.endTime) : formatStamp(t.endMs, true),
+    textOrNothing(t.plate), t.carType || FAHRTENBUCH_NO_VALUE, textOrNothing(t.driverName),
+    centsOrNothing(t.fareStoredCents), wholeEuroCentsOrNothing(t.tipStoredCents), kilometres ?? FAHRTENBUCH_NO_VALUE,
+    payment, textOrNothing(t.pickup), textOrNothing(t.destination), 'Nein', SIMULATED_LABEL_VALUE,
+  ];
+}
+
 /** The shift that carries a real trip, with the embedded trip's own data. */
 export interface EmbeddingOf { shift: SimShift; trip: EmbeddedTrip }
 
@@ -156,7 +179,7 @@ export function mergeBookRows(
   const real = bookRealTrips(result)
     .map(t => {
       const e = embedded.get(t.tripId);
-      return { day: t.operatingDay, at: e?.trip.startMs ?? t.startMs ?? Infinity, id: t.tripId, row: e ? embeddedBookRow(t, e) : realBookRow(t) };
+      return { day: t.operatingDay, at: e?.trip.startMs ?? t.startMs ?? Infinity, id: t.tripId, row: e ? embeddedBookRow(t, e) : simulatedRealBookRow(t) };
     })
     .sort((a, b) => a.day.localeCompare(b.day) || a.at - b.at || a.id.localeCompare(b.id));
   const out: Row[] = [];

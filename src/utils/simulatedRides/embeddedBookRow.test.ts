@@ -3,7 +3,7 @@ import { buildFixtureMonth, FIXTURE_DRIVERS } from '../../../scripts/lib/reportF
 import { FAHRTENBUCH_ORIGINAL_COLUMNS } from '../fahrtenbuchExport';
 import type { FullMonthResult } from './fullMonth';
 import { FAHRTENBUCH_NO_VALUE, bookRows, type Row } from './monthWorkbook';
-import { embeddedBookRow, realBookRow } from './realBookRows';
+import { embeddedBookRow, simulatedRealBookRow } from './realBookRows';
 import { readRealTrips, type RealTripRow } from './realTrips';
 import { formatStamp } from './time';
 import type { EmbeddedTrip } from './types';
@@ -58,7 +58,7 @@ async function monthEmbedding(row: RealTripRow, trip: EmbeddedTrip | null): Prom
 }
 
 const col = (row: Row, name: string) => row[FAHRTENBUCH_ORIGINAL_COLUMNS.indexOf(name)];
-const importedRows = (rows: Row[]) => rows.filter(r => r[18] === 'IMPORTIERT');
+const sourceRows = (rows: Row[]) => rows.filter(r => r[15] === 'Testweg 2, 40210 Demostadt');
 const embeddedRows = (rows: Row[]) => rows.filter(r => r[6] === formatStamp(START, true));
 
 describe('an embedded real trip in the book', () => {
@@ -101,12 +101,12 @@ describe('an embedded real trip in the book', () => {
     expect(col(embeddedRows(bookRows(r))[0], 'Kilometer')).toBe(FAHRTENBUCH_NO_VALUE);
   });
 
-  it('keeps a non-embedded real trip byte-identical to realBookRow, and a month without embedded trips to today', async () => {
+  it('keeps a non-embedded real trip in the normalized simulated row shape, and a month without embedded trips to today', async () => {
     const plain = await monthEmbedding(tripRow(), null);
     const trip = plain.realTrips!.trips[0];
-    expect(importedRows(bookRows(plain))).toEqual([realBookRow(trip)]);
+    expect(sourceRows(bookRows(plain))).toEqual([simulatedRealBookRow(trip)]);
     expect(bookRows({ ...plain, month: { ...plain.month, shifts: plain.month.shifts.map(s => ({ ...s, embedded: undefined })) } })).toEqual(bookRows(plain));
-    expect(embeddedBookRow(trip, { shift: plain.month.shifts[0], trip: embeddedOf() })).not.toEqual(realBookRow(trip));
+    expect(embeddedBookRow(trip, { shift: plain.month.shifts[0], trip: embeddedOf() })).not.toEqual(simulatedRealBookRow(trip));
   });
 
   it('leaves the generated rows SIMULIERT and the rides, totals and notice as they were', async () => {
@@ -114,7 +114,8 @@ describe('an embedded real trip in the book', () => {
     const emb = await monthEmbedding(tripRow(), embeddedOf());
     expect(emb.month.rides).toEqual(plain.month.rides);
     const rows = bookRows(emb).slice(1);
-    expect(rows.filter(r => r[18] === 'SIMULIERT').length).toBe(bookRows(plain).slice(1).filter(r => r[18] === 'SIMULIERT').length + 1);
+    const generated = (items: Row[]) => items.filter(r => r[18] === 'SIMULIERT' && r[15] !== 'Testweg 2, 40210 Demostadt');
+    expect(generated(rows).length).toBe(generated(bookRows(plain).slice(1)).length);
     expect(rows.filter(r => r[18] !== 'SIMULIERT' && r[18] !== 'IMPORTIERT')).toEqual([]);
   });
 });

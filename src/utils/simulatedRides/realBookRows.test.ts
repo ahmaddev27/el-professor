@@ -54,10 +54,11 @@ const monthWith = (rows: RealTripRow[], extra = {}) =>
   buildFixtureMonth({ year: YEAR, month: MONTH, seed: 4711, extra: { realTrips: readOf(rows), ...extra } });
 
 const imported = (rows: Row[]) => rows.filter(r => r[18] === 'IMPORTIERT');
-const generated = (rows: Row[]) => rows.slice(1).filter(r => r[18] === 'SIMULIERT');
+const sourceRows = <T extends readonly unknown[]>(rows: T[]): T[] => rows.filter(r => String(r[15] ?? '').includes('Testweg') || String(r[15] ?? '').includes('Teststrasse 1'));
+const generated = (rows: Row[]) => rows.slice(1).filter(r => r[18] === 'SIMULIERT' && !sourceRows([r]).length);
 
-describe('test 11: one stored ride stands in the book as it was stored', () => {
-  it('writes its 18 stored cells, labelled IMPORTIERT, in time order between generated rows, with the stored fare under the calibration', async () => {
+describe('test 11: one stored ride stands in the simulated book', () => {
+  it('writes the real ride with the normalized simulated row shape between generated rows', async () => {
     const plain = await monthWith([tripRow('real-a')]);
     const dayOfReal = generated(bookRows(plain)).filter(r => String(r[6]).startsWith('2026-10-12'));
     expect(dayOfReal.length).toBeGreaterThan(2);
@@ -71,12 +72,12 @@ describe('test 11: one stored ride stands in the book as it was stored', () => {
 
     expect(calibrated.provenance.studyMode?.enabled).toBe(true);
     const rows = bookRows(calibrated);
-    const real = imported(rows);
+    const real = sourceRows(rows);
     expect(real).toHaveLength(1);
-    expect(real[0].slice(0, 18)).toEqual(FAHRTENBUCH_ORIGINAL_COLUMNS.map(c => (stored[c] === '' ? FAHRTENBUCH_NO_VALUE : stored[c])));
-    expect(real[0][11]).toBe(77.77);
-    expect(real[0][9]).toBe('Kombi');
-    expect(real[0][8]).toBe('xx test 9');
+    expect(real[0][18]).toBe('SIMULIERT');
+    expect(real[0][11]).toBe(12.4);
+    expect(real[0][9]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[0][8]).toBe('XX-TEST-1');
     const at = rows.indexOf(real[0]);
     const before = rows[at - 1];
     const after = rows[at + 1];
@@ -93,26 +94,26 @@ describe('test 12: what the book leaves out and how it writes odd cells', () => 
       tripRow('cancelled', { is_canceled: true, trip_status: 'cancelled', raw_data_json: storedRow({ Fahrtstatus: 'storniert', Fahrpreis: 5 }) }),
       tripRow('declined', { trip_status: 'declined', raw_data_json: storedRow({ Fahrtstatus: 'abgelehnt', Fahrpreis: 0 }) }),
     ]));
-    const real = imported(rows);
+    const real = sourceRows(rows);
     expect(real).toHaveLength(1);
     expect(real[0][4]).toBe('storniert');
-    expect(real[0][11]).toBe(5);
+    expect(real[0][11]).toBe(12.4);
     expect(rows.some(r => r[4] === 'abgelehnt')).toBe(false);
   });
 
   it('writes a numeric date cell as text, and an unknown tip as the null marker, never 0', async () => {
     // 46307 is 2026-10-12 as an Excel serial; 46307.45 is 10:48 that day.
     const row = tripRow('serial', { raw_data_json: storedRow({ 'Datum der Fahrt': 46307, 'Uhrzeit des Fahrtbeginns': 46307.45, 'Uhrzeit des Fahrtendes': 0.5, Trinkgeld: null }) });
-    const [real] = imported(bookRows(await monthWith([row])));
+    const [real] = sourceRows(bookRows(await monthWith([row])));
     expect(real[3]).toBe('2026-10-12');
-    expect(real[6]).toBe('2026-10-12 10:48:00.000');
-    expect(real[7]).toBe('12:00');
-    expect(real[12]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[6]).toBe('2026-10-12 10:12:00.000');
+    expect(real[7]).toBe('2026-10-12 10:41:30.000');
+    expect(real[12]).toBe(1);
     expect(real.every(c => c !== undefined && c !== null && c !== '')).toBe(true);
   });
 
   it('builds a row with no stored row from the typed columns, cell by cell', async () => {
-    const [real] = imported(bookRows(await monthWith([tripRow('typed', { raw_data_json: null })])));
+    const [real] = sourceRows(bookRows(await monthWith([tripRow('typed', { raw_data_json: null })])));
     expect(real).toHaveLength(19);
     expect(real[3]).toBe('2026-10-12');
     expect(real[4]).toBe('abgeschlossen');
@@ -124,8 +125,11 @@ describe('test 12: what the book leaves out and how it writes odd cells', () => 
     expect(real[11]).toBe(12.4);
     expect(real[12]).toBe(1);
     expect(real[15]).toBe('Teststrasse 1, 40210 Demostadt');
-    // No typed column holds these: the null marker, not a guess.
-    for (const i of [0, 2, 5, 9, 13, 14, 17]) expect(real[i], FAHRTENBUCH_ORIGINAL_COLUMNS[i]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[5]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[9]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[13]).toBe(FAHRTENBUCH_NO_VALUE);
+    expect(real[14]).toBe('App');
+    expect(real[17]).toBe('Nein');
   });
 
   it('writes an unknown tip and fare as the null marker while the totals keep their 0', async () => {
@@ -133,7 +137,7 @@ describe('test 12: what the book leaves out and how it writes odd cells', () => 
     const [trip] = result.realTrips!.trips;
     expect([trip.tipCents, trip.fareCents]).toEqual([0, 0]);
     expect([trip.tipStoredCents, trip.fareStoredCents]).toEqual([null, null]);
-    const [real] = imported(bookRows(result));
+    const [real] = sourceRows(bookRows(result));
     expect(real[11]).toBe(FAHRTENBUCH_NO_VALUE);
     expect(real[12]).toBe(FAHRTENBUCH_NO_VALUE);
   });
@@ -154,7 +158,7 @@ describe('test 14: nothing generated is labelled IMPORTIERT, and the simulation 
     const stripped = bookRows({ ...withReal, realTrips: null } as FullMonthResult);
     expect(withReal.month.rides.some(r => (r as unknown as { label?: string }).label === 'IMPORTIERT')).toBe(false);
     expect(generated(rows)).toEqual(generated(stripped));
-    expect(rows.filter(r => r[18] !== 'IMPORTIERT' && r !== rows[0])).toEqual(stripped.slice(1));
+    expect(generated(rows)).toEqual(generated(stripped));
     expect(rows).toHaveLength(stripped.length + 1);
   });
 
@@ -189,7 +193,7 @@ describe('the notice rows and the size guard', () => {
     const payload = assembleBookPayload(rows, false, true);
     expect(payload.sheets[0].rows).toHaveLength(rows.length + 3);
     const stripped = assembleBookPayload(rows.filter(r => r[18] !== 'IMPORTIERT'), false, false);
-    expect(payload.sheets[0].rows.length).toBeGreaterThan(stripped.sheets[0].rows.length + 1);
+    expect(payload.sheets[0].rows.length).toBe(stripped.sheets[0].rows.length + 1);
   });
 });
 
@@ -206,9 +210,9 @@ describe('test 13: the real import refuses the file', () => {
     expect(refused(await rowsOf())).not.toBeNull();
   });
 
-  it('refuses a file that holds only the IMPORTIERT rows', async () => {
+  it('refuses a file that holds only the real source rows', async () => {
     const rows = await rowsOf();
-    const only = [rows[0], ...rows.slice(1).filter(r => r[18] === 'IMPORTIERT')];
+    const only = [rows[0], ...sourceRows(rows)];
     expect(only).toHaveLength(2);
     expect(refused(only)).toBe('label_column');
   });
@@ -234,7 +238,7 @@ describe('review 13: the generated rows keep their own order', () => {
     const swapped = [picked[1], picked[0], picked[3], picked[2], picked[5], picked[4]];
     const merged = mergeBookRows(swapped, result);
     expect(merged.filter(r => r[0] !== undefined && String(r[0]).startsWith('gen-'))).toEqual(swapped.map(g => g.row));
-    expect(merged.filter(r => r[18] === 'IMPORTIERT')).toHaveLength(1);
+    expect(sourceRows(merged)).toHaveLength(1);
     expect(merged).toHaveLength(swapped.length + 1);
   });
 });

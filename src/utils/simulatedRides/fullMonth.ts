@@ -1011,7 +1011,8 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
     ctx,
   });
   const embeddableIds = new Set(selection.embeddable.map(e => e.trip.tripId));
-  const embeddableDays = new Set(selection.embeddable.map(e => `${e.trip.driverId}|${e.trip.operatingDay}`));
+  const embeddableTrips = selection.embeddable.map(e => e.trip);
+  const embeddableDays = new Set(embeddableTrips.map(t => `${t.driverId}|${t.operatingDay}`));
   const planTrips = (input.realTrips?.trips ?? []).filter(t => !embeddableIds.has(t.tripId));
   const realHeld = realTripWindows(planTrips);
   for (const v of input.vehicles) {
@@ -1054,7 +1055,7 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
   const placeEnv = { ...(input.addressPoints ? { addressPoints: input.addressPoints } : {}), ctx };
   const askingTyped = (input.noteRides ?? []).filter(r => !embed.unaskedTyped.has(r.id) && placesOf(r, placeEnv) !== null);
   if (period.length > 0) {
-    fixedRideRequiredDays(askingTyped, selection.embeddable.map(e => e.trip), settings, noteDayEnv.period, requiredOf);
+    fixedRideRequiredDays(askingTyped, embeddableTrips, settings, noteDayEnv.period, requiredOf);
   }
   // A valid must-include note also opens a real-trip day. The real rides remain
   // held by `planTrips` and still cut the usable window; the note only prevents
@@ -1302,7 +1303,10 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
             places,
           };
         })
+        .filter((real): real is NonNullable<typeof real> => real !== null)
         .find(real => {
+          // The source is irrelevant here: a valid imported Reidey ride is
+          // itself the bridge anchor, even without an office-typed ride link.
           const named = anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at);
           const required = requiredWindows.some(w => real.start < w.end && real.end > w.start);
           return (named || required) && (!binding || plateKey(real.plate) === plateKey(binding.plate));

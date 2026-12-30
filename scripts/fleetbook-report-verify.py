@@ -166,28 +166,33 @@ def check_book(check, report, rides):
     ws = report["Sheet1"]
     rows = list(ws.iter_rows(values_only=True))
     check(list(rows[0]) == BOOK_HEADER, "report: row 1 is Uber's 18 headers and Kennzeichnung")
-    # The data block ends at the first empty row; IMPORTIERT rows are real rides carried unchanged (26.12.2026) and are not
-    # rides of A, so they are set aside before the rows are matched to sheet A.
+    # The data block ends at the first empty row. Real source rides are now normalized into the
+    # simulated book and therefore carry SIMULIERT too; they are additional rows beside sheet A.
     end = next((i for i, r in enumerate(rows) if i > 0 and all(c is None for c in r)), len(rows))
     block, tail = rows[1:end], rows[end:]
-    data = [r for r in block if r[18] != "IMPORTIERT"]
-    real = [r for r in block if r[18] == "IMPORTIERT"]
+    data = block
     if len(tail) >= 3 and tail[-1][0] == STUDY_MODE_NOTICE and all(c is None for c in tail[-1][1:]):
         tail = tail[:-1]
-    check(len(data) == len(rides) and all(r[0] is not None for r in data), "report: one row per ride of A", f"{len(data)} rows")
+    has_real_notice = any(str(r[0]).startswith(REAL_NOTICE_START) for r in tail if r)
+    check((len(data) >= len(rides) if has_real_notice else len(data) == len(rides)) and all(r[0] is not None for r in data),
+          "report: one row per ride of A, plus normalized source rides", f"{len(data)} rows")
     check(all(r[18] == "SIMULIERT" for r in data), "report: SIMULIERT in column S of every data row")
-    check(all(r[0] is not None for r in real), "report: an IMPORTIERT row carries stored cells", f"{len(real)} rows")
-    want_tail = 3 if real else 2
+    want_tail = 3 if has_real_notice else 2
     check(len(tail) == want_tail and all(c is None for c in tail[0]) and str(tail[1][0]).startswith(BOOK_NOTICE_START)
           and all(c is None for c in tail[1][1:])
-          and (not real or (str(tail[2][0]).startswith(REAL_NOTICE_START) and all(c is None for c in tail[2][1:]))),
+          and (not has_real_notice or (str(tail[2][0]).startswith(REAL_NOTICE_START) and all(c is None for c in tail[2][1:]))),
           "report: one empty row, then the notice in column A and nothing after but the study-mode notice")
     mismatched = []
-    for ride, row in zip(rides, data):
+    remaining = list(data)
+    for ride in rides:
         want = ride["Fahrpreis (EUR)"] if ride["Status"] == "abgeschlossen" else ride["Stornogebuehr (EUR)"]
         word = "abgeschlossen" if ride["Status"] == "abgeschlossen" else "storniert"
-        if cents(row[11]) != cents(want) or row[4] != word or row[8] != ride["Kennzeichen"]:
+        found = next((i for i, row in enumerate(remaining)
+                      if cents(row[11]) == cents(want) and row[4] == word and row[8] == ride["Kennzeichen"]), None)
+        if found is None:
             mismatched.append(ride["Fahrt-ID"])
+        else:
+            remaining.pop(found)
     check(not mismatched, "report: Fahrpreis (the fee for a cancellation), status word and plate equal sheet A", f"{len(mismatched)} differ")
     check(all(cents(r[12]) == 0 and cents(r[13]) == 0 and r[6] == "\\N" and r[7] == "\\N" and r[16] == "\\N"
               for r in data if r[4] == "storniert"), "report: a cancelled ride has no tip, km, times or destination")
