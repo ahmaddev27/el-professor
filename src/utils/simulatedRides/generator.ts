@@ -512,12 +512,12 @@ export function orderTimes(ctx: Context, transmitMs: number, startMs: number, or
   const nearby = haversineKm(orderPosition, pickup) <= MAX_PREBOOKED_APPROACH_KM;
   const prebooked = nearby && ctx.rng.chance(ctx.opts.prebookedShare);
   if (!prebooked) {
-    return { orderTransmittedMs, orderReceivedMs: orderTransmittedMs - timestampMillis(ctx), plannedPickupMs: null, prebooked };
+    return { orderTransmittedMs, orderReceivedMs: orderTransmittedMs - 1, plannedPickupMs: null, prebooked };
   }
   const aheadMs = ctx.rng.int(3 * 3600, 30 * 3600) * 1000;
   return {
     orderTransmittedMs,
-    orderReceivedMs: Math.floor((orderTransmittedMs - aheadMs) / 1000) * 1000 + timestampMillis(ctx),
+    orderReceivedMs: orderTransmittedMs - aheadMs - 1,
     plannedPickupMs: Math.ceil(startMs / 300_000) * 300_000,
     prebooked,
   };
@@ -532,7 +532,7 @@ function cancelledRide(ctx: Context, owner: ShiftOwner, at: number, position: Ge
   return {
     ...owner,
     status: 'cancelled',
-    orderReceivedMs: orderTransmittedMs - timestampMillis(ctx),
+    orderReceivedMs: orderTransmittedMs - 1,
     orderTransmittedMs,
     plannedPickupMs: null,
     startMs: null,
@@ -586,14 +586,15 @@ const EARLY_MEDIAN_SECONDS = 264;
 const EARLY_SIGMA = 0.9;
 const STOP_CHOICES = 6;
 /** Room kept for the 0 to 40 s of hand-over jitter, so the last ride still gets its full minimum budget. */
-const JITTER_MARGIN_MS = 42_000;
+const JITTER_MARGIN_MS = 41_000;
 
 /** A booking is only credible when the car is already nearby. */
 export const MAX_PREBOOKED_APPROACH_KM = 20;
 
 /** Uber timestamps normally carry a real millisecond remainder; zero is rare. */
 function timestampMillis(ctx: Context): number {
-  return ctx.rng.chance(0.001) ? 0 : ctx.rng.int(1, 999);
+  const value = ctx.rng.int(0, 999);
+  return value === 0 ? 1 : value;
 }
 
 /** Where the car stands, when the order arrives, and when the passenger gets in. */
@@ -617,7 +618,7 @@ function firstApproach(ctx: Context, plan: PlannedShift, targetMs?: number): App
   const transmitMs = plan.startMs + leadIn * 1000 + timestampMillis(ctx);
   // Measured from the order, rounded up to the second, like approachAfterRide.
   const fromOrder = Math.ceil((transmitMs + drive * 1000) / 1000) * 1000;
-  return { orderPos: ctx.base, transmitMs, pickup: chosen.pickup, startMs: fromOrder + ctx.rng.int(0, 40) * 1000 + timestampMillis(ctx) };
+  return { orderPos: ctx.base, transmitMs, pickup: chosen.pickup, startMs: fromOrder + ctx.rng.int(0, 40) * 1000 };
 }
 
 /** The order arrives on the previous ride's route; what is left is the drive from its Zielort to the Abholort. */
@@ -637,7 +638,7 @@ function approachDuringRide(ctx: Context, prev: PrevRide, latestStartMs: number,
   // rather than only where it is printed — the printer is the second wall.
   const early = Math.round(logNormal(rng, EARLY_MEDIAN_SECONDS, EARLY_SIGMA) * 1000);
   const transmitMs = Math.max(prev.startMs + 60_000, prev.endMs - early) + timestampMillis(ctx);
-  return { orderPos: positionDuring(prev, transmitMs), transmitMs, pickup, startMs: prev.endMs + (drive + slack) * 1000 + timestampMillis(ctx) };
+  return { orderPos: positionDuring(prev, transmitMs), transmitMs, pickup, startMs: prev.endMs + (drive + slack) * 1000 };
 }
 
 /**
@@ -662,7 +663,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, 
     const wait = clampSeconds(logNormal(rng, WAIT_MEDIAN_SECONDS * (ctx.waitMedianScale ?? 1), WAIT_SIGMA), ctx.maxWaitSeconds ?? WAIT_MAX_SECONDS);
     const waitMs = Math.min(wait * 1000, latestStartMs - JITTER_MARGIN_MS - earliestStart);
     const transmitMs = prev.endMs + waitMs + timestampMillis(ctx);
-    return { orderPos: prev.dropoff, transmitMs, pickup: forcedPickup, startMs: Math.max(earliestStart + waitMs, transmitMs) + timestampMillis(ctx) };
+    return { orderPos: prev.dropoff, transmitMs, pickup: forcedPickup, startMs: Math.max(earliestStart + waitMs, transmitMs) };
   }
   const travel = travelOf(ctx);
   const hour = localHour(prev.hourMs ?? prev.endMs);
@@ -692,7 +693,7 @@ function approachAfterRide(ctx: Context, prev: PrevRide, latestStartMs: number, 
   // Rounded up to the second: a ride's start is printed to the second, and a
   // start the sheet truncates would show a gap a second shorter than it was.
   const fromOrder = Math.ceil((transmitMs + legTwo * 1000) / 1000) * 1000;
-  const startMs = Math.max(earliestStart + waitMs, fromOrder) + rng.int(0, 40) * 1000 + timestampMillis(ctx);
+  const startMs = Math.max(earliestStart + waitMs, fromOrder) + rng.int(0, 40) * 1000;
   return { orderPos: stop, transmitMs, pickup, startMs, ...(ctx.addressUse ? { stop } : {}) };
 }
 
