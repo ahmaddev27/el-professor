@@ -547,9 +547,8 @@ describe.skipIf(!HAS_OPENPYXL)('the verifier reads a study-mode report', () => {
 });
 
 /**
- * 26.12.2026: the downloaded Fahrtenbuch carries the month's real rides as IMPORTIERT rows. The verifier sets them aside
- * when it matches the book to sheet A, still demands SIMULIERT on every other row, and wants the second notice row exactly
- * when a real row exists. Invented driver, plates and addresses.
+ * The downloaded Fahrtenbuch carries the month's real rides as normalized SIMULIERT rows. The verifier allows those
+ * additional source rows beside sheet A and still demands SIMULIERT on every row. Invented driver, plates and addresses.
  */
 function verifyBookWithRealRow(mode: 'plain' | 'foreign_label' | 'no_label'): { status: number | null; out: string } {
   const driver = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Fahrer Alpha', ...FULL_TIME };
@@ -574,7 +573,7 @@ function verifyBookWithRealRow(mode: 'plain' | 'foreign_label' | 'no_label'): { 
     writeFileSync(path.join(dir, 'ops.json'), JSON.stringify(buildOperationalReport(out.result, verification).payload));
     const tamper = mode === 'plain' ? '' : [
       'wb = openpyxl.load_workbook(f"{d}/Monatsbericht-{v}.xlsx"); ws = wb["Sheet1"]',
-      'r = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, 19).value == "IMPORTIERT")',
+      'r = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, 19).value == "SIMULIERT")',
       mode === 'foreign_label' ? 'ws.cell(r, 19).value = "FREMD"' : 'ws.cell(r, 19).value = None',
       'wb.save(f"{d}/Monatsbericht-{v}.xlsx")',
     ].join('\n');
@@ -586,21 +585,24 @@ function verifyBookWithRealRow(mode: 'plain' | 'foreign_label' | 'no_label'): { 
       '    open(f, "wb").write(build_xlsx(parse_payload(open(f"{d}/{n}.json", "rb").read())))',
       tamper, 'print(f"{d}/Monatsbericht-{v}.xlsx"); print(f"{d}/Betriebsbericht-{v}.xlsx")',
     ].join('\n');
-    const made = spawnSync('nice', ['-n', '10', 'python3', '-I', '-c', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const python = process.platform === 'win32' ? 'python3' : 'nice';
+    const pythonArgs = process.platform === 'win32' ? ['-I', '-c', script] : ['-n', '10', 'python3', '-I', '-c', script];
+    const made = spawnSync(python, pythonArgs, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     expect(made.status, made.stderr).toBe(0);
     const [report, ops] = lines(made.stdout);
-    const run = spawnSync('nice', ['-n', '10', 'python3', '-I', VERIFIER, report, ops], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const verifierArgs = process.platform === 'win32' ? ['-I', VERIFIER, report, ops] : ['-n', '10', 'python3', '-I', VERIFIER, report, ops];
+    const run = spawnSync(python, verifierArgs, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     return { status: run.status, out: run.stdout };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-describe.skipIf(!HAS_OPENPYXL)('the verifier reads a book that carries an IMPORTIERT row', () => {
-  it('passes a book with one IMPORTIERT row, skipping it against sheet A', () => {
+describe.skipIf(!HAS_OPENPYXL)('the verifier reads a book that carries a normalized real row', () => {
+  it('passes a book with one normalized SIMULIERT source row beside sheet A', () => {
     const run = verifyBookWithRealRow('plain');
     expect(lines(run.out).filter(l => l.includes('report:') && l.startsWith('FAIL'))).toEqual([]);
-    expect(run.out).toContain('report: an IMPORTIERT row carries stored cells');
+    expect(run.out).toContain('report: one row per ride of A, plus normalized source rides');
     expect(run.status, run.out).toBe(0);
   }, 300_000);
 
