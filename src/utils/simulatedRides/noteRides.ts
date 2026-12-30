@@ -458,7 +458,7 @@ function typedRide(ride: NoteRide, shiftId: string, vehicle: SimVehicle, driver:
     vehicle,
     driver,
     status: 'completed',
-    ...orderTimes(ctx, transmitMs, ride.startMs),
+    ...orderTimes(ctx, transmitMs, ride.startMs, position, places ? places.pickup : position),
     startMs: ride.startMs,
     endMs: ride.endMs,
     vehiclePosition: position,

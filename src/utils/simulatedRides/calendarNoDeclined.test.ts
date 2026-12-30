@@ -63,7 +63,7 @@ describe('a calendar month holds no declined order', () => {
   // 64afd1a144ac363588fbc3a23556419e4bd3304032109dbd6e58aa1cd55120b4.
   // Moved again 20.12.2026 (full-month/4.16.0: a capacity-bound full-week driver's duty lengths vary per ISO week instead of
   // repeating, so its rides move). The 4.14.0 value was 66bcae718930e756efe89cc21463aabdb119825254510b063f84819be644756a.
-  const PINNED = '3f3e075afdb19c7debe43e71ebf93f0643eca2dd4af9a54ac2f1a474f33de631';
+  const PINNED = '629b6ddb2e378eed2c31f7022573d38a7a13e00e74f3e35b3ce99b6170fa3a37';
 
   it('a default month is byte-identical to the one the code drew before the removal', () => {
     expect(fingerprint(run())).toBe(PINNED);
@@ -110,7 +110,7 @@ describe('the screen\'s default form draws the same completed and cancelled ride
   // e6800f90c6b11658b4dfe9386f97f00d0569cb880df9b42cf97169cb03a80164.
   // Moved again 20.12.2026 (full-month/4.16.0: per-ISO-week varied duty lengths, as PINNED above). The 4.14.0 value was
   // d30d6553d496486d8090b6e682078192db1a11c67ba57811438c46164e0bca99.
-  const UI_PINNED = '3bc31083d89a803cb05716f78fc7ea41fdd073d28bb8d925740e86423ac46bb7';
+  const UI_PINNED = 'd5abd1196774cd5479b5f3510f546a6ac77a03ce8742054fd0e71622570e7248';
   const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const facts = (id: string): DriverPlanningFacts => ({ id,
