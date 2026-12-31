@@ -238,9 +238,10 @@ BEGIN
       WHERE i ->> 'id' = v_stale::text));
   SELECT array_agg(k) INTO v_keys FROM jsonb_object_keys(v -> 'items' -> 0) k;
   PERFORM _md_ok('an item carries these columns and no other',
-    cardinality(v_keys) = 10
+    cardinality(v_keys) = 12
     AND v_keys @> ARRAY['company_id', 'company_name', 'failure_code', 'id', 'month', 'notify_outcome',
-                        'recipient_email', 'requested_at', 'sent_at', 'status']);
+                        'recipient_email', 'requested_at', 'sent_at', 'status',
+                        'fahrtenbuch_status', 'fahrtenbuch_changed_at']);
   PERFORM _md_ok('newest first',
     (v -> 'items' -> 0 ->> 'requested_at')::timestamptz >= (v -> 'items' -> 1 ->> 'requested_at')::timestamptz);
   PERFORM _md_ok('paged',
@@ -249,6 +250,62 @@ BEGIN
     _md_do(billing, 'SELECT platform_monthly_document_requests_list() ->> ''reason''') = 'not_authorized');
   PERFORM _md_ok('a company administrator is refused',
     _md_do(admin1, 'SELECT platform_monthly_document_requests_list() ->> ''reason''') = 'not_authorized');
+END $$;
+
+-- ─── 5. the Fahrtenbuch state (20261231140000) ──────────────────────────────
+
+DO $$
+DECLARE
+  owner   constant uuid := '4d000000-0000-4000-8000-000000000001';
+  billing constant uuid := '4d000000-0000-4000-8000-000000000002';
+  admin1  constant uuid := '4d000000-0000-4000-8000-000000000003';
+  c_set   constant text := 'SELECT platform_monthly_document_request_set_fahrtenbuch(%L, %L)::text';
+  c_item  constant text := 'SELECT (SELECT i ->> %L FROM jsonb_array_elements(
+                              platform_monthly_document_requests_list(100, 0) -> ''items'') i WHERE i ->> ''id'' = %L)';
+  v_id    uuid;
+  v       jsonb;
+  v_time  text;
+BEGIN
+  SELECT id INTO v_id FROM monthly_document_requests
+   WHERE company_id = 'c3000000-0000-4000-8000-000000000001' AND month = '2026-03-01';
+  PERFORM _md_ok('a request nobody touched reads as open, with no time',
+    _md_do(owner, format(c_item, 'fahrtenbuch_status', v_id)) = 'open'
+    AND _md_do(owner, format(c_item, 'fahrtenbuch_changed_at', v_id)) = '<null>');
+
+  PERFORM _md_ok('billing and a company administrator are refused',
+    _md_do(billing, format(c_set, v_id, 'sent'))::jsonb ->> 'reason' = 'denied'
+    AND _md_do(admin1, format(c_set, v_id, 'sent'))::jsonb ->> 'reason' = 'denied'
+    AND NOT EXISTS (SELECT 1 FROM app_private.monthly_document_request_handling));
+  PERFORM _md_ok('an unknown state, NULL and an unknown request change nothing',
+    _md_do(owner, format(c_set, v_id, 'done'))::jsonb ->> 'reason' = 'invalid'
+    AND _md_do(owner, format(c_set, v_id, NULL))::jsonb ->> 'reason' = 'invalid'
+    AND _md_do(owner, format(c_set, admin1, 'sent'))::jsonb ->> 'reason' = 'not_found'
+    AND NOT EXISTS (SELECT 1 FROM app_private.monthly_document_request_handling));
+
+  v := _md_do(owner, format(c_set, v_id, 'sent'))::jsonb;
+  PERFORM _md_ok('the owner sets it, and the list answers it',
+    v ->> 'success' = 'true' AND v ->> 'fahrtenbuch_changed_at' IS NOT NULL
+    AND _md_do(owner, format(c_item, 'fahrtenbuch_status', v_id)) = 'sent');
+  PERFORM _md_ok('one audit row, with the company and the state before and after',
+    (SELECT count(*) = 1 FROM app_private.platform_audit_log
+      WHERE action = 'monthly_document_request.set_fahrtenbuch' AND outcome = 'ok'
+        AND company_id = 'c3000000-0000-4000-8000-000000000001' AND target_id = v_id::text
+        AND before_value ->> 'fahrtenbuch_status' = 'open'
+        AND after_value ->> 'fahrtenbuch_status' = 'sent'));
+
+  UPDATE app_private.monthly_document_request_handling SET changed_at = now() - interval '1 day'
+   WHERE request_id = v_id RETURNING changed_at::text INTO v_time;
+  v := _md_do(owner, format(c_set, v_id, 'sent'))::jsonb;
+  PERFORM _md_ok('the same state again keeps its time',
+    v ->> 'success' = 'true'
+    AND (SELECT changed_at::text = v_time FROM app_private.monthly_document_request_handling WHERE request_id = v_id));
+  PERFORM _md_ok('and it can be taken back',
+    _md_do(owner, format(c_set, v_id, 'open'))::jsonb ->> 'success' = 'true'
+    AND _md_do(owner, format(c_item, 'fahrtenbuch_status', v_id)) = 'open');
+  PERFORM _md_ok('what became of the mail is untouched',
+    (SELECT status = 'sending' FROM monthly_document_requests WHERE id = v_id));
+  PERFORM _md_ok('a company cannot read the state',
+    _md_do(admin1, 'SELECT count(*)::text FROM app_private.monthly_document_request_handling') = 'ERR 42501');
 END $$;
 
 ROLLBACK;

@@ -9,7 +9,7 @@ import type { TranslationKey } from '../i18n';
 import { ADMIN_BASE } from '../lib/adminGate';
 import {
   DOCUMENT_STATUS_KEYS, NOTIFY_OUTCOME_KEYS, documentMonth,
-  type DocumentRequestRow, type DocumentRequestStatus,
+  type DocumentRequestRow, type DocumentRequestStatus, type FahrtenbuchState,
 } from '../lib/platformDocumentRequests';
 import { fetchDocumentRequests } from '../lib/platformDocumentRequestsClient';
 import {
@@ -17,6 +17,7 @@ import {
 } from '../lib/platformReadModels';
 import { EMPTY_CELL, deCount, deDateTimeMinute } from '../lib/platformFormat';
 import { MONTH_NAME_KEYS } from '../utils/shiftRecommendationScreens';
+import FahrtenbuchStatusCell from '../components/admin/FahrtenbuchStatusCell';
 import { Alert, Badge, Button, EmptyState, PageHeader } from '../components/ui';
 
 /**
@@ -24,7 +25,8 @@ import { Alert, Badge, Button, EmptyState, PageHeader } from '../components/ui';
  * it. Reads through the audited `platform_monthly_document_requests_list` only
  * (business.read); every page is one `read` row, so it loads on opening, on a
  * page turn and on the refresh button, never on a timer. A read that failed
- * says so and draws no list.
+ * says so and draws no list. The one write is the Fahrtenbuch column
+ * (`FahrtenbuchStatusCell`): a note that it went out by hand.
  */
 
 type Read =
@@ -51,14 +53,19 @@ function useDocumentRequests(enabled: boolean) {
     setRead(await readRequests(pageIndex));
   }, [pageIndex]);
   useEffect(() => { if (enabled) void load(); }, [enabled, load]);
-  return { read, load, pageIndex, setPageIndex };
+  const applyFahrtenbuch = useCallback((id: string, state: FahrtenbuchState) => {
+    setRead(current => (current.status === 'ok'
+      ? { ...current, items: current.items.map(item => (item.id === id ? { ...item, ...state } : item)) }
+      : current));
+  }, []);
+  return { read, load, pageIndex, setPageIndex, applyFahrtenbuch };
 }
 
 const PlatformDocumentRequestsPage: React.FC = () => {
   const { platformCan } = useSuperAdmin();
   const { t } = useTranslation();
   const canRead = platformCan('business.read');
-  const { read, load, pageIndex, setPageIndex } = useDocumentRequests(canRead);
+  const { read, load, pageIndex, setPageIndex, applyFahrtenbuch } = useDocumentRequests(canRead);
 
   if (!canRead) {
     return (
@@ -81,7 +88,7 @@ const PlatformDocumentRequestsPage: React.FC = () => {
           </Button>
         )}
       />
-      <RequestList read={read} />
+      <RequestList read={read} onFahrtenbuch={applyFahrtenbuch} />
       {read.status === 'ok' && read.total > 0 && (
         <Pager pageIndex={pageIndex} total={read.total} onPage={setPageIndex} />
       )}
@@ -89,7 +96,9 @@ const PlatformDocumentRequestsPage: React.FC = () => {
   );
 };
 
-const RequestList: React.FC<{ read: Read }> = ({ read }) => {
+type OnFahrtenbuch = (id: string, state: FahrtenbuchState) => void;
+
+const RequestList: React.FC<{ read: Read; onFahrtenbuch: OnFahrtenbuch }> = ({ read, onFahrtenbuch }) => {
   const { t } = useTranslation();
   if (read.status === 'loading') {
     return (
@@ -108,16 +117,17 @@ const RequestList: React.FC<{ read: Read }> = ({ read }) => {
       </div>
     );
   }
-  return <RequestTable rows={read.items} />;
+  return <RequestTable rows={read.items} onFahrtenbuch={onFahrtenbuch} />;
 };
 
 const COLUMNS: readonly TranslationKey[] = [
   'admin.dir.col.company', 'common.month', 'admin.docRequests.col.recipient',
   'admin.docRequests.col.requestedAt', 'admin.dir.col.status',
   'admin.docRequests.col.sentAt', 'admin.docRequests.col.notify',
+  'admin.docRequests.col.fahrtenbuch',
 ];
 
-const RequestTable: React.FC<{ rows: DocumentRequestRow[] }> = ({ rows }) => {
+const RequestTable: React.FC<{ rows: DocumentRequestRow[]; onFahrtenbuch: OnFahrtenbuch }> = ({ rows, onFahrtenbuch }) => {
   const { t } = useTranslation();
   return (
     <div className="glass-card relative overflow-x-auto rounded-surface">
@@ -132,7 +142,7 @@ const RequestTable: React.FC<{ rows: DocumentRequestRow[] }> = ({ rows }) => {
           </tr>
         </thead>
         <tbody>
-          {rows.map(row => <RequestRow key={row.id} row={row} />)}
+          {rows.map(row => <RequestRow key={row.id} row={row} onFahrtenbuch={onFahrtenbuch} />)}
         </tbody>
       </table>
     </div>
@@ -141,7 +151,7 @@ const RequestTable: React.FC<{ rows: DocumentRequestRow[] }> = ({ rows }) => {
 
 const DATE_CELL = 'whitespace-nowrap px-5 py-4 text-xs tabular-nums text-fg-subtle';
 
-const RequestRow: React.FC<{ row: DocumentRequestRow }> = ({ row }) => {
+const RequestRow: React.FC<{ row: DocumentRequestRow; onFahrtenbuch: OnFahrtenbuch }> = ({ row, onFahrtenbuch }) => {
   const { t } = useTranslation();
   const month = documentMonth(row.month);
   return (
@@ -160,6 +170,9 @@ const RequestRow: React.FC<{ row: DocumentRequestRow }> = ({ row }) => {
       <td className={DATE_CELL}>{deDateTimeMinute(row.sent_at)}</td>
       <td className="px-5 py-4 text-xs text-fg-muted">
         {t(row.notify_outcome ? NOTIFY_OUTCOME_KEYS[row.notify_outcome] : 'admin.docRequests.notify.none')}
+      </td>
+      <td className="px-5 py-3">
+        <FahrtenbuchStatusCell row={row} onChanged={state => onFahrtenbuch(row.id, state)} />
       </td>
     </tr>
   );

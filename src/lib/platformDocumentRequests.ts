@@ -12,7 +12,17 @@ export type DocumentRequestStatus = typeof DOCUMENT_REQUEST_STATUSES[number];
 export const NOTIFY_OUTCOMES = ['sent', 'failed', 'not_configured'] as const;
 export type NotifyOutcome = typeof NOTIFY_OUTCOMES[number];
 
-export interface DocumentRequestRow {
+/** Whether the platform sent the customer the Fahrtenbuch, set by hand (20261231140000). */
+export const FAHRTENBUCH_STATUSES = ['open', 'in_progress', 'sent'] as const;
+export type FahrtenbuchStatus = typeof FAHRTENBUCH_STATUSES[number];
+
+export interface FahrtenbuchState {
+  /** null when the answer cannot be read, which is not "open". */
+  fahrtenbuch_status: FahrtenbuchStatus | null;
+  fahrtenbuch_changed_at: string | null;
+}
+
+export interface DocumentRequestRow extends FahrtenbuchState {
   id: string;
   company_id: string;
   company_name: string;
@@ -40,10 +50,23 @@ export const NOTIFY_OUTCOME_KEYS: Record<NotifyOutcome, TranslationKey> = {
   not_configured: 'admin.docRequests.notify.notConfigured',
 };
 
+export const FAHRTENBUCH_STATUS_KEYS: Record<FahrtenbuchStatus, TranslationKey> = {
+  open: 'admin.docRequests.fahrtenbuch.open',
+  in_progress: 'admin.docRequests.fahrtenbuch.inProgress',
+  sent: 'admin.docRequests.fahrtenbuch.sent',
+};
+
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 const nullableStr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 const oneOf = <T extends string>(list: readonly T[], value: unknown): T | null =>
   list.find(entry => entry === value) ?? null;
+
+export function parseFahrtenbuchState(raw: Record<string, unknown>): FahrtenbuchState {
+  return {
+    fahrtenbuch_status: oneOf(FAHRTENBUCH_STATUSES, raw.fahrtenbuch_status),
+    fahrtenbuch_changed_at: nullableStr(raw.fahrtenbuch_changed_at),
+  };
+}
 
 export function parseDocumentRequestRow(raw: Record<string, unknown>): DocumentRequestRow {
   return {
@@ -57,6 +80,7 @@ export function parseDocumentRequestRow(raw: Record<string, unknown>): DocumentR
     sent_at: nullableStr(raw.sent_at),
     failure_code: nullableStr(raw.failure_code),
     notify_outcome: oneOf(NOTIFY_OUTCOMES, raw.notify_outcome),
+    ...parseFahrtenbuchState(raw),
   };
 }
 
