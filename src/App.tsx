@@ -58,6 +58,7 @@ import PlatformPlansPage from './pages/PlatformPlansPage';
 import PlatformTeamPage from './pages/PlatformTeamPage';
 import PlatformApprovalsPage from './pages/PlatformApprovalsPage';
 import PlatformCodesPage from './pages/PlatformCodesPage';
+import PlatformDocumentRequestsPage from './pages/PlatformDocumentRequestsPage';
 import PendingApprovalPage from './pages/PendingApprovalPage';
 import RejectedPage from './pages/RejectedPage';
 import CompanySuspendedPage from './pages/CompanySuspendedPage';
@@ -789,6 +790,7 @@ function App() {
                   {/* Each of these checks its own capability again, and every
                       RPC behind them checks it a third time in the database. */}
                   <Route path="verzeichnisse"    element={<PlatformDirectoriesPage />} />
+                  <Route path="dokumentanfragen" element={<PlatformDocumentRequestsPage />} />
                   <Route path="protokoll"        element={<PlatformAuditPage />} />
                   <Route path="einstellungen"    element={<PlatformSettingsPage />} />
                   <Route path="plaene"           element={<PlatformPlansPage />} />

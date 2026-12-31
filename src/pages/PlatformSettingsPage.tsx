@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ShieldAlert, Save, Plus, Trash2, Tags, SlidersHorizontal,
-  Building2, Receipt, Mail, Megaphone, ToggleRight, Scale, Landmark,
+  Building2, Receipt, Mail, Megaphone, ToggleRight, Scale, Landmark, FileText,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
@@ -58,12 +58,14 @@ import AnnouncementsEditor from '../components/settings/AnnouncementsEditor';
 import FeatureFlagsEditor from '../components/settings/FeatureFlagsEditor';
 import ImpressumEditor from '../components/settings/ImpressumEditor';
 import PrivacyTextEditor from '../components/settings/PrivacyTextEditor';
+import DocumentNotifyEditor from '../components/settings/DocumentNotifyEditor';
 
 /**
  * Einstellungen (plan 3.E / 3.G): the price book, the plan feature map, the
  * seller, the invoice defaults (3.9, 3.10), the mail sender and the
  * code-mail templates (3.10), the announcements and the feature flags (3.11),
- * and the legal pages: the Impressum and the privacy policy (20260921120000).
+ * the legal pages: the Impressum and the privacy policy (20260921120000), and
+ * the address told of a document request (20261231120000).
  *
  * Every key lives in `app_private.platform_settings`, one JSON value per key
  * with a version every write bumps, read and written only through
@@ -104,7 +106,7 @@ const PLAN_LABELS: Record<Plan, TranslationKey> = {
 
 type SettingsTab =
   | 'price_book' | 'plan_features' | 'seller' | 'invoice'
-  | 'mail' | 'announcements' | 'feature_flags' | 'impressum' | 'privacy';
+  | 'mail' | 'announcements' | 'feature_flags' | 'impressum' | 'privacy' | 'documents';
 
 /**
  * Every tab, in the order they appear, and who may read it. A role sees only
@@ -126,6 +128,7 @@ const SETTING_TABS: {
   { id: 'feature_flags', icon: ToggleRight,       labelKey: 'admin.settings.tab.flags',    readable: a => canReadSetting(a, 'feature_flags') },
   { id: 'impressum',     icon: Landmark,          labelKey: 'admin.settings.tab.impressum', readable: a => canReadSetting(a, 'legal.impressum') },
   { id: 'privacy',       icon: Scale,             labelKey: 'admin.settings.tab.privacy',  readable: a => canReadSetting(a, 'legal.privacy') },
+  { id: 'documents',     icon: FileText,          labelKey: 'admin.settings.tab.documents', readable: a => canReadSetting(a, 'documents.request_notify_email') },
 ];
 
 const PlatformSettingsPage: React.FC = () => {
@@ -174,6 +177,7 @@ const PlatformSettingsPage: React.FC = () => {
        active === 'announcements' ? <AnnouncementsEditor /> :
        active === 'impressum'     ? <ImpressumEditor /> :
        active === 'privacy'       ? <PrivacyTextEditor /> :
+       active === 'documents'     ? <DocumentNotifyEditor /> :
                                     <FeatureFlagsEditor />}
     </div>
   );

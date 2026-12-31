@@ -248,12 +248,12 @@ BEGIN
   -- This file still owns the two keys 3.9 seeded.
   -- price_book is at version 2 since 20261015160000, which added the first
   -- month to it by migration (so nobody saved it); plan_features is untouched.
-  PERFORM _pr_ok('the two keys of 3.9 are seeded by nobody, price_book at version 2 and plan_features at 1, among the thirteen that now exist',
+  PERFORM _pr_ok('the two keys of 3.9 are seeded by nobody, price_book at version 2 and plan_features at 1, among the fourteen that now exist',
     (SELECT count(*) = 2 AND bool_and(updated_by IS NULL
                                       AND version = CASE key WHEN 'price_book' THEN 2 ELSE 1 END)
        FROM app_private.platform_settings
       WHERE key IN ('price_book', 'plan_features'))
-    AND (SELECT count(*) = 13 FROM app_private.platform_settings));
+    AND (SELECT count(*) = 14 FROM app_private.platform_settings));
 
   PERFORM _pr_ok('both seeds pass the validator they are written for',
     NOT EXISTS (SELECT 1 FROM app_private.platform_settings s

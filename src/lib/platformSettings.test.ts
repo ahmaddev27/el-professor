@@ -11,6 +11,9 @@ import {
   impressumToForm,
   isContactPhone,
   isStorageDate,
+  notifyEmailFromForm,
+  notifyEmailToForm,
+  parseNotifyEmail,
   parseGermanDate,
   parseImpressumDocument,
   parsePrivacyDocument,
@@ -756,5 +759,36 @@ describe('the privacy text', () => {
     expect('value' in accepted && privacyStoredBytes(accepted.value)).toBeGreaterThan(16384);
     const over = Array.from({ length: 17 }, () => 'ä'.repeat(1000)).join('\n\n');
     expect(privacyFromForm({ asOf: '21.09.2026', text: over })).toEqual({ error: 'value_size' });
+  });
+});
+
+describe('the document request notification address', () => {
+  it('reads an empty document as nobody, and round-trips an address', () => {
+    expect(parseNotifyEmail({})).toEqual({});
+    expect(notifyEmailToForm({})).toEqual({ email: '' });
+    expect(parseNotifyEmail({ email: 'a@example.com' })).toEqual({ email: 'a@example.com' });
+  });
+
+  it('refuses a document of another shape rather than edit it blindly', () => {
+    expect(parseNotifyEmail(null)).toBeNull();
+    expect(parseNotifyEmail({ email: 5 })).toBeNull();
+    expect(parseNotifyEmail({ email: 'a@example.com', more: 'x' })).toBeNull();
+  });
+
+  it('saves an emptied field as nobody and trims an address', () => {
+    expect(notifyEmailFromForm({ email: '  ' })).toEqual({ value: {} });
+    expect(notifyEmailFromForm({ email: ' a@example.com ' })).toEqual({ value: { email: 'a@example.com' } });
+  });
+
+  it('accepts one bare address only', () => {
+    for (const email of ['a@example.com,b@example.com', 'Name <a@example.com>', 'a@example', 'a b@example.com']) {
+      expect(notifyEmailFromForm({ email }), email).toEqual({ error: 'documents.request_notify_email' });
+    }
+  });
+
+  it('is the owner\'s to save, and no price key billing may read', () => {
+    const billing = access('billing', ['settings.read', 'pricing.manage']);
+    expect(writeCapabilityFor('documents.request_notify_email')).toBe('settings.manage');
+    expect(canReadSetting(billing, 'documents.request_notify_email')).toBe(false);
   });
 });
