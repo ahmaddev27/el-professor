@@ -126,11 +126,11 @@ describe('point 2b: the stops of two different cars are both kept clear', () => 
 
 describe('point 5: a day holding real rides is no failure of the bound car or the time', () => {
   const trip: RealTripRow = {
-    id: 'trip-e2', import_id: 'import-invented', trip_date: '2026-09-08', start_at: '2026-09-08T03:11:00Z', end_at: '2026-09-08T03:31:00Z',
-    start_time: '05:11', end_time: '05:31', original_driver_id: ID_A, original_driver_name: 'Fahrer Alpha', car_identifier: 'XX-E21',
+    id: 'trip-e2', import_id: 'import-invented', trip_date: '2026-09-08', start_at: '2026-09-08T02:41:00Z', end_at: '2026-09-08T03:01:00Z',
+    start_time: '04:41', end_time: '05:01', original_driver_id: ID_A, original_driver_name: 'Fahrer Alpha', car_identifier: 'XX-E21',
     route_start: 'Teststrasse 1, 40210 Demostadt', route_end: 'Teststrasse 5, 40210 Demostadt', price_amount: '21.50', tip_amount: null,
     cash_amount: '21.50', online_amount: '0.00', action_amount: '0.00', is_canceled: false, trip_status: 'completed', declined_fee_cents: null,
-    source_row_key: 'invented:e2', is_simulated: false, raw_data_json: {}, order_transmitted_at: '2026-09-08T03:05:00Z',
+    source_row_key: 'invented:e2', is_simulated: false, raw_data_json: {}, order_transmitted_at: '2026-09-08T02:35:00Z',
   } as RealTripRow;
   it('writes no "keine Schicht" row for a driver-day that holds real rides', () => {
     stopsNow.value = null;

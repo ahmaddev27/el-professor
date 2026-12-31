@@ -56,6 +56,7 @@ import {
 import { exportAppliedRunXlsx, type AppliedRunSummary } from '../utils/monatsplanungXlsxExport';
 import { exportFahreruebersichtImportFormat, type FahreruebersichtImportRow } from '../utils/fahreruebersichtExport';
 import { noteExclusionIntervals } from '../utils/driverNoteValidation';
+import { driverWeekdayRule, type DriverWeekdayRule } from '../utils/driverAvailabilityRule';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey, TranslationVars } from '../i18n';
 import { localHourMs, localMidnightMs, nextLocalMidnightMs } from '../utils/localDayWindow';
@@ -3175,7 +3176,8 @@ interface EffectiveWeekdays {
 
 // Transfer Analysis weekday availability.
 //
-// Two drivers' working days are hard-coded below, matched by name. This is an
+// Two drivers' working days are hard-coded in `driverAvailabilityRule.ts`, matched
+// by name (as digests: this repository is public). This is an
 // OVERRIDE: it bypasses the per-driver weekday columns entirely, and it is the
 // only input to check 6 of `validateTransfer`, which HARD-FAILS a candidate
 // shift falling outside `codes`. Transfer Analysis is on the path to a
@@ -3205,22 +3207,15 @@ interface EffectiveWeekdays {
 //
 // Left as-is deliberately, pending the owner's decision — swapping in the
 // curated column is a change to a payroll document's input, not a cleanup. The
-// two name literals below ARE the behaviour and cannot be renamed without
-// changing it; `source` is written here and read nowhere, so only it was renamed.
+// digests in that file ARE the behaviour; `source` is read nowhere.
+const WEEKDAYS_BY_RULE: Record<DriverWeekdayRule, EffectiveWeekdays> = {
+  weekend_only: { codes: WEEKEND_ONLY, source: 'business_rule_weekend_only', labelKey: 'stn.weekdayRule.weekendOnly' },
+  weekdays_only: { codes: WEEKDAYS_ONLY, source: 'business_rule_weekdays_only', labelKey: 'stn.weekdayRule.weekdaysOnly' },
+  all_week: { codes: ALL_WEEK, source: 'business_rule_all_week', labelKey: 'stn.weekdayRule.allWeek' },
+};
+
 function getTransferAnalysisWeekdayAvailability(driverName: string): EffectiveWeekdays {
-  // Normalize: lowercase, collapse multiple spaces, strip accents for matching
-  const n = driverName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-
-  if (n.includes('ahmed') && n.includes('hemaid')) {
-    return { codes: WEEKEND_ONLY, source: 'business_rule_weekend_only', labelKey: 'stn.weekdayRule.weekendOnly' };
-  }
-
-  // Match "alev" + ("buyukay" or "büyükay" — accent already stripped above)
-  if (n.includes('alev') && (n.includes('buyukay') || n.includes('b yukay'))) {
-    return { codes: WEEKDAYS_ONLY, source: 'business_rule_weekdays_only', labelKey: 'stn.weekdayRule.weekdaysOnly' };
-  }
-
-  return { codes: ALL_WEEK, source: 'business_rule_all_week', labelKey: 'stn.weekdayRule.allWeek' };
+  return WEEKDAYS_BY_RULE[driverWeekdayRule(driverName)];
 }
 
 function timeHHMMtoMinutes(hhmm: string): number {

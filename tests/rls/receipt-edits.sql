@@ -159,7 +159,7 @@ END $$;
 
 INSERT INTO receipts (id, receipt_number, date, description, driver_name, expense, company_id, street)
 VALUES ('e0000000-0000-4000-8000-00000000000a', 'BEL-RE-A', '2026-10-20', 'Tanken', 'Driver A', 41.08,
-        'c0000000-0000-4000-8000-00000000000a', 'Eckeseyer Straße 113-115'),
+        'c0000000-0000-4000-8000-00000000000a', 'Testhofer Straße 113-115'),
        ('e0000000-0000-4000-8000-00000000000b', 'BEL-RE-B', '2026-10-20', 'Tanken', 'Driver B', 10.00,
         'c0000000-0000-4000-8000-00000000000b', NULL);
 
@@ -221,7 +221,7 @@ DECLARE
 BEGIN
   -- the admin corrects the amount and the street in one save
   PERFORM _re_as(v_admin);
-  UPDATE receipts SET expense = 41.80, street = 'Eckeseyer Str. 113' WHERE id = v_beleg;
+  UPDATE receipts SET expense = 41.80, street = 'Testhofer Str. 113' WHERE id = v_beleg;
   PERFORM _re_reset();
 
   SELECT count(*) INTO v_n FROM receipt_edits WHERE receipt_id = v_beleg AND action = 'change';
@@ -237,7 +237,7 @@ BEGIN
   SELECT old_value || ' -> ' || new_value INTO v_txt
     FROM receipt_edits WHERE receipt_id = v_beleg AND field = 'street';
   PERFORM _re_expect('2d the street''s change too',
-    'Eckeseyer Straße 113-115 -> Eckeseyer Str. 113', v_txt);
+    'Testhofer Straße 113-115 -> Testhofer Str. 113', v_txt);
 
   -- a save that changes nothing writes nothing
   PERFORM _re_as(v_admin);

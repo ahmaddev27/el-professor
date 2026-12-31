@@ -617,7 +617,7 @@ function auditRow(overrides: Partial<AuditRow> = {}): AuditRow {
     id: 91,
     occurred_at: '2026-09-29T17:05:09Z',
     actor_user_id: '2f1d7f6a-0000-4000-8000-000000000001',
-    actor_email: 'super@professor.com',
+    actor_email: 'owner@example.com',
     actor_role: 'owner',
     session_id: null,
     company_id: 'c-1',
@@ -703,7 +703,7 @@ const STAFF_LABELS = {
 function staff(overrides: Partial<PlatformStaffRow> = {}): PlatformStaffRow {
   return {
     user_id: '2f1d7f6a-0000-4000-8000-000000000001',
-    email: 'super@professor.com',
+    email: 'owner@example.com',
     role: 'owner',
     status: 'active',
     disabled_at: null,
