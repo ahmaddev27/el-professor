@@ -1305,11 +1305,15 @@ function runMonthPass(input: FullMonthInput, pass: MonthPass, embed: EmbedPass):
         })
         .filter((real): real is NonNullable<typeof real> => real !== null)
         .find(real => {
-          // The source is irrelevant here: a valid imported Reidey ride is
-          // itself the bridge anchor, even without an office-typed ride link.
+          // A valid imported ride is itself a fixed anchor. It must not depend
+          // on an office note or a live note link: otherwise the real ride is
+          // read and shown, but the driver's duty is generated somewhere else
+          // (or not generated at all), leaving no simulated approach from the
+          // company's base to its pickup.
           const named = anchors.some(a => real.start < (a.endAt ?? a.at) && real.end > a.at);
           const required = requiredWindows.some(w => real.start < w.end && real.end > w.start);
-          return (named || required) && (!binding || plateKey(real.plate) === plateKey(binding.plate));
+          const imported = selection.embeddable.some(e => e.trip.tripId === real.tripId);
+          return (named || required || imported) && (!binding || plateKey(real.plate) === plateKey(binding.plate));
         });
       const noDuty = (cause: CapacityReason): void => {
         // A real ride already accounts for this driver's day. A refusal caused
