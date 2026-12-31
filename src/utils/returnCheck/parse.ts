@@ -101,7 +101,7 @@ function normaliseText(text: string): string {
 const HOUSE_NUMBER = /\s(\d+\s?[a-z]?(?:\s?[-/]\s?\d+\s?[a-z]?)?)$/;
 
 /**
- * "Konrad-Adenauer-Straße 12, 42651 Solingen, Deutschland", and the variant
+ * "Erika-Muster-Straße 12, 42651 Solingen, Deutschland", and the variant
  * with a place name in front ("Hauptbahnhof, Bahnhofstraße 1, 42651 …"). The
  * segment with the postal code names the city; the segment before it, if it
  * ends in a number, is the street.

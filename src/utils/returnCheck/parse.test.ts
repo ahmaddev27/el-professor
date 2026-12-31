@@ -11,7 +11,7 @@ function row(raw: Record<string, unknown>, extra: Partial<TripRowForAnalysis> = 
     original_driver_id: 'd1',
     original_driver_name: 'Fahrer Eins',
     car_identifier: 'SG-AB 1',
-    route_start: 'Konrad-Adenauer-Straße 12, 42651 Solingen, Deutschland',
+    route_start: 'Erika-Muster-Straße 12, 42651 Solingen, Deutschland',
     route_end: 'Hauptstr. 5, 40213 Düsseldorf, Deutschland',
     price_amount: '25.00',
     is_canceled: false,
@@ -28,10 +28,10 @@ function row(raw: Record<string, unknown>, extra: Partial<TripRowForAnalysis> = 
 
 describe('parseAddress', () => {
   it('splits street, number, postal code and city, and normalises the street word', () => {
-    expect(parseAddress('Konrad-Adenauer-Straße 12, 42651 Solingen, Deutschland')).toEqual({
-      raw: 'Konrad-Adenauer-Straße 12, 42651 Solingen, Deutschland',
-      normalized: 'konrad-adenauer-str 12, 42651 solingen',
-      street: 'konrad-adenauer-str',
+    expect(parseAddress('Erika-Muster-Straße 12, 42651 Solingen, Deutschland')).toEqual({
+      raw: 'Erika-Muster-Straße 12, 42651 Solingen, Deutschland',
+      normalized: 'erika-muster-str 12, 42651 solingen',
+      street: 'erika-muster-str',
       houseNumber: '12',
       postalCode: '42651',
       city: 'solingen',
