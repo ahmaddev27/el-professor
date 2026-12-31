@@ -277,7 +277,8 @@ BEGIN
       'public.platform_staff_disable(uuid)',
       'public.platform_staff_enable(uuid)',
       'public.platform_staff_set_role(uuid,text,text)',
-      'public.platform_uber_pull_set_paused(uuid,boolean,text)'
+      'public.platform_uber_pull_set_paused(uuid,boolean,text)',
+      'public.platform_monthly_document_request_set_fahrtenbuch(uuid,text)'
     ]) AS sig
   LOOP
     PERFORM _pr_ok(format('EXECUTE on %s: anon no, authenticated yes, service_role no', r.sig),

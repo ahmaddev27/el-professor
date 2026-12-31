@@ -2,6 +2,9 @@
 
 Last updated: **31.12.2026**
 
+- **31.12.2026: the panel notes whether the Fahrtenbuch of a document request was sent** (branch `feat/document-request-handling`, PR #644 into `staging`). "Dokumentanfragen" has a column Fahrtenbuch with three states (Nicht gesendet, In Bearbeitung, Gesendet), changed by the owner or support; every change is in the audit log. It is a note: nothing is mailed, and the customer does not see it.
+  - **Migration `20261231140000_monthly_document_request_handling.sql`**, additive; `SCHEMA_EPOCH` unchanged, no `.env` key, no host step. Tests, typecheck, build and the RLS kit run on CI only.
+
 - **31.12.2026: a customer can request a month's accountant documents by e-mail** (branch `feat/request-monthly-documents`, PR #642 into `staging`). From the Documents page the customer picks a completed month and an address, declares that every note of the month is entered, and gets one mail with exactly two PDFs, the Umsatzübersicht and the Kassenübersicht, with no staff step. New function kind `monthly_documents` in `send-document` (rules: `.claude/rules/edge-functions-notifications.md`), table `monthly_document_requests`, a panel page "Dokumentanfragen", platform setting `documents.request_notify_email`.
   - **Migration `20261231120000_monthly_document_requests.sql`**, additive; `SCHEMA_EPOCH` unchanged, no new `.env` key, no cron line.
   - **By hand after the release:** the platform owner fills in `documents.request_notify_email` on the panel's settings page. Until then no notification is sent, and each request row says `not_configured`.

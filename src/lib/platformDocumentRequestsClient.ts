@@ -6,7 +6,11 @@
  */
 import { supabase } from './supabase';
 import { DIRECTORY_PAGE_SIZE, directoryOffset, parsePlatformReadPage, type PlatformReadResult } from './platformReadModels';
-import { parseDocumentRequestRow, type DocumentRequestRow } from './platformDocumentRequests';
+import {
+  parseDocumentRequestRow, parseFahrtenbuchState,
+  type DocumentRequestRow, type FahrtenbuchState, type FahrtenbuchStatus,
+} from './platformDocumentRequests';
+import { callPlatformRpc } from './platformRpc';
 
 /** One page of the requests, newest first; `pageIndex` counts from zero. */
 export async function fetchDocumentRequests(pageIndex: number): Promise<PlatformReadResult<DocumentRequestRow>> {
@@ -15,4 +19,11 @@ export async function fetchDocumentRequests(pageIndex: number): Promise<Platform
   });
   if (error) throw new Error(error.message);
   return parsePlatformReadPage(data, parseDocumentRequestRow);
+}
+
+/** Records whether the Fahrtenbuch went out; sends nothing. Throws what `callPlatformRpc` throws. */
+export async function setFahrtenbuchStatus(requestId: string, status: FahrtenbuchStatus): Promise<FahrtenbuchState> {
+  return parseFahrtenbuchState(await callPlatformRpc('platform_monthly_document_request_set_fahrtenbuch', {
+    p_request_id: requestId, p_status: status,
+  }));
 }
