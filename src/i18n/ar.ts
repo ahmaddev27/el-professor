@@ -7964,4 +7964,10 @@ export const ar: PartialDictionary = {
   'mdoc.hint.mayArrive': 'قد تصل الرسالة لاحقاً.',
   'mdoc.hint.mayArriveCheck': 'قد تصل الرسالة رغم ذلك. يرجى فحص صندوق الوارد قبل الطلب من جديد.',
   'mdoc.hint.rateLimitAddress': 'ينطبق هذا أيضاً عندما تكون رسائل كثيرة قد أُرسلت إلى هذا العنوان.',
+  'admin.docRequests.col.fahrtenbuch': 'دفتر الرحلات (Fahrtenbuch)',
+  'admin.docRequests.fahrtenbuch.failed': 'لم تتغير الحالة',
+  'admin.docRequests.fahrtenbuch.inProgress': 'قيد التجهيز',
+  'admin.docRequests.fahrtenbuch.open': 'لم يُرسل',
+  'admin.docRequests.fahrtenbuch.saved': 'تم حفظ الحالة.',
+  'admin.docRequests.fahrtenbuch.sent': 'أُرسل',
 };

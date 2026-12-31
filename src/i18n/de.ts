@@ -8497,4 +8497,12 @@ export const de = {
   'mdoc.hint.rateLimitAddress': 'Das gilt auch, wenn an diese Adresse bereits zu viele E-Mails gegangen sind.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'admin.docRequests.col.fahrtenbuch':     'Fahrtenbuch',
+  'admin.docRequests.fahrtenbuch.failed':  'Der Status wurde nicht geändert',
+  'admin.docRequests.fahrtenbuch.inProgress': 'In Bearbeitung',
+  'admin.docRequests.fahrtenbuch.open':    'Nicht gesendet',
+  'admin.docRequests.fahrtenbuch.saved':   'Status gespeichert.',
+  'admin.docRequests.fahrtenbuch.sent':    'Gesendet',
 } as const;

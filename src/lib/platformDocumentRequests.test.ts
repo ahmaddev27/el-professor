@@ -17,12 +17,13 @@ import {
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock('./supabase', () => ({ supabase: { rpc } }));
 
-const { fetchDocumentRequests } = await import('./platformDocumentRequestsClient');
+const { fetchDocumentRequests, setFahrtenbuchStatus } = await import('./platformDocumentRequestsClient');
 
 const row = (over: Record<string, unknown>): DocumentRequestRow => parseDocumentRequestRow({
   id: 'r1', company_id: 'c1', company_name: 'Firma', month: '2026-11-01',
   recipient_email: 'buero@example.com', status: 'sent', requested_at: '2026-12-02T10:00:00Z',
-  sent_at: '2026-12-02T10:00:05Z', failure_code: null, notify_outcome: 'sent', ...over,
+  sent_at: '2026-12-02T10:00:05Z', failure_code: null, notify_outcome: 'sent',
+  fahrtenbuch_status: 'open', fahrtenbuch_changed_at: null, ...over,
 });
 
 describe('parseDocumentRequestRow', () => {
@@ -31,6 +32,7 @@ describe('parseDocumentRequestRow', () => {
       id: 'r1', company_id: 'c1', company_name: 'Firma', month: '2026-11-01',
       recipient_email: 'buero@example.com', status: 'sent', requested_at: '2026-12-02T10:00:00Z',
       sent_at: '2026-12-02T10:00:05Z', failure_code: null, notify_outcome: 'sent',
+      fahrtenbuch_status: 'open', fahrtenbuch_changed_at: null,
     });
   });
 
@@ -42,6 +44,31 @@ describe('parseDocumentRequestRow', () => {
   it('claims no notification it cannot read', () => {
     expect(row({ notify_outcome: 'maybe' }).notify_outcome).toBeNull();
     expect(row({ notify_outcome: 'not_configured' }).notify_outcome).toBe('not_configured');
+  });
+});
+
+describe('the Fahrtenbuch state', () => {
+  it('reads the three states, and calls an unreadable one neither open nor sent', () => {
+    expect(row({ fahrtenbuch_status: 'in_progress' }).fahrtenbuch_status).toBe('in_progress');
+    expect(row({ fahrtenbuch_status: 'done' }).fahrtenbuch_status).toBeNull();
+    expect(row({ fahrtenbuch_status: undefined }).fahrtenbuch_status).toBeNull();
+  });
+
+  it('is written by its function, and the answer is what the database stored', async () => {
+    rpc.mockReset().mockResolvedValue({
+      data: { success: true, fahrtenbuch_status: 'sent', fahrtenbuch_changed_at: '2026-12-31T20:00:00Z' }, error: null,
+    });
+    await expect(setFahrtenbuchStatus('r1', 'sent')).resolves.toEqual({
+      fahrtenbuch_status: 'sent', fahrtenbuch_changed_at: '2026-12-31T20:00:00Z',
+    });
+    expect(rpc).toHaveBeenCalledWith('platform_monthly_document_request_set_fahrtenbuch', {
+      p_request_id: 'r1', p_status: 'sent',
+    });
+  });
+
+  it('throws a refusal', async () => {
+    rpc.mockReset().mockResolvedValue({ data: { success: false, reason: 'denied', error: 'Nein' }, error: null });
+    await expect(setFahrtenbuchStatus('r1', 'sent')).rejects.toThrow('Nein');
   });
 });
 

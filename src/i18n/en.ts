@@ -8423,4 +8423,12 @@ export const en: PartialDictionary = {
   'mdoc.hint.rateLimitAddress': 'This also applies when too many e-mails have already gone to this address.',
 
   // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+
+  // ── Added by scripts/i18n-merge.mjs ──────────────────────────────────────
+  'admin.docRequests.col.fahrtenbuch':     'Fahrtenbuch',
+  'admin.docRequests.fahrtenbuch.failed':  'The status was not changed',
+  'admin.docRequests.fahrtenbuch.inProgress': 'In progress',
+  'admin.docRequests.fahrtenbuch.open':    'Not sent',
+  'admin.docRequests.fahrtenbuch.saved':   'Status saved.',
+  'admin.docRequests.fahrtenbuch.sent':    'Sent',
 };

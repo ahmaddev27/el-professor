@@ -3745,6 +3745,10 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('monthly_document_request_notified(request of A)',
      $q$SELECT monthly_document_request_notified({ref:monthly_document_requests}, 'sent')::text$q$,
      'PPPPPPP', NULL),
+    -- 20261231140000: the panel's note on the Fahrtenbuch, companies.lifecycle
+    ('platform_monthly_document_request_set_fahrtenbuch(request of A)',
+     $q$SELECT platform_monthly_document_request_set_fahrtenbuch({ref:monthly_document_requests}, 'sent') ->> 'success'$q$,
+     'PNNNNNY', NULL),
     ('platform_company_operations(company A) is allowed',
      $q$SELECT platform_company_operations({co}) ->> 'ok'$q$,
      'PNNNNNY', NULL),
