@@ -10,7 +10,7 @@ import { shiftsIntoRealTripRest } from '../../test-utils/realTripRest';
 
 /**
  * Brief 26.12.2026, test 15: the owner's case as one fixture. A kontrolle note that must be in the plan,
- * one date, a live link to a ride, its times stored reversed (06:00 to 03:00), and one exported ride at 05:11.
+ * one date, a live link to a ride, its times stored reversed (06:00 to 03:00), and one exported ride at 04:41.
  * The book holds exactly that row for that driver on that day, labelled IMPORTIERT; the outcome is
  * `real_rides`; the panel shows the export hint. Every name, plate and address is invented.
  *
@@ -41,17 +41,17 @@ const TRIP_ID = 'trip-owner-case';
 const stored = (): Record<string, unknown> => ({
   'Vorreservierte Fahrt': 'Nein', Zielort: 'Testweg 9, 40210 Demostadt', Abholort: 'Testweg 2, 40210 Demostadt', Zahlungsart: 'Bar',
   Kilometer: 7.31, Trinkgeld: '\\N', Fahrpreis: 21.5, Fahrername: DRIVER.name, Fahrzeugtyp: 'Kombi', Kennzeichen: 'xx test 9',
-  'Uhrzeit des Fahrtendes': '2026-10-12 05:31:00.000', 'Uhrzeit des Fahrtbeginns': '2026-10-12 05:11:00.000',
+  'Uhrzeit des Fahrtendes': '2026-10-12 05:01:00.000', 'Uhrzeit des Fahrtbeginns': '2026-10-12 04:41:00.000',
   'Standort des Fahrzeugs bei Auftragsuebermittlung': '51.101000 7.002000', Fahrtstatus: 'abgeschlossen', 'Datum der Fahrt': '2026-10-12',
-  'Geplante Abholzeit': '\\N', 'Uhrzeit der Auftragsuebermittlung': '2026-10-12 05:05:00.000', 'Datum/Uhrzeit Auftragseingang': '2026-10-12 05:04:00.000',
+  'Geplante Abholzeit': '\\N', 'Uhrzeit der Auftragsuebermittlung': '2026-10-12 04:35:00.000', 'Datum/Uhrzeit Auftragseingang': '2026-10-12 04:34:00.000',
 });
 
 const trip: RealTripRow = {
-  id: TRIP_ID, import_id: 'import-invented', trip_date: '2026-10-12', start_at: '2026-10-12T03:11:00Z', end_at: '2026-10-12T03:31:00Z',
-  start_time: '05:11', end_time: '05:31', original_driver_id: DRIVER.id, original_driver_name: DRIVER.name, car_identifier: 'XX-TEST-1',
+  id: TRIP_ID, import_id: 'import-invented', trip_date: '2026-10-12', start_at: '2026-10-12T02:41:00Z', end_at: '2026-10-12T03:01:00Z',
+  start_time: '04:41', end_time: '05:01', original_driver_id: DRIVER.id, original_driver_name: DRIVER.name, car_identifier: 'XX-TEST-1',
   route_start: 'Teststrasse 1, 40210 Demostadt', route_end: 'Teststrasse 5, 40210 Demostadt', price_amount: '21.50', tip_amount: null,
   cash_amount: '21.50', online_amount: '0.00', action_amount: '0.00', is_canceled: false, trip_status: 'completed', declined_fee_cents: null,
-  source_row_key: 'invented:owner-case', is_simulated: false, raw_data_json: stored(), order_transmitted_at: '2026-10-12T03:05:00Z',
+  source_row_key: 'invented:owner-case', is_simulated: false, raw_data_json: stored(), order_transmitted_at: '2026-10-12T02:35:00Z',
 };
 
 const ownerNote = (over: Partial<StructuredNote> = {}): StructuredNote => ({
@@ -83,10 +83,10 @@ describe('test 15: the owner case, end to end', () => {
   it('the book holds exactly that row for the driver on that day, labelled SIMULIERT', async () => {
     const result = await month(ownerNote());
     const rows = bookRows(result);
-    const real = rows.filter(r => r[18] === 'SIMULIERT' && String(r[6]).includes('2026-10-12 05:11:00'));
+    const real = rows.filter(r => r[18] === 'SIMULIERT' && String(r[6]).includes('2026-10-12 04:41:00'));
     expect(real).toHaveLength(1);
     expect(real[0][10]).toBe(DRIVER.name);
-    expect(String(real[0][6])).toBe('2026-10-12 05:11:00.000');
+    expect(String(real[0][6])).toBe('2026-10-12 04:41:00.000');
     // Simulated rides may fill that day around it (28.12.2026), never over it or the driver's rest.
     expect(result.realTrips?.trips.filter(t => t.driverId === DRIVER.id)).toHaveLength(1);
     expect(shiftsIntoRealTripRest(result, DRIVER.id)).toEqual([]);

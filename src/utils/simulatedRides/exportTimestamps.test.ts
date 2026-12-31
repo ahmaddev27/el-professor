@@ -46,10 +46,10 @@ const POOL: PoolAddress[] = Array.from({ length: 400 }, (_, i) => ({
 /** Seven names and four plates, as the audited file has. */
 const DRIVERS = ['Timo Hahn', 'Lena Müller', 'Chris Muster', 'Dana Probe', 'Emil Test', 'Fritz Demo', 'Gerd Beispiel'];
 const VEHICLES = [
-  { plate: 'SG-YA12', type: 'Toyota Corolla Touring Sports' },
-  { plate: 'SG-YA14', type: 'Toyota Corolla Touring Sports' },
-  { plate: 'SG-YA15', type: 'Toyota Corolla Touring Sports' },
-  { plate: 'SG-YA18', type: 'Toyota Corolla Touring Sports' },
+  { plate: 'XX-T12', type: 'Toyota Corolla Touring Sports' },
+  { plate: 'XX-T14', type: 'Toyota Corolla Touring Sports' },
+  { plate: 'XX-T15', type: 'Toyota Corolla Touring Sports' },
+  { plate: 'XX-T18', type: 'Toyota Corolla Touring Sports' },
 ];
 const INCOME = mondaysOfMonth(2026, 9).flatMap((monday, w) => DRIVERS.flatMap((name, d) => [
   { driver_name: name, type: 'umsatz', date: addDays(monday, 6), amount: 1100 + w * 90 + d * 130 + 0.41 },

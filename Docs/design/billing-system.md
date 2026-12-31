@@ -1537,7 +1537,7 @@ cascade is the one that must be answered first.**
 
 Platform staff sit in **no company**, so `selectActivationCodeRecipients`'
 company branch cannot serve them. Measured: `app_private.platform_staff` holds
-two rows on production — `super@professor.com` (`owner`, active) and
+two rows on production — the platform owner's account (`owner`, active) and
 `admin@yamobility.de` (`owner`, disabled).
 
 The precedent for reading a staff address already exists and is pinned.

@@ -32,10 +32,10 @@ function draw(element: ReturnType<typeof createElement>, language: 'de' | 'en' |
 
 describe('NoteTimeRange', () => {
   it('draws HH:MM–HH:MM inside a left-to-right island, seconds cut', () => {
-    const tree = draw(createElement(NoteTimeRange, { start: '05:11:00', end: '05:22:00' }), 'ar');
+    const tree = draw(createElement(NoteTimeRange, { start: '04:41:00', end: '04:52:00' }), 'ar');
     const island = tree.root.findAll(n => n.type === 'bdi')[0];
     expect(island.props.dir).toBe('ltr');
-    expect(textOf(island)).toBe('05:11–05:22');
+    expect(textOf(island)).toBe('04:41–04:52');
     expect(tree.root.findAll(n => n.props.className === 'sr-only')).toHaveLength(0);
   });
 

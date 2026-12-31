@@ -6,7 +6,7 @@ import type { RealTrip } from './realTrips';
 
 /**
  * Test 16 of the brief (26.12.2026): the day of a must-include note. A note at 03:00 is the operating day
- * before it (the 04:00 cut); a live link to a real ride at 05:11 of the same date puts it on that ride's day.
+ * before it (the 04:00 cut); a live link to a real ride at 04:41 of the same date puts it on that ride's day.
  * Invented data.
  *
  * Mutation control (run by hand, seen to fail): `noteDaysIn` ignoring `linkedTrips` makes "a live link decides the day" fail.
@@ -24,7 +24,7 @@ describe('the day of a note', () => {
   it('a note at 03:00 falls on the operating day before its date', () => {
     expect(noteDaysIn(note, PERIOD, SETTINGS, []).days).toEqual(['2026-09-08']);
   });
-  it('a live link to a ride at 05:11 of the same date decides the day', () => {
+  it('a live link to a ride at 04:41 of the same date decides the day', () => {
     expect(noteDaysIn(note, PERIOD, SETTINGS, [trip]).days).toEqual(['2026-09-09']);
   });
 });
@@ -239,8 +239,8 @@ describe('the blocks of the time record against the note\'s window', () => {
       });
     });
 
-    it('rides only inside the stop: open (05:11-05:22 in 03:00-06:00)', () => {
-      const trips = [real('t-1', '05:11:00', '05:22:00')];
+    it('rides only inside the stop: open (04:41-04:52 in 03:00-06:00)', () => {
+      const trips = [real('t-1', '04:41:00', '04:52:00')];
       const n = stopNote({ start_time: '03:00', end_time: '06:00' });
       const o = run(trips, n, { stops: stopsOf('n-s', '2026-09-08', '03:00:00', '06:00:00'), links: new Map([['n-s', ['t-1']]]) });
       expect(o.realWindow).toMatchObject({ stop: true, count: 1 });
@@ -260,8 +260,8 @@ describe('the blocks of the time record against the note\'s window', () => {
   });
 
   it('the note\'s own clock decides the window, not the day a live link files it under', () => {
-    // Dated the 9th from 03:00 to 06:00 (operating day 8 by its clock), linked to a ride at 05:11 on the 9th.
-    const o = run([real('t-1', '05:11:00', '05:30:00')], windowNote({ id: 'n-1', start_time: '03:00', end_time: '06:00' }), {
+    // Dated the 9th from 03:00 to 06:00 (operating day 8 by its clock), linked to a ride at 04:41 on the 9th.
+    const o = run([real('t-1', '04:41:00', '05:00:00')], windowNote({ id: 'n-1', start_time: '03:00', end_time: '06:00' }), {
       links: new Map([['n-1', ['t-1']]]),
     });
     expect(o.days).toEqual(['2026-09-09']);

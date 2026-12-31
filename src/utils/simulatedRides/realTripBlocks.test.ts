@@ -12,7 +12,7 @@ const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const DRIVERS = [{ id: ID_A, name: 'Fahrer Alpha' }, { id: ID_B, name: 'Fahrer Beta' }];
 
-/** `2026-09-05 05:11:45` Berlin as an ISO instant. */
+/** `2026-09-05 04:41:45` Berlin as an ISO instant. */
 const berlin = (wall: string): string => new Date(`${wall.replace(' ', 'T')}+02:00`).toISOString();
 
 function row(id: string, from: string | null, to: string | null, over: Partial<RealTripRow> = {}): RealTripRow {
@@ -38,20 +38,20 @@ const clock = (ms: number): string => new Intl.DateTimeFormat('de-DE', {
 }).format(new Date(ms));
 
 describe('a real block runs from the first begin to the last end, seconds cut off', () => {
-  it('one ride: 05:11:45 to 05:22:08 is 05:11 to 05:22 and 11 minutes', () => {
-    const { blocks, leftOut } = blocksOf([row('r1', '2026-09-05 05:11:45', '2026-09-05 05:22:08')]);
+  it('one ride: 04:41:45 to 04:52:08 is 04:41 to 04:52 and 11 minutes', () => {
+    const { blocks, leftOut } = blocksOf([row('r1', '2026-09-05 04:41:45', '2026-09-05 04:52:08')]);
     expect(leftOut).toEqual([]);
     expect(blocks).toHaveLength(1);
-    expect([clock(blocks[0].startMs), clock(blocks[0].endMs), blocks[0].minutes]).toEqual(['05:11', '05:22', 11]);
+    expect([clock(blocks[0].startMs), clock(blocks[0].endMs), blocks[0].minutes]).toEqual(['04:41', '04:52', 11]);
     expect(blocks[0]).toMatchObject({ driverId: ID_A, operatingDays: ['2026-09-05'], plate: 'XX-RB 1', tripIds: ['r1'] });
   });
 
   it('the stored block has its span from the two cut instants, so the builder\'s cross-check agrees', () => {
-    const [block] = blocksOf([row('r1', '2026-09-05 05:11:45', '2026-09-05 05:22:08')]).blocks;
+    const [block] = blocksOf([row('r1', '2026-09-05 04:41:45', '2026-09-05 04:52:08')]).blocks;
     const stored = realStoredBlock(block, 'Fahrer Alpha');
     expect(stored.spanMinutes).toBe(Math.round((Date.parse(stored.endsAt) - Date.parse(stored.startsAt)) / 60_000));
     expect(stored).toMatchObject({ blockKey: 'real:r1', driverId: ID_A, driverName: 'Fahrer Alpha', carId: null, rideMinutes: 0 });
-    expect(stored.startsAt).toBe(berlin('2026-09-05 05:11:00'));
+    expect(stored.startsAt).toBe(berlin('2026-09-05 04:41:00'));
   });
 
   it('a short gap stays in one block, exactly the Monatsplanung\'s 90 minutes included; nothing is added', () => {
@@ -164,8 +164,8 @@ describe('left out, each with its reason, and never a block', () => {
   });
 
   it('cuts to the minute and not to a rounder value', () => {
-    const ms = Date.parse(berlin('2026-09-05 05:11:59'));
-    expect(wholeMinute(ms)).toBe(Date.parse(berlin('2026-09-05 05:11:00')));
+    const ms = Date.parse(berlin('2026-09-05 04:41:59'));
+    expect(wholeMinute(ms)).toBe(Date.parse(berlin('2026-09-05 04:41:00')));
   });
 });
 

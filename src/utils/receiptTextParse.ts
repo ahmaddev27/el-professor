@@ -911,7 +911,7 @@ function parseStationHeader(lines: string[]): StationHeader {
   const name = nameParts[0] === undefined ? undefined : stripUnbalancedEdges(nameParts[0]);
   if (name !== undefined && name !== '') {
     out.merchantName = name;
-    // "JET Tankstelle Detlev Wüstenfelder": the station word ends the brand,
+    // "JET Tankstelle Rainer Müsterfelder": the station word ends the brand,
     // and what follows is the operator — when it reads like a person's name
     // and not like more branding or a legal form. The word is found even
     // when the OCR split it ("Tankstel le"), and a bare branch number right

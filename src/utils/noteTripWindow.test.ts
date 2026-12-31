@@ -192,15 +192,15 @@ describe('noteFilterSeed / toTimeInput: the dialog opens on the note\'s own wind
     expect(toTimeInput('nonsense')).toBe('');
   });
   it('seeds the plate (normalized) and the time range from the note, so an empty trips table still preselects', () => {
-    expect(noteFilterSeed({ plate: 'SG YA 15', startTime: '05:00:00', endTime: '06:00:00' }))
-      .toEqual({ plate: 'SGYA15', timeFrom: '05:00', timeTo: '06:00' });
+    expect(noteFilterSeed({ plate: 'XX T 15', startTime: '05:00:00', endTime: '06:00:00' }))
+      .toEqual({ plate: 'XXT15', timeFrom: '05:00', timeTo: '06:00' });
   });
   it('is empty for a note with no plate or times, and for no note at all', () => {
     expect(noteFilterSeed({ plate: null })).toEqual({ plate: '', timeFrom: '', timeTo: '' });
     expect(noteFilterSeed(null)).toEqual({ plate: '', timeFrom: '', timeTo: '' });
   });
   it('the seeded plate matches the chooser option value (normalizePlate), so the select shows it', () => {
-    const seed = noteFilterSeed({ plate: 'SG YA 15', startTime: null, endTime: null });
-    expect(seed.plate).toBe(normalizePlate('SG YA 15'));
+    const seed = noteFilterSeed({ plate: 'XX T 15', startTime: null, endTime: null });
+    expect(seed.plate).toBe(normalizePlate('XX T 15'));
   });
 });

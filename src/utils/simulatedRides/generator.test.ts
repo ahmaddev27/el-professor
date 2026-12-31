@@ -39,7 +39,7 @@ const input = (over: Partial<FiguresInput> = {}): FiguresInput => ({
   month: 9,
   base: BASE,
   pool: POOL,
-  vehicles: [{ plate: 'SG-YA15', type: 'Toyota' }, { plate: 'SG-YA18', type: 'Toyota' }, { plate: 'SG-YA20', type: 'Toyota' }],
+  vehicles: [{ plate: 'XX-T15', type: 'Toyota' }, { plate: 'XX-T18', type: 'Toyota' }, { plate: 'XX-T20', type: 'Toyota' }],
   drivers: NAMES.map(name => ({ name })),
   income: incomeFor(2026, 9),
   occupied: new Set(),

@@ -11,7 +11,7 @@ describe('noteClockWindow', () => {
   });
 
   it('reads equal times as one moment, not a day across midnight', () => {
-    const w = noteClockWindow({ ...oneDay, start_time: '05:11', end_time: '05:11' });
+    const w = noteClockWindow({ ...oneDay, start_time: '04:41', end_time: '04:41' });
     expect(w).toMatchObject({ minutes: 0, endsNextDay: false, contradictory: false });
   });
 
@@ -49,9 +49,9 @@ describe('noteClockWindow', () => {
   });
 
   it('reads H:MM and HH:MM:SS, and nothing else', () => {
-    expect(clockMinute('5:11')).toBe(311);
-    expect(clockMinute('05:11:59')).toBe(311);
-    expect(clockMinute('05:11 Uhr')).toBeNull();
+    expect(clockMinute('4:41')).toBe(281);
+    expect(clockMinute('04:41:59')).toBe(281);
+    expect(clockMinute('04:41 Uhr')).toBeNull();
     expect(clockMinute('')).toBeNull();
     expect(clockMinute(undefined)).toBeNull();
   });

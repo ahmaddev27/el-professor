@@ -202,12 +202,12 @@ TOTAL 55,11 EUR`)
 
 /** The rows as printed: name, street, PLZ, contact block, items, totals,
  *  TSE block, and the columnar `Datum Zeit Bon` trailer. */
-const JET = `JET Tankstelle Detlev Wüstenfelder
-Eckeseyer Straße 113-115
+const JET = `JET Tankstelle Rainer Müsterfelder
+Testhofer Straße 113-115
 58089 Hagen
-Tel.Nr. 0 23 31- 2 24 88
-Fax.Nr.0 23 31-92 45 07
-Steuer-Nr. 321/5125/2808
+Tel.Nr. 0 23 31- 0 00 00
+Fax.Nr.0 23 31-00 00 00
+Steuer-Nr. 321/0000/0000
 www.JET.de
 * 19,95 Liter #  08 *  EUR  41,08*A
 Super E10
@@ -219,7 +219,7 @@ Bar Indoor  EUR  41,08
 19,00 % MWST. A  EUR  6,56
 Summe Netto  EUR  34,52
 POS S/N: NAMOS-4314-002
-TSE S/N: B81779BAB235100F610722F9D42C171
+TSE S/N: 0123456789ABCDEF0123456789ABCDE
 Transaktionsnummer: 1142170
 Anmeldezeit (Start): 20.10.2026 08:46:19
 Anmeldezeit (Ende): 20.10.2026 08:46:19
@@ -230,10 +230,10 @@ Wir bedanken uns für Ihren Einkauf und w`
 
 /** The same receipt as a tilted photo yields it: the first two rows merged
  *  left-first, the PLZ row merged with the Tel row, OCR misreads kept. */
-const JET_TILTED = `Eckeseyer Straße 113-115  JET Tankstel le Detlev Wtistenfelder
-58089 Hagen  Tei.Nr. 0 23 31- 2 24 88
-Fax.Nr.0 23 31-92 45 07
-Steuer-Nr. 321/5125/2808
+const JET_TILTED = `Testhofer Straße 113-115  JET Tankstel le Rainer Mtisterfelder
+58089 Hagen  Tei.Nr. 0 23 31- 0 00 00
+Fax.Nr.0 23 31-00 00 00
+Steuer-Nr. 321/0000/0000
 www.JET.de
 * 19,95 Liter #  08 *  EUR  41,08*A
 Super E10
@@ -269,10 +269,10 @@ describe('the JET Hagen receipt', () => {
 
   it('reads station, operator and street as separate fields, umlauts intact', () => {
     const r = parseReceiptText(JET)
-    expect(r.merchantName).toBe('JET Tankstelle Detlev Wüstenfelder')
+    expect(r.merchantName).toBe('JET Tankstelle Rainer Müsterfelder')
     expect(r.stationName).toBe('JET Tankstelle')
-    expect(r.operatorName).toBe('Detlev Wüstenfelder')
-    expect(r.street).toBe('Eckeseyer Straße 113-115')
+    expect(r.operatorName).toBe('Rainer Müsterfelder')
+    expect(r.street).toBe('Testhofer Straße 113-115')
     expect(r.postalCode).toBe('58089')
     expect(r.city).toBe('Hagen')
   })
@@ -296,7 +296,7 @@ describe('the JET receipt as a tilted photo', () => {
 
   it('does not let the street contaminate the merchant', () => {
     const r = parseReceiptText(JET_TILTED)
-    expect(r.street).toBe('Eckeseyer Straße 113-115')
+    expect(r.street).toBe('Testhofer Straße 113-115')
     expect(r.merchantName?.includes('Straße')).toBe(false)
     expect(r.merchantName?.includes('113')).toBe(false)
   })
@@ -376,11 +376,11 @@ Summe  EUR  12,00`)
   it('recognises the split station word on the tilted photo, operator kept as read', () => {
     // `Tankstel le` is the OCR's space, not two words. The keyword itself is
     // repaired — it is a recognised vocabulary word — but the operator's NAME
-    // is kept exactly as read (`Wtistenfelder`): a person's spelling is never
+    // is kept exactly as read (`Mtisterfelder`): a person's spelling is never
     // guessed without the paper.
     const r = parseReceiptText(JET_TILTED)
     expect(r.stationName).toBe('JET Tankstelle')
-    expect(r.operatorName).toBe('Detlev Wtistenfelder')
+    expect(r.operatorName).toBe('Rainer Mtisterfelder')
   })
 
   it('reads a branch number after the station word as its own field', () => {
@@ -424,11 +424,11 @@ Summe  EUR  9,99`)
 // and only when — the price-per-litre label anchors the same line.
 
 const SHELL = `Shell Station
-Goller Tankstellen GmbH
+Muster Tankstellen GmbH
 Niederrheinstr. 135
 40474 Düsseldorf
-Obj.-Nr.: 0000003708  Tel.: 0211/454791
-Fax.: 0211/459582
+Obj.-Nr.: 0000003708  Tel.: 0211/000000
+Fax.: 0211/000000
 Beleg-Nr. 3933/010/0002 28.09.2026 15:47
 *U00002 Super FuelSave E16  50,00 EUR *A*
 *Zp 02  21,94 l  2,279 EUR/l  *  *

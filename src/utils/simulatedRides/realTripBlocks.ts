@@ -15,7 +15,7 @@ import { wholeMinute } from './time';
  * and a block names the operating days of all its rides. The cut at the chosen days and at the month stays by
  * operating day; the read makes it, before the blocks are built.
  *
- * Seconds are cut off at both ends (brief 27.12.2026): 05:11:45 to 05:22:08 is 05:11 to 05:22, 11 minutes, so the
+ * Seconds are cut off at both ends (brief 27.12.2026): 04:41:45 to 04:52:08 is 04:41 to 04:52, 11 minutes, so the
  * clock times the sheet prints, the hours of its row and the Summe say the same. The gap is measured on the same cut
  * minutes.
  *
