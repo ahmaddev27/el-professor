@@ -1,18 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { resolveLogoUrl, useOptionalCompanySettings } from '../../contexts/CompanySettingsContext';
-import { letterheadLines } from '../../hooks/useExportLetterhead';
-import { supabase } from '../../lib/supabase';
 import { triggerDownload } from '../../utils/browserDownload';
 import { loadExportLogo } from '../../utils/exportLogo';
 import { deliverStyledWorkbook } from '../../utils/serviceWorkbookDownload';
-import { loadCashLedger } from '../../utils/cashBookExport/loadCashLedger';
-import { buildCashBookDocument, type CashBookDocument } from '../../utils/cashBookExport/documentModel';
-import { CASH_BOOK_LABELS } from '../../utils/cashBookExport/documentText';
-import { cashBookFileName, cashBookPdfModel, cashBookWorkbook } from '../../utils/cashBookExport/exportModels';
-import { vatLine } from '../../utils/periodExport/text';
+import type { CashBookDocument } from '../../utils/cashBookExport/documentModel';
+import { cashBookFileName, cashBookWorkbook } from '../../utils/cashBookExport/exportModels';
 import { excelFileName } from '../../utils/periodExport/fileName';
-import { loadLogo } from '../../utils/periodExport/logoImage';
 import { exportRangeProblem, printedRange, type ExportRangeProblem } from '../../utils/incomeExport/period';
 import { latestPreset, type PeriodKind } from '../../utils/periodExport/periods';
 import type { DateRange } from '../../utils/periodExport/types';
@@ -22,6 +16,7 @@ import { Alert, ltrFigureText } from '../ui';
 import ExportButtons from '../periodExport/ExportButtons';
 import PeriodExportDialog from '../periodExport/PeriodExportDialog';
 import PeriodPicker from '../periodExport/PeriodPicker';
+import { cashBookPdfFile, readCashBookDocument } from './files';
 
 interface Period {
   kind: PeriodKind;
@@ -68,15 +63,7 @@ export default function CashBookExportDialog({ companyId, ledgerInScope, onClose
   async function build(): Promise<CashBookDocument | null> {
     setFailed(false);
     try {
-      const head = letterheadLines(settings, companyName, vatLine) ?? [{ text: companyName, role: 'name' as const }];
-      const entries = await loadCashLedger({
-        client: supabase, companyId, from: printed.start, to: printed.end, ledgerInScope,
-        labels: CASH_BOOK_LABELS, loadLabels: { income: 'Bargeld', belege: 'Belege', movements: 'Kassenbewegungen' },
-      });
-      return buildCashBookDocument({
-        entries, from: printed.start, to: printed.end,
-        companyName: head[0].text, letterheadLines: head.slice(1).map(line => line.text),
-      });
+      return await readCashBookDocument({ companyId, ledgerInScope, range: printed, settings, companyName });
     } catch (error) {
       console.error('Could not read the Kassenbuch:', error);
       setFailed(true);
@@ -87,10 +74,9 @@ export default function CashBookExportDialog({ companyId, ledgerInScope, onClose
   async function makePdf(): Promise<TranslationKey[]> {
     const doc = await build();
     if (!doc) return [];
-    const logo = logoUrl ? await loadLogo(logoUrl) : null;
-    const { renderTablePdf } = await import('../../utils/periodExport/pdfFrame');
-    triggerDownload(renderTablePdf(cashBookPdfModel(doc, new Date()), logo), cashBookFileName(doc));
-    return logoUrl && !logo ? ['inc.invoice.warn.logoMissing'] : [];
+    const file = await cashBookPdfFile(doc, logoUrl);
+    triggerDownload(file.blob, file.fileName);
+    return file.logoMissing ? ['inc.invoice.warn.logoMissing'] : [];
   }
 
   async function makeExcel(warn: (notes: TranslationKey[]) => void): Promise<void> {

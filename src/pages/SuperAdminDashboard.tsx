@@ -10,10 +10,15 @@ import {
   historyAwaitingApproval, notConnected, pageHoldsEverySelected, pullRowHasProblem, uberPullWithGaps, unlinkedDrivers,
   ENDING_WITHIN_DAYS, QUEUE_PREVIEW_ROWS,
 } from '../lib/platformHome';
+import { fetchDocumentRequests } from '../lib/platformDocumentRequestsClient';
+import {
+  DOCUMENT_STATUS_KEYS, documentMonth, unresolvedRequests, type DocumentRequestRow,
+} from '../lib/platformDocumentRequests';
+import { MONTH_NAME_KEYS } from '../utils/shiftRecommendationScreens';
 import {
   Building2, Users, Car, Truck, CheckCircle, AlertCircle, AlertTriangle, ChevronRight,
   ClipboardCheck, CalendarClock, CircleSlash, Receipt, RefreshCw, Activity,
-  CloudOff, History, Plug, Unlink,
+  CloudOff, History, Plug, Unlink, FileText,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
@@ -47,6 +52,10 @@ import type { TranslationKey } from '../i18n';
   without it (billing) never asks and sees none of them. Each read writes one
   audited `read` row, so like the money they run on opening and on the
   refresh button, never on the minute tick.
+
+  The document requests card (31.12.2026) reads the newest page of the
+  customers' requests on business.read, the same way: the failed and unknown
+  ones no later request made good.
 
   Entering a company happens on the company page alone (panel r2): a row here
   links to that page and opens nothing.
@@ -170,7 +179,9 @@ export default function SuperAdminDashboard() {
   const [pullRead, setPullRead] = useState<Read<PlatformReadPage<UberPullStatusRow>>>({ status: 'loading' });
   const [historyRead, setHistoryRead] = useState<Read<PlatformReadPage<UberHistoryRow>>>({ status: 'loading' });
   const [connectionRead, setConnectionRead] = useState<Read<PartnerConnectionPage>>({ status: 'loading' });
+  const [documentRead, setDocumentRead] = useState<Read<PlatformReadPage<DocumentRequestRow>>>({ status: 'loading' });
   const loadOperations = useCallback(async () => {
+    setDocumentRead({ status: 'loading' });
     setPullRead({ status: 'loading' });
     setHistoryRead({ status: 'loading' });
     setConnectionRead({ status: 'loading' });
@@ -178,6 +189,7 @@ export default function SuperAdminDashboard() {
       settleRead(fetchUberPullStatus).then(setPullRead),
       settleRead(fetchUberHistory).then(setHistoryRead),
       settleRead(fetchPartnerConnections).then(setConnectionRead),
+      settleRead(() => fetchDocumentRequests(0)).then(setDocumentRead),
     ]);
   }, []);
   useEffect(() => { if (canReadOperations) void loadOperations(); }, [canReadOperations, loadOperations]);
@@ -209,6 +221,12 @@ export default function SuperAdminDashboard() {
   const unconnectedCount = connectionRead.status === 'ok'
     ? connectionRead.page.summary.companies - connectionRead.page.summary.connected
     : 0;
+  const openRequests = unresolvedRequests(documentRead.status === 'ok' ? documentRead.page.items : []);
+  const requestMeta = (row: DocumentRequestRow) => {
+    const month = documentMonth(row.month);
+    const label = month ? `${t(MONTH_NAME_KEYS[month.index])} ${month.year}` : '–';
+    return `${label} · ${t(DOCUMENT_STATUS_KEYS[row.status])}`;
+  };
   const readFailedText = (read: Read<unknown>) => (read.status === 'failed' ? t(read.key) : undefined);
 
   if (loading) {
@@ -358,6 +376,27 @@ export default function SuperAdminDashboard() {
                   : t('admin.home.noSubscription.never')} />
             ))}
           </QueueCard>
+
+          {canReadOperations && (
+            <QueueCard
+              testId="queue-doc-requests"
+              icon={FileText}
+              tone="critical"
+              title={t('admin.home.docRequests.title')}
+              hint={t('admin.home.docRequests.hint')}
+              loading={documentRead.status === 'loading'}
+              failed={documentRead.status === 'failed'}
+              failedText={readFailedText(documentRead)}
+              count={openRequests.length}
+              emptyText={t('admin.home.docRequests.empty')}
+              link={{ to: `${ADMIN_BASE}/dokumentanfragen`, label: t('admin.home.docRequests.link') }}
+              linkShowsRows={false}
+            >
+              {openRequests.slice(0, QUEUE_PREVIEW_ROWS).map(row => (
+                <QueueRow key={row.id} to={companyPage(row.company_id)} name={row.company_name} meta={requestMeta(row)} />
+              ))}
+            </QueueCard>
+          )}
 
           <QueueCard
             testId="queue-hints"

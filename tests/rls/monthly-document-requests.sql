@@ -165,6 +165,31 @@ BEGIN
     _md_claim(two, '2026-07-01') ->> 'notify_email' = 'betrieb@example.com');
 END $$;
 
+-- ─── 2b. one recipient, across companies ────────────────────────────────────
+
+INSERT INTO companies (id, name, slug, approval_status, status, plan, subscription_status) VALUES
+  ('c3000000-0000-4000-8000-000000000003', 'Test Dok Drei', 'test-dok-drei', 'approved', 'active', 'basic', 'active');
+
+-- Nine requests to one address in the last day, and one older that does not count.
+INSERT INTO monthly_document_requests
+       (company_id, requested_by, month, recipient_email, confirmed_at, confirmation_version, status, created_at)
+SELECT 'c3000000-0000-4000-8000-000000000003', '4d000000-0000-4000-8000-000000000003', '2026-01-01',
+       'Cap@Example.com', now(), 'md', 'sent',
+       now() - CASE WHEN n = 10 THEN interval '25 hours' ELSE interval '2 hours' END
+  FROM generate_series(1, 10) AS n;
+
+DO $$
+DECLARE
+  two constant uuid := 'c3000000-0000-4000-8000-000000000002';
+  c_claim constant text :=
+    'SELECT monthly_document_request_claim(%L, %L, %L, ''cap@example.com'', ''md'')::text';
+BEGIN
+  PERFORM _md_ok('the tenth request of a day to one recipient passes',
+    _md_do(NULL, format(c_claim, two, two, '2026-08-01'))::jsonb ->> 'ok' = 'true');
+  PERFORM _md_ok('the eleventh is refused, whichever company asks and however it is spelled',
+    _md_do(NULL, format(c_claim, two, two, '2026-09-01'))::jsonb ->> 'reason' = 'rate_limited');
+END $$;
+
 -- ─── 3. what a company sees and may not do ──────────────────────────────────
 
 DO $$
@@ -203,7 +228,7 @@ BEGIN
 
   SELECT count(*) INTO v_before FROM app_private.platform_audit_log
    WHERE action = 'platform_read.monthly_document_requests_list';
-  v := _md_do(owner, 'SELECT platform_monthly_document_requests_list(200, 0)::text')::jsonb;
+  v := _md_do(owner, 'SELECT platform_monthly_document_requests_list(100, 0)::text')::jsonb;
   PERFORM _md_ok('business.read reads the list, one audit row per call',
     v ->> 'ok' = 'true'
     AND (SELECT count(*) = v_before + 1 FROM app_private.platform_audit_log

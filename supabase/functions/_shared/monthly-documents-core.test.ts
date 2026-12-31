@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CONFIRMATION_VERSION,
   MAX_PDF_BYTES,
+  exceedsMonthlyTotal,
+  mailCompanyName,
   isSingleMailAddress,
   monthlyFileNames,
   parseMonthlyDocumentsRequest,
@@ -63,6 +65,15 @@ describe('a request', () => {
     expect(reasonOf(over)).toBe(reason);
   });
 
+  it('limits the two files together, not each on its own', () => {
+    expect(exceedsMonthlyTotal(MAX_PDF_BYTES - 1, 1)).toBe(false);
+    expect(exceedsMonthlyTotal(MAX_PDF_BYTES - 1, 2)).toBe(true);
+    // 2 MiB each: either would pass alone.
+    const half = btoa('%PDF-'.padEnd(2 * 1024 * 1024, 'x'));
+    expect(reasonOf({ income_pdf: half })).toBe('ok');
+    expect(reasonOf({ income_pdf: half, cash_pdf: half })).toBe('too_large');
+  });
+
   it('control: the address rule admits an ordinary address only', () => {
     expect(isSingleMailAddress('a.b+c@example.com')).toBe(true);
     expect(isSingleMailAddress(' a@example.com')).toBe(false);
@@ -76,6 +87,15 @@ describe('what goes out', () => {
       income: 'Umsatzuebersicht_Mueller_Fahrdienst_GmbH_2026-11.pdf',
       cash: 'Kassenuebersicht_Mueller_Fahrdienst_GmbH_2026-11.pdf',
     });
+  });
+
+  it('puts the customer-chosen name on one line and cuts it', () => {
+    expect(mailCompanyName(' Test\r\nBcc: x\t\u202eGmbH ')).toBe('Test Bcc: x GmbH');
+    expect(mailCompanyName('x'.repeat(200))).toBe('x'.repeat(80));
+    const mail = renderMonthlyDocumentsMail({ companyName: 'y'.repeat(200), month: '2026-11', appUrl: 'https://app.example.com' });
+    expect(mail.subject).not.toContain('y'.repeat(81));
+    expect(mail.text).not.toContain('y'.repeat(81));
+    expect(mail.html).not.toContain('y'.repeat(81));
   });
 
   it('names company and month in the covering mail', () => {

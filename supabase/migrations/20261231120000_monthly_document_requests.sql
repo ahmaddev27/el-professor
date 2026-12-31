@@ -238,6 +238,9 @@ CREATE INDEX IF NOT EXISTS monthly_document_requests_company_idx
   ON public.monthly_document_requests (company_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS monthly_document_requests_created_idx
   ON public.monthly_document_requests (created_at DESC);
+-- The claim's cap per recipient, across companies.
+CREATE INDEX IF NOT EXISTS monthly_document_requests_recipient_idx
+  ON public.monthly_document_requests (lower(recipient_email), created_at DESC);
 
 ALTER TABLE public.monthly_document_requests ENABLE ROW LEVEL SECURITY;
 
@@ -265,9 +268,11 @@ GRANT SELECT ON TABLE public.monthly_document_requests TO authenticated;
 -- ─── 4. The writes, service role only ───────────────────────────────────────
 
 /*
-  Records a request before its mail leaves. The advisory lock serializes one
-  company's requests, so two presses cannot both pass the checks. Limits: one
-  running request per month, five an hour and twenty a day.
+  Records a request before its mail leaves. Two advisory locks serialize the
+  checks: the company's, and then the recipient's, so two companies cannot both
+  take the last slot of one address. Every caller takes them in that order.
+  Limits: one running request per month, five an hour and twenty a day for a
+  company, and ten a day for one recipient across all companies.
 */
 CREATE OR REPLACE FUNCTION public.monthly_document_request_claim(
   p_company_id           uuid,
@@ -286,6 +291,7 @@ DECLARE
   c_stale     CONSTANT interval := interval '5 minutes';
   c_per_hour  CONSTANT integer  := 5;
   c_per_day   CONSTANT integer  := 20;
+  c_per_recipient_day CONSTANT integer := 10;
   v_id        uuid;
 BEGIN
   IF p_company_id IS NULL OR p_requested_by IS NULL OR p_month IS NULL
@@ -305,6 +311,15 @@ BEGIN
        WHERE r.company_id = p_company_id AND r.created_at > now() - interval '1 hour') >= c_per_hour
      OR (SELECT count(*) FROM public.monthly_document_requests r
           WHERE r.company_id = p_company_id AND r.created_at > now() - interval '24 hours') >= c_per_day THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'rate_limited');
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('monthly_document_recipient:' || lower(p_recipient_email), 0));
+
+  IF (SELECT count(*) FROM public.monthly_document_requests r
+       WHERE lower(r.recipient_email) = lower(p_recipient_email)
+         AND r.created_at > now() - interval '24 hours') >= c_per_recipient_day THEN
     RETURN jsonb_build_object('ok', false, 'reason', 'rate_limited');
   END IF;
 

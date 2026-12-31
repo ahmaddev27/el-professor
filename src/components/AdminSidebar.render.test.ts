@@ -82,7 +82,7 @@ describe('the grouped panel navigation', () => {
     expect(groups.map(linksIn)).toEqual([
       ['/admin/companies', '/admin/freigaben'],
       ['/admin/billing', '/admin/plaene', '/admin/codes'],
-      ['/admin/abnahme-diagnose', '/admin/verzeichnisse'],
+      ['/admin/abnahme-diagnose', '/admin/verzeichnisse', '/admin/dokumentanfragen'],
       ['/admin/team', '/admin/protokoll', '/admin/einstellungen'],
     ]);
     // The heading is drawn as text above its entries, not only announced.
@@ -150,6 +150,7 @@ describe('the topbar crumb over the flat list', () => {
     expect(crumb('/admin')).toBe('Heute');
     expect(crumb('/admin/freigaben')).toBe('Freigaben');
     expect(crumb('/admin/codes')).toBe('Codes');
+    expect(crumb('/admin/dokumentanfragen')).toBe('Dokumentanfragen');
     expect(crumb('/admin/companies')).toBe('Unternehmen');
     expect(crumb('/admin/companies/7f1c0000-0000-4000-8000-000000000001')).toBe('Unternehmen');
     expect(crumb('/admin/billing')).toBe(de('admin.nav.billing'));

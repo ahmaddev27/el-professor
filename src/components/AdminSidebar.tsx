@@ -4,7 +4,7 @@ import {
   Building2, Receipt, Stethoscope,
   Menu, X, LogOut, UserCog,
   Library, ScrollText, SlidersHorizontal, Users, Layers,
-  ClipboardCheck, Inbox, KeyRound,
+  ClipboardCheck, Inbox, KeyRound, FileText,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
@@ -69,6 +69,8 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   // The directories read every company's vehicles, drivers and users through
   // the audited read models, which ask for business.read.
   { path: '/admin/verzeichnisse',    icon: Library,          labelKey: 'admin.nav.directories', requires: 'business.read', group: 'operations' },
+  // What the customers asked to have mailed, through its audited read model.
+  { path: '/admin/dokumentanfragen', icon: FileText,         labelKey: 'admin.nav.docRequests', requires: 'business.read', group: 'operations' },
   { path: '/admin/team',             icon: Users,            labelKey: 'admin.nav.team',        requires: 'staff.manage', group: 'platform' },
   // audit.read reads the whole log; all four roles hold it since 15.10.2026 (D3).
   // The entry follows the capability the page is for.

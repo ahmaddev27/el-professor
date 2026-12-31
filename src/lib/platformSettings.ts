@@ -2,7 +2,7 @@
  * Reading and writing `app_private.platform_settings` from the panel
  * (plan 3.E / 3.6c). Pure: the calls are in `platformSettingsClient.ts`.
  *
- * Thirteen keys exist, and each has its own authority:
+ * Fourteen keys exist, and each has its own authority:
  *
  * - **reading** needs `settings.read` — but billing holds that capability for
  *   the prices alone, so for a billing account every other key is `forbidden`
@@ -16,7 +16,9 @@
  *   new company's trial, the invoice defaults, the sender name and the four
  *   code-mail templates; plan 3.11's feature flags; and the two legal pages,
  *   the Impressum at /impressum (`legal.impressum`) and the privacy policy at
- *   /datenschutz (`legal.privacy`), migration 20260921120000.
+ *   /datenschutz (`legal.privacy`), migration 20260921120000; and the address
+ *   told of a customer's document request (`documents.request_notify_email`,
+ *   migration 20261231120000).
  *
  * The invoice screen reads the seller through its own RPC
  * (`platform_invoice_seller`, `companies.read`), because the roles that
@@ -57,6 +59,7 @@ import {
   type MailTemplateOverrides,
   type MailTemplatePurpose,
 } from '../../supabase/functions/_shared/mail-template.ts';
+import { isAsciiMailAddress } from '../../supabase/functions/_shared/smtp-core.ts';
 
 export const SETTING_KEYS = [
   // `trial` stays on the list: the key is still stored (its validator is part of
@@ -68,6 +71,7 @@ export const SETTING_KEYS = [
   'mail.template.invite_activate', 'mail.template.email_change',
   'feature_flags',
   'legal.impressum', 'legal.privacy',
+  'documents.request_notify_email',
 ] as const;
 export type SettingKey = typeof SETTING_KEYS[number];
 
@@ -888,4 +892,28 @@ export function priceBookFromAnswer(record: SettingRecord): PriceBook | null {
 /** The value a settings answer carries, read as a feature map. */
 export function planFeaturesFromAnswer(record: SettingRecord): PlanFeatureMap | null {
   return parsePlanFeatures(record.value);
+}
+
+// ─── Who is told of a document request (20261231120000) ──────────────────────
+
+/** `documents.request_notify_email`: `{}` is nobody, else exactly one address. */
+export interface NotifyEmail { readonly email?: string }
+export interface NotifyEmailForm { email: string }
+
+export function parseNotifyEmail(value: unknown): NotifyEmail | null {
+  if (!isRecord(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length === 0) return {};
+  return keys.length === 1 && typeof value.email === 'string' ? { email: value.email } : null;
+}
+
+export function notifyEmailToForm(setting: NotifyEmail): NotifyEmailForm {
+  return { email: setting.email ?? '' };
+}
+
+/** `isAsciiMailAddress` is the twin of the database's `is_single_mail_address`. */
+export function notifyEmailFromForm(form: NotifyEmailForm): { value: NotifyEmail } | { error: string } {
+  const email = form.email.trim();
+  if (email === '') return { value: {} };
+  return isAsciiMailAddress(email) ? { value: { email } } : { error: 'documents.request_notify_email' };
 }

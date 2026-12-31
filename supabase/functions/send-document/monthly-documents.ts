@@ -7,10 +7,13 @@
  * ## The one deliberate exception
  *
  * Every other kind takes no address from the request. This one does, because the
- * customer says where its accountant documents go. What limits it: one bare
- * address, a fixed covering text with nothing typed by the caller, exactly two
- * attachments that start with `%PDF-`, file names built here, a size limit, and
- * a rate limit and a one-at-a-time rule inside `monthly_document_request_claim`.
+ * customer says where its accountant documents go. The caller also chooses what
+ * is inside the two PDFs and, as the company's name, one string of the mail.
+ * What limits it: one bare address, a fixed covering text, the name on one line
+ * and capped, exactly two attachments that start with `%PDF-`, file names built
+ * here, one size limit for both, and inside `monthly_document_request_claim` a
+ * one-at-a-time rule, limits per company and a daily cap per recipient across
+ * all companies.
  *
  * The files themselves are drawn by the browser, by the same code as the two
  * downloads, so a mailed document and a downloaded one cannot differ.
@@ -20,18 +23,22 @@
  * `index.ts` has resolved the token's user and an active profile with a company.
  * Here the database must name that company as the active one (so a view context
  * or a suspended company asks for nothing), and the role must hold `documents`
- * with edit and `income` with view.
+ * with edit, `income` with view and `cash-balance` (the Kassenbuch) with view.
  *
  * ## Record, send, record
  *
- * The row is written before the mail leaves. A worker stopped in between leaves
- * it `sending`, which every screen reads as unknown after a few minutes. The
- * owner's notification comes last and never changes the customer's answer.
+ * The covering mail is rendered first, so a wrong `APP_URL` takes no slot. The
+ * row is written before the mail leaves. A worker stopped in between leaves it
+ * `sending`, which every screen reads as unknown after a few minutes. `failed`
+ * is not proof that nothing arrived: `sendMail` gives up after 10 s, and the
+ * reply to a delivered mail can be the part that is lost. The owner's
+ * notification runs after the response and never changes the customer's answer.
  */
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { sendMail } from "../_shared/mail.ts";
 import { loadMailDeliverySettings } from "../_shared/mail-template.ts";
 import { logFailure } from "../_shared/otp-core.ts";
+import { runAfterResponse } from "../_shared/run-after-response.ts";
 import {
   CONFIRMATION_VERSION,
   isSingleMailAddress,
@@ -41,6 +48,7 @@ import {
   renderMonthlyDocumentsMail,
   renderMonthlyRequestNotification,
 } from "../_shared/monthly-documents-core.ts";
+import type { RenderedMail } from "../_shared/otp-mail.ts";
 import type { HandlerResult } from "./stundennachweis.ts";
 
 const FN = "send-document";
@@ -62,6 +70,13 @@ export interface MonthlyDocumentsContext {
 const answer = (status: number, body: Record<string, unknown>): HandlerResult => ({ status, body });
 const refuse = (status: number, reason: string): HandlerResult => answer(status, { ok: false, reason });
 
+/** What the role must hold: the page's button, and the two documents' own pages. */
+const REQUIRED_RIGHTS = [
+  { p_page: "documents", p_need_edit: true },
+  { p_page: "income", p_need_edit: false },
+  { p_page: "cash-balance", p_need_edit: false },
+];
+
 async function refusalOfCaller(ctx: MonthlyDocumentsContext): Promise<HandlerResult | null> {
   const { data: active, error } = await ctx.asCaller.rpc("get_active_company_id");
   if (error) {
@@ -69,8 +84,8 @@ async function refusalOfCaller(ctx: MonthlyDocumentsContext): Promise<HandlerRes
     return refuse(500, "company_state_unavailable");
   }
   if (active !== ctx.companyId) return refuse(403, "company_not_active");
-  for (const [p_page, p_need_edit] of [["documents", true], ["income", false]] as const) {
-    const permit = await ctx.asCaller.rpc("current_role_permits", { p_page, p_need_edit });
+  for (const right of REQUIRED_RIGHTS) {
+    const permit = await ctx.asCaller.rpc("current_role_permits", right);
     if (permit.error) {
       logFailure(FN, "role_permits", LOG_CONTEXT, permit.error);
       return refuse(500, "permission_unavailable");
@@ -115,12 +130,11 @@ async function senderName(ctx: MonthlyDocumentsContext): Promise<string | null> 
 async function deliver(
   ctx: MonthlyDocumentsContext,
   request: MonthlyDocumentsRequest,
-  companyName: string,
+  names: { income: string; cash: string },
+  mail: RenderedMail,
   fromName: string | null,
 ): Promise<boolean> {
-  const names = monthlyFileNames(companyName, request.month);
   try {
-    const mail = renderMonthlyDocumentsMail({ companyName, month: request.month, appUrl: ctx.appUrl });
     await sendMail({
       to: request.recipient,
       ...mail,
@@ -140,6 +154,21 @@ async function deliver(
 async function record(ctx: MonthlyDocumentsContext, fn: string, args: Record<string, unknown>): Promise<void> {
   const { error } = await ctx.admin.rpc(fn, args);
   if (error) logFailure(FN, fn, LOG_CONTEXT, error);
+}
+
+/** The owner's mail and its record. Never rejects: nothing waits to hear of it. */
+async function notifyAndRecord(
+  ctx: MonthlyDocumentsContext,
+  request: MonthlyDocumentsRequest,
+  id: string,
+  facts: { address: string | null; companyName: string; sent: boolean; fromName: string | null },
+): Promise<void> {
+  try {
+    const outcome = await notifyOwner(ctx, request, facts);
+    await record(ctx, "monthly_document_request_notified", { p_id: id, p_outcome: outcome });
+  } catch (err) {
+    logFailure(FN, "notify_record", LOG_CONTEXT, err);
+  }
 }
 
 async function notifyOwner(
@@ -180,21 +209,28 @@ export async function handleMonthlyDocuments(ctx: MonthlyDocumentsContext): Prom
     return refuse(500, "company_state_unavailable");
   }
   const companyName = (company?.name ?? "").trim();
+  let mail: RenderedMail;
+  try {
+    mail = renderMonthlyDocumentsMail({ companyName, month: request.month, appUrl: ctx.appUrl });
+  } catch (err) {
+    logFailure(FN, "render_mail", LOG_CONTEXT, err);
+    return refuse(500, "not_configured");
+  }
 
   const claim = await claimRequest(ctx, request);
   if ("refusal" in claim) return claim.refusal;
 
   const fromName = await senderName(ctx);
-  const sent = await deliver(ctx, request, companyName, fromName);
+  const sent = await deliver(ctx, request, monthlyFileNames(companyName, request.month), mail, fromName);
   await record(ctx, "monthly_document_request_finish", {
     p_id: claim.id,
     p_status: sent ? "sent" : "failed",
     p_failure_code: sent ? null : "send_failed",
   });
-  const outcome = await notifyOwner(ctx, request, {
+  const notice = notifyAndRecord(ctx, request, claim.id, {
     address: claim.notifyEmail, companyName, sent, fromName,
   });
-  await record(ctx, "monthly_document_request_notified", { p_id: claim.id, p_outcome: outcome });
+  if (!runAfterResponse(notice)) await notice;
 
   return sent ? answer(200, { ok: true, to: request.recipient }) : refuse(502, "send_failed");
 }

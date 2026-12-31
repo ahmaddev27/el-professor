@@ -5,6 +5,10 @@ paths:
   - "src/components/Notification*.tsx"
   - "src/utils/notificationSelection.parity.test.ts"
   - "tests/rls/notifications.sql"
+  - "tests/rls/monthly-document-requests.sql"
+  - "src/components/monthlyDocuments/**"
+  - "src/lib/monthlyDocuments*.ts"
+  - "supabase/migrations/*monthly_document*.sql"
   - "supabase/migrations/*notification*.sql"
 ---
 
@@ -22,3 +26,14 @@ paths:
   - **The wording is fixed German in `_shared/notification-mail.ts`.** Editing it from the panel means a `mail.template.*` key (a slice of its own). The five templates `email-layout.test.ts` pins are untouched.
   - **`notify-expiries` is not in `PUBLIC_FUNCTIONS`** and compares the bearer against `SUPABASE_SERVICE_ROLE_KEY` in constant time itself (its caller is a cron line with no `auth.uid()`).
   - Still open: nothing reads `notification_deliveries`; `cars.status` is not filtered on (no `CREATE TABLE`, unknown domain) and the dedupe bounds an out-of-service car to one mail per expiry date.
+
+## A month's accountant documents by mail (31.12.2026)
+
+`send-document`, kind `monthly_documents` (`send-document/monthly-documents.ts`, pure half `_shared/monthly-documents-core.ts`): the Umsatzübersicht and the Kassenübersicht of one completed month, as two PDFs, at once and with no staff step (the owner's decision).
+
+- **The one kind that takes the recipient's address from the request**, because the customer says where its accountant documents go. The caller also chooses the PDFs' contents and the company name, so keep what limits it: one bare address, a fixed covering text, the name on one line and cut at 80 characters, exactly two attachments checked for `%PDF-`, server-built file names, 3 MiB for both files together (`exceedsMonthlyTotal`), and the database's limits (one running request per company and month, five an hour and twenty a day per company, ten a day per recipient across all companies).
+- **The browser draws the files** with the code of the two downloads; there is no second drawing path. The customer declares that every note of the month is entered; the declaration's version is `CONFIRMATION_VERSION`, and a changed sentence gets a new one.
+- **Who may ask:** an active profile with a company, `get_active_company_id()` naming it (so a view context asks for nothing), `documents` with edit, `income` with view and `cash-balance` with view.
+- **`public.monthly_document_requests` is written before the mail leaves**, by three `service_role` functions only; the company reads its own rows. A `sending` row older than five minutes reads as **unknown**, never as sent, and blocks no retry. `failed` is not proof that nothing arrived: a send that times out can have been delivered. The covering mail is rendered before the claim, so a wrong `APP_URL` takes no slot.
+- **The owner's notification** goes to the platform setting `documents.request_notify_email`, `{}` until somebody fills it in (the address is never in the repository). No attachment; it runs after the response (`run-after-response.ts`), and its outcome is recorded in `notify_outcome`.
+- The panel reads the requests through `platform_monthly_document_requests_list` (`business.read`, one audited row per call). `tests/rls/monthly-document-requests.sql` is the kit file.
