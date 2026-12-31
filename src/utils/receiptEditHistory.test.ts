@@ -65,7 +65,7 @@ describe('receiptEditFieldKey', () => {
 describe('sortReceiptEdits', () => {
   it('sorts newest first and breaks a timestamp tie by id, stably', () => {
     const rows = [
-      { id: 'a', action: 'change' as const, field: 'city', oldValue: null, newValue: 'Hagen', editedBy: 'u', editedAt: '2026-10-27T09:00:00+00:00' },
+      { id: 'a', action: 'change' as const, field: 'city', oldValue: null, newValue: 'Musterstadt', editedBy: 'u', editedAt: '2026-10-27T09:00:00+00:00' },
       { id: 'b', action: 'confirm' as const, field: 'receipt', oldValue: null, newValue: null, editedBy: 'u', editedAt: '2026-10-27T10:00:00+00:00' },
       { id: 'c', action: 'change' as const, field: 'expense', oldValue: '1', newValue: '2', editedBy: 'u', editedAt: '2026-10-27T10:00:00+00:00' },
     ]

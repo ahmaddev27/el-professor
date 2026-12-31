@@ -36,7 +36,7 @@ import {
  * below is exactly that rule, pinned as forbidden.
  *
  * Nor can the *name* alone say which format: `Uhrzeit des Fahrtbeginns` holds
- * `2026-06-02 17:27:20.000` on staging — a full datetime, despite "Uhrzeit". So
+ * `2026-06-01 12:34:56.000` on staging — a full datetime, despite "Uhrzeit". So
  * the column decides *whether* to format and the serial decides *which* format.
  *
  * **Not verified here** (no node_modules in the worktree this was written in, so
@@ -72,7 +72,7 @@ describe('the date/time column set is a subset of the real sheet, and excludes m
   });
 
   it('never formats a money column, at any numeric value', () => {
-    // The measured values, verbatim from staging.
+    // Values of the shape staging holds.
     expect(sourceCellNumberFormat('Fahrpreis', 12.94)).toBeNull();
     expect(sourceCellNumberFormat('Kilometer', 3.89)).toBeNull();
     expect(sourceCellNumberFormat('Trinkgeld', 0)).toBeNull();
@@ -228,10 +228,10 @@ describe('NEGATIVE CONTROL: the 13,959 rows that work today must not move', () =
     if (col === 'Kilometer') return 3.89;
     if (col === 'Trinkgeld') return 0;
     if (col === 'Datum der Fahrt') return '2026-08-31';
-    if (col === 'Datum/Uhrzeit Auftragseingang') return '2026-06-26 07:15:24.000';
-    if (col === 'Uhrzeit der Auftragsuebermittlung') return '2026-02-15 04:20:57.000';
-    if (col === 'Uhrzeit des Fahrtbeginns') return '2026-06-02 17:27:20.000';
-    if (col === 'Uhrzeit des Fahrtendes') return '2026-03-19 12:08:43.000';
+    if (col === 'Datum/Uhrzeit Auftragseingang') return '2026-06-01 12:20:00.000';
+    if (col === 'Uhrzeit der Auftragsuebermittlung') return '2026-06-01 12:20:01.000';
+    if (col === 'Uhrzeit des Fahrtbeginns') return '2026-06-01 12:34:56.000';
+    if (col === 'Uhrzeit des Fahrtendes') return '2026-06-01 12:52:10.000';
     if (col === 'Geplante Abholzeit') return '2026-08-31 09:00:00.000';
     return 'Text';
   });

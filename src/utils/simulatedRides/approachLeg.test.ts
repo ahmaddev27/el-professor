@@ -10,7 +10,7 @@ import type { GeneratedMonth, GeoPoint, PoolAddress, SimRide } from './types';
 const rideDate = (ride: SimRide): string => operatingDayOf(ride.startMs ?? ride.orderTransmittedMs);
 
 /**
- * The time between two rides of one vehicle. A real export (uber.xlsx, 2377
+ * The time between two rides of one vehicle. A real export (2377
  * rows) measured on the same proxy: median 17.7 km/h, p95 142, 134 of 2325
  * transitions (5.8 %) over 120 km/h. The generator used to give 49 % over 120.
  * What a ride row leaves out, the approach, is a constraint on time here and

@@ -42,7 +42,7 @@ export function isUniqueWallTime(ms: number): boolean {
 }
 
 /**
- * "2026-09-01 08:19:12.858" — the zone-less shape the export writes.
+ * "2026-09-07 07:30:00.534" — the zone-less shape the export writes.
  *
  * A timestamp is a whole number of milliseconds, and this is the boundary that
  * makes it so. Given a fractional `ms`, `String(ms % 1000)` printed

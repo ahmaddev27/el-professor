@@ -269,7 +269,7 @@ flowchart LR
 | B3 | 14-05 (P1) | 06-01، 06-03، 06-19، 10-15 | الملفات المشتقة (المصحَّحة، والمطبَّقة، وPLANUNG) تكتب السائق المسند في عمود السائق الأصلي، ويمكن رفعها ثانية كاستيراد، ولا شيء يميّزها | `src/utils/fahrtenbuchExport.ts:376-379` (`tripDriverName(trip)` في عمود السائق) | ✅ الموضع، 🔎 إعادة الاستيراد |
 | B4 | **14-03 (P0)** | 09-08 | ساعات E4 مولَّدة بـPRNG أو نحو هدف راتب، وتُحفظ على مفتاح E2 نفسه. الوثيقة المولَّدة حديثًا بلا علامة، لأن `archiveSimulated` يبدأ `false`. E4 يكتب `generation_mode` و`is_simulated` ولا يكتب `generation_source`، وE2 يكتب `generation_source = 'monatsplanung'`. فإن كتب E4 فوق صف E2 بقيت قيمة E2 في `generation_source` (الـupsert لا يلمس عمودًا لا يسمّيه)، وحملت الساعات المولَّدة شارة الخطة | `src/pages/StundennachweisPage.tsx:727-733` (`prng` بـ`Math.sin`)، و`:3277` (`useState(false)`)، و`:3544-3551` مع `onConflict: 'company_id,driver_id,month,year'`. و`MonatsplanungStundennachweisPreview.tsx:1755`. و`src/pages/DocumentsPage.tsx:416-421` (الشارة) | ✅ الأسطر، 🔎 الكتابة فوق صف E2 (لم تُشغَّل) |
 | B5 | **14-04 (P0)** | 12-01، 12-03 | `manage-users` لا يفحص حالة المتصل ولا حالة شركته، والتعطيل لا يحظر حساب GoTrue، فمدير معطَّل يلتفّ على تعطيله | `supabase/functions/manage-users/index.ts:97-101` (يختار `role, company_id` فقط) | ✅ |
-| B6 | **14-01 (P0)** | 13-01 | ملف رحلات حقيقي لعميل (`uber.xlsx`) ومولّد Fahrtenbuch مرجعي في تاريخ git لمستودع عام، ومتاحان من `main` و`staging` | الـcommit `074e684` يضيف `uber.xlsx` وهو سلف لـ`2018fe6`. الملف غير موجود في شجرة `2018fe6`. والمولّد في `ba82a85` | ✅ |
+| B6 | **14-01 (P0)** | 13-01 | ملف رحلات حقيقي لعميل ومولّد Fahrtenbuch مرجعي في تاريخ git لمستودع عام، ومتاحان من `main` و`staging` | الـcommit الذي يضيف الملف سلف لـ`2018fe6`. الملف غير موجود في شجرة `2018fe6` | ✅ |
 | B7 | 14-13، 14-16، 14-21 (P1) | 09-01، 09-04، 09-10 | قاعدة الليل غير موحّدة: محرّكان على 23–06، وستة تبدأ الليل في 20:00 | `src/pages/StundennachweisPage.tsx:351-360` (مقطع 20:00–24:00)، و`src/utils/stundennachweisPdfExport.ts:724-726` (ملصق «20–06 Uhr, 25%») | ✅ |
 | B8 | 14-17 (P1) | 09-05 | وثيقة «Finalisierter Stundennachweis» تكتب Feiertag وWeihnachten 0,00 دائمًا | `src/components/FinalizePlanningModal.tsx:909` (`isHol: false`) و`:920` (`feiertag: '0,00'`) | ✅ |
 | B9 | 14-14، 14-15، 14-18، 14-19 (P1) | 09-02، 09-03، 09-06، 09-07 | E2 وE3 وE8 تختلف في قسط الليل وفي الأجر الأساسي على ثواني الليل وفي الضغط، فيبني E2 وE3 وثيقتين مختلفتين للتشغيل نفسه | `MonatsplanungStundennachweisPreview.tsx:528-545` (`PREM_NIGHT` واحد على كل الليل)، و`HistoricalWorkingHoursWizard.tsx:6077` (`basePayCents` على `baseSec` وحده) | ✅ الموضعان، 🔎 الأثر |
@@ -701,7 +701,7 @@ flowchart LR
 | الأسرار | ملفات `.env*` (بالقاعدة)، و`e2e/.env.local` |
 | GitHub | إعدادات المستودع، وحماية الفروع، والأسرار، وسجل التشغيلات قبل المذكور |
 | خارج المستودع | مستودع Reidey وخادمه، وتطبيق السائق |
-| ملفات العملاء | لم يُفتح أي ملف عميل حقيقي، ومنها `uber.xlsx` في التاريخ |
+| ملفات العملاء | لم يُفتح أي ملف عميل حقيقي، ومنها التصدير الباقي في التاريخ |
 | القراءة الجزئية | `deploy/deploy.sh` و`deploy/ci-release.sh` لم يُقرآ كاملين، والمكوّنات الكبيرة قُرئت بالعيّنة |
 | تفاصيل غير مفحوصة | `monthWorkbook` و`monthClosing` خلية خلية، وقيمة `Application` التي يكتبها openpyxl |
 | القانون | صحة القواعد أمام §3b EStG وArbZG وMiLoG |
