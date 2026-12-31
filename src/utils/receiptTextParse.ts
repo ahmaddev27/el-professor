@@ -98,7 +98,7 @@ function normalizeOcrText(raw: string): string {
   // boundary: `rowsFromLines` joins a row's columns with exactly two, and the
   // city rule cuts on `\s{2,}`. Collapsing to one — as this did until
   // 27.10.2026 — erased that boundary, and on a merged row the city happily
-  // read on into the phone number ("Hagen Tei.Nr."). Every matching rule uses
+  // read on into the phone number ("Musterstadt Tei.Nr."). Every matching rule uses
   // `\s`-quantifiers and is indifferent to one space or two.
   return raw
     .replace(/€/g, 'EUR')
@@ -586,8 +586,8 @@ function extractPlzCandidates(lines: string[]): PlzCandidate[] {
     // Two cuts, because a merged row arrives both ways: at the column
     // boundary (two spaces) when row reconstruction joined the lines, and at
     // the first contact word when the OCR engine itself merged them with
-    // single spaces — `58089 Hagen Tei.Nr. 0 23 31…` once shipped the city
-    // as "Hagen Tei.Nr.". `te[li1]` tolerates the thermal-paper misreads of
+    // single spaces — `12345 Musterstadt Tei.Nr. 0 12 34…` once shipped the city
+    // as "Musterstadt Tei.Nr.". `te[li1]` tolerates the thermal-paper misreads of
     // `Tel.`; the dot after it is required, so Teltow stays a city.
     const cut = rawCity
       .trim()
@@ -936,7 +936,7 @@ function parseStationHeader(lines: string[]): StationHeader {
   return out;
 }
 
-/** `Obj.-Nr.: 0000003708` (Shell), `Tankstellen-Nr.: 0201099115` (Aral) —
+/** `Obj.-Nr.: 0000001234` (Shell), `Tankstellen-Nr.: 0200001234` (Aral) —
  *  the chain's number for the site printed with a LABEL instead of inside
  *  the name. Scanned over the letterhead/contact zone only; the number in
  *  the printed name itself (`JET TANKSTELLE 318`) wins when both exist. */

@@ -15,7 +15,7 @@
 
   - **912** carry our generated shape `BEL-<digits>-<digits>`.
   - **94** do not: they carry the number printed on the merchant's own receipt
-    (`7475/007/00001`, `128/5026/4314`, `11341`), one piece of OCR noise
+    (shapes like `1234/007/00001`, `321/0000/0000`, `12345`), one piece of OCR noise
     (`/hW7RIVAGIS`), and six rows where a German label from the paper was typed
     into the field instead of a number — `MWST` four times, `Kundennr.` twice.
 
