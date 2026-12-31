@@ -1,7 +1,7 @@
 -- ════════════════════════════════════════════════════════════════════════════
 --  A Beleg carries its letterhead split, its printed Bon number and the TSE clock
 --
---  Reidey's app reads these off the receipt since 27.10.2026 (a real JET Hagen
+--  Reidey's app reads these off the receipt since 27.10.2026 (a real JET
 --  receipt exposed the misreadings; the shared parser was fixed there first and
 --  back-ported here in the same release). Five fields, on the submission AND on
 --  `receipts`, exactly as 20261011100000 and 20261012100000 did their four and
@@ -9,8 +9,8 @@
 --  arrival record:
 --
 --    station_name            the brand half of the letterhead ("JET Tankstelle")
---    operator_name           the franchise operator after it ("Detlev Wüstenfelder")
---    street                  street and house number ("Eckeseyer Straße 113-115")
+--    operator_name           the franchise operator after it ("Rainer Müsterfelder")
+--    street                  street and house number ("Testhofer Straße 201-203")
 --    printed_receipt_number  the number PRINTED on the paper (beside `Bon`)
 --    tse_time                the fiscal TSE clock's time of day, HH:MM:SS
 --

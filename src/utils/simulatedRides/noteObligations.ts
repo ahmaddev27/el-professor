@@ -15,7 +15,7 @@
  * that trip's operating day. Otherwise the binding days as for a vehicle
  * binding, except that a note with a contradictory time (`noteClockWindow`)
  * falls on its calendar date, not its instant: a note dated the 28th at 03:00
- * falls on operating day 27 by its clock, while its linked ride at 05:11 stands
+ * falls on operating day 27 by its clock, while its linked ride at 04:41 stands
  * on the 28th.
  *
  * Text. The German sentences are the engine's own (sheet H may print them);

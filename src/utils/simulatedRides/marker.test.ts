@@ -16,7 +16,7 @@ function trip(over: Partial<FahrtenbuchTrip> = {}): FahrtenbuchTrip {
   return {
     id: 't1', company_id: 'c', import_id: 'i', trip_date: '2026-09-01', start_time: '08:00', end_time: '08:30',
     duration_minutes: 30, original_driver_id: null, original_driver_name: 'A', assigned_driver_id: null,
-    assigned_driver_name: 'A', car_id: null, car_identifier: 'SG-YA15', route_start: 'x', route_end: 'y',
+    assigned_driver_name: 'A', car_id: null, car_identifier: 'XX-T15', route_start: 'x', route_end: 'y',
     description: null, price_amount: 10, cash_amount: 0, online_amount: 10, tip_amount: 0, action_amount: 0,
     raw_data_json: { 'Datum der Fahrt': '2026-09-01', Fahrername: 'A' }, plausibility_status: 'pending',
     is_canceled: false, source_status: 'abgeschlossen', assignment_reason: null, assignment_note: null,

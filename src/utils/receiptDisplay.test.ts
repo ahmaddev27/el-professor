@@ -121,14 +121,14 @@ describe('receiptStationCell (27.10.2026)', () => {
   it('stacks the split header: brand, operator, street', () => {
     expect(receiptStationCell({
       ...BASE,
-      merchantName: 'JET Tankstelle Detlev Wüstenfelder',
+      merchantName: 'JET Tankstelle Rainer Müsterfelder',
       stationName: 'JET Tankstelle',
-      operatorName: 'Detlev Wüstenfelder',
-      street: 'Eckeseyer Straße 113-115',
+      operatorName: 'Rainer Müsterfelder',
+      street: 'Testhofer Straße 201-203',
     })).toEqual({
       name: 'JET Tankstelle',
-      operator: 'Detlev Wüstenfelder',
-      street: 'Eckeseyer Straße 113-115',
+      operator: 'Rainer Müsterfelder',
+      street: 'Testhofer Straße 201-203',
     });
   });
 
@@ -137,10 +137,10 @@ describe('receiptStationCell (27.10.2026)', () => {
     // cell must not print the same person twice.
     expect(receiptStationCell({
       ...BASE,
-      merchantName: 'JET Tankstelle Detlev Wüstenfelder',
-      operatorName: 'Detlev Wüstenfelder',
+      merchantName: 'JET Tankstelle Rainer Müsterfelder',
+      operatorName: 'Rainer Müsterfelder',
     })).toEqual({
-      name: 'JET Tankstelle Detlev Wüstenfelder',
+      name: 'JET Tankstelle Rainer Müsterfelder',
       operator: null,
       street: null,
     });
@@ -156,13 +156,13 @@ describe('receiptSourceParts with a street', () => {
     expect(receiptSourceParts({
       ...BASE,
       merchantName: 'JET Tankstelle',
-      street: 'Eckeseyer Straße 113-115',
-      city: 'Hagen',
+      street: 'Testhofer Straße 201-203',
+      city: 'Musterstadt',
       receiptTime: '08:45:00',
-    })).toEqual(['JET Tankstelle', 'Eckeseyer Straße 113-115', 'Hagen', '08:45']);
+    })).toEqual(['JET Tankstelle', 'Testhofer Straße 201-203', 'Musterstadt', '08:45']);
   });
 
   it('skips what the Beleg does not carry, as before', () => {
-    expect(receiptSourceParts({ ...BASE, city: 'Hagen' })).toEqual(['Hagen']);
+    expect(receiptSourceParts({ ...BASE, city: 'Musterstadt' })).toEqual(['Musterstadt']);
   });
 });

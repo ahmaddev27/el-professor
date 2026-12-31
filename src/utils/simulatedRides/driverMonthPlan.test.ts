@@ -447,7 +447,7 @@ describe('class 1c: a capacity-bound seven-day driver no longer repeats one shif
   // ceiling and could move nothing, so every working day was the same length
   // (the owner's "ساعات مرتبة ومكررة" complaint). The raw-cap + weekKeys fix
   // varies the days within each week while keeping the 2880 and the total exact.
-  const ANDREY = {
+  const FULL_WEEK_DRIVER = {
     ...ANNA, allowedWeekdays: null, isFullDayAvailable: true,
     workWindowStart: null, workWindowEnd: null, minSalary: 5600, maxSalary: 5600,
   };
@@ -458,8 +458,8 @@ describe('class 1c: a capacity-bound seven-day driver no longer repeats one shif
   };
 
   it('varies the day lengths within a full week instead of repeating one value', () => {
-    const flat = planDriverMonth(ANDREY, inputs()); // no seed: the old flat shape
-    const seeded = planDriverMonth(ANDREY, inputs({ seed: 4711 }));
+    const flat = planDriverMonth(FULL_WEEK_DRIVER, inputs()); // no seed: the old flat shape
+    const seeded = planDriverMonth(FULL_WEEK_DRIVER, inputs({ seed: 4711 }));
     // Find a full seven-day ISO week (all in-month) and prove it was flat, now varied.
     const byWeekFlat = new Map<string, number[]>();
     for (const d of flat.days.filter(x => x.plannedMinutes > 0)) {
@@ -475,8 +475,8 @@ describe('class 1c: a capacity-bound seven-day driver no longer repeats one shif
   });
 
   it('keeps every ISO-week sum exactly as the flat plan had it (no leak across weeks)', () => {
-    const flat = weekSums(planDriverMonth(ANDREY, inputs()));
-    const seeded = weekSums(planDriverMonth(ANDREY, inputs({ seed: 4711 })));
+    const flat = weekSums(planDriverMonth(FULL_WEEK_DRIVER, inputs()));
+    const seeded = weekSums(planDriverMonth(FULL_WEEK_DRIVER, inputs({ seed: 4711 })));
     expect([...seeded.keys()].sort()).toEqual([...flat.keys()].sort());
     for (const [k, v] of seeded) {
       expect(v).toBe(flat.get(k)); // each week conserved to the minute
@@ -485,8 +485,8 @@ describe('class 1c: a capacity-bound seven-day driver no longer repeats one shif
   });
 
   it('keeps the monthly total and the day cap after variation', () => {
-    const flat = planDriverMonth(ANDREY, inputs());
-    const seeded = planDriverMonth(ANDREY, inputs({ seed: 4711 }));
+    const flat = planDriverMonth(FULL_WEEK_DRIVER, inputs());
+    const seeded = planDriverMonth(FULL_WEEK_DRIVER, inputs({ seed: 4711 }));
     expect(seeded.plannedMinutes).toBe(flat.plannedMinutes);
     for (const d of seeded.days) expect(d.plannedMinutes).toBeLessThanOrEqual(MAX_DAY_WORK_MINUTES);
   });

@@ -111,18 +111,18 @@ DECLARE
 BEGIN
   -- Drivers that exist up front. 'Twin Name' twice makes that name ambiguous.
   INSERT INTO public.drivers (id, company_id, name, status) VALUES
-    (d_solo,  co, 'Ahmed Hemaid', 'active'),
+    (d_solo,  co, 'Solo Name',    'active'),
     (d_twin1, co, 'Twin Name',    'active'),
     (d_twin2, co, 'Twin Name',    'active');
 
   -- ─── 1. Part A fills the driver at insert ──────────────────────────────────
-  PERFORM _upl_apply(co, t_solo, 'Ahmed', 'Hemaid', '2026-10-15');
+  PERFORM _upl_apply(co, t_solo, 'Solo', 'Name', '2026-10-15');
   PERFORM _upl_ok('A: an exact name fills original_driver_id and assigned_driver_id',
     (SELECT original_driver_id = d_solo AND assigned_driver_id = d_solo
-            AND original_driver_name = 'Ahmed Hemaid' FROM _upl_row(t_solo)));
+            AND original_driver_name = 'Solo Name' FROM _upl_row(t_solo)));
 
   -- Case and punctuation are stripped before the match (the parser's rule).
-  PERFORM _upl_apply(co, t_norm, 'AHMED', 'HEMAID.', '2026-10-16');
+  PERFORM _upl_apply(co, t_norm, 'SOLO', 'NAME.', '2026-10-16');
   PERFORM _upl_ok('A: the match ignores case and punctuation',
     (SELECT original_driver_id = d_solo AND assigned_driver_id = d_solo FROM _upl_row(t_norm)));
 
