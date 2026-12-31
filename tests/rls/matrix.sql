@@ -1517,7 +1517,16 @@ INSERT INTO _mx_spec VALUES
   $q$INSERT INTO partner_trip_export_cursors (company_id) VALUES ({co})$q$,
   $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {co}$q$,
   $q$INSERT INTO partner_trip_export_cursors (company_id) VALUES ({co})$q$,
-  $q$last_seq = last_seq$q$);
+  $q$last_seq = last_seq$q$),
+-- The requests for a month's accountant documents (20261231120000): SELECT for
+-- the company, three service_role functions as the only writers, so every write
+-- cell is a missing GRANT.
+(94, 'monthly_document_requests', $q$id = {id}$q$,
+  $q$INSERT INTO monthly_document_requests (id, company_id, requested_by, month, recipient_email, confirmed_at, confirmation_version, status)
+     VALUES ({id}, {co}, {id}, '2026-02-01', 'mx@example.com', now(), 'mx', 'sent')$q$, NULL,
+  $q$INSERT INTO monthly_document_requests (company_id, requested_by, month, recipient_email, confirmed_at, confirmation_version)
+     VALUES ({co}, {new}, '2026-03-01', 'mx@example.com', now(), 'mx')$q$,
+  $q$status = status$q$);
 
 ALTER TABLE _mx_spec ADD COLUMN del_pre text, ADD COLUMN del_key text, ADD COLUMN upd_pre text;
 UPDATE _mx_spec
@@ -1724,7 +1733,8 @@ INSERT INTO _mx_move VALUES
 ('income_invoices',                      $q$company_id = {other_co}$q$, NULL, 'T', 'income_invoices_guard refuses it even for the owner'),
 ('partner_trip_exports',                 $q$company_id = {other_co}$q$, NULL, 'Y', NULL),
 ('partner_trip_export_cursors',          $q$company_id = {other_co}$q$,
-                                         $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {other_co}$q$, 'Y', 'one cursor per company');
+                                         $q$DELETE FROM partner_trip_export_cursors WHERE company_id = {other_co}$q$, 'Y', 'one cursor per company'),
+('monthly_document_requests',            $q$company_id = {other_co}$q$, NULL, 'Y', NULL);
 
 -- Fixtures go in once; the file can be re-run against a kept container.
 DO $$
@@ -2389,6 +2399,11 @@ INSERT INTO _mx_expected (tbl, op, anon, viewer, editor, supervisor, admin, othe
 ('partner_trip_export_cursors', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('partner_trip_export_cursors', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('partner_trip_export_cursors', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('monthly_document_requests', 'S', 'PP', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
+('monthly_document_requests', 'I', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('monthly_document_requests', 'U', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('monthly_document_requests', 'D', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
+('monthly_document_requests', 'M', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', 'PP', NULL),
 ('user_profiles',                      'S', '..', 'Y.', 'Y.', 'Y.', 'Y.', '.Y', '..', NULL),
 -- anon and super: since 20260916110010 the profile guard refuses a JWT putting a
 -- profile into a company before RLS is asked; both were RR
@@ -2633,7 +2648,9 @@ UPDATE _mx_expected x
      -- 20261224130000: SELECT only, so what this adds is the SELECT inside a context
      'income_invoice_series', 'income_invoice_documents', 'income_invoices',
      -- 20261225100000: SELECT only, the same
-     'partner_trip_exports', 'partner_trip_export_cursors');
+     'partner_trip_exports', 'partner_trip_export_cursors',
+     -- 20261231120000: SELECT only, the same
+     'monthly_document_requests');
 
 -- The account shell, where the rule above does not apply and the column
 -- copied from `super` is wrong: these predicates read get_user_company_id(),
@@ -3714,6 +3731,20 @@ INSERT INTO _mx_rpc (label, stmt, want, hole) VALUES
     ('platform_partner_connection_list() is allowed',
      $q$SELECT platform_partner_connection_list() ->> 'ok'$q$,
      'PNNNNNY', NULL),
+    -- 20261231120000: the panel's audited list, and the three service-only
+    -- writers of a documents request
+    ('platform_monthly_document_requests_list() is allowed',
+     $q$SELECT platform_monthly_document_requests_list() ->> 'ok'$q$,
+     'PNNNNNY', NULL),
+    ('monthly_document_request_claim(company A)',
+     $q$SELECT monthly_document_request_claim({co}, {new}, '2026-02-01', 'mx@example.com', 'mx') ->> 'ok'$q$,
+     'PPPPPPP', NULL),
+    ('monthly_document_request_finish(request of A)',
+     $q$SELECT monthly_document_request_finish({ref:monthly_document_requests}, 'sent', NULL)::text$q$,
+     'PPPPPPP', NULL),
+    ('monthly_document_request_notified(request of A)',
+     $q$SELECT monthly_document_request_notified({ref:monthly_document_requests}, 'sent')::text$q$,
+     'PPPPPPP', NULL),
     ('platform_company_operations(company A) is allowed',
      $q$SELECT platform_company_operations({co}) ->> 'ok'$q$,
      'PNNNNNY', NULL),

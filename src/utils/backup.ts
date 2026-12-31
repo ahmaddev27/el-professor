@@ -194,6 +194,10 @@ export const BACKUP_TABLES: readonly string[] = [
   // and what they decided — so a backup without it is a backup of the data
   // without the judgements made about it.
   'conflict_reviews',
+
+  // The requests for a month's accountant documents (20261231120000): who
+  // declared the month's notes complete, and where the files went.
+  'monthly_document_requests',
 ];
 
 /** A table with no `company_id`, reached through the parent that gives it one. */
