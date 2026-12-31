@@ -4,7 +4,7 @@
 ## الملخص التنفيذي
 
 - ✅ لا يوجد Fahrtenbuch Generator في الكود. المسار الوحيد الذي يكتب رحلات هو استيراد ملف Uber.
-- ✅ المولّد الوحيد العامل هو محاكي «Fahrten simulieren»: ناتجه موسوم SIMULIERT بثلاث علامات، والاستيراد والقاعدة يرفضانه. المرجع الخارجي (ملف HTML للمالك) أُزيل في `9d42da6` ويبقى في تاريخ git (13-01).
+- ✅ المولّد الوحيد العامل هو محاكي «Fahrten simulieren»: ناتجه موسوم SIMULIERT بثلاث علامات، والاستيراد والقاعدة يرفضانه. المرجع الخارجي (ملف HTML للمالك) أُزيل في 14.10.2026 ويبقى في تاريخ git (13-01).
 - ✅ الحدود المسجلة قائمة ومحروسة: الرحلة لا تتغير بعد إدراجها، وتوصية الورديات لا تُنتج رحلة، ولا رحلات معايَرة على إيراد. الاستثناء الحدّي هو الوضع الدراسي التجريبي (06-09، 16-05).
 - ❌ الفجوة الحاسمة: لا فصل بين السجل المُثبت والسجل المعدَّل أو المعاد بناؤه. النسخ المصحَّحة تحمل اسم الأصل بلا علامة (16-01)، ولا يُسجَّل ما يُصدَّر (16-03)، ويمكن رفعه ثانيةً كأصل (06-01)، والنموذج لا يعرف إلا «حقيقي أو محاكى» (16-02).
 - الجاهزية لكل وضع: المُثبت جزئية، وإعادة البناء غير منفذة كوضع موثَّق (والموجود يخالف قاعدة 22.09)، والتخطيط منفّذ بلا حفظ موصول، والمحاكاة منفّذة.
@@ -30,7 +30,7 @@
 ### الحكم الإجمالي في سطور
 
 - ✅ **لا يوجد في `src/` ولا في `supabase/` مولّد Fahrtenbuch مستقل.** الطريق الوحيد لدخول رحلة إلى `fahrtenbuch_trips` هو استيراد ملف (`useFahrtenbuch.ts` `createImport`، وتُدرج الرحلات دفعات في `useFahrtenbuch.ts:474-476`). مسارات Uber/Reidey تكتب `income` فقط ولا تكتب رحلة.
-- ✅ **المولّد الوحيد الذي وُجد يومًا في المستودع** كان ملف HTML مرجعيًا وضعه المالك. أُضيف في `ba82a85` في 14.10.2026 وأُزيل في `9d42da6` في اليوم نفسه، ثم أُضيف نمطه إلى `.gitignore:58` (`FleetBook_*.html`). سجّلت رسالة الإزالة قرار المالك في 14.10.2026: يُخطَّط **الشهر القادم**، ولا تُكتب قائمة رحلات في أعمدة الـ Fahrtenbuch. الملف لا يزال في التاريخ القابل للوصول (القضية 13-01).
+- ✅ **المولّد الوحيد الذي وُجد يومًا في المستودع** كان ملف HTML مرجعيًا وضعه المالك. أُضيف في 14.10.2026 وأُزيل في اليوم نفسه، ثم أُضيف نمطه إلى `.gitignore:58` (`FleetBook_*.html`). سجّلت رسالة الإزالة قرار المالك في 14.10.2026: يُخطَّط **الشهر القادم**، ولا تُكتب قائمة رحلات في أعمدة الـ Fahrtenbuch. الملف لا يزال في التاريخ القابل للوصول (القضية 13-01).
 - ✅ **أقرب الموجود إلى «مولّد» هو محاكي «Fahrten simulieren»** (`src/utils/simulatedRides/`). هو IMPLEMENTED، ومحصور في بيانات موسومة SIMULIERT لا تُستورد. **وضعه الدراسي (Studienmodus)** EXPERIMENTAL، وهو أقرب نقطة في الكود إلى ما رُفض في 08.10.2026 (06-09).
 - ✅ **أقوى الحمايات الموجودة:**
   - المشغّل `protect_fahrtenbuch_immutable_fields`، ولا توجد سياسة UPDATE على الرحلات.
@@ -79,7 +79,7 @@
 
 - ✅ **حالي، داخل الكود:** لا يوجد مولّد Fahrtenbuch للاستعمال الحقيقي. المولّد الوحيد العامل هو المحاكي (`src/utils/simulatedRides/`). كل ناتجه موسوم SIMULIERT، ويقع ضمن الوضع 4. التقرير ورقة واحدة بأعمدة Uber الثمانية عشر، مضاف إليها `Kennzeichnung` (`monthWorkbook.ts:700` `bookRows`). اسم الملف يحمل البادئة `SIMULIERT_` والحكم (`monthWorkbook.ts:629-633`).
 - ✅ **قديم، كمسار داخل المحاكي:** وضع «الأسابيع» كان ينشئ استيرادًا محاكًى حقيقيًا في `fahrtenbuch_imports`. أزاله المالك من الشاشة في 01.12.2026، وصارت قاعدة البيانات ترفض أي استيراد محاكى جديد (`20261201130000:1-13`، الدالة `:61`، المشغّل `:95-101`). شيفرة الأسابيع ما زالت في المولّد لأن اختباراته تثبّتها، ولا شاشة تصل إليها (LEGACY).
-- ✅ **قديم، خارج الكود:** ملف `FleetBook_Fahrtenbuch_Generator_v4.html` (العنوان داخله «FleetBook — Fahrtenbuch Planner»). مرجع من المالك، دخل المستودع عَرَضًا عبر `git add -A` في `ba82a85`، وأُزيل في `9d42da6`. وصف رسالة الإزالة ما يفعله: شهر رحلات بمسارات وأجور وإكراميات وإلغاءات ومواقع GPS، معايَر على إيراد مستهدف، مكتوب في الأعمدة القانونية. لم يُقرأ محتواه في هذا التدقيق ولا يُعاد إنتاجه. يمنع `.gitignore:58` عودته. ✅ يبقى في التاريخ القابل للوصول (13-01، P1، قرار المالك).
+- ✅ **قديم، خارج الكود:** ملف HTML مرجعي (العنوان داخله «FleetBook — Fahrtenbuch Planner»). مرجع من المالك، دخل المستودع عَرَضًا عبر `git add -A`، وأُزيل في اليوم نفسه. وصف رسالة الإزالة ما يفعله: شهر رحلات بمسارات وأجور وإكراميات وإلغاءات ومواقع GPS، معايَر على إيراد مستهدف، مكتوب في الأعمدة القانونية. لم يُقرأ محتواه في هذا التدقيق ولا يُعاد إنتاجه. يمنع `.gitignore:58` عودته. ✅ يبقى في التاريخ القابل للوصول (13-01، P1، قرار المالك).
 - ✅ **«مولّدات» جزئية تعيد كتابة رحلات حقيقية:** معالج Arbeitsstunden (E5) ومعالج Brutto (E4) ليسا مولّدين للرحلات. لكنهما ينتجان ملفًا بشكل Fahrtenbuch، رحلاته حقيقية وتوقيتها أو سائقها معدَّل. هذا أخطر من المحاكي لأن ناتجهما **لا يحمل أي علامة** (16-01).
 
 ### س3. هل يوجد Generator بدأ تطويره ولم يكتمل؟
@@ -596,7 +596,7 @@
 **أولًا: تعريف المطلوب**
 
 - **د1. أيّ الأوضاع الأربعة هو «Fahrtenbuch Generator»؟** وما الغرض القانوني لناتجه؟ من يستلمه: الشركة نفسها، أم Steuerberater، أم مدقق، أم جهة رسمية؟ الجواب يحدد هل يجوز أن يحمل الناتج اسم «Fahrtenbuch» أصلًا (16-06).
-- **د2. مواصفة مكتوبة.** المرجع الوحيد كان ملف HTML خارجيًا أُزيل في `9d42da6`، وكان يولّد رحلات معايَرة على إيراد، وهو ما رُفض في 08.10.2026. هل يبقى ذلك الرفض قائمًا؟ ✅ الكود يفترض أنه قائم (`shiftRecommendation/boundary.test.ts`).
+- **د2. مواصفة مكتوبة.** المرجع الوحيد كان ملف HTML خارجيًا أُزيل في 14.10.2026، وكان يولّد رحلات معايَرة على إيراد، وهو ما رُفض في 08.10.2026. هل يبقى ذلك الرفض قائمًا؟ ✅ الكود يفترض أنه قائم (`shiftRecommendation/boundary.test.ts`).
 
 **ثانيًا: الفصل والوسم**
 
@@ -649,7 +649,7 @@
 - المكوّنات: `FahrtenbuchImportModal.tsx`، `HistoricalWorkingHoursWizard.tsx` (مسار التصدير والمستدعيات)، `HistoricalReconciliationWizard.tsx` (عبر PART_08)، `MonatsplanungAssignmentPreview.tsx`، `MonatsplanungStundennachweisPreview.tsx`، `FinalizePlanningModal.tsx`، `FahrtenbuchTripsView.tsx`.
 - الصفحات: `SimulatedRidesPage.tsx`، `ShiftRecommendationPage.tsx`، `MonthlyPlanEntryPage.tsx`، `StundennachweisPage.tsx`.
 - خارج `src/`: `supabase/functions/main/index.ts` (السجل فقط)؛ `deploy/export-service/requirements.txt` وأسماء ملفاته؛ `package.json`؛ `.gitignore`.
-- رسائل الـ commits `ba82a85` و`9d42da6` و`90164b7`، دون محتوى ملف HTML.
+- رسالتا الـ commits الخاصتان بملف HTML ورسالة `90164b7`، دون محتوى الملف.
 
 **الجداول المفحوصة** (من المثبّت والترحيلات، «غير مؤكد ضد قاعدة البيانات الحية»): `fahrtenbuch_imports`، `fahrtenbuch_trips`، `fahrtenbuch_assignment_audit`، `company_planning_runs`، `monthly_planning_manual_exceptions`، `planning_finalizations`، `historical_time_adjustments`، `historical_reconciliation*`، `historical_wh_saved_plans`، `vehicle_day_plans`، `vehicle_day_shifts`، `saved_stundennachweise`، `company_simulation_settings`، `trip_analysis_settings`، `conflict_reviews`، `income` (بالإشارة).
 
@@ -660,7 +660,7 @@ ISSUE 16-02 | P2 | Provenance is binary (is_simulated) on imports and trips: no 
 ISSUE 16-03 | P2 | No record of an exported Fahrtenbuch file (fingerprint, state, exporter, source import): every export is a browser download, so what left the system cannot be reconstructed later | src/utils/fahrtenbuchExport.ts:410 | verified
 ISSUE 16-04 | P2 | No validator compares an exported Fahrtenbuch with its stored source cell by cell; the only comparison is E5's fare/km guard | src/components/HistoricalWorkingHoursWizard.tsx:4264-4266 | verified
 ISSUE 16-05 | P3 | A study-mode report's file name carries no study label (SIMULIERT_ and the verdict only); the label lives only inside the file | src/utils/simulatedRides/monthWorkbook.ts:629-633 | verified
-ISSUE 16-06 | P2 | No owner specification of a Fahrtenbuch Generator exists in the repository; the only artefact was the owner's external HTML, removed in 9d42da6 and ignored | .gitignore:58 | verified
+ISSUE 16-06 | P2 | No owner specification of a Fahrtenbuch Generator exists in the repository; the only artefact was the owner's external HTML, removed on 14.10.2026 and ignored | .gitignore:58 | verified
 
 **العدّ:** 6 قضايا جديدة: P0 = 0، P1 = 1، P2 = 4، P3 = 1.
 

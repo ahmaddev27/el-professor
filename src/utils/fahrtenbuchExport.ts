@@ -104,7 +104,7 @@ export const FAHRTENBUCH_ORIGINAL_COLUMNS = [
  *
  * The column *name* is not enough to say *which* format either. Measured on
  * staging on 28.09.2026, `Uhrzeit des Fahrtbeginns` holds
- * `2026-06-02 17:27:20.000` — a full datetime, despite "Uhrzeit". The serial is
+ * `2026-06-01 12:34:56.000` — a full datetime, despite "Uhrzeit". The serial is
  * the reliable witness, read only inside a column already known to hold a date
  * or a time: below 1 it is a time of day, a whole number is a date, and a
  * fraction above 1 is both.

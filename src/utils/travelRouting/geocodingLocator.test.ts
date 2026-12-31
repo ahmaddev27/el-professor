@@ -14,7 +14,7 @@ import {
 } from './geocodingLocator';
 
 const A = 'Hauptstraße 12, 42651 Solingen, Deutschland';
-const B = 'Kölner Straße 5, 40211 Düsseldorf, Deutschland';
+const B = 'Musterer Straße 5, 40211 Düsseldorf, Deutschland';
 const STREET_ONLY = 'Königstraße, 42651 Solingen, Deutschland';
 const UPDATED = '2026-08-21T17:21:05+00:00';
 
@@ -81,7 +81,7 @@ describe('createGeocodingLocator', () => {
     expect(found.get(A)).toMatchObject({ kind: 'located', point: { lat: 51.1, lon: 7.0 } });
     expect(found.get(B)).toEqual({ kind: 'located', point: { lat: 51.2, lon: 6.8 }, precision: 'exact' });
     expect(found.get(C)).toEqual({ kind: 'unlocated', reason: 'too_coarse' });
-    expect(writes).toEqual([[{ addressKey: 'kölner straße 5, 40211 düsseldorf', lat: 51.2, lon: 6.8, osm: 'node/a0', geocoderVersion: 'nominatim@2026-08-21' }]]);
+    expect(writes).toEqual([[{ addressKey: 'musterer straße 5, 40211 düsseldorf', lat: 51.2, lon: 6.8, osm: 'node/a0', geocoderVersion: 'nominatim@2026-08-21' }]]);
   });
 
   it('never keeps an address that was not placed: only a point is worth keeping', async () => {

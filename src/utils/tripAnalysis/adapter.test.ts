@@ -1,7 +1,7 @@
 /**
  * From today's fahrtenbuch_trips rows to AnalysisTrip. The Uber cells below
- * copy the shape of the 08/2026 sample (full local date-times, `\N` for an
- * empty cell); names and addresses are invented.
+ * have the shape of an Uber export (full local date-times, `\N` for an empty
+ * cell); every value is invented.
  */
 import { describe, expect, it } from 'vitest';
 import { resolveActualRideWindow } from '../planningQualityChecks';
@@ -13,15 +13,15 @@ const MIN = 60_000;
 
 function uberCells(start: string, end: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    'Datum/Uhrzeit Auftragseingang': '2026-08-01 00:04:26.000',
-    'Uhrzeit der Auftragsuebermittlung': '2026-08-01 00:04:26.683',
+    'Datum/Uhrzeit Auftragseingang': '2026-08-01 00:02:10.000',
+    'Uhrzeit der Auftragsuebermittlung': '2026-08-01 00:02:10.500',
     'Datum der Fahrt': '2026-08-01',
     Fahrtstatus: 'abgeschlossen',
     'Uhrzeit des Fahrtbeginns': start,
     'Uhrzeit des Fahrtendes': end,
-    Kennzeichen: 'SG-XX14',
+    Kennzeichen: 'X-TS 101',
     Fahrername: 'Testfahrer Eins',
-    Fahrpreis: '10.95',
+    Fahrpreis: '11.50',
     ...extra,
   };
 }
@@ -30,18 +30,18 @@ function row(over: Partial<TripRowForAnalysis> = {}): TripRowForAnalysis {
   return {
     id: 'r1',
     trip_date: '2026-08-01',
-    start_time: '00:06',
-    end_time: '00:17',
+    start_time: '00:05',
+    end_time: '00:16',
     original_driver_id: 'd1',
     original_driver_name: 'Testfahrer Eins',
-    car_identifier: 'SG-XX14',
-    route_start: 'Musterstraße 1, 40227 Düsseldorf',
-    route_end: 'Beispielweg 2, 40479 Düsseldorf',
-    price_amount: 10.95,
+    car_identifier: 'X-TS 101',
+    route_start: 'Musterstraße 1, 12345 Musterstadt',
+    route_end: 'Beispielweg 2, 12345 Musterstadt',
+    price_amount: 11.5,
     is_canceled: false,
     source_status: 'abgeschlossen',
     source_row_index: 2,
-    raw_data_json: uberCells('2026-08-01 00:06:33.000', '2026-08-01 00:17:51.000'),
+    raw_data_json: uberCells('2026-08-01 00:05:00.000', '2026-08-01 00:16:18.000'),
     ...over,
   };
 }
@@ -57,15 +57,15 @@ describe('analysisTripFromRow', () => {
       id: 'r1',
       driver_id: 'd1',
       driver_name: 'Testfahrer Eins',
-      vehicle: 'SG-XX14',
-      start_ms: local('2026-08-01T00:06:33'),
-      end_ms: local('2026-08-01T00:17:51'),
+      vehicle: 'X-TS 101',
+      start_ms: local('2026-08-01T00:05:00'),
+      end_ms: local('2026-08-01T00:16:18'),
       status: 'completed',
-      price: 10.95,
+      price: 11.5,
       currency: null,
       source_row: 2,
-      pickup_address: 'Musterstraße 1, 40227 Düsseldorf',
-      dropoff_address: 'Beispielweg 2, 40479 Düsseldorf',
+      pickup_address: 'Musterstraße 1, 12345 Musterstadt',
+      dropoff_address: 'Beispielweg 2, 12345 Musterstadt',
       time_source: 'raw_local_datetime',
       time_ambiguity: null,
     });
@@ -75,14 +75,14 @@ describe('analysisTripFromRow', () => {
   it('takes the date from the start column, not from "Datum der Fahrt"', () => {
     // The trip began after midnight; trip_date (column D) still says the day before.
     const trip = analysisTripFromRow(
-      row({ trip_date: '2026-08-01', start_time: '00:04', end_time: '00:20', raw_data_json: uberCells('2026-08-02 00:04:31.000', '2026-08-02 00:20:02.000') }),
+      row({ trip_date: '2026-08-01', start_time: '00:03', end_time: '00:18', raw_data_json: uberCells('2026-08-02 00:03:20.000', '2026-08-02 00:18:50.000') }),
     );
-    expect(trip.start_ms).toBe(local('2026-08-02T00:04:31'));
+    expect(trip.start_ms).toBe(local('2026-08-02T00:03:20'));
   });
 
   it('keeps the side it has when only one date-time is present, instead of falling back to trip_date', () => {
-    const trip = analysisTripFromRow(row({ end_time: null, raw_data_json: uberCells('2026-08-02 00:04:31.000', '\\N') }));
-    expect(trip.start_ms).toBe(local('2026-08-02T00:04:31'));
+    const trip = analysisTripFromRow(row({ end_time: null, raw_data_json: uberCells('2026-08-02 00:03:20.000', '\\N') }));
+    expect(trip.start_ms).toBe(local('2026-08-02T00:03:20'));
     expect(trip.end_ms).toBeNull();
     expect(trip.time_source).toBe('raw_local_datetime');
   });
@@ -101,7 +101,7 @@ describe('analysisTripFromRow', () => {
     expect(absolute).toMatchObject({ time_source: 'absolute', time_ambiguity: null, currency: 'EUR' });
     expect((absolute.end_ms as number) - (absolute.start_ms as number)).toBe(20 * MIN);
 
-    const missing = analysisTripFromRow(row({ start_at: '2026-08-01T00:06:33+02:00', end_at: null }));
+    const missing = analysisTripFromRow(row({ start_at: '2026-08-01T00:05:00+02:00', end_at: null }));
     expect(missing.end_ms).toBeNull();
   });
 

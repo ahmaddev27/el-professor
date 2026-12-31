@@ -47,22 +47,22 @@ describe('parseSheetAddress', () => {
   });
 
   it.each([
-    ['Kronprinzenstraße 127B, 42655 Solingen', '127B'],
-    ['Kronprinzenstraße 127 B, 42655 Solingen', '127B'],
-    ['Kronprinzenstraße 12-14, 42655 Solingen', '12-14'],
-    ['Kronprinzenstraße 12 - 14, 42655 Solingen', '12-14'],
-    ['Kronprinzenstraße 12/1, 42655 Solingen', '12/1'],
-    ['Kronprinzenstraße 12a-14b, 42655 Solingen', '12a-14b'],
+    ['Beispielstraße 127B, 42655 Solingen', '127B'],
+    ['Beispielstraße 127 B, 42655 Solingen', '127B'],
+    ['Beispielstraße 12-14, 42655 Solingen', '12-14'],
+    ['Beispielstraße 12 - 14, 42655 Solingen', '12-14'],
+    ['Beispielstraße 12/1, 42655 Solingen', '12/1'],
+    ['Beispielstraße 12a-14b, 42655 Solingen', '12a-14b'],
   ])('keeps the whole house number of "%s" as %s', (text, number) => {
     const parsed = parseSheetAddress(text);
     expect(typeof parsed).toBe('object');
     expect((parsed as ParsedAddress).houseNumber).toBe(number);
-    expect((parsed as ParsedAddress).street).toBe('Kronprinzenstraße');
+    expect((parsed as ParsedAddress).street).toBe('Beispielstraße');
   });
 
   it('drops the name in front of the street and takes the street before the postal code', () => {
-    expect(parseSheetAddress('Hotel Kaiserhof, Kölner Straße 5, 40211 Düsseldorf, Deutschland')).toEqual({
-      street: 'Kölner Straße', houseNumber: '5', houseNumbers: ['5'], postcode: '40211', city: 'Düsseldorf',
+    expect(parseSheetAddress('Hotel Beispiel, Musterer Straße 5, 40211 Düsseldorf, Deutschland')).toEqual({
+      street: 'Musterer Straße', houseNumber: '5', houseNumbers: ['5'], postcode: '40211', city: 'Düsseldorf',
     });
   });
 
@@ -100,11 +100,11 @@ describe('parseSheetAddress', () => {
   it.each([
     ['Hauptstraße 25;27, 42349 Wuppertal, Deutschland', at('Hauptstraße', ['25', '27'], '42349', 'Wuppertal')],
     ['Neuenhofer Straße 4;6, 42657 Solingen, Deutschland', at('Neuenhofer Straße', ['4', '6'], '42657', 'Solingen')],
-    ['Scheidter Straße 30, 32, 42653 Solingen, Deutschland', at('Scheidter Straße', ['30', '32'], '42653', 'Solingen')],
-    ['Konrad-Adenauer-Straße 20, 20a, 42651 Solingen, Deutschland', at('Konrad-Adenauer-Straße', ['20', '20a'], '42651', 'Solingen')],
+    ['Beispieler Straße 30, 32, 42653 Solingen, Deutschland', at('Beispieler Straße', ['30', '32'], '42653', 'Solingen')],
+    ['Erika-Muster-Straße 20, 20a, 42651 Solingen, Deutschland', at('Erika-Muster-Straße', ['20', '20a'], '42651', 'Solingen')],
     ['Vieringhausen 73,75, 42857 Remscheid, Deutschland', at('Vieringhausen', ['73', '75'], '42857', 'Remscheid')],
     ['Schloßbergstraße 24, 26, 42659 Solingen, Deutschland', at('Schloßbergstraße', ['24', '26'], '42659', 'Solingen')],
-    ['Burger Landstraße 3; 5, 42659 Solingen, Deutschland', at('Burger Landstraße', ['3', '5'], '42659', 'Solingen')],
+    ['Muster Landstraße 3; 5, 42659 Solingen, Deutschland', at('Muster Landstraße', ['3', '5'], '42659', 'Solingen')],
     ['Tersteegenstraße 1-5, 42857 Remscheid, Deutschland', at('Tersteegenstraße', ['1-5'], '42857', 'Remscheid')],
     ['Stockder Straße 31, 42857 Remscheid, Deutschland', at('Stockder Straße', ['31'], '42857', 'Remscheid')],
     ['A 3 5, 42697 Solingen, Deutschland', at('A 3', ['5'], '42697', 'Solingen')],
@@ -113,7 +113,7 @@ describe('parseSheetAddress', () => {
   });
 
   it('never lets a street name end in a separator', () => {
-    const parsed = parseSheetAddress('Burger Landstraße 3; 5, 42659 Solingen') as ParsedAddress;
+    const parsed = parseSheetAddress('Muster Landstraße 3; 5, 42659 Solingen') as ParsedAddress;
     expect(parsed.street).not.toMatch(/[;,]$/u);
   });
 

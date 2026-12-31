@@ -6,7 +6,7 @@
  * columns and exactly one coordinate, "Standort des Fahrzeugs bei
  * Auftragsuebermittlung", which is where the vehicle was when the order arrived
  * and is neither the pickup nor the drop-off. So the travel check can only leave
- * "nicht prüfbar" once something turns "Konrad-Adenauer-Strasse 12, 42651
+ * "nicht prüfbar" once something turns "Erika-Muster-Strasse 12, 42651
  * Solingen" into a point. This builds that something: the cache of the company,
  * then the geocode-address function (supabase/functions/geocode-address), then the
  * geocoder gateway of this stack (deploy/geocoder-gateway.conf), then the Nominatim

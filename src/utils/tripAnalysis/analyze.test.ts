@@ -180,7 +180,7 @@ describe('travel between consecutive trips', () => {
   const pair = (margin = 0) => ({
     trips: [
       trip('t1', 'd1', 'X', '08:00', '08:30', { dropoff_address: 'Königsallee 1, Düsseldorf' }),
-      trip('t2', 'd1', 'X', '08:40', '09:00', { pickup_address: 'Hauptstraße 221, Heiligenhaus' }),
+      trip('t2', 'd1', 'X', '08:40', '09:00', { pickup_address: 'Hauptstraße 2, Musterstadt' }),
     ],
     settings: { blockGapMinutes: 30, travelMarginMinutes: margin },
   });

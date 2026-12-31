@@ -416,7 +416,7 @@ Summe  EUR  9,99`)
   })
 })
 
-// The Shell Düsseldorf receipt, 29.10.2026: a real long receipt (marketing
+// The Shell receipt, 29.10.2026: a real long receipt (marketing
 // tail, TSE block with `Start/Ende`, a labelled `Obj.-Nr.`); its company,
 // address and numbers are invented. What it pins:
 // the printed sale stamp 15:47 beside the Beleg-Nr wins over the TSE
@@ -427,7 +427,7 @@ Summe  EUR  9,99`)
 const SHELL = `Shell Station
 Muster Tankstellen GmbH
 Beispielstr. 101
-40000 Düsseldorf
+40000 Musterstadt
 Obj.-Nr.: 0000001234  Tel.: 0211/000000
 Fax.: 0211/000000
 Beleg-Nr. 1234/010/0002 28.09.2026 15:47
@@ -451,7 +451,7 @@ const SHELL_MISREAD = SHELL.replace(
   '*Zp 02  21,94 1  2,279 EUR/1  *  *',
 )
 
-describe('the Shell Düsseldorf receipt', () => {
+describe('the Shell receipt', () => {
   it('reads the printed sale time, not the TSE Start/Ende clock', () => {
     const r = parseReceiptText(SHELL)
     expect(r.date).toBe('2026-09-28')
@@ -472,7 +472,7 @@ describe('the Shell Düsseldorf receipt', () => {
     expect(r.stationName).toBe('Shell Station')
     expect(r.street).toBe('Beispielstr. 101')
     expect(r.postalCode).toBe('40000')
-    expect(r.city).toBe('Düsseldorf')
+    expect(r.city).toBe('Musterstadt')
     expect(r.stationNumber).toBe('0000001234')
     expect(r.receiptNumber).toBe('1234/010/0002')
   })
