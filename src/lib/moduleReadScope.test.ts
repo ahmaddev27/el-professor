@@ -777,7 +777,7 @@ describe('every variable-table reader is accounted for', () => {
       iterates, so this cannot drift from the thing it describes.
     */
     const carried = [...BACKUP_TABLES, ...BACKUP_CHILD_TABLES.map(c => c.table)];
-    expect(carried.length).toBe(55);
+    expect(carried.length).toBe(56);
     expect(Object.keys(TABLE_PAGE).filter(table => !carried.includes(table))).toEqual([]);
   });
 
