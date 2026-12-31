@@ -58,10 +58,8 @@ e2e/.responsive
 FleetBook_*.html
 bash.exe.stackdump
 # Spreadsheets dropped in the repo root while testing an import or an export.
-# Three of them (uber.xlsx, a generated SIMULIERT_ workbook and a scratch file)
-# were swept into a commit by `git add -A` on 22.10.2026 and reached staging:
-# 898 KB of a real customer's ride export and a simulated Fahrtenbuch, neither
-# of which belongs in version control. Put a sample under tests/fixtures/ with
+# Some were swept into a commit by `git add -A` once and reached staging.
+# No workbook belongs in version control. Put a sample under tests/fixtures/ with
 # a name that says what it is, or keep it outside the checkout.
 # The two rules below were ROOT-ONLY (the leading slash), so a workbook one
 # directory down was never ignored: on 26.10.2026 `corection/` held a real

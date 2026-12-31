@@ -35,6 +35,7 @@ const world = vi.hoisted(() => ({
   fetchUberPullStatus: vi.fn(),
   fetchUberHistory: vi.fn(),
   fetchPartnerConnections: vi.fn(),
+  fetchDocumentRequests: vi.fn(),
   openCompany: vi.fn(),
   showToast: vi.fn(),
   load: vi.fn(),
@@ -61,6 +62,9 @@ vi.mock('../lib/platformOperationsClient', () => ({
   fetchUberPullStatus: world.fetchUberPullStatus,
   fetchUberHistory: world.fetchUberHistory,
   fetchPartnerConnections: world.fetchPartnerConnections,
+}));
+vi.mock('../lib/platformDocumentRequestsClient', () => ({
+  fetchDocumentRequests: world.fetchDocumentRequests,
 }));
 vi.mock('../hooks/usePlatformCompanies', () => ({
   usePlatformCompanies: () => ({
@@ -146,6 +150,7 @@ beforeEach(() => {
   world.fetchUberPullStatus.mockReset().mockImplementation(async () => PULL());
   world.fetchUberHistory.mockReset().mockImplementation(async () => HISTORY());
   world.fetchPartnerConnections.mockReset().mockImplementation(async () => CONNECTIONS());
+  world.fetchDocumentRequests.mockReset().mockImplementation(async () => page([]));
   world.showToast.mockReset();
 });
 
@@ -347,5 +352,38 @@ describe('the Reidey & Uber cards', () => {
     ], 250));
     const tree = await render();
     expect(count(card(tree, 'queue-uber-pull'))).toBe('1');
+  });
+});
+
+describe('the document requests card', () => {
+  const requestRow = (id: string, status: string, month: string) => ({
+    id, company_id: 'd1', company_name: 'Anfrage GmbH', month, recipient_email: 'buero@example.com', status,
+    requested_at: '2026-12-02T10:00:00Z', sent_at: null, failure_code: null, notify_outcome: null,
+  });
+
+  it('counts the failed and unknown requests and links to their page', async () => {
+    world.fetchDocumentRequests.mockResolvedValue(page([
+      requestRow('r1', 'failed', '2026-11-01'), requestRow('r2', 'unknown', '2026-10-01'),
+      requestRow('r3', 'sent', '2026-09-01'),
+    ]));
+    const tree = await render();
+    expect(count(card(tree, 'queue-doc-requests'))).toBe('2');
+    expect(strings(card(tree, 'queue-doc-requests'))).toContain('Anfrage GmbH');
+    expect(links(card(tree, 'queue-doc-requests'))).toContain('/admin/dokumentanfragen');
+  });
+
+  it('shows a failed read, not a zero', async () => {
+    world.fetchDocumentRequests.mockRejectedValue(new Error('network'));
+    const tree = await render();
+    expect(count(card(tree, 'queue-doc-requests'))).toBe('–');
+    expect(strings(card(tree, 'queue-doc-requests'))).toContain('admin.read.failed');
+    expect(strings(card(tree, 'queue-doc-requests'))).not.toContain('admin.home.docRequests.empty');
+  });
+
+  it('is hidden without business.read, and never asks', async () => {
+    world.capabilities = ['companies.read', 'billing.manage'];
+    const tree = await render();
+    expect(card(tree, 'queue-doc-requests')).toBeUndefined();
+    expect(world.fetchDocumentRequests).not.toHaveBeenCalled();
   });
 });

@@ -189,9 +189,9 @@ BEGIN
         AND value = '{}'::jsonb AND version = 1 AND updated_by IS NULL));
 
   -- The two of 3.9, the three of 3.10's first half, the six of 20260920130000,
-  -- and these two.
-  PERFORM _lp_ok('seed: thirteen keys now, the two legal keys the ones this slice added',
-    (SELECT count(*) = 13 FROM app_private.platform_settings));
+  -- these two, and 20261231120000's documents.request_notify_email.
+  PERFORM _lp_ok('seed: fourteen keys now, the two legal keys the ones this slice added',
+    (SELECT count(*) = 14 FROM app_private.platform_settings));
 
   PERFORM _lp_ok('seed: every stored document passes the validator it is written for',
     NOT EXISTS (SELECT 1 FROM app_private.platform_settings s

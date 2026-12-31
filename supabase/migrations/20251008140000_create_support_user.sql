@@ -7,13 +7,12 @@
     - Set role as 'admin'
 
   2. Security
-    - User is created with a secure default password that should be changed
+    - User is created with a random password that is written nowhere
     - Email is automatically confirmed
     - Has admin role for full system access
 
   3. Important
-    - The default password is: SupportYamo2024!
-    - This should be changed immediately after first login
+    - Set a password with a password reset before the first login
 */
 
 -- Create the support user in auth.users
@@ -21,7 +20,7 @@ DO $$
 DECLARE
   support_user_id uuid;
   support_email text := 'support@yamobility.de';
-  support_password text := 'SupportYamo2024!';
+  support_password text := encode(gen_random_bytes(24), 'hex');
 BEGIN
   -- Check if user already exists
   SELECT id INTO support_user_id
@@ -88,7 +87,7 @@ BEGIN
     );
 
     RAISE NOTICE 'Support user created successfully with ID: %', support_user_id;
-    RAISE NOTICE 'Default password: SupportYamo2024! (please change after first login)';
+    RAISE NOTICE 'The password is random: set one with a password reset';
   ELSE
     RAISE NOTICE 'Support user already exists with ID: %', support_user_id;
   END IF;

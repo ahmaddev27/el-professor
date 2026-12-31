@@ -13,3 +13,11 @@ export interface Letterhead {
   vatId: string | null;
   logoPath: string | null;
 }
+
+/** A drawn PDF, before anything is done with it: downloaded, or attached to a mail. */
+export interface PdfFile {
+  blob: Blob;
+  fileName: string;
+  /** A logo was set but could not be loaded; the file was drawn without it. */
+  logoMissing: boolean;
+}

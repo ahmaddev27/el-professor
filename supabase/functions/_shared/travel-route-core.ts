@@ -21,7 +21,7 @@
  * ## What it takes and what it never takes
  *
  * COORDINATES, never addresses. OSRM routes between points on a map and has no
- * idea what "Konrad-Adenauer-Strasse 12" is; turning an address into a point is
+ * idea what "Erika-Muster-Strasse 12" is; turning an address into a point is
  * somebody else's job (src/utils/travelRouting names the port, and nothing
  * implements it yet). So a passenger's address never reaches this function or
  * the container, and the function logs counts, never a coordinate.

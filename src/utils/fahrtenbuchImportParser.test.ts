@@ -223,20 +223,20 @@ describe('absolute times', () => {
       expect(row.end_time).toBe('03:10');
     });
 
-    it('reproduces the one production row this corrects, to the second', () => {
-      // Production row 0ba35175-1c75-4ad0-884a-36e65dfb30b1 (read-only, 23.10.2026):
-      // vehicle and assigned driver withheld, trip_date 2026-03-29,
-      // start_at 00:42:40Z, end_at 01:01:46Z, duration_minutes 79 stored
-      // against 19.10 minutes elapsed. Both wall times fall inside 00:00–04:00
-      // on a Sunday. The stored row is NOT changed by this fix — the column is
+    it('reproduces the one kind of production row this corrects', () => {
+      // One production row (read-only, 23.10.2026), its identity and its clock
+      // withheld: trip_date 2026-03-29, duration_minutes 79 stored against
+      // 19.10 minutes elapsed. The times below are invented and keep both
+      // figures. Both wall times fall inside 00:00–04:00 on a Sunday.
+      // The stored row is NOT changed by this fix — the column is
       // immutable by trigger — and this test is a statement about what the
       // importer computes from the same input from now on.
-      const { row } = buildOne({ date: '2026-03-29', start: '2026-03-29 01:42:40.000', end: '2026-03-29 03:01:46.000' });
-      expect(row.start_at).toBe('2026-03-29T00:42:40.000Z');
-      expect(row.end_at).toBe('2026-03-29T01:01:46.000Z');
-      expect(row.start_time).toBe('01:42');
-      expect(row.end_time).toBe('03:01');
-      expect(durationMinutes('01:42', '03:01')).toBe(79);   // what was stored
+      const { row } = buildOne({ date: '2026-03-29', start: '2026-03-29 01:41:20.000', end: '2026-03-29 03:00:26.000' });
+      expect(row.start_at).toBe('2026-03-29T00:41:20.000Z');
+      expect(row.end_at).toBe('2026-03-29T01:00:26.000Z');
+      expect(row.start_time).toBe('01:41');
+      expect(row.end_time).toBe('03:00');
+      expect(durationMinutes('01:41', '03:00')).toBe(79);   // what was stored
       expect(row.duration_minutes).toBe(19);                // what is computed now
     });
   });

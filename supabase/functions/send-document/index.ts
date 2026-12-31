@@ -1,12 +1,14 @@
 /**
  * Sends a document this product produced to the person it is about.
  *
- * Two kinds: `abrechnung`, the weekly Abrechnung to its driver, and since
+ * Three kinds: `abrechnung`, the weekly Abrechnung to its driver; since
  * 06.12.2026 `stundennachweis`, a month's saved Stundennachweise to the
- * company's administrators (`stundennachweis.ts`, whose header carries its own
- * rules). The name is general on purpose: each document is a `kind` here rather
+ * company's administrators (`stundennachweis.ts`); and since 31.12.2026
+ * `monthly_documents`, a month's two accountant PDFs to the address the customer
+ * names (`monthly-documents.ts`). Each of the two carries its own rules in its
+ * header. The name is general on purpose: each document is a `kind` here rather
  * than another function with another line in `FUNCTION_ENV` and another service
- * in the compose file. Everything below up to the profile check is shared by both
+ * in the compose file. Everything below up to the profile check is shared by all
  * kinds; the sections after it are the Abrechnung's.
  *
  * ## The rule that makes this safe, and it is one line
@@ -17,6 +19,13 @@
  * before anything is rendered. This is the `oauth-account` rule — "every `oauth_*`
  * RPC it calls receives that caller's user id, never one from the body" — applied
  * to the one thing that decides where a person's financial figures land.
+ *
+ * **One kind is a deliberate exception, by the owner's decision:**
+ * `monthly_documents` takes the address from the request, because the customer
+ * says where its own accountant documents go. It is limited to one bare address,
+ * a fixed covering text with nothing typed by the caller, exactly two attachments
+ * checked for `%PDF-`, server-built file names, a size limit and a rate limit in
+ * the database.
  *
  * It is **not** in `PUBLIC_FUNCTIONS`: it needs a session, and the router's check
  * proves only that the caller holds a token this stack signed, which every
@@ -52,6 +61,7 @@ import {
   renderAbrechnungMail,
   type AbrechnungFigures,
 } from "../_shared/abrechnung-mail.ts";
+import { handleMonthlyDocuments } from "./monthly-documents.ts";
 import { handleStundennachweis } from "./stundennachweis.ts";
 
 interface SendRequest {
@@ -117,7 +127,7 @@ Deno.serve(async (req: Request) => {
     return respond({ ok: false, reason: "invalid_request" }, 400);
   }
 
-  if (body.kind !== "abrechnung" && body.kind !== "stundennachweis") {
+  if (!["abrechnung", "stundennachweis", "monthly_documents"].includes(body.kind ?? "")) {
     return respond({ ok: false, reason: "unknown_kind" }, 400);
   }
   const isAbrechnung = body.kind === "abrechnung";
@@ -170,6 +180,20 @@ Deno.serve(async (req: Request) => {
   if (!profile?.company_id) return respond({ ok: false, reason: "no_company" }, 403);
   if (profile.status && profile.status !== "active") {
     return respond({ ok: false, reason: "account_not_active" }, 403);
+  }
+
+  if (body.kind === "monthly_documents") {
+    const result = await handleMonthlyDocuments({
+      admin,
+      asCaller,
+      companyId: profile.company_id,
+      userId: userData.user.id,
+      userEmail: userData.user.email ?? "",
+      body,
+      appUrl: Deno.env.get("APP_URL") ?? "",
+      now: new Date(),
+    });
+    return respond(result.body, result.status);
   }
 
   if (!isAbrechnung) {

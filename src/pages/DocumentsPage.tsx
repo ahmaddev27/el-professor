@@ -3,6 +3,7 @@ import { Clock, ChevronRight, ChevronDown, Receipt, Car, Trash2, ExternalLink, F
 import TrinkgeldQuittungModal from '../components/TrinkgeldQuittungModal';
 import MietwagenauftragModal from '../components/MietwagenauftragModal';
 import StundennachweisMailDialog from '../components/StundennachweisMailDialog';
+import MonthlyDocumentsButton from '../components/monthlyDocuments/MonthlyDocumentsButton';
 import { isMailableSheet, mailedCurrentSheet } from '../lib/stundennachweisMail';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -684,7 +685,7 @@ const DocumentsPage: React.FC = () => {
     // No font-ui on the root: the Trinkgeld and Mietwagen dialogs mounted in it
     // are legacy screens and keep their own type. Each converted block sets it.
     <div>
-      <PageHeader title={t('nav.documents')} description={t('doc.headerSubtitle')} />
+      <PageHeader title={t('nav.documents')} description={t('doc.headerSubtitle')} actions={<MonthlyDocumentsButton />} />
 
       <div className="grid grid-cols-1 gap-8">
         <section aria-labelledby="documents-tools-heading" className="grid grid-cols-1 gap-3 font-ui">

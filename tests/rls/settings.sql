@@ -160,10 +160,11 @@ BEGIN
 
   -- 3.9's two, 3.10's first three, 20260920130000's six (the mail sender,
   -- four templates, the feature flags) and 20260921120000's legal.impressum
-  -- and legal.privacy. Section 7 and announcements.sql cover the six,
-  -- legal-pages.sql the last two.
-  PERFORM _st_ok('thirteen keys now, the three of 3.10''s first half among them',
-    (SELECT count(*) = 13 FROM app_private.platform_settings)
+  -- and legal.privacy, and 20261231120000's documents.request_notify_email.
+  -- Section 7 and announcements.sql cover the six, legal-pages.sql the two
+  -- legal keys, monthly-document-requests.sql the last one.
+  PERFORM _st_ok('fourteen keys now, the three of 3.10''s first half among them',
+    (SELECT count(*) = 14 FROM app_private.platform_settings)
     AND (SELECT count(*) = 3 FROM app_private.platform_settings
           WHERE key IN ('seller', 'trial', 'invoice') AND version = 1 AND updated_by IS NULL));
 

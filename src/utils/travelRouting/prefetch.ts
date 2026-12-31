@@ -12,7 +12,7 @@
  * OSRM routes between points on a map. The Uber sheet gives addresses, and the
  * one coordinate on a row is the vehicle's position when the order arrived,
  * which is neither pickup nor drop-off. Something has to turn
- * "Konrad-Adenauer-Strasse 12, 42651 Solingen" into a point, and this module
+ * "Erika-Muster-Strasse 12, 42651 Solingen" into a point, and this module
  * does not: it takes that something as `AddressLocator` and asks it. See
  * src/lib/addressLocator.ts for why none exists, what it would cost, and what
  * the screen does until one does (nothing: every travel check stays

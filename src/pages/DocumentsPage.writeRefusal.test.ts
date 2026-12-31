@@ -52,6 +52,7 @@ vi.mock('../contexts/SuperAdminContext', () => ({ useSuperAdmin: () => ({ effect
 vi.mock('../contexts/LanguageContext', () => ({ useTranslation: () => world.translation }));
 vi.mock('../components/TrinkgeldQuittungModal', () => ({ default: () => null }));
 vi.mock('../components/MietwagenauftragModal', () => ({ default: () => null }));
+vi.mock('../components/monthlyDocuments/MonthlyDocumentsButton', () => ({ default: () => null }));
 vi.mock('../utils/stundennachweisPdfExport', () => ({ exportStundennachweisAsPdf: vi.fn(), toPdfDayRow: vi.fn() }));
 vi.mock('../components/ui', async importOriginal => {
   const original = await importOriginal<typeof import('../components/ui')>();

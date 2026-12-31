@@ -92,12 +92,12 @@
 
 ### 14-01 — بيانات رحلات عميل حقيقية في تاريخ git لمستودع عام
 - **المصادر:** 13-01 (P1 ← P0).
-- **الوصف:** commit `074e684` (22.10.2026) يضيف ملف `uber.xlsx`، وحجمه 361,939 بايت، وهو تصدير رحلات حقيقي لشركة عميلة. وcommit `ba82a85` يضيف `FleetBook_Fahrtenbuch_Generator_v4.html`. حُذف الملفان من الشجرة لاحقاً، ولا يوجدان في `2018fe6`. لكن الـcommitين قابلان للوصول من `origin/main` ومن `origin/staging`. المنسّق تحقق بـ`gh repo view` من أن المستودع **عام**.
-- **الملفات:** `074e684:uber.xlsx`، و`ba82a85:FleetBook_Fahrtenbuch_Generator_v4.html`.
+- **الوصف:** commit من أكتوبر 2026 يضيف تصدير رحلات حقيقياً لشركة عميلة. وcommit آخر يضيف مولّد Fahrtenbuch مرجعياً. حُذف الملفان من الشجرة لاحقاً، ولا يوجدان في `2018fe6`. لكن الـcommitين قابلان للوصول من `origin/main` ومن `origin/staging`. المنسّق تحقق بـ`gh repo view` من أن المستودع **عام**.
+- **الملفات:** المعرّفات وأسماء الملفات محجوبة منذ 31.12.2026، لأن المستودع عام.
 - **الدوال:** لا يوجد.
 - **السبب الجذري (✅):** الحذف بـcommit لاحق لا يزيل الكائن من التاريخ.
 - **أثر المستخدم:** أي شخص يستنسخ المستودع ينزّل رحلات حقيقية لعميل. قد تشمل الرحلات أسماء سائقين وعناوين ومبالغ. هذه مسألة حماية بيانات تقع على المالك أمام عميله.
-- **إعادة الإنتاج:** `git show 074e684:uber.xlsx` على أي نسخة مستنسخة.
+- **إعادة الإنتاج:** محجوبة منذ 31.12.2026.
 - **التبعيات:** لا يوجد. الذاكرة تذكر أن المستودع العام يحمل أيضاً معلومات شخصية في الترحيلات والكود. هذا ليس جزءاً من هذا البند، ولم يُفحص هنا.
 - **الحالة:** مفتوح.
 - **💡 الاتجاه:** قرار المالك في أمرين: هل يُعاد المستودع خاصاً، وهل يُعاد كتابة التاريخ. ويُضاف تقييم حماية بيانات. لا إصلاح مكتوب هنا.
@@ -640,7 +640,7 @@
 | 14-123 | 16-02 | Provenance is binary (is_simulated) on imports and trips: no source kind tells verified, reconstructed and planned apart, and the IMPORTIERT/SIMULIERT/ABGELEITET vocab… | `supabase/migrations/20261020110000_simulated_rides.sql:91` | ✅ |
 | 14-124 | 16-03 | No record of an exported Fahrtenbuch file (fingerprint, state, exporter, source import): every export is a browser download, so what left the system cannot be reconstr… | `src/utils/fahrtenbuchExport.ts:410` | ✅ |
 | 14-125 | 16-04 | No validator compares an exported Fahrtenbuch with its stored source cell by cell; the only comparison is E5's fare/km guard | `src/components/HistoricalWorkingHoursWizard.tsx:4264-4266` | ✅ |
-| 14-126 | 16-06 | No owner specification of a Fahrtenbuch Generator exists in the repository; the only artefact was the owner's external HTML, removed in 9d42da6 and ignored | `.gitignore:58` | ✅ |
+| 14-126 | 16-06 | No owner specification of a Fahrtenbuch Generator exists in the repository; the only artefact was the owner's external HTML, removed on 14.10.2026 and ignored | `.gitignore:58` | ✅ |
 | 14-127 | 18-02 | `FahrtenbuchTrip` لا يذكر أعمدة الإسناد الخمسة (`assignment_source`، `assignment_block_id`، `assignment_planning_run_id`…) التي يكتبها RPC التطبيق، فقرّاؤها يعملون بلا… | `src/hooks/useFahrtenbuch.ts:93` | ✅ |
 
 ## 5. P3 — ثانوي (156 بنداً)
@@ -978,7 +978,7 @@
 - `HANDOFF.md` (2018fe6)
 - `Docs/audit/FINDINGS.md` (العناوين والعدد)
 - `src/components/GenerateInvoicesModal.tsx` (2018fe6 والحالي، لحالة #446)
-- كائنا git `074e684` و`ba82a85`
+- كائنا git المذكوران في 14-01
 
 **العدّ:**
 - قبل الدمج: 358 بنداً من 16 جزءاً (0 P0، و35 P1، و139 P2، و184 P3).
@@ -996,7 +996,7 @@
 - لم يُشغَّل أي اختبار ولا بناء.
 
 ```
-ISSUE 14-01 | P0 | تصدير رحلات حقيقي لعميل ومولّد Fahrtenbuch مرجعي في تاريخ git القابل للوصول، والمستودع عام [= 13-01] | commit 074e684:uber.xlsx | verified
+ISSUE 14-01 | P0 | تصدير رحلات حقيقي لعميل ومولّد Fahrtenbuch مرجعي في تاريخ git القابل للوصول، والمستودع عام [= 13-01] | المعرّف محجوب | verified
 ISSUE 14-02 | P0 | تصديرات Fahrtenbuch تعيد توقيت رحلات حقيقية أو تنسبها إلى سائق آخر/الـInhaber ولا تحمل أي علامة، وملف المعالج يحمل اسم الملف الأصلي [= 06-02, 08-02, 08-01, 08-03, 08-09, 16-01] | src/components/HistoricalWorkingHoursWizard.tsx:4239-4254,4282,4327 | verified
 ISSUE 14-03 | P0 | ساعات E4 المولَّدة بـPRNG نحو هدف راتب تُطبع «Stundennachweis» بلا علامة وتُحفظ بمفتاح أرشيف E2 نفسه بلا generation_source [= 09-08] | src/pages/StundennachweisPage.tsx:728,3526-3553 | verified
 ISSUE 14-04 | P0 | manage-users لا يفحص حالة المتصل ولا شركته، والتعطيل لا يحظر حساب GoTrue، وإعادة تعيين كلمة المرور تكتب status=active: إبطال الصلاحية قابل للالتفاف [= 12-01, 12-03] | supabase/functions/manage-users/index.ts:97-101,591 | verified (code); inferred (exploit path, not run)
@@ -1121,7 +1121,7 @@ ISSUE 14-122 | P2 | لا تمرين استعادة موثّق للنسخ الا�
 ISSUE 14-123 | P2 | Provenance is binary (is_simulated) on imports and trips: no source kind tells verified, reconstructed and planned apart, and the IMPORTIERT/SIMULIERT/ABGELEITET vocab… [= 16-02] | supabase/migrations/20261020110000_simulated_rides.sql:91 | verified
 ISSUE 14-124 | P2 | No record of an exported Fahrtenbuch file (fingerprint, state, exporter, source import): every export is a browser download, so what left the system cannot be reconstr… [= 16-03] | src/utils/fahrtenbuchExport.ts:410 | verified
 ISSUE 14-125 | P2 | No validator compares an exported Fahrtenbuch with its stored source cell by cell; the only comparison is E5's fare/km guard [= 16-04] | src/components/HistoricalWorkingHoursWizard.tsx:4264-4266 | verified
-ISSUE 14-126 | P2 | No owner specification of a Fahrtenbuch Generator exists in the repository; the only artefact was the owner's external HTML, removed in 9d42da6 and ignored [= 16-06] | .gitignore:58 | verified
+ISSUE 14-126 | P2 | No owner specification of a Fahrtenbuch Generator exists in the repository; the only artefact was the owner's external HTML, removed on 14.10.2026 and ignored [= 16-06] | .gitignore:58 | verified
 ISSUE 14-127 | P2 | `FahrtenbuchTrip` لا يذكر أعمدة الإسناد الخمسة (`assignment_source`، `assignment_block_id`، `assignment_planning_run_id`…) التي يكتبها RPC التطبيق، فقرّاؤها يعملون بلا… [= 18-02] | src/hooks/useFahrtenbuch.ts:93 | verified
 ISSUE 14-128 | P3 | CLAUDE.md متقادم حول extract-receipt وBelegnummer وقاعدة amr/passkey [= 01-05, 04-06, 05-03, 12-20] | CLAUDE.md (2018fe6) | verified
 ISSUE 14-129 | P3 | CORS في دوال الحافة يسقط إلى * عند غياب APP_URL [= 01-11, 12-12] | supabase/functions/_shared/http.ts:63-75 | verified
