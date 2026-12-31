@@ -200,7 +200,7 @@ describe('the letterhead split, the printed number and the TSE clock (27.10.2026
     driverName: 'Omar', expense: 41.08,
     merchantName: 'JET Tankstelle Rainer Müsterfelder',
     stationName: 'JET Tankstelle', operatorName: 'Rainer Müsterfelder',
-    street: 'Testhofer Straße 113-115', printedReceiptNumber: '90521',
+    street: 'Testhofer Straße 201-203', printedReceiptNumber: '90521',
     receiptTime: '08:45:00', tseTime: '08:46:19',
   };
 
@@ -208,7 +208,7 @@ describe('the letterhead split, the printed number and the TSE clock (27.10.2026
     const fields = detailsFieldsFromReceipt(stored);
     expect(fields.stationName).toBe('JET Tankstelle');
     expect(fields.operatorName).toBe('Rainer Müsterfelder');
-    expect(fields.street).toBe('Testhofer Straße 113-115');
+    expect(fields.street).toBe('Testhofer Straße 201-203');
     expect(fields.printedNumber).toBe('90521');
     // The TSE clock keeps its seconds — unlike the sale time, it is the
     // fiscal stamp, and 08:46 is a different claim from 08:46:19.
@@ -218,7 +218,7 @@ describe('the letterhead split, the printed number and the TSE clock (27.10.2026
     const values = receiptDetailsValues('Tanken', fields);
     expect(values.stationName).toBe('JET Tankstelle');
     expect(values.operatorName).toBe('Rainer Müsterfelder');
-    expect(values.street).toBe('Testhofer Straße 113-115');
+    expect(values.street).toBe('Testhofer Straße 201-203');
     expect(values.printedReceiptNumber).toBe('90521');
     expect(values.tseTime).toBe('08:46:19');
   });
@@ -226,7 +226,7 @@ describe('the letterhead split, the printed number and the TSE clock (27.10.2026
   it('keeps all five optional in BOTH modes — a scan only sometimes finds them', () => {
     expect(receiptDetailsProblem('Tanken', {
       ...EMPTY_DETAILS,
-      merchant: 'JET', city: 'Hagen', receiptTime: '08:45',
+      merchant: 'JET', city: 'Musterstadt', receiptTime: '08:45',
       litres: '19,95', pricePerLitre: '2,059', odometerKm: '25382',
     }, 'create')).toBeNull();
   });

@@ -124,11 +124,11 @@ describe('receiptStationCell (27.10.2026)', () => {
       merchantName: 'JET Tankstelle Rainer Müsterfelder',
       stationName: 'JET Tankstelle',
       operatorName: 'Rainer Müsterfelder',
-      street: 'Testhofer Straße 113-115',
+      street: 'Testhofer Straße 201-203',
     })).toEqual({
       name: 'JET Tankstelle',
       operator: 'Rainer Müsterfelder',
-      street: 'Testhofer Straße 113-115',
+      street: 'Testhofer Straße 201-203',
     });
   });
 
@@ -156,13 +156,13 @@ describe('receiptSourceParts with a street', () => {
     expect(receiptSourceParts({
       ...BASE,
       merchantName: 'JET Tankstelle',
-      street: 'Testhofer Straße 113-115',
-      city: 'Hagen',
+      street: 'Testhofer Straße 201-203',
+      city: 'Musterstadt',
       receiptTime: '08:45:00',
-    })).toEqual(['JET Tankstelle', 'Testhofer Straße 113-115', 'Hagen', '08:45']);
+    })).toEqual(['JET Tankstelle', 'Testhofer Straße 201-203', 'Musterstadt', '08:45']);
   });
 
   it('skips what the Beleg does not carry, as before', () => {
-    expect(receiptSourceParts({ ...BASE, city: 'Hagen' })).toEqual(['Hagen']);
+    expect(receiptSourceParts({ ...BASE, city: 'Musterstadt' })).toEqual(['Musterstadt']);
   });
 });

@@ -5,8 +5,8 @@ import { fnv1a32 } from './simulatedRides/hash';
  *
  * The days of two drivers are fixed here and matched by words of the name. The words stand as length
  * and digest because this repository is public, and a person's name and working days do not belong in
- * it. That keeps them out of the text and out of a search; it is no secret, since a common first name
- * can be guessed and tried.
+ * it. That keeps them out of the text and out of a search. It is no secret: the words are short, so
+ * trying every combination of letters finds them again.
  *
  * The match is `includes()`, not equality, and knows no company: any name that holds the words follows
  * the rule. The first rule that fits wins.

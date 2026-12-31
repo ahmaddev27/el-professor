@@ -156,7 +156,7 @@ describe('the fuel figures', () => {
     // The shape of a real Star Tankstelle receipt, and the one whose total
     // came out as 8,80 before the rows were rebuilt from the OCR coordinates.
     const r = parseReceiptText(`Star Tankstelle
-50937 Koeln
+50667 Koeln
 Datum 10.10.2026
 Diesel
 Menge: 35.39 Liter
@@ -189,24 +189,24 @@ TOTAL 55,11 EUR`)
   })
 })
 
-// ── The JET Hagen receipt, 20.10.2026 ────────────────────────────────────────
+// ── The JET receipt, 20.10.2026 ──────────────────────────────────────────────
 //
 // A real receipt that exposed four misreadings at once: the TSE Anmeldezeit
 // (08:46:19) was reported as the sale time instead of the printed `Datum Zeit`
 // 08:45; `Summe Netto` outscored `Summe` through the position bonus and 34,52
 // was reported as the total with full confidence; the printed Bon number
 // (90521) was not read at all; and on a tilted photo the city came out as
-// "Hagen Tei.Nr." and the merchant as the street plus the garbled name. Values
-// asserted here are what the PAPER prints — the fixture is the receipt, not
-// the bug.
+// "Musterstadt Tei.Nr." and the merchant as the street plus the garbled name.
+// Values asserted here are what the PAPER prints — the fixture is the receipt,
+// not the bug. Its names, address, phone, tax and device numbers are invented.
 
 /** The rows as printed: name, street, PLZ, contact block, items, totals,
  *  TSE block, and the columnar `Datum Zeit Bon` trailer. */
 const JET = `JET Tankstelle Rainer Müsterfelder
-Testhofer Straße 113-115
-58089 Hagen
-Tel.Nr. 0 23 31- 0 00 00
-Fax.Nr.0 23 31-00 00 00
+Testhofer Straße 201-203
+12345 Musterstadt
+Tel.Nr. 0 12 34- 0 00 00
+Fax.Nr.0 12 34-00 00 00
 Steuer-Nr. 321/0000/0000
 www.JET.de
 * 19,95 Liter #  08 *  EUR  41,08*A
@@ -218,21 +218,21 @@ Summe  EUR  41,08
 Bar Indoor  EUR  41,08
 19,00 % MWST. A  EUR  6,56
 Summe Netto  EUR  34,52
-POS S/N: NAMOS-4314-002
+POS S/N: NAMOS-1234-002
 TSE S/N: 0123456789ABCDEF0123456789ABCDE
-Transaktionsnummer: 1142170
+Transaktionsnummer: 1234567
 Anmeldezeit (Start): 20.10.2026 08:46:19
 Anmeldezeit (Ende): 20.10.2026 08:46:19
-Signaturzähler: 2659248
+Signaturzähler: 2345678
 Datum  Zeit  Bon  POS KNo Schicht
 20.10.26  08:45  90521  02 0005  848
 Wir bedanken uns für Ihren Einkauf und w`
 
 /** The same receipt as a tilted photo yields it: the first two rows merged
  *  left-first, the PLZ row merged with the Tel row, OCR misreads kept. */
-const JET_TILTED = `Testhofer Straße 113-115  JET Tankstel le Rainer Mtisterfelder
-58089 Hagen  Tei.Nr. 0 23 31- 0 00 00
-Fax.Nr.0 23 31-00 00 00
+const JET_TILTED = `Testhofer Straße 201-203  JET Tankstel le Rainer Mtisterfelder
+12345 Musterstadt  Tei.Nr. 0 12 34- 0 00 00
+Fax.Nr.0 12 34-00 00 00
 Steuer-Nr. 321/0000/0000
 www.JET.de
 * 19,95 Liter #  08 *  EUR  41,08*A
@@ -244,14 +244,14 @@ Summe  EUR  41,08
 Bar Indoor  EUR  41,08
 19,00 % MWST. A  EUR  6,56
 Summe Netto  EUR  34,52
-Transaktionsnummer: 1142170
+Transaktionsnummer: 1234567
 Anmeldezeit (Start): 20.10.2026 08:46:19
 Anmeldezeit (Ende): 20.10.2026 08:46:19
 Datum  Zeit  Bon  POS KNo Schicht
 20.10.26  08:45  90521  02 0005  848
 Wir bedanken uns für Ihren Einkauf und w`
 
-describe('the JET Hagen receipt', () => {
+describe('the JET receipt', () => {
   it('reads the printed sale time, not the TSE Anmeldezeit', () => {
     const r = parseReceiptText(JET)
     expect(r.time).toBe('08:45')
@@ -272,9 +272,9 @@ describe('the JET Hagen receipt', () => {
     expect(r.merchantName).toBe('JET Tankstelle Rainer Müsterfelder')
     expect(r.stationName).toBe('JET Tankstelle')
     expect(r.operatorName).toBe('Rainer Müsterfelder')
-    expect(r.street).toBe('Testhofer Straße 113-115')
-    expect(r.postalCode).toBe('58089')
-    expect(r.city).toBe('Hagen')
+    expect(r.street).toBe('Testhofer Straße 201-203')
+    expect(r.postalCode).toBe('12345')
+    expect(r.city).toBe('Musterstadt')
   })
 
   it('reads the fuel figures with the third decimal, and the product confirms the total', () => {
@@ -290,15 +290,15 @@ describe('the JET Hagen receipt', () => {
 describe('the JET receipt as a tilted photo', () => {
   it('does not read the phone number into the city', () => {
     const r = parseReceiptText(JET_TILTED)
-    expect(r.city).toBe('Hagen')
-    expect(r.postalCode).toBe('58089')
+    expect(r.city).toBe('Musterstadt')
+    expect(r.postalCode).toBe('12345')
   })
 
   it('does not let the street contaminate the merchant', () => {
     const r = parseReceiptText(JET_TILTED)
-    expect(r.street).toBe('Testhofer Straße 113-115')
+    expect(r.street).toBe('Testhofer Straße 201-203')
     expect(r.merchantName?.includes('Straße')).toBe(false)
-    expect(r.merchantName?.includes('113')).toBe(false)
+    expect(r.merchantName?.includes('201')).toBe(false)
   })
 
   it('keeps the sale time and the total through the tilt', () => {
@@ -417,7 +417,8 @@ Summe  EUR  9,99`)
 })
 
 // The Shell Düsseldorf receipt, 29.10.2026: a real long receipt (marketing
-// tail, TSE block with `Start/Ende`, a labelled `Obj.-Nr.`). What it pins:
+// tail, TSE block with `Start/Ende`, a labelled `Obj.-Nr.`); its company,
+// address and numbers are invented. What it pins:
 // the printed sale stamp 15:47 beside the Beleg-Nr wins over the TSE
 // Start/Ende clock; the labelled object number is the station's own number;
 // and the thermal misread of the litre unit (`l` → `1`) is readable when —
@@ -425,11 +426,11 @@ Summe  EUR  9,99`)
 
 const SHELL = `Shell Station
 Muster Tankstellen GmbH
-Niederrheinstr. 135
-40474 Düsseldorf
-Obj.-Nr.: 0000003708  Tel.: 0211/000000
+Beispielstr. 101
+40000 Düsseldorf
+Obj.-Nr.: 0000001234  Tel.: 0211/000000
 Fax.: 0211/000000
-Beleg-Nr. 3933/010/0002 28.09.2026 15:47
+Beleg-Nr. 1234/010/0002 28.09.2026 15:47
 *U00002 Super FuelSave E16  50,00 EUR *A*
 *Zp 02  21,94 l  2,279 EUR/l  *  *
 Gesamtbetrag  50,00 EUR
@@ -437,11 +438,11 @@ gegeben  50,00 EUR
 Typ  Netto  MwSt  Brutto
 A:19,00%  42,02  7,98  50,00
 Legende der Steuernummer(n)
-# Gesellschaft  DE 811127597
+# Gesellschaft  DE 123456789
 DIENSTAG IST WASCHTAG !!!
 Sparen Sie 1 EUR je Fahrzeugwäsche !!!
-POS:68007-0000003708-2 TSE-Beleg-Nr. 336123
-Signaturzähler: 359534
+POS:12345-0000001234-2 TSE-Beleg-Nr. 234567
+Signaturzähler: 345678
 Start/Ende: 28.09.2026 16:47:26 / 28.09.2026 16:47:51`
 
 /** The same receipt with the litre unit and the price's `l` misread as `1`. */
@@ -469,11 +470,11 @@ describe('the Shell Düsseldorf receipt', () => {
   it('reads station, street, city, and the labelled Obj number', () => {
     const r = parseReceiptText(SHELL)
     expect(r.stationName).toBe('Shell Station')
-    expect(r.street).toBe('Niederrheinstr. 135')
-    expect(r.postalCode).toBe('40474')
+    expect(r.street).toBe('Beispielstr. 101')
+    expect(r.postalCode).toBe('40000')
     expect(r.city).toBe('Düsseldorf')
-    expect(r.stationNumber).toBe('0000003708')
-    expect(r.receiptNumber).toBe('3933/010/0002')
+    expect(r.stationNumber).toBe('0000001234')
+    expect(r.receiptNumber).toBe('1234/010/0002')
   })
 
   it('still parses the fuel line with l misread as 1, anchored', () => {
@@ -494,9 +495,9 @@ Gesamtbetrag  EUR  23,50`)
     const r = parseReceiptText(`Aral Tankstelle
 Hauptstraße 1
 40627 Düsseldorf
-Tankstellen-Nr.: 0201099115
+Tankstellen-Nr.: 0200001234
 Summe  EUR  20,00`)
-    expect(r.stationNumber).toBe('0201099115')
+    expect(r.stationNumber).toBe('0200001234')
   })
 
   it('lets the number in the printed name win over a labelled one', () => {

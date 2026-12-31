@@ -404,7 +404,7 @@ describe('the letterhead split, the printed number and the TSE clock (27.10.2026
     const r = parseReceiptSubmission(withHeader({
       station_name: 'JET Tankstelle',
       operator_name: 'Rainer Müsterfelder',
-      street: 'Testhofer Straße 113-115',
+      street: 'Testhofer Straße 201-203',
       receipt_number: '90521',
       receipt_time: '08:45',
       tse_time: '08:46:19',
@@ -413,7 +413,7 @@ describe('the letterhead split, the printed number and the TSE clock (27.10.2026
     if (!r.ok) return
     expect(r.value.station_name).toBe('JET Tankstelle')
     expect(r.value.operator_name).toBe('Rainer Müsterfelder')
-    expect(r.value.street).toBe('Testhofer Straße 113-115')
+    expect(r.value.street).toBe('Testhofer Straße 201-203')
     expect(r.value.receipt_number).toBe('90521')
     // The sale time and the fiscal clock are different claims about the same
     // paper, and mixing them is the defect the 27.10 parser work unpicked.
