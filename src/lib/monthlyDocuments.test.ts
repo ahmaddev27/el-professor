@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_PDF_BYTES } from '../../supabase/functions/_shared/monthly-documents-core';
+import type { InvoicePreview } from '../utils/incomeExport/types';
 import {
   mayRequestMonthlyDocuments, monthlyDocumentsHintKey, monthlyDocumentsReasonKey, prepareMonthlyFiles,
   type MonthlyDocumentsAccess, type MonthlyFilesDeps,
@@ -30,29 +31,36 @@ const pdf = (size = 10, logoMissing = false) => ({
   blob: new Blob([new Uint8Array(size)]), fileName: 'x.pdf', logoMissing,
 });
 
+const preview = (uberRows: number) => ({ uberRows }) as InvoicePreview;
+
 describe('prepareMonthlyFiles', () => {
   const deps = {
-    drawIncome: vi.fn(), readCashBook: vi.fn(), drawCashBook: vi.fn(),
+    readIncome: vi.fn(), drawIncome: vi.fn(), readCashBook: vi.fn(), drawCashBook: vi.fn(),
   };
   const run = (over: Partial<MonthlyFilesDeps<string>> = {}) =>
-    prepareMonthlyFiles<string>({ ledgerInScope: true, incomeBlocked: false, ...deps, ...over });
+    prepareMonthlyFiles<string>({ ledgerInScope: true, ...deps, ...over });
 
   beforeEach(() => {
+    deps.readIncome.mockReset().mockResolvedValue(preview(3));
     deps.drawIncome.mockReset().mockResolvedValue(pdf());
     deps.readCashBook.mockReset().mockResolvedValue('ledger');
     deps.drawCashBook.mockReset().mockResolvedValue(pdf(20, true));
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('makes both files from the ledger it read', async () => {
+  it('makes both files from the figures it just read', async () => {
     const files = await run();
     expect(files).toMatchObject({ ok: true, logoMissing: true });
+    expect(deps.drawIncome).toHaveBeenCalledWith(preview(3));
     expect(deps.drawCashBook).toHaveBeenCalledWith('ledger');
   });
 
   it('draws nothing without the payouts or without Uber figures', async () => {
     expect(await run({ ledgerInScope: false })).toEqual({ ok: false, reason: 'ledger_out_of_scope' });
-    expect(await run({ incomeBlocked: true })).toEqual({ ok: false, reason: 'no_uber_rows' });
+    deps.readIncome.mockResolvedValueOnce(preview(0));
+    expect(await run()).toEqual({ ok: false, reason: 'no_uber_rows' });
+    deps.readIncome.mockResolvedValueOnce(null);
+    expect(await run()).toEqual({ ok: false, reason: 'income_read_failed' });
     expect(deps.readCashBook).not.toHaveBeenCalled();
     expect(deps.drawIncome).not.toHaveBeenCalled();
   });
@@ -74,6 +82,8 @@ describe('prepareMonthlyFiles', () => {
 describe('monthlyDocumentsReasonKey', () => {
   it('names a known refusal and never prints an unknown one', () => {
     expect(monthlyDocumentsReasonKey('rate_limited')).toBe('mdoc.reason.rateLimited');
+    expect(monthlyDocumentsReasonKey('income_read_failed')).toBe('mdoc.reason.unavailable');
+    expect(monthlyDocumentsReasonKey('refused')).toBe('mdoc.reason.unavailable');
     expect(monthlyDocumentsReasonKey('constructor')).toBe('mdoc.reason.sendFailed');
   });
 

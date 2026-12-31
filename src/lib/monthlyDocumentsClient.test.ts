@@ -23,10 +23,11 @@ describe('readMonthlyDocumentsResponse', () => {
       .toEqual({ ok: false, reason: 'rate_limited' });
   });
 
-  it('never reads a gateway answer as sent, or as safely not sent', () => {
+  it('reads a gateway answer as unknown, unless it refused before the function ran', () => {
     expect(readMonthlyDocumentsResponse(504, { message: 'timeout' })).toEqual({ ok: false, reason: 'unknown_outcome' });
     expect(readMonthlyDocumentsResponse(null, null)).toEqual({ ok: false, reason: 'unknown_outcome' });
-    expect(readMonthlyDocumentsResponse(404, null)).toEqual({ ok: false, reason: 'send_failed' });
+    expect(readMonthlyDocumentsResponse(404, null)).toEqual({ ok: false, reason: 'refused' });
+    expect(readMonthlyDocumentsResponse(401, { message: 'expired' })).toEqual({ ok: false, reason: 'not_authenticated' });
     expect(readMonthlyDocumentsResponse(413, null)).toEqual({ ok: false, reason: 'too_large' });
   });
 });

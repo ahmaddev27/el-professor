@@ -12,7 +12,7 @@ import MonthlyDocumentsDialog from './MonthlyDocumentsDialog';
 /** The button and its dialog, for the Dokumente page. A missing right hides it. */
 export default function MonthlyDocumentsButton() {
   const { t } = useTranslation();
-  const { companyId: ownCompanyId } = useAuth();
+  const { companyId: ownCompanyId, isAdmin } = useAuth();
   const {
     effectiveCompanyId, isViewingAsCompany, platformReadsCompanyData, ownCompanyReadable,
   } = useSuperAdmin();
@@ -32,7 +32,12 @@ export default function MonthlyDocumentsButton() {
         {t('mdoc.action')}
       </Button>
       {open ? (
-        <MonthlyDocumentsDialog companyId={effectiveCompanyId} ledgerInScope={ledgerInScope} onClose={() => setOpen(false)} />
+        <MonthlyDocumentsDialog
+          companyId={effectiveCompanyId}
+          ledgerInScope={ledgerInScope}
+          isAdmin={isAdmin}
+          onClose={() => setOpen(false)}
+        />
       ) : null}
     </>
   );

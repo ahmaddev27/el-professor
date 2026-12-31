@@ -25,7 +25,10 @@ vi.mock('./useMonthlyIncome', () => {
   };
   return { useMonthlyIncome: () => income };
 });
-vi.mock('../../utils/incomeExport/previewState', () => ({ previewBlocks: () => [], previewHints: () => [] }));
+vi.mock('../../utils/incomeExport/previewState', () => ({ previewBlocks: () => [] }));
+vi.mock('../incomeExport/PreviewNotes', () => ({
+  default: ({ printed }: { printed: { start: string; end: string } }) => `income-notes ${printed.start} ${printed.end}`,
+}));
 vi.mock('./useMonthlySend', () => ({
   useMonthlySend: () => ({
     send: world.send, sending: false, outcome: null, clearOutcome: () => {}, companyReady: true, companyFailed: false,
@@ -56,7 +59,7 @@ async function change(node: ReactTestInstance, target: Record<string, unknown>) 
 async function open(): Promise<ReactTestRenderer> {
   let tree!: ReactTestRenderer;
   await act(async () => {
-    tree = create(createElement(MonthlyDocumentsDialog, { companyId: 'company-1', ledgerInScope: true, onClose: () => {} }));
+    tree = create(createElement(MonthlyDocumentsDialog, { companyId: 'company-1', ledgerInScope: true, isAdmin: false, onClose: () => {} }));
   });
   await settle();
   await change(tree.root.find(n => n.type === 'input' && n.props.type === 'email'), { value: 'steuer@example.com' });
@@ -76,6 +79,8 @@ describe('the monthly documents request', () => {
     expect(box(tree).props.checked).toBe(false);
     expect(sendButton(tree).props.disabled).toBe(true);
     expect(textOf(tree)).toContain('mdoc.confirm');
+    // The export's warnings about missing figures stand here too.
+    expect(textOf(tree)).toContain('income-notes 2026-11-01 2026-11-30');
   });
 
   it('sends the newest completed month once ticked, then unticks', async () => {
@@ -85,6 +90,14 @@ describe('the monthly documents request', () => {
     expect(world.send).toHaveBeenCalledWith(expect.objectContaining({
       month: '2026-11', recipient: 'steuer@example.com', confirmed: true,
     }));
+    expect(box(tree).props.checked).toBe(false);
+  });
+
+  it('unticks after a refusal too: one declaration, one send', async () => {
+    world.send.mockResolvedValue({ ok: false, reason: 'rate_limited' });
+    const tree = await open();
+    await change(box(tree), { checked: true });
+    await press(sendButton(tree));
     expect(box(tree).props.checked).toBe(false);
   });
 

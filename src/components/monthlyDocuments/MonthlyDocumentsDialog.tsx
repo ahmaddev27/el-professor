@@ -5,12 +5,13 @@ import { useTranslation } from '../../contexts/LanguageContext';
 import { EXPORT_ERROR_KEYS } from '../../lib/incomeInvoiceClient';
 import { monthlyDocumentsHintKey, monthlyDocumentsReasonKey } from '../../lib/monthlyDocuments';
 import { loadMonthlyDocumentRequests, type MonthlyDocumentRequestRow } from '../../lib/monthlyDocumentsClient';
-import { previewBlocks, previewHints } from '../../utils/incomeExport/previewState';
+import { previewBlocks } from '../../utils/incomeExport/previewState';
 import { MONTH_NAME_KEYS } from '../../utils/shiftRecommendationScreens';
 import {
   Alert, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, NativeSelect, Skeleton, ltrFigureText,
 } from '../ui';
+import PreviewNotes from '../incomeExport/PreviewNotes';
 import RequestHistory from './RequestHistory';
 import { useMonthlyIncome, type MonthlyIncomeState } from './useMonthlyIncome';
 import { useMonthlySend, type SendOutcome } from './useMonthlySend';
@@ -19,6 +20,8 @@ interface MonthlyDocumentsDialogProps {
   companyId: string;
   /** Without the salary payouts the Kassenübersicht would be wrong, so nothing is sent. */
   ledgerInScope: boolean;
+  /** Only an administrator may open the settings the letterhead comes from. */
+  isAdmin: boolean;
   onClose: () => void;
 }
 
@@ -34,7 +37,14 @@ function useRequestHistory(companyId: string) {
   return { rows, reload: useCallback(() => setVersion(value => value + 1), []) };
 }
 
-function IncomeNotes({ state, onReload }: { state: MonthlyIncomeState; onReload: () => void }) {
+interface IncomeNotesProps {
+  state: MonthlyIncomeState;
+  isAdmin: boolean;
+  onReload: () => void;
+}
+
+/** The export's own warnings: these files reach the accountant without anyone opening them first. */
+function IncomeNotes({ state, isAdmin, onReload }: IncomeNotesProps) {
   const { t } = useTranslation();
   if (state.step === 'loading') return <Skeleton className="h-10 w-full" />;
   if (state.step === 'failed') {
@@ -44,13 +54,7 @@ function IncomeNotes({ state, onReload }: { state: MonthlyIncomeState; onReload:
       </Alert>
     );
   }
-  const correction = previewHints(state.preview, state.range).find(hint => hint.kind === 'correctionWindow');
-  return (
-    <>
-      {previewBlocks(state.preview).length > 0 ? <Alert tone="critical">{t('mdoc.reason.noUberRows')}</Alert> : null}
-      {correction ? <Alert tone="caution">{t('inc.export.hint.correctionWindow', correction.vars)}</Alert> : null}
-    </>
-  );
+  return <PreviewNotes preview={state.preview} printed={state.range} isAdmin={isAdmin} />;
 }
 
 function Outcome({ outcome }: { outcome: SendOutcome | null }) {
@@ -77,7 +81,7 @@ function Outcome({ outcome }: { outcome: SendOutcome | null }) {
  * Nothing is sent without the declaration that the month's notes are complete; it starts unticked
  * and counts for one month and one send only.
  */
-export default function MonthlyDocumentsDialog({ companyId, ledgerInScope, onClose }: MonthlyDocumentsDialogProps) {
+export default function MonthlyDocumentsDialog({ companyId, ledgerInScope, isAdmin, onClose }: MonthlyDocumentsDialogProps) {
   const { t } = useTranslation();
   const [months] = useState(() => requestableMonths(new Date()));
   const [month, setMonth] = useState(months[0]);
@@ -102,8 +106,8 @@ export default function MonthlyDocumentsDialog({ companyId, ledgerInScope, onClo
 
   const handleSend = async () => {
     if (!maySend || !ready) return;
-    const result = await send({ month, recipient, confirmed, income: ready });
-    if (result.ok) setConfirmed(false);
+    await send({ month, recipient, confirmed, range: ready.range });
+    setConfirmed(false);
   };
 
   return (
@@ -120,7 +124,7 @@ export default function MonthlyDocumentsDialog({ companyId, ledgerInScope, onClo
               {months.map(value => <option key={value} value={value}>{monthLabel(value)}</option>)}
             </NativeSelect>
           </Field>
-          <IncomeNotes state={income.state} onReload={() => void income.reload()} />
+          <IncomeNotes state={income.state} isAdmin={isAdmin} onReload={() => void income.reload()} />
           {!ledgerInScope ? <Alert tone="critical">{t('bargeld.ledgerUnavailable')}</Alert> : null}
           {companyFailed ? <Alert tone="critical">{t('mdoc.reason.companyUnavailable')}</Alert> : null}
           <Field

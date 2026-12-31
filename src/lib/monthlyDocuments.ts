@@ -5,6 +5,8 @@
  */
 import { exceedsMonthlyTotal } from '../../supabase/functions/_shared/monthly-documents-core';
 import type { TranslationKey } from '../i18n';
+import { previewBlocks } from '../utils/incomeExport/previewState';
+import type { InvoicePreview } from '../utils/incomeExport/types';
 import type { PdfFile } from '../utils/periodExport/types';
 import type { CompanyScopeKind } from './companyScope';
 
@@ -23,22 +25,24 @@ export function mayRequestMonthlyDocuments({ scopeKind, can, ledgerInScope }: Mo
 
 export interface MonthlyFilesDeps<CashDocument> {
   ledgerInScope: boolean;
-  /** The income preview has no Uber row, so there is no Umsatzübersicht to draw. */
-  incomeBlocked: boolean;
-  drawIncome: () => Promise<PdfFile>;
+  /** Read at the send, not when the dialog opened: both files must show the same moment. Null when it failed. */
+  readIncome: () => Promise<InvoicePreview | null>;
+  drawIncome: (preview: InvoicePreview) => Promise<PdfFile>;
   readCashBook: () => Promise<CashDocument>;
   drawCashBook: (document: CashDocument) => Promise<PdfFile>;
 }
 
 export type MonthlyFilesProblem =
-  | 'ledger_out_of_scope' | 'no_uber_rows' | 'cash_read_failed' | 'file_failed' | 'too_large';
+  | 'ledger_out_of_scope' | 'income_read_failed' | 'no_uber_rows' | 'cash_read_failed' | 'file_failed' | 'too_large';
 
 export type MonthlyFiles =
   | { ok: true; income: Blob; cash: Blob; logoMissing: boolean }
   | { ok: false; reason: MonthlyFilesProblem };
 
-async function drawBoth<CashDocument>(deps: MonthlyFilesDeps<CashDocument>, ledger: CashDocument): Promise<MonthlyFiles> {
-  const income = await deps.drawIncome();
+async function drawBoth<CashDocument>(
+  deps: MonthlyFilesDeps<CashDocument>, preview: InvoicePreview, ledger: CashDocument,
+): Promise<MonthlyFiles> {
+  const income = await deps.drawIncome(preview);
   const cash = await deps.drawCashBook(ledger);
   if (exceedsMonthlyTotal(income.blob.size, cash.blob.size)) return { ok: false, reason: 'too_large' };
   return { ok: true, income: income.blob, cash: cash.blob, logoMissing: income.logoMissing || cash.logoMissing };
@@ -47,7 +51,9 @@ async function drawBoth<CashDocument>(deps: MonthlyFilesDeps<CashDocument>, ledg
 /** Both files or neither: one that cannot be made means nothing is sent. */
 export async function prepareMonthlyFiles<CashDocument>(deps: MonthlyFilesDeps<CashDocument>): Promise<MonthlyFiles> {
   if (!deps.ledgerInScope) return { ok: false, reason: 'ledger_out_of_scope' };
-  if (deps.incomeBlocked) return { ok: false, reason: 'no_uber_rows' };
+  const preview = await deps.readIncome();
+  if (!preview) return { ok: false, reason: 'income_read_failed' };
+  if (previewBlocks(preview).length > 0) return { ok: false, reason: 'no_uber_rows' };
   let ledger: CashDocument;
   try {
     ledger = await deps.readCashBook();
@@ -56,7 +62,7 @@ export async function prepareMonthlyFiles<CashDocument>(deps: MonthlyFilesDeps<C
     return { ok: false, reason: 'cash_read_failed' };
   }
   try {
-    return await drawBoth(deps, ledger);
+    return await drawBoth(deps, preview, ledger);
   } catch (error) {
     console.error('Could not draw the monthly documents:', error);
     return { ok: false, reason: 'file_failed' };
@@ -67,6 +73,8 @@ export async function prepareMonthlyFiles<CashDocument>(deps: MonthlyFilesDeps<C
 const REASON_KEYS = new Map<string, TranslationKey>(Object.entries({
   ledger_out_of_scope: 'bargeld.ledgerUnavailable',
   no_uber_rows: 'mdoc.reason.noUberRows',
+  income_read_failed: 'mdoc.reason.unavailable',
+  refused: 'mdoc.reason.unavailable',
   cash_read_failed: 'mdoc.reason.cashReadFailed',
   file_failed: 'mdoc.reason.fileFailed',
   too_large: 'mdoc.reason.tooLarge',

@@ -39,9 +39,10 @@ export function readMonthlyDocumentsResponse(status: number | null, body: unknow
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   if (b.ok === true) return { ok: true };
   if (b.ok === false && typeof b.reason === 'string' && b.reason !== '') return { ok: false, reason: b.reason };
+  if (status === 401) return { ok: false, reason: 'not_authenticated' };
   if (status === 413) return { ok: false, reason: 'too_large' };
   const refusedBeforeTheFunction = status !== null && status >= 400 && status < 500;
-  return { ok: false, reason: refusedBeforeTheFunction ? 'send_failed' : 'unknown_outcome' };
+  return { ok: false, reason: refusedBeforeTheFunction ? 'refused' : 'unknown_outcome' };
 }
 
 async function bodyOf(send: MonthlyDocumentsSend): Promise<string> {

@@ -272,7 +272,8 @@ GRANT SELECT ON TABLE public.monthly_document_requests TO authenticated;
   checks: the company's, and then the recipient's, so two companies cannot both
   take the last slot of one address. Every caller takes them in that order.
   Limits: one running request per month, five an hour and twenty a day for a
-  company, and ten a day for one recipient across all companies.
+  company, and fifty a day for one recipient across all companies: one tax
+  adviser may serve many fleets.
 */
 CREATE OR REPLACE FUNCTION public.monthly_document_request_claim(
   p_company_id           uuid,
@@ -291,7 +292,7 @@ DECLARE
   c_stale     CONSTANT interval := interval '5 minutes';
   c_per_hour  CONSTANT integer  := 5;
   c_per_day   CONSTANT integer  := 20;
-  c_per_recipient_day CONSTANT integer := 10;
+  c_per_recipient_day CONSTANT integer := 50;
   v_id        uuid;
 BEGIN
   IF p_company_id IS NULL OR p_requested_by IS NULL OR p_month IS NULL

@@ -2,11 +2,11 @@
 import { useState } from 'react';
 import { resolveLogoUrl, useOptionalCompanySettings } from '../../contexts/CompanySettingsContext';
 import { prepareMonthlyFiles } from '../../lib/monthlyDocuments';
+import { previewInvoice } from '../../lib/incomeInvoiceClient';
 import { requestMonthlyDocuments } from '../../lib/monthlyDocumentsClient';
-import { previewBlocks } from '../../utils/incomeExport/previewState';
+import type { DateRange } from '../../utils/periodExport/types';
 import { cashBookPdfFile, readCashBookDocument } from '../cashBookExport/files';
 import { incomePdfFile } from '../incomeExport/downloads';
-import type { MonthlyIncomeState } from './useMonthlyIncome';
 
 export type SendOutcome =
   | { ok: true; to: string; logoMissing: boolean }
@@ -16,7 +16,7 @@ export interface MonthlySendInput {
   month: string;
   recipient: string;
   confirmed: boolean;
-  income: Extract<MonthlyIncomeState, { step: 'ready' }>;
+  range: DateRange;
 }
 
 export function useMonthlySend(companyId: string, ledgerInScope: boolean, onAnswered: () => void) {
@@ -27,14 +27,17 @@ export function useMonthlySend(companyId: string, ledgerInScope: boolean, onAnsw
   const companyFailed = !company || !!company.error;
   const companyReady = !companyFailed && !company.loading;
 
-  async function attempt({ month, recipient, confirmed, income }: MonthlySendInput): Promise<SendOutcome> {
+  async function attempt({ month, recipient, confirmed, range }: MonthlySendInput): Promise<SendOutcome> {
     const settings = company?.settings ?? null;
     const files = await prepareMonthlyFiles({
       ledgerInScope,
-      incomeBlocked: previewBlocks(income.preview).length > 0,
-      drawIncome: () => incomePdfFile(income.preview, income.range, new Date()),
+      readIncome: async () => {
+        const answer = await previewInvoice(range.start, range.end, 'weekly');
+        return answer.ok ? answer.value : null;
+      },
+      drawIncome: preview => incomePdfFile(preview, range, new Date()),
       readCashBook: () => readCashBookDocument({
-        companyId, ledgerInScope, range: income.range, settings, companyName: company?.companyName ?? '',
+        companyId, ledgerInScope, range, settings, companyName: company?.companyName ?? '',
       }),
       drawCashBook: doc => cashBookPdfFile(doc, resolveLogoUrl(settings?.logo_url)),
     });

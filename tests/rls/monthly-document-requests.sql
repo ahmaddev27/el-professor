@@ -170,13 +170,13 @@ END $$;
 INSERT INTO companies (id, name, slug, approval_status, status, plan, subscription_status) VALUES
   ('c3000000-0000-4000-8000-000000000003', 'Test Dok Drei', 'test-dok-drei', 'approved', 'active', 'basic', 'active');
 
--- Nine requests to one address in the last day, and one older that does not count.
+-- Forty-nine requests to one address in the last day, and one older that does not count.
 INSERT INTO monthly_document_requests
        (company_id, requested_by, month, recipient_email, confirmed_at, confirmation_version, status, created_at)
 SELECT 'c3000000-0000-4000-8000-000000000003', '4d000000-0000-4000-8000-000000000003', '2026-01-01',
        'Cap@Example.com', now(), 'md', 'sent',
-       now() - CASE WHEN n = 10 THEN interval '25 hours' ELSE interval '2 hours' END
-  FROM generate_series(1, 10) AS n;
+       now() - CASE WHEN n = 50 THEN interval '25 hours' ELSE interval '2 hours' END
+  FROM generate_series(1, 50) AS n;
 
 DO $$
 DECLARE
@@ -184,9 +184,9 @@ DECLARE
   c_claim constant text :=
     'SELECT monthly_document_request_claim(%L, %L, %L, ''cap@example.com'', ''md'')::text';
 BEGIN
-  PERFORM _md_ok('the tenth request of a day to one recipient passes',
+  PERFORM _md_ok('the fiftieth request of a day to one recipient passes',
     _md_do(NULL, format(c_claim, two, two, '2026-08-01'))::jsonb ->> 'ok' = 'true');
-  PERFORM _md_ok('the eleventh is refused, whichever company asks and however it is spelled',
+  PERFORM _md_ok('the fifty-first is refused, whichever company asks and however it is spelled',
     _md_do(NULL, format(c_claim, two, two, '2026-09-01'))::jsonb ->> 'reason' = 'rate_limited');
 END $$;
 
