@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { buttonsLabelled, press, settle, textOf } from '../../test-utils/tree';
 
@@ -49,7 +49,7 @@ const { default: MonthlyDocumentsDialog } = await import('./MonthlyDocumentsDial
 const box = (tree: ReactTestRenderer) => tree.root.find(n => n.type === 'input' && n.props.type === 'checkbox');
 const sendButton = (tree: ReactTestRenderer) => buttonsLabelled(tree, 'mdoc.send')[0];
 
-async function change(node: { props: { onChange: (event: unknown) => void } }, target: Record<string, unknown>) {
+async function change(node: ReactTestInstance, target: Record<string, unknown>) {
   await act(async () => { node.props.onChange({ target }); });
 }
 
