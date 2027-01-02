@@ -45,7 +45,8 @@ export type NoteRideNotPlacedReason =
   | 'note_without_vehicle'
   | 'vehicle_not_in_fleet'
   | 'driver_not_found'
-  | 'other_vehicle_same_day';
+  | 'other_vehicle_same_day'
+  | 'real_trip_bridge_incomplete';
 
 /** German, for sheet H and the screen. */
 export const NOTE_RIDE_REASON_TEXT: Record<NoteRideNotPlacedReason, string> = {
@@ -64,6 +65,7 @@ export const NOTE_RIDE_REASON_TEXT: Record<NoteRideNotPlacedReason, string> = {
   vehicle_not_in_fleet: 'Das Fahrzeug der Notiz gehoert nicht zur Flotte dieses Monats',
   driver_not_found: 'Der Fahrer der Notiz ist nicht in der Fahrerliste',
   other_vehicle_same_day: 'Derselbe Fahrer hat am selben Betriebstag eine Notiz-Fahrt auf einem anderen Fahrzeug',
+  real_trip_bridge_incomplete: 'Vor oder nach der importierten Fahrt konnte keine vollstaendige simulierte Anschlussfahrt gebaut werden',
 };
 
 export interface NoteRideRow {
@@ -583,6 +585,7 @@ function partsOf(planned: Planned, layout: Layout, id: string): PartSpec[] {
 }
 
 interface BuiltPart { rides: SimRide[]; endMs: number; embedded: EmbeddedTrip[] }
+interface BuiltDuty extends NoteDuty { bridgeIncompleteTripIds: string[] }
 
 /** The route kilometres of an embedded trip: pickup to drop-off at the trip's hour, two decimals as a generated ride's km are; null without a route. */
 function routeKmOf(places: TypedPlaces, ctx: Context): number | null {
@@ -625,7 +628,25 @@ function buildPart(env: PlacedEnv, planned: Planned, spec: PartSpec, driver: Sim
   return { rides, endMs: Math.max(endMs + home, tail.endMs), embedded };
 }
 
-function buildDuty(env: PlacedEnv, planned: Planned, id: string): NoteDuty {
+function samePoint(a: GeoPoint | null | undefined, b: GeoPoint): boolean {
+  return a?.lat === b.lat && a.lon === b.lon;
+}
+
+function bridgeIsComplete(trip: EmbeddedTrip, rides: readonly SimRide[], base: GeoPoint): boolean {
+  const beforeRides = rides
+    .filter(r => !r.note && r.status === 'completed' && r.endMs !== null && r.endMs <= trip.startMs)
+    .sort((a, b) => a.startMs! - b.startMs!);
+  const firstBefore = beforeRides[0];
+  const before = beforeRides[beforeRides.length - 1];
+  const after = rides
+    .filter(r => !r.note && r.status === 'completed' && r.startMs !== null && r.startMs >= trip.endMs)
+    .sort((a, b) => a.startMs! - b.startMs!)[0];
+  return samePoint(firstBefore?.vehiclePosition, base)
+    && samePoint(before?.dropoff, trip.pickup)
+    && samePoint(after?.pickup, trip.dropoff);
+}
+
+function buildDuty(env: PlacedEnv, planned: Planned, id: string): BuiltDuty {
   const { group, vehicle } = planned;
   const driver = env.drivers.find(d => d.id === group.driverId) as SimDriver;
   const { layout } = planned;
@@ -643,7 +664,11 @@ function buildDuty(env: PlacedEnv, planned: Planned, id: string): NoteDuty {
       ...(built.embedded.length > 0 ? { embedded: built.embedded } : {}),
     });
   });
-  return { day: group.day, driverId: group.driverId, vehicle, shifts, rides, startMs: layout.startMs, endMs: layout.endMs };
+  const embedded = shifts.flatMap(shift => shift.embedded ?? []);
+  return {
+    day: group.day, driverId: group.driverId, vehicle, shifts, rides, startMs: layout.startMs, endMs: layout.endMs,
+    bridgeIncompleteTripIds: embedded.filter(trip => !bridgeIsComplete(trip, rides, env.ctx.base)).map(trip => trip.tripId),
+  };
 }
 
 /** The real-trip windows with the refused trips added: a duty never grows into, or stands on, a trip the guard keeps. */
@@ -720,7 +745,44 @@ export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): Not
   t.plans.sort((a, b) => byDayAndDriver(a.group, b.group));
   tallyWeeks(t);
   extendPlans(t, withPlaces);
-  const duties = t.plans.map((planned, i) => buildDuty(withPlaces, planned, `N${i + 1}`));
+  const builtDuties = t.plans.map((planned, i) => {
+    const hasRealTrip = planned.group.rides.some(isReal);
+    const addressUse = hasRealTrip ? env.ctx.addressUse : undefined;
+    const usedLabels = addressUse ? new Set(addressUse.labels) : null;
+    const pendingLabels = addressUse ? new Set(addressUse.pending) : null;
+    const exhaustedBefore = addressUse?.exhausted;
+    const tryExhaustedBefore = addressUse?.tryExhausted;
+    const pickupUsage = hasRealTrip && env.ctx.pickupUsage ? new Map(env.ctx.pickupUsage) : null;
+    const duty = buildDuty(withPlaces, planned, `N${i + 1}`);
+    if (duty.bridgeIncompleteTripIds.length > 0) {
+      if (addressUse && usedLabels && pendingLabels) {
+        addressUse.labels.clear();
+        usedLabels.forEach(label => addressUse.labels.add(label));
+        addressUse.pending.clear();
+        pendingLabels.forEach(label => addressUse.pending.add(label));
+        addressUse.exhausted = exhaustedBefore ?? false;
+        addressUse.tryExhausted = tryExhaustedBefore ?? false;
+      }
+      const currentPickupUsage = env.ctx.pickupUsage;
+      if (pickupUsage && currentPickupUsage) {
+        currentPickupUsage.clear();
+        pickupUsage.forEach((count, label) => currentPickupUsage.set(label, count));
+      }
+    }
+    return duty;
+  });
+  const incompleteDays = new Set(builtDuties
+    .filter(duty => duty.bridgeIncompleteTripIds.length > 0)
+    .map(duty => dayKey(duty.day, duty.driverId)));
+  if (incompleteDays.size > 0) {
+    for (const planned of t.plans) {
+      if (!incompleteDays.has(dayKey(planned.group.day, planned.group.driverId))) continue;
+      for (const ride of planned.group.rides) {
+        t.reasons.set(ride.id, realOf(ride) ? 'real_trip_bridge_incomplete' : 'imported_trip_on_day');
+      }
+    }
+  }
+  const duties = builtDuties.filter(duty => !incompleteDays.has(dayKey(duty.day, duty.driverId)));
   const rows = [...rides].sort(compareRides).map((ride): NoteRideRow => {
     const reason = (t.reasons.get(ride.id) ?? null) as NoteRideNotPlacedReason | null;
     const vehicle = env.vehicles.find(v => v.id === ride.carId);
@@ -734,14 +796,14 @@ export function planNoteRides(rides: readonly NoteRide[], env: NoteRideEnv): Not
   const nLocated = rows.filter(r => r.located).length;
   const report: NoteRidesReport = rides.length === 0 ? noNoteRides()
     : { seen: rows.length, placed, notPlaced: rows.length - placed, ...(nLocated > 0 ? { located: nLocated } : {}), rows };
-  return { duties, report, ...embedOutcome(offered, t, env) };
+  return { duties, report, ...embedOutcome(offered, duties, t, env) };
 }
 
-function embedOutcome(offered: readonly EmbeddableTrip[], t: Tally, env: NoteRideEnv): { verdicts: EmbedVerdicts; rows: EmbeddedTripRow[] } {
+function embedOutcome(offered: readonly EmbeddableTrip[], duties: readonly NoteDuty[], t: Tally, env: NoteRideEnv): { verdicts: EmbedVerdicts; rows: EmbeddedTripRow[] } {
   const verdicts: EmbedVerdicts = new Map();
   const rows: EmbeddedTripRow[] = [];
   for (const { trip, vehicle } of offered) {
-    const inDuty = t.plans.some(p => p.group.rides.some(r => r.id === trip.tripId));
+    const inDuty = duties.some(duty => duty.shifts.some(shift => shift.embedded?.some(e => e.tripId === trip.tripId)));
     const reason = inDuty ? null : (t.reasons.get(trip.tripId) ?? 'day_refused') as TripNotEmbeddedReason;
     verdicts.set(trip.tripId, reason);
     rows.push({

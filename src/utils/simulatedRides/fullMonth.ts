@@ -325,6 +325,7 @@ export type CapacityReason =
   | 'driver_no_range_income'
   | 'driver_has_real_trips'
   | 'driver_configuration_required'
+  | 'real_trip_bridge_incomplete'
   | 'shift_produced_no_ride'
   | 'vehicle_tuev_expired'
   | 'vehicle_unavailable';
@@ -475,7 +476,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.17.0 (26.12.2026): notes in the book: a must-include note names the day it needs worked, a stopping one a ride-free stretch inside the duty; the duty is placed around both.
 // 4.18.0 (27.12.2026): a one-day note that names a window (a start and an end, no stop type) asks its day for the whole window: the day gets the window plus 30 minutes from the driver's other days, the start covers the most minutes of it, and the line says what the duty covered.
 // 4.19.0 (01.01.2027): a real-trip bridge requires the final passenger ride to end at the imported pickup; an unreachable pickup is never replaced with a random destination.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.19.0';
+// 4.20.0: an embedded real trip is accepted only when simulated rides connect from the company base to its pickup and from its drop-off onward.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.20.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -2026,6 +2028,7 @@ const REFUSAL_TEXT: Record<CapacityReason, string> = {
   driver_no_range_income: 'Keine Uber-Einnahmen des Fahrers an den gewählten Tagen - kein Gehalt, nicht eingeplant',
   driver_has_real_trips: 'Fahrer hat an diesem Tag echte Fahrten - nicht simuliert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster des Fahrers fehlt (CONFIGURATION_REQUIRED)',
+  real_trip_bridge_incomplete: 'Vor oder nach der importierten Fahrt konnte keine vollstaendige simulierte Anschlussfahrt gebaut werden',
   shift_produced_no_ride: 'Schicht ergab keine Fahrt (keine berechnete Route oder keine Zeit)',
   vehicle_tuev_expired: 'TÜV abgelaufen - Fahrzeug nicht eingesetzt',
   vehicle_unavailable: 'Fahrzeug laut Ausfallzeitraum nicht verfügbar',
@@ -2238,8 +2241,20 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
       };
       const first = makePart(args.shiftId + '.before', blockStart, bridge.start, beforeMinutes, args.anchors ?? [], 'before');
       const second = makePart(args.shiftId + '.after', bridge.end, blockEnd, afterMinutes, args.anchors ?? [], 'after');
-      const parts = [first, second].filter((p): p is PlacedPart => p !== null);
-      if (parts.length > 0) {
+      const beforeRides = first?.rides.filter(r => !r.note && r.status === 'completed' && r.startMs !== null && r.endMs !== null) ?? [];
+      const afterRides = second?.rides.filter(r => !r.note && r.status === 'completed' && r.startMs !== null && r.endMs !== null) ?? [];
+      const firstBefore = beforeRides[0];
+      const lastBefore = beforeRides[beforeRides.length - 1];
+      const firstAfter = afterRides[0];
+      const fixed = bridge.places;
+      const bridgeComplete = !!fixed && !!first && !!second && !!firstBefore && !!lastBefore && !!firstAfter
+        && pointMatches(firstBefore.vehiclePosition, ctx.base)
+        && lastBefore.endMs !== null && lastBefore.endMs <= bridge.start
+        && pointMatches(lastBefore.dropoff, fixed.pickup)
+        && firstAfter.startMs !== null && firstAfter.startMs >= bridge.end
+        && pointMatches(firstAfter.pickup, fixed.dropoff);
+      if (bridgeComplete && first && second) {
+        const parts = [first, second];
         args.shiftsOn.set(vehicle.plate, (args.shiftsOn.get(vehicle.plate) ?? 0) + parts.length);
         args.vehicleBusy.set(vehicle.plate, [
           ...(args.vehicleBusy.get(vehicle.plate) ?? []),
@@ -2248,8 +2263,9 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
         args.driverLastEnd.set(driver.id, parts[parts.length - 1].plannedEndMs);
         return { ok: true, parts, vehicle, review: [] };
       }
-      return refuse('shift_produced_no_ride');
+      return refuse('real_trip_bridge_incomplete');
     }
+    return refuse(vehicle ? 'real_trip_bridge_incomplete' : 'no_vehicle_in_fleet');
   }
   const twoParts = plan.plannedMinutes > MAX_PART_MINUTES;
   const workMs = plan.plannedMinutes * 60_000;
@@ -2528,6 +2544,10 @@ function runDuty(
   const second = place(`${args.shiftId}.2`, p2.from, p2.until, {}, { dutyId: args.shiftId, part: 2 });
   if (!second) return null;
   return [first, second];
+}
+
+function pointMatches(a: GeoPoint | null | undefined, b: GeoPoint): boolean {
+  return a !== null && a !== undefined && a.lat === b.lat && a.lon === b.lon;
 }
 
 /** The minutes of a shift the driver is on duty: start to planned end. */

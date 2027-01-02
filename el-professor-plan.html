@@ -490,6 +490,7 @@
             <tr><th>الخطوة</th><th>الاسم</th><th>الحالة</th><th>شو انفحص</th><th>PR</th></tr>
           </thead>
           <tbody>
+            <tr><td class="num">02.01</td><td>متابعة جسر Reidey: ما عاد التضمين ينجح إلا برحلة قبلها من قاعدة الشركة لنقطة الالتقاط ورحلة بعدها من التنزيل، وإلا يُرفض اليوم كاملاً (<code>full-month/4.20.0</code>)</td><td>اختبارات الجسر والعناوين الثابتة ناجحة؛ البناء الكامل تعثّر ببيئة Python/POSIX على ويندوز</td><td><code>realBridge.test.ts</code> (4)، <code>noteRidesPlaces.test.ts</code> (17)، typecheck</td><td><code>fix/simulator-real-trip-bridge-followup</code></td></tr>
             <tr><td class="num">01.01</td><td>ربط سلسلة الرحلات المحاكاة برحلة Reidey: البداية من عنوان الشركة، آخر رحلة قبل الحقيقية تنتهي عند استلامها، وأول رحلة بعدها تبدأ من تنزيلها؛ ما في وجهة بديلة إذا تعذّر الطريق (<code>full-month/4.19.0</code>)</td><td>الاختبارات المستهدفة ناجحة؛ typecheck عند أخطاء الأساس</td><td><code>realBridge.test.ts</code> (3)، <code>fullMonth.test.ts</code> (34)، واختبار التوافق المكتوب</td><td>—</td></tr>
             <tr><td class="num">31.12</td><td>عمود Fahrtenbuch بصفحة طلبات المستندات: السوبر أدمن بيسجّل إذا انبعت الدفتر أو لا</td><td>قيد المراجعة</td><td>الاختبارات وحقيبة قاعدة البيانات على CI بس</td><td>#644</td></tr>
             <tr><td class="num">31.12</td><td>الزبون بيطلب مستندات الشهر للمحاسب بالإيميل (ملفين PDF فوراً، وإشعار للمالك، وصفحة بلوحة الإدارة)</td><td>قيد المراجعة</td><td>الاختبارات وحقيبة قاعدة البيانات على CI بس</td><td>#642</td></tr>
