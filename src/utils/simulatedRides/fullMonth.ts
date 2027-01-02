@@ -474,7 +474,8 @@ export const CALENDAR_SHIFT_LIMITS = { minMinutes: 0, maxMinutes: MAX_PART_MINUT
 // 4.16.0 (20.12.2026): a driver's daily worked-hours no longer repeat one value. varyDurations now redistributes within each ISO week up to each day's own raw capacity (<= 480), not the week-divided ~411 share that left a capacity-bound seven-day driver no headroom; the 48-hour week and the monthly total stay exact. The Stundennachweis daily duty length therefore varies day to day instead of printing the same two shifts (owner, 20.12.2026).
 // 4.17.0 (26.12.2026): notes in the book: a must-include note names the day it needs worked, a stopping one a ride-free stretch inside the duty; the duty is placed around both.
 // 4.18.0 (27.12.2026): a one-day note that names a window (a start and an end, no stop type) asks its day for the whole window: the day gets the window plus 30 minutes from the driver's other days, the start covers the most minutes of it, and the line says what the duty covered.
-export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.18.0';
+// 4.19.0 (01.01.2027): a real-trip bridge requires the final passenger ride to end at the imported pickup; an unreachable pickup is never replaced with a random destination.
+export const FULL_MONTH_GENERATOR_VERSION = 'full-month/4.19.0';
 
 /**
  * The longest wait for the next order after a ride, in a calendar month (owner,
@@ -2223,6 +2224,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
           stops: args.stops ?? [],
           ...(fixed && side === 'before' ? { endAt: fixed.pickup } : {}),
           ...(fixed && side === 'before' ? { finalDropoff: fixed.pickup } : {}),
+          ...(fixed && side === 'before' ? { finalDropoffRequired: true } : {}),
           ...(fixed && side === 'after' ? { after: fixed } : {}),
         }, { shiftId: id, vehicle, driver });
         if (!run) return null;
@@ -2246,6 +2248,7 @@ function placeDriverShift(args: DriverShiftArgs): DriverShift {
         args.driverLastEnd.set(driver.id, parts[parts.length - 1].plannedEndMs);
         return { ok: true, parts, vehicle, review: [] };
       }
+      return refuse('shift_produced_no_ride');
     }
   }
   const twoParts = plan.plannedMinutes > MAX_PART_MINUTES;

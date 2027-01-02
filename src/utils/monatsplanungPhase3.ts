@@ -35,8 +35,7 @@ export interface Phase3Options {
    */
   driverNotesMap?: Map<string, StructuredNote[]>;
   /**
-   * Stable planning run identifier used for deterministic salary target derivation.
-   * If omitted, a pseudo-stable seed derived from the driver pool is used.
+   * Optional caller metadata retained for compatibility; assignment scoring does not read it.
    */
   planningRunId?: string;
   /**
@@ -721,33 +720,10 @@ function checkStructuredNote(
 
 // ── scoring ────────────────────────────────────────────────────────────────
 
-/**
- * Deterministic per-run salary target inside [min, max].
- * Seed: company_id xor driver_id substring xor month xor year.
- * Stable for the same planning run — no random() calls at score time.
- */
-function deriveRunSalaryTarget(
-  planningRunId: string,
-  driverId: string,
-  min: number,
-  max: number,
-): number {
-  if (max <= min) return min;
-  // Very simple deterministic hash: sum char codes of run+driver, shift by month/year
-  let h = 0;
-  const seed = planningRunId + '|' + driverId;
-  for (let i = 0; i < seed.length; i++) {
-    h = ((h << 5) - h + seed.charCodeAt(i)) | 0;
-  }
-  const frac = Math.abs(h) / 0x7fffffff;
-  return min + frac * (max - min);
-}
-
 function scoreDriver(
   state: DriverPlanState,
   block: Phase1VehicleBlock,
   expectedBruttoFn: ((state: DriverPlanState) => number) | null,
-  planningRunId: string,
   inhaberTargetHours: number,
   toleranceHours: number,
 ): number {
@@ -1571,7 +1547,7 @@ export function assignBlocksPhase3(
         }
         continue;
       }
-      candidates.push({ state, score: scoreDriver(state, block, bruttoEstimator, opts.planningRunId, inhaberTargetHours, toleranceHours) });
+      candidates.push({ state, score: scoreDriver(state, block, bruttoEstimator, inhaberTargetHours, toleranceHours) });
     }
 
     if (candidates.length === 0) {
@@ -1689,7 +1665,7 @@ export function assignBlocksPhase3(
         continue;
       }
       // Score: reuse the same balanced scoreDriver logic (respects target-share for Inhaber).
-      relaxedCandidates.push({ state, score: scoreDriver(state, u, bruttoEstimator, opts.planningRunId, inhaberTargetHours, toleranceHours) });
+      relaxedCandidates.push({ state, score: scoreDriver(state, u, bruttoEstimator, inhaberTargetHours, toleranceHours) });
     }
 
     if (relaxedCandidates.length === 0) {
@@ -2221,7 +2197,9 @@ export function evaluateManualCandidate(
   // Overlap (ALWAYS strict)
   if (checkOverlap(state, u)) blocking.push('Fahrer-Überlappung');
   // Switch (ALWAYS strict)
-  if (checkVehicleSwitch(state, u, result.options.vehicleSwitchBufferMinutes)) blocking.push('Fahrzeugwechsel-Puffer');
+  if (checkVehicleSwitch(
+    state, u, result.options.vehicleSwitchBufferMinutes ?? DEFAULT_PHASE3_OPTIONS.vehicleSwitchBufferMinutes,
+  )) blocking.push('Fahrzeugwechsel-Puffer');
   // Ein Fahrzeug pro Fahrer/Tag (ALWAYS strict when enabled)
   if (result.options.oneVehiclePerDriverDay && state.driver.employment_type !== 'company_owner' && checkOneVehiclePerDay(state, u)) {
     blocking.push('Fahrer nutzt bereits anderes Fahrzeug an diesem Tag');
@@ -2304,7 +2282,7 @@ function recomputeValidation(result: Phase3Result, selectedDrivers: PlanningDriv
           if (ae <= bs) gap = (bs - ae) / 60000;
           else if (be <= as) gap = (as - be) / 60000;
           else gap = -1;
-          if (gap >= 0 && gap < result.options.vehicleSwitchBufferMinutes) {
+          if (gap >= 0 && gap < (result.options.vehicleSwitchBufferMinutes ?? DEFAULT_PHASE3_OPTIONS.vehicleSwitchBufferMinutes)) {
             if (involvesProtected) protectedWarnings.push(protectedPairWarning(state, a, b, 'switch'));
             else switchViolations++;
           }
@@ -2605,14 +2583,15 @@ export function applyDienstzeitException(
 ): Phase3Result {
   const patchBlock = (b: AssignedBlock): AssignedBlock => {
     if (b.block_id !== blockId) return b;
-    const prev = b.manual_exception ?? {};
+    const prev = b.manual_exception;
     return {
       ...b,
       manual_exception: {
-        ...prev,
         dienstzeit: true,
+        daily: prev?.daily ?? false,
+        ...(prev?.monthly !== undefined ? { monthly: prev.monthly } : {}),
         confirmed_by_user: true,
-        reason: prev.reason ? prev.reason + ' · Dienstzeit-Ausnahme bestätigt durch Benutzer' : 'Dienstzeit-Ausnahme bestätigt durch Benutzer',
+        reason: prev?.reason ? prev.reason + ' · Dienstzeit-Ausnahme bestätigt durch Benutzer' : 'Dienstzeit-Ausnahme bestätigt durch Benutzer',
       },
     };
   };

@@ -48,6 +48,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  applyDienstzeitException,
   applyManualAssignment,
   assignBlocksPhase3,
   evaluateManualCandidate,
@@ -67,6 +68,19 @@ describe('the timezone these cases are stated in', () => {
     // vitest.config.ts sets TZ before any module evaluates a Date.
     expect(new Date(2026, 4, 22).getTimezoneOffset()).toBe(-120); // CEST, UTC+2
     expect(new Date(2026, 1, 1).getTimezoneOffset()).toBe(-60);   // CET,  UTC+1
+  });
+
+  describe('a Dienstzeit exception stays block-scoped', () => {
+    it('does not silently enable the daily or monthly exceptions', () => {
+      const assigned = assignBlocksPhase3([block('dienstzeit', '2026-09-08', '08:00', '10:00')], [driver()]);
+      const result = applyDienstzeitException(assigned, [driver()], 'dienstzeit');
+      expect(result.assigned[0].manual_exception).toEqual({
+        dienstzeit: true,
+        daily: false,
+        confirmed_by_user: true,
+        reason: 'Dienstzeit-Ausnahme bestätigt durch Benutzer',
+      });
+    });
   });
 });
 

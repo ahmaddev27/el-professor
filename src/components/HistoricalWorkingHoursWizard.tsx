@@ -13,8 +13,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Calculator, AlertTriangle,
-  RefreshCw, Save, CheckCircle2, Layers,
-  Calendar, List, Download,
+  RefreshCw, Save, CheckCircle2,
+  List, Download,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { deleteChecked } from '../lib/writeOutcome';
@@ -29,8 +29,6 @@ import {
   buildVehicleBlocksForHistoricalWorkingHours,
   assignRegularDriversToVehicleBlocks,
   formatBlockDuration,
-  formatBlockDatetime,
-  formatBlockHours,
   blockStatusLabel,
   blockStatusLabelKey,
   blockWarningLabels,
@@ -43,7 +41,6 @@ import {
   type RegularBlockAssignment,
   type ProtectedCarriedBlock,
   type ProtectedAssignmentWarning,
-  type RegularDriverAssignmentSummary,
   type RegularAssignmentStrategy,
   type DriverPlanningExclusion,
 } from '../utils/historicalWorkingHoursCleanEngine';
@@ -1124,7 +1121,6 @@ function RegularDriverAssignmentView({
     const m = new Map<string, BlockConflictInfo>();
     // Only compare not-assigned vs not-assigned blocks (cross-vehicle, time overlap)
     const unassignedBlocks = surplusBlocks.filter(b => !assignedMap.has(b.blockId));
-    const unassignedSet = new Set(unassignedBlocks.map(b => b.blockId));
     for (const ub of unassignedBlocks) {
       const examples: ConflictExample[] = [];
       const seenIds = new Set<string>();
@@ -1906,7 +1902,6 @@ function InhaberNonConflictView({
   const { inhaberName, assignedToInhaberBlocks, remainingConflictedBlocks, blockDetails, inhaberRides, inhaberSec, diagnostics } = ncResult;
 
   const inhaberSet  = useMemo(() => new Set(assignedToInhaberBlocks.map(b => b.blockId)), [assignedToInhaberBlocks]);
-  const conflictSet = useMemo(() => new Set(remainingConflictedBlocks.map(b => b.blockId)), [remainingConflictedBlocks]);
   const detailMap   = useMemo(() => { const m = new Map<string, InhaberNonConflictBlock>(); for (const d of blockDetails) m.set(d.block.blockId, d); return m; }, [blockDetails]);
 
   const regularColorMap = useMemo(() => {
@@ -2243,7 +2238,7 @@ function InhaberLongestConflictView({
   const [selectedTableOpen, setSelectedTableOpen]   = useState(false);
   const [remainingTableOpen, setRemainingTableOpen] = useState(false);
 
-  const { inhaberName, conflictGroups, selectedBlocks, rejectedCandidates, remainingUnassignedBlocks,
+  const { inhaberName, conflictGroups, selectedBlocks, remainingUnassignedBlocks,
           inhaberRidesAdded, inhaberSecAdded, inhaberSecTotal, diagnostics } = lcResult;
 
   const step3Set    = useMemo(() => new Set(step3InhaberBlocks.map(b => b.blockId)),  [step3InhaberBlocks]);
@@ -3478,7 +3473,7 @@ export function InhaberFreeWindowSearchView({
               candStart: e.chosen.proposedStart, candEnd: e.chosen.proposedEnd,
               reason: t('hwh.reasonRecheckRideConflict'), detail,
             });
-            (e as { chosen: typeof e.chosen; reason: string; status: string }).chosen = null;
+            e.chosen = null;
             (e as { reason: string }).reason = t('hwh.reasonRecheckRideConflict');
             (e as { status: string }).status = 'Nicht ausgewählt';
             break;
@@ -3804,7 +3799,7 @@ export function InhaberFreeWindowSearchView({
         // Skip the excluded driver itself
         if (nameL === block.driver.trim().toLowerCase()) continue;
 
-        const isInhaber = inhaberLower && nameL === inhaberLower;
+        const isInhaber = !!inhaberLower && nameL === inhaberLower;
         const excl = isDriverExcludedFromPlanning(driver.id ?? null, driver.name, block.startMs, block.endMs, driverNotesMap, driverNameToId, t);
         let rejectReason: string | null = null;
 
@@ -6900,10 +6895,8 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
   const [assignmentResult, setAssignmentResult] = useState<RegularDriverAssignmentResult | null>(null);
   // Inhaber non-conflict step (Step 3 in this wizard → wizard step 5)
   const [inhaberNcResult, setInhaberNcResult] = useState<InhaberNonConflictStepResult | null>(null);
-  const [applyingNcs, setApplyingNcs] = useState(false);
   // Inhaber longest conflict step (Step 4 → wizard step 6)
   const [inhaberLcResult, setInhaberLcResult] = useState<InhaberLongestConflictStepResult | null>(null);
-  const [applyingLcs, setApplyingLcs] = useState(false);
   // Inhaber free window search (Step 5 → wizard step 7)
   const [inhaberFwsResult, setInhaberFwsResult] = useState<InhaberFreeWindowSearchStepResult | null>(null);
   // Original trips (all, including canceled) stored for XLSX export
@@ -6958,12 +6951,9 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
   // Assignment strategy
   const [assignmentStrategy, setAssignmentStrategy] = useState<RegularAssignmentStrategy>('hours_first');
   // Strategy that was used for the last compute (to detect stale state)
-  const [lastComputedStrategy, setLastComputedStrategy] = useState<RegularAssignmentStrategy | null>(null);
   // Alternate strategy result for comparison card
-  const [altAssignmentResult, setAltAssignmentResult] = useState<RegularDriverAssignmentResult | null>(null);
 
   // Original XLSX bytes for 1:1 export patching
-  const [exportingXlsx, setExportingXlsx] = useState(false);
 
   // Targets manager overlay
   const [showTargetsManager, setShowTargetsManager] = useState(false);
@@ -7403,8 +7393,8 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
     setInhaberFwsResult(null);
     setOriginalTrips(null);
     setBoundaryRows([]);
-    setAltAssignmentResult(null);
-    setLastComputedStrategy(null);
+(null);
+(null);
     setAutoRunExportReady(null);
     setAutoRunExportReason(null);
     setAutoRunError(null);
@@ -7465,7 +7455,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
 
       // 4: Inhaber non-conflict
       await step(4);
-      const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
       const unassigned = p2.surplusBlocks.filter(b => !p2.assignments.some(a => a.blockId === b.blockId));
       const ncResult = runInhaberNonConflictStep(unassigned, inhaberName, ownerProtectedBlocks(p1.blocks, p2.protectedCarried));
       setInhaberNcResult(ncResult);
@@ -7523,8 +7512,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
     setAssignmentResult(null);
     setOriginalTrips(null);
     setBoundaryRows([]);
-    setAltAssignmentResult(null);
-    setLastComputedStrategy(null);
     try {
       const trips = await fetchAllTrips(companyId, selectedImportId);
       setOriginalTrips(trips);
@@ -8242,8 +8229,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
               setAssignmentResult(null);
               setOriginalTrips(null);
               setBoundaryRows([]);
-              setAltAssignmentResult(null);
-              setLastComputedStrategy(null);
               setComputeError(null);
               setStep(2);
             }}
@@ -8281,15 +8266,12 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
             setInhaberFwsResult(null);
             setOriginalTrips(null);
             setBoundaryRows([]);
-            setAltAssignmentResult(null);
-            setLastComputedStrategy(null);
             setComputeError(null);
             setAssignError(null);
             setStep(2);
           }}
           onApplyNonConflictStep={() => {
             if (!assignmentResult || !phase1Result) return;
-            setApplyingNcs(true);
             setInhaberLcResult(null);
             setInhaberFwsResult(null);
             try {
@@ -8314,7 +8296,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
             } catch (e) {
               console.error('[InhaberNonConflictStep] error', e);
             } finally {
-              setApplyingNcs(false);
             }
           }}
         />
@@ -8337,7 +8318,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
           }}
           onApplyLongestConflictStep={() => {
             if (!inhaberNcResult) return;
-            setApplyingLcs(true);
             try {
               const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
               const lcResult = runInhaberLongestConflictStep(
@@ -8366,7 +8346,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
             } catch (e) {
               console.error('[InhaberLongestConflictStep] error', e);
             } finally {
-              setApplyingLcs(false);
             }
           }}
         />

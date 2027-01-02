@@ -24,7 +24,6 @@ import {
   type RejectReason,
   type UnassignedBlock,
   type StructuredNote,
-  type AustauschReparaturLog,
   DEFAULT_MAX_DAILY_HOURS,
   MIN_VEHICLE_SWITCH_BUFFER_MINUTES,
 } from '../utils/monatsplanungPhase3';
@@ -2282,11 +2281,11 @@ export default function MonatsplanungAssignmentPreview({
           )}
 
           {/* Assigned blocks — hidden from normal UI, data preserved */}
-          {false && (
+          {false && result && (
           <div className="rounded-xl overflow-hidden glass-card">
             <div className="px-5 py-4 border-b border-line">
               <h3 className="text-base font-semibold flex items-center gap-2 text-fg">
-                <CheckCircle2 size={16} /> {t('mp.assignedBlocks')} ({result.assigned.length})
+                <CheckCircle2 size={16} /> {t('mp.assignedBlocks')} ({result?.assigned.length ?? 0})
               </h3>
             </div>
             <div className="overflow-x-auto max-h-[600px]">
@@ -2303,7 +2302,7 @@ export default function MonatsplanungAssignmentPreview({
                   </tr>
                 </thead>
                 <tbody>
-                  {result.assigned.map(b => {
+                  {(result?.assigned ?? []).map(b => {
                     const isRepairedMove = b.repair_moved === true && repairResult?.movedBlocks.some(m => m.blockId === b.block_id);
                     const hasConflict = repairResult && repairResult.conflictsAfter > 0 && (
                       repairResult.unrepairable.some(u => u.blockId === b.block_id)
@@ -3178,7 +3177,6 @@ export default function MonatsplanungAssignmentPreview({
                   </div>
                 )}
                 {(() => {
-                  const runSummary = buildAppliedRunSummary();
                   const hasRunId = !!applyResult?.planning_run_id;
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">

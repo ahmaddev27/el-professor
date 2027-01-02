@@ -82,8 +82,10 @@ export interface PlannedShift {
    * drive there, with a pickup's margin, ends by the planned end. Wins over `endAtBase`. Absent: today's behaviour.
    */
   endAt?: PoolAddress;
-  /** Force the last generated passenger ride to end at this fixed pickup. */
+  /** Prefer the last generated passenger ride to end at this fixed pickup. */
   finalDropoff?: PoolAddress;
+  /** Do not use another passenger destination when this required pickup cannot be reached. */
+  finalDropoffRequired?: boolean;
   /**
    * The fixed ride the car leaves when this stretch opens (28.12.2026): the first order reaches the car on its
    * route or after it, and the first drive starts at its drop-off, never at the base. Absent: the car opens at
@@ -819,12 +821,20 @@ export function runShift(ctx: Context, plan: PlannedShift, owner: ShiftOwner): S
           const target = ahead ? null : endPoint(ctx, plan);
           const home = target ? homeInTime(ctx, approach.startMs, plan.plannedEndMs, target) : undefined;
           const fits = at === undefined ? home : keepsNoteTime(approach.startMs, at, home);
-          const forced = !ahead && segPlan.finalDropoff ? (() => {
-            const leg = travelOf(ctx).ride(approach.pickup, segPlan.finalDropoff!, localHour(approach.startMs));
-            if (!leg || leg.km > MAX_RIDE_KM || leg.seconds > budget) return null;
-            return { dropoff: segPlan.finalDropoff!, leg };
+          const requiresFinalDropoff = !ahead && segPlan.finalDropoff !== undefined;
+          const forced = requiresFinalDropoff ? (() => {
+            const dropoff = segPlan.finalDropoff!;
+            const leg = travelOf(ctx).ride(approach.pickup, dropoff, localHour(approach.startMs));
+            if (!leg || leg.km < 0.6 || leg.km > MAX_RIDE_KM || leg.seconds > budget || (fits && !fits(dropoff, leg))) return null;
+            if (use && addressTaken(use, dropoff.label, [approach.pickup.label, approach.stop?.label])) {
+              use.tryExhausted = true;
+              return null;
+            }
+            return { dropoff, leg };
           })() : null;
-          const chosen = forced ?? chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
+          const chosen = requiresFinalDropoff && segPlan.finalDropoffRequired
+            ? forced
+            : forced ?? chooseDropoff(ctx, approach.pickup, budget, localHour(approach.startMs), fits, [approach.stop?.label]);
           if (!chosen) refusal = 'no_dropoff';
           else step = { approach, chosen };
         }

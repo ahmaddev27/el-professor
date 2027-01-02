@@ -344,10 +344,6 @@ const SalariesManagement: React.FC<SalariesManagementProps> = ({ drivers }) => {
     );
   };
 
-  const openStatusModal = (salary: SalaryCalculation, newStatus: 'paid' | 'unpaid') => {
-    setStatusModal({ isOpen: true, salary, newStatus });
-  };
-
 
   const handleStatusChange = async () => {
     if (!statusModal.salary) return;
@@ -564,8 +560,8 @@ const SalariesManagement: React.FC<SalariesManagementProps> = ({ drivers }) => {
       value: calc => calc.remaining_balance,
       sortable: true,
       cell: calc => (
-        <span className={cn('font-semibold', calc.remaining_balance > 0 ? 'text-critical' : 'text-fg-subtle')}>
-          {euro(Number(calc.remaining_balance))}
+        <span className={cn('font-semibold', (calc.remaining_balance ?? 0) > 0 ? 'text-critical' : 'text-fg-subtle')}>
+          {euro(Number(calc.remaining_balance ?? 0))}
         </span>
       ),
     },

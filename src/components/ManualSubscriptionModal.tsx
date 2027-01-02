@@ -1,4 +1,3 @@
-import React, { useState } from 'react';
 import { callPlatformRpc } from '../lib/platformRpc';
 import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
@@ -173,3 +172,4 @@ export default function ManualSubscriptionModal({ company, onClose, onSaved }: P
     </Dialog>
   );
 }
+import { useState } from 'react';

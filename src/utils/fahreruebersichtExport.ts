@@ -75,7 +75,7 @@ const S = {
     font:      { bold: true, sz: 9, color: { rgb: 'FFFFFF' } },
     fill:      { fgColor: { rgb: '1D5F8A' } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-    border:    { bottom: { style: 'medium', color: { rgb: '0F4C75' } }, ...BORDER_THIN },
+    border:    { ...BORDER_THIN, bottom: { style: 'medium', color: { rgb: '0F4C75' } } },
   } as CellStyle,
   even: {
     font:      { sz: 9, color: { rgb: '1A2B3C' } },

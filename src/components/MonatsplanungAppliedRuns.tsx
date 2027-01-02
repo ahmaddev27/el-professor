@@ -93,11 +93,6 @@ interface Props {
   staleRunId?: string;
 }
 
-interface PurgeResult {
-  deleted_count: number;
-  skipped_count: number;
-  skipped: { id: string; reason: string; detail: string }[];
-}
 
 interface FinalizationRecord {
   id: string;

@@ -130,9 +130,6 @@ const ReceiptList: React.FC<ReceiptListProps> = ({
     receiptAuthor(receipt, userDisplayNames, t('rec.unknownUser'));
   const now = new Date();
   const currentMonthStr = format(now, 'yyyy-MM');
-  const currentMonth0 = getMonth(now);
-  const currentYear = getYear(now);
-  const businessMonthRange = getBusinessMonthRange(currentMonth0, currentYear);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');

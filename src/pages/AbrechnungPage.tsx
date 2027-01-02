@@ -25,7 +25,7 @@ import { supabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { format } from 'date-fns';
-import { getWeeksOfMonth, getBusinessMonthRange, getBusinessWeeksForMonth } from '../utils/weekCalculations';
+import { getBusinessMonthRange, getBusinessWeeksForMonth } from '../utils/weekCalculations';
 import html2canvas from 'html2canvas';
 import { useColumnPickerExport } from '../contexts/ExportPickerContext';
 import { sendAbrechnungMail } from '../lib/sendDocumentClient';
