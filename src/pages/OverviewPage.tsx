@@ -23,8 +23,6 @@ import {
 } from 'recharts';
 import {
   FixedCostItem, SalaryRecord, DriverRecord, WerkstattCheck, UserProfileRecord,
-  PeriodMetrics, DriverPerformance, SalaryAlert, CashSummary, TrendDataPoint,
-  ExpenseItem, SmartInsight, RevenueCompositionItem,
   getMonthRange, getPrevMonthString,
   calcPeriodMetrics, calcDeltaPct,
   calcDriverPerformance, calcSalaryAlerts,
@@ -225,7 +223,16 @@ const OverviewPage: React.FC = () => {
       .eq('company_id', companyId)
       .order('check_date', { ascending: false })
       .limit(50);
-    setWerkstattChecks((data as WerkstattCheck[]) || []);
+    setWerkstattChecks(
+      (data ?? []).map(row => ({
+        id: row.id,
+        car_id: row.car_id,
+        status: row.status,
+        check_date: row.check_date,
+        notes: row.notes,
+        car: Array.isArray(row.car) ? row.car[0] : row.car,
+      }))
+    );
   };
   const loadUserProfiles = async () => {
     const { data } = await supabase
@@ -695,7 +702,11 @@ const OverviewPage: React.FC = () => {
                     {revenueComposition.map((d, i) => <Cell key={i} fill={pieVar(d.nameKey)} />)}
                   </Pie>
                   <Tooltip
-                    formatter={(v: number) => `${fmt(v)} €`}
+                    formatter={(v: unknown) => typeof v === 'number'
+                      ? `${fmt(v)} €`
+                      : typeof v === 'string'
+                        ? `${fmt(Number(v))} €`
+                        : ''}
                     contentStyle={{
                       background: 'rgb(var(--overlay) / var(--overlay-a))',
                       border: '1px solid rgb(var(--line-strong) / var(--line-strong-a))',

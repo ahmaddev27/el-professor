@@ -1704,7 +1704,7 @@ function MonatsplanungStundennachweisPreview({ run, onClose, onTransferApplied }
     return m;
   }, [adjustments]);
 
-  const { blocks, compressedBlocks, compressionInfo, validationIssues } = useMemo(() => {
+  const { compressedBlocks, validationIssues } = useMemo(() => {
     const localIssues: ValidationIssue[] = [...issues];
     const built = buildBlocks(trips, excMap, localIssues);
 
@@ -2673,7 +2673,6 @@ function DayBlock({
     (n, s) => n + (s.dienstzeit_exception ? 1 : 0) + (s.tageslimit_exception ? 1 : 0) + (s.monatslimit_exception ? 1 : 0),
     0,
   );
-  const wasCompressed = shifts.some(s => s.block_id.includes('+'));
 
   const MAX_SHOWN = 3;
   const visibleShifts = allShiftsExpanded ? shifts : shifts.slice(0, MAX_SHOWN);

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Building2, Plus, Search, Eye, Pencil as Edit2,
-  CheckCircle, XCircle, PauseCircle, Users, ChevronRight,
+  CheckCircle, XCircle, PauseCircle, Users,
   Globe, Mail, Phone, MapPin, Calendar, RefreshCw, ArrowLeft, User,
   Shield, Save, ExternalLink, Archive, Trash2, AlertTriangle,
   RotateCcw, Lock, ChevronDown, Download,
@@ -23,7 +23,7 @@ import { ADMIN_BASE, TENANT_HOME } from '../lib/adminGate';
 import { useAuth, type CompanyStatus } from '../contexts/AuthContext';
 import { useSuperAdmin, CompanyListItem } from '../contexts/SuperAdminContext';
 import { useToast } from '../contexts/ToastContext';
-import { format, differenceInDays } from 'date-fns';
+import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
@@ -619,8 +619,9 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
   const canManageUsers = platformCan('company_users.manage');
   const canOpenCompany = platformCan('business.read');
 
-  const isArchived = company.status === 'archived';
-  const isDeleted = company.status === 'deleted';
+  const detailStatus: string = company.status;
+  const isArchived = detailStatus === 'archived';
+  const isDeleted = detailStatus === 'deleted';
   const isOperational = !isArchived && !isDeleted;
 
   /*
@@ -692,8 +693,9 @@ function CompanyDetail({ company, onBack, onEdit, onLifecycleAction, onEnterComp
   // The danger zone offers a soft delete (lifecycle) to a company not yet marked,
   // and the hard delete only to one that is (panel r2: a zone with no button in
   // it is not drawn, and neither is a tab with nothing on it).
-  const canSoftDelete = company.status !== 'deleted' && canLifecycle;
-  const canHardDeleteNow = company.status === 'deleted' && canHardDelete;
+  const lifecycleStatus: string = company.status;
+  const canSoftDelete = lifecycleStatus !== 'deleted' && canLifecycle;
+  const canHardDeleteNow = lifecycleStatus === 'deleted' && canHardDelete;
   const canAct = canLifecycle || canHardDeleteNow;
   const tab: CompanyTab = (COMPANY_TABS as readonly string[]).includes(requestedTab) && (requestedTab !== 'actions' || canAct)
     ? requestedTab as CompanyTab : 'overview';
@@ -1347,7 +1349,7 @@ export default function CompaniesPage() {
         />
         {editingCompany && (
           <EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)}
-            onUpdated={updated => { setEditingCompany(null); loadCompanies(); if (viewingCompany?.id === updated.id) setViewingCompany(updated); }} />
+            onUpdated={() => { setEditingCompany(null); loadCompanies(); }} />
         )}
         {lifecycleModal && (
           <LifecycleConfirmModal
@@ -1471,8 +1473,9 @@ export default function CompaniesPage() {
             </thead>
             <tbody>
               {filtered.map(company => {
-                const isArchived = company.status === 'archived';
-                const isDeleted = company.status === 'deleted';
+                const listStatus: string = company.status;
+                const isArchived = listStatus === 'archived';
+                const isDeleted = listStatus === 'deleted';
                 const dimmed = isArchived || isDeleted;
                 return (
                   <tr key={company.id} className={cn('cursor-pointer border-b border-line hover:bg-sunken', dimmed && 'opacity-[.65]')}
@@ -1540,7 +1543,7 @@ export default function CompaniesPage() {
       )}
       {editingCompany && (
         <EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)}
-          onUpdated={updated => { setEditingCompany(null); loadCompanies(); if (viewingCompany?.id === updated.id) setViewingCompany(updated); }} />
+          onUpdated={updated => { setEditingCompany(null); loadCompanies(); void updated; }} />
       )}
       {lifecycleModal && (
         <LifecycleConfirmModal

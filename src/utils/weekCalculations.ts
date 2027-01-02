@@ -1,4 +1,4 @@
-import { startOfMonth, endOfMonth, eachDayOfInterval, getDay, format, addDays, startOfWeek, endOfWeek, getMonth, getYear } from 'date-fns';
+import { endOfMonth, eachDayOfInterval, getDay, format, addDays, startOfWeek, endOfWeek, getMonth, getYear } from 'date-fns';
 
 export interface WeekOfMonth {
   weekNumber: number;

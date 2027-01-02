@@ -290,9 +290,9 @@ export function generateReceiptPdf(receipts: Receipt[], info: PdfFilterInfo): vo
     // column widths
     const colDate = 22;
     const colDriver = 35;
-    const colDesc = CONTENT_W - colDate - colDriver - 22 - 28;
     const colPay = 22;
     const colAmt = 28;
+    const colDesc = CONTENT_W - colDate - colDriver - colPay - colAmt;
 
     // table header
     rect(doc, MARGIN, y, CONTENT_W, 8, C.accentDim);

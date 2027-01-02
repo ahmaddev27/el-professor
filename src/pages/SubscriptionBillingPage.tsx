@@ -210,7 +210,6 @@ export default function SubscriptionBillingPage() {
    * invoice and subscription figures may have been read perfectly well, and
    * withholding facts that *were* read is the mirror image of the defect.
    */
-  const [plansFailed, setPlansFailed] = useState(false);
   /**
    * The plan catalogue (`public.plans`), which is what prices and gates. The
    * Tarife tab shows it; `plans` above is the older `subscription_plans` table,
@@ -252,7 +251,6 @@ export default function SubscriptionBillingPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     setProblem(null);
-    setPlansFailed(false);
     setCatalogueFailed(false);
     listPlans().then(setCatalogue).catch(err => {
       console.error(err);
@@ -270,7 +268,6 @@ export default function SubscriptionBillingPage() {
       if (plansRes.error) {
         console.error(plansRes.error);
         setPlans([]);
-        setPlansFailed(true);
       } else {
         setPlans(plansRes.data ?? []);
       }
@@ -301,7 +298,6 @@ export default function SubscriptionBillingPage() {
       setSubscriptionTotal(0);
       setSubscriptionSummary(EMPTY_SUBSCRIPTION_SUMMARY);
       setPlans([]);
-      setPlansFailed(true);
       setProblem('admin.read.failed');
       showToast('error', t('sa.subs.errorLoad'));
     } finally {

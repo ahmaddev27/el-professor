@@ -100,7 +100,6 @@ export default function CompanyPlannerPage() {
   const { t } = useTranslation();
   const now = new Date();
   const [planningMode, setPlanningMode] = useState<'selection' | 'new_month' | 'historical' | 'hist_mode_selection' | 'historical_reconciliation' | 'hist_working_hours'>('selection');
-  const [reconciliationMode, setReconciliationMode] = useState<'brutto_salary' | 'working_hours' | null>(null);
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
   const [selectedImportId, setSelectedImportId] = useState<string>('');
@@ -333,7 +332,6 @@ export default function CompanyPlannerPage() {
               action={
                 <Button
                   onClick={() => {
-                    setReconciliationMode('brutto_salary');
                     setPlanningMode('historical_reconciliation');
                   }}
                 >
@@ -353,7 +351,6 @@ export default function CompanyPlannerPage() {
               action={
                 <Button
                   onClick={() => {
-                    setReconciliationMode('working_hours');
                     setPlanningMode('hist_working_hours');
                   }}
                 >
@@ -559,7 +556,7 @@ export default function CompanyPlannerPage() {
 
       {result && poolDrivers.length > 0 && (
         <div className="mt-6">
-          <MonatsplanungAssignmentPreview
+          {companyId && <MonatsplanungAssignmentPreview
             blocks={result.blocks}
             selectedDrivers={poolDrivers.filter(d => selectedDriverIds.has(d.id))}
             trips={rawTrips}
@@ -574,7 +571,7 @@ export default function CompanyPlannerPage() {
             companyId={companyId}
             protectedDriverPool={poolDrivers}
             onApplied={() => setAppliedRunsReloadToken(token => token + 1)}
-          />
+          />}
         </div>
       )}
 

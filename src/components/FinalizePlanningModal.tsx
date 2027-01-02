@@ -14,7 +14,7 @@
  */
 
 import { importsAreSimulated } from '../utils/simulatedRides/importMarker';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -248,10 +248,8 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
   const [checks, setChecks] = useState<CheckResult[]>([]);
   const [snapshot, setSnapshot] = useState<FinalSnapshot | null>(null);
   const [error, setError] = useState('');
-  const [finalizationId, setFinalizationId] = useState('');
   const [finalizedAt, setFinalizedAt] = useState('');
   const [xlsxDownloading, setXlsxDownloading] = useState(false);
-  const [xlsxDone, setXlsxDone] = useState(false);
   const [downloadingStundenDriverId, setDownloadingStundenDriverId] = useState<string | null>(null);
   const [expandedSuggestions, setExpandedSuggestions] = useState<Set<number>>(new Set());
   const [showStundenPreview, setShowStundenPreview] = useState(false);
@@ -459,10 +457,6 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
       // ── Inner helpers: full-timestamp math (avoids HH:MM wrap-around) ────
       function parseTsMs(date: string, time: string): number {
         return new Date(`${date}T${time.slice(0, 5)}:00`).getTime();
-      }
-      function localDateStr(ms: number): string {
-        const d = new Date(ms);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       }
       function msToHHMM(ms: number): string {
         const d = new Date(ms);
@@ -896,7 +890,6 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
           : t('fin.error.notSaved'));
       }
 
-      setFinalizationId(finRow.id as string);
       setFinalizedAt(finRow.finalized_at as string);
 
       setStep('done');
@@ -914,7 +907,6 @@ export default function FinalizePlanningModal({ run, companyId, userId, onClose,
     setXlsxDownloading(true);
     try {
       await exportAppliedRunXlsx(run, 'original');
-      setXlsxDone(true);
     } finally {
       setXlsxDownloading(false);
     }

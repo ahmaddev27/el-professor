@@ -190,11 +190,6 @@ const DRIVER_READS: Record<string, readonly DeclaredRead[]> = {
       kind: 'record',
       why: "Hydrates one saved record's salary metadata by `.eq('id', …)`. A single row already identified.",
     },
-    {
-      statement: "select('id, name, personalnummer, status')",
-      kind: 'record',
-      why: 'The Fahrerübersicht export of a past month. Active drivers, plus any driver with a saved Stundennachweis for that month — so a driver deactivated since is still in the month they worked, and no former driver adds an empty row to a month they did not. Note that `handleGenerateFahreruebersicht` is referenced nowhere and is in the typecheck baseline as unused: this export cannot currently be reached, so the rule is recorded against the day it is rewired rather than fixing a sheet an operator has produced.',
-    },
   ],
   'lib/salaryCashReceipts.ts': [
     {

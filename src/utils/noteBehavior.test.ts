@@ -136,9 +136,9 @@ describe('StundennachweisPage', () => {
 
   it('asks the resolver, where it used to carry the expression', () => {
     expect(page).toContain("import { resolveNoteBehavior } from '../utils/noteBehavior';");
-    // Its label, its PDF notes and its notes carousel.
+    // Its PDF notes and notes carousel; the former unused label helper was removed.
     const calls = page.split('resolveNoteBehavior(').length - 1;
-    expect(calls).toBeGreaterThanOrEqual(3);
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 
   it('selects the behaviour column in both of its driver_notes reads', () => {

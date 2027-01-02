@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Plus, Pencil as Edit2, Trash2, ToggleLeft, ToggleRight, Tag, ChevronDown, ChevronUp, Users, Building2, Calendar, Hash, Percent, Euro, Check, AlertTriangle } from 'lucide-react';
+import { Plus, Pencil as Edit2, Trash2, ToggleLeft, ToggleRight, Tag, ChevronDown, ChevronUp, Hash, Percent, Euro } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { callPlatformRpc } from '../lib/platformRpc';
 import { useToast } from '../contexts/ToastContext';
@@ -53,23 +53,6 @@ interface Redemption {
 
 interface Company { id: string; name: string; }
 
-const emptyForm = (): Omit<DiscountCode, 'id' | 'used_count' | 'created_at' | 'updated_at'> => ({
-  code: '',
-  description: null,
-  discount_type: 'percentage',
-  discount_value: 10,
-  usage_mode: 'once',
-  audience_type: 'multiple',
-  max_redemptions: null,
-  valid_from: null,
-  valid_until: null,
-  active: true,
-  applies_to_plan: 'all',
-  applies_to_billing_cycle: 'all',
-  min_cars: null,
-  max_cars: null,
-  assigned_company_id: null,
-});
 
 // ─── Modal ─────────────────────────────────────────────────────────────────────
 

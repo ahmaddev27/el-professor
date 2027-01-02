@@ -4,9 +4,9 @@ import { useToast } from '../contexts/ToastContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import {
-  KeyRound, Plus, Copy, Check, X, RefreshCw, ChevronDown,
-  CalendarCheck, Clock, Ban, CheckCircle, AlertTriangle,
-  Building2, Mail, Calendar, Trash2, EyeOff, Info,
+  KeyRound, Plus, Copy, Check, X, RefreshCw,
+  CalendarCheck, Clock, Ban, CheckCircle,
+  Building2, Mail, Trash2, EyeOff, Info,
 } from 'lucide-react';
 import { format, addDays, addMonths, addYears } from 'date-fns';
 import { de } from 'date-fns/locale';
@@ -54,7 +54,7 @@ interface ActivationCode {
 interface CompanyOption {
   id: string;
   name: string;
-  subscription_status: string;
+  subscription_status: string | null;
   subscription_expires_at: string | null;
 }
 

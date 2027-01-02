@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkRealTrips, generateFullMonth, type FullMonthDriver, type FullMonthInput } from './fullMonth';
-import { ESTIMATE_TRAVEL_MODEL } from './travelModel';
+import { ESTIMATE_TRAVEL_MODEL, pointKey } from './travelModel';
 import { syntheticPool } from '../../test-utils/syntheticPool';
 import type { StructuredNote } from '../monatsplanungPhase3';
 import type { RealTripsRead } from './realTrips';
@@ -67,6 +67,45 @@ describe('a duty bridged around one real ride', () => {
     const generatedBefore = rides.filter(r => r.shiftId === before.id);
     const generatedAfter = rides.filter(r => r.shiftId === after.id);
     expect(generatedBefore[generatedBefore.length - 1]?.dropoff.label).toBe('A');
-    expect(generatedAfter.some(ride => ride.pickup.label === 'B')).toBe(true);
+    expect(generatedAfter[0]?.pickup.label).toBe('B');
+  });
+
+  it('builds around the imported trip without a note link', () => {
+    const out = generateFullMonth({ ...input, driverNotesMap: new Map(), noteTripLinks: new Map() });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const shifts = out.result.month.shifts.filter(s => s.operatingDay === day).sort((a, b) => a.startMs - b.startMs);
+    const rides = out.result.month.rides.filter(r => r.shiftId.startsWith('N'));
+    const realStart = Date.parse(`${day}T04:41:00+01:00`);
+    const realEnd = Date.parse(`${day}T04:52:00+01:00`);
+    expect(shifts.some(s => s.embedded?.some(e => e.tripId === 'real-1'))).toBe(true);
+    expect(rides[0]?.vehiclePosition).toEqual(base);
+    const before = rides.filter(r => r.endMs !== null && r.endMs <= realStart).sort((a, b) => a.endMs! - b.endMs!);
+    const after = rides.filter(r => r.startMs !== null && r.startMs >= realEnd).sort((a, b) => a.startMs! - b.startMs!);
+    expect(before[before.length - 1]?.dropoff.label).toBe('A');
+    expect(after[0]?.pickup.label).toBe('B');
+  });
+
+  it('does not substitute an unrelated passenger destination when the imported pickup has no route', () => {
+    const pickupPoint = addressPoints.get(addressKey('A'))!;
+    const noRouteToPickup = {
+      ...input.travel!,
+      ride: (from: { lat: number; lon: number }, to: { lat: number; lon: number }, hour: number) =>
+        pointKey(to) === pointKey(pickupPoint) ? null : ESTIMATE_TRAVEL_MODEL.ride(from, to, hour),
+    };
+    const out = generateFullMonth({
+      ...input, driverNotesMap: new Map(), noteTripLinks: new Map(), travel: noRouteToPickup,
+    });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const realStart = Date.parse(`${day}T04:41:00+01:00`);
+    const realEnd = Date.parse(`${day}T04:52:00+01:00`);
+    const shifts = out.result.month.shifts.filter(s => s.operatingDay === day);
+    const dayShiftIds = new Set(shifts.map(s => s.id));
+    const dayRides = out.result.month.rides.filter(r => dayShiftIds.has(r.shiftId));
+    const before = dayRides.filter(r => r.endMs !== null && r.endMs <= realStart);
+    const after = dayRides.filter(r => r.startMs !== null && r.startMs >= realEnd).sort((a, b) => a.startMs! - b.startMs!);
+    expect(before).toEqual([]);
+    expect(after[0]?.pickup.label).toBe('B');
   });
 });
