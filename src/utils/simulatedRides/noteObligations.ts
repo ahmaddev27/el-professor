@@ -250,6 +250,7 @@ export const CAPACITY_CAUSE: Record<CapacityReason, NoteObligationCause | null> 
   driver_no_range_income: 'no_income_in_range',
   driver_has_real_trips: null,
   driver_configuration_required: 'driver_configuration',
+  real_trip_bridge_incomplete: 'no_ride_produced',
   shift_produced_no_ride: 'no_ride_produced',
   vehicle_tuev_expired: 'car_out',
   vehicle_unavailable: 'car_out',

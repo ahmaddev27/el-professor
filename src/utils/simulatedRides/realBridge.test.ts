@@ -66,6 +66,11 @@ describe('a duty bridged around one real ride', () => {
     const after = shifts.find(s => s.id.endsWith('.after'))!;
     const generatedBefore = rides.filter(r => r.shiftId === before.id);
     const generatedAfter = rides.filter(r => r.shiftId === after.id);
+    expect(generatedBefore.length).toBeGreaterThan(0);
+    expect(generatedAfter.length).toBeGreaterThan(0);
+    expect(generatedBefore[0]?.vehiclePosition).toEqual(base);
+    expect(generatedBefore[generatedBefore.length - 1]?.endMs).toBeLessThanOrEqual(realStart);
+    expect(generatedAfter[0]?.startMs).toBeGreaterThanOrEqual(realEnd);
     expect(generatedBefore[generatedBefore.length - 1]?.dropoff.label).toBe('A');
     expect(generatedAfter[0]?.pickup.label).toBe('B');
   });
@@ -86,7 +91,7 @@ describe('a duty bridged around one real ride', () => {
     expect(after[0]?.pickup.label).toBe('B');
   });
 
-  it('does not substitute an unrelated passenger destination when the imported pickup has no route', () => {
+  it('refuses the whole bridge when the imported pickup cannot be reached', () => {
     const pickupPoint = addressPoints.get(addressKey('A'))!;
     const noRouteToPickup = {
       ...input.travel!,
@@ -98,14 +103,31 @@ describe('a duty bridged around one real ride', () => {
     });
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const realStart = Date.parse(`${day}T04:41:00+01:00`);
-    const realEnd = Date.parse(`${day}T04:52:00+01:00`);
     const shifts = out.result.month.shifts.filter(s => s.operatingDay === day);
-    const dayShiftIds = new Set(shifts.map(s => s.id));
-    const dayRides = out.result.month.rides.filter(r => dayShiftIds.has(r.shiftId));
-    const before = dayRides.filter(r => r.endMs !== null && r.endMs <= realStart);
-    const after = dayRides.filter(r => r.startMs !== null && r.startMs >= realEnd).sort((a, b) => a.startMs! - b.startMs!);
-    expect(before).toEqual([]);
-    expect(after[0]?.pickup.label).toBe('B');
+    expect(shifts.some(s => s.embedded?.some(e => e.tripId === 'real-1'))).toBe(false);
+    expect(shifts.some(s => s.bridgedRealTripId === 'real-1')).toBe(false);
+    expect(out.result.embeddedTrips?.rows).toContainEqual(expect.objectContaining({
+      tripId: 'real-1', placed: false, reason: 'real_trip_bridge_incomplete',
+    }));
+  });
+
+  it('refuses the whole bridge when no simulated ride can continue from the imported drop-off', () => {
+    const dropoffPoint = addressPoints.get(addressKey('B'))!;
+    const noRouteFromDropoff = {
+      ...input.travel!,
+      ride: (from: { lat: number; lon: number }, to: { lat: number; lon: number }, hour: number) =>
+        pointKey(from) === pointKey(dropoffPoint) ? null : ESTIMATE_TRAVEL_MODEL.ride(from, to, hour),
+    };
+    const out = generateFullMonth({
+      ...input, driverNotesMap: new Map(), noteTripLinks: new Map(), travel: noRouteFromDropoff,
+    });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const shifts = out.result.month.shifts.filter(s => s.operatingDay === day);
+    expect(shifts.some(s => s.embedded?.some(e => e.tripId === 'real-1'))).toBe(false);
+    expect(shifts.some(s => s.bridgedRealTripId === 'real-1')).toBe(false);
+    expect(out.result.embeddedTrips?.rows).toContainEqual(expect.objectContaining({
+      tripId: 'real-1', placed: false, reason: 'real_trip_bridge_incomplete',
+    }));
   });
 });

@@ -194,6 +194,7 @@ export const REASON_TEXT: Record<CapacityReason, string> = {
   driver_no_range_income: 'keine Uber-Einnahmen des Fahrers an den gewaehlten Tagen (kein Gehalt)',
   driver_has_real_trips: 'echte Fahrten des Fahrers - nicht simuliert',
   driver_configuration_required: 'Stundenrahmen oder Arbeitsfenster fehlt (CONFIGURATION_REQUIRED)',
+  real_trip_bridge_incomplete: 'Keine vollstaendige simulierte Anschlussfahrt vor und nach der importierten Fahrt',
   shift_produced_no_ride: 'Schicht ohne Fahrt',
   vehicle_tuev_expired: 'TUEV des Fahrzeugs abgelaufen',
   vehicle_unavailable: 'Fahrzeug laut Ausfallzeitraum nicht verfuegbar',
