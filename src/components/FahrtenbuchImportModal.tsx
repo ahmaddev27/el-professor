@@ -36,8 +36,6 @@ import {
 } from '../utils/fahrtenbuchImportParser';
 import {
   applyRememberedMapping,
-  fieldMapOf,
-  isStorableMapping,
   sourceShapeKey,
   type MissingMappedColumn,
 } from '../utils/importColumnMapping';
@@ -303,7 +301,7 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
 }) => {
   const {
     createImport, findImportByFileHash, findStoredSourceRowKeys,
-    findColumnMapping, rememberColumnMapping,
+    findColumnMapping,
   } = useFahrtenbuch();
   const { success, error: showError } = useToast();
   const { t, tPlural, language } = useTranslation();
@@ -357,8 +355,8 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
   // the whole point of the feature: those fields are left EMPTY rather than
   // falling back to the automatic match, and named below, so a stored mapping
   // can never quietly resolve to a different column.
-  const [mappingShapeKey, setMappingShapeKey] = useState('');
   const [mappingMatch, setMappingMatch] = useState<ColumnMappingMatch>('none');
+  const [, setMappingShapeKey] = useState('');
   const [mappingAppliedCount, setMappingAppliedCount] = useState(0);
   const [mappingMissing, setMappingMissing] = useState<MissingMappedColumn[]>([]);
   const [mappingSavedAt, setMappingSavedAt] = useState('');
@@ -568,20 +566,6 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
     browser's copy of the table's constraints and its guard, so a payload the
     database would refuse is not sent. The write itself never raises.
   */
-  const saveColumnMapping = useCallback(async () => {
-    if (mappingShapeKey === '') return;
-    const fieldMap = fieldMapOf(colMap);
-    if (!isStorableMapping(headers, fieldMap)) return;
-    await rememberColumnMapping({
-      sourceShapeKey: mappingShapeKey, sourceHeaders: headers, fieldMap,
-    });
-  }, [mappingShapeKey, colMap, headers, rememberColumnMapping]);
-
-  const goNext = () => {
-    if (step === 1) { buildDriverMatches(); void saveColumnMapping(); }
-    if (step === 2) buildCarMatches();
-    setStep(s => s + 1);
-  };
 
   const buildDriverMatches = () => {
     // An empty cell or `\N` names no driver: the row is stored without one and flagged.
@@ -749,7 +733,6 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
 
   const validRows  = preview?.rows ?? [];
   const unmatchedDrivers = driverMatches.filter(d => !d.matchedDriverId).length;
-  const unmatchedCars    = carMatches.filter(c => !c.matchedCarId).length;
 
   return (
     <div

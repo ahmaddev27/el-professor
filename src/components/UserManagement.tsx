@@ -110,7 +110,8 @@ const UserModal: React.FC<UserModalProps> = ({ isOpen, onClose, onSave, user, ti
         email: user.email,
         password: '',
         full_name: user.full_name || '',
-        role: user.role
+        role: user.role,
+        use_temp_password: false
       });
     } else {
       setFormData({
@@ -558,7 +559,6 @@ const UserManagement: React.FC = () => {
         throw new Error(errorData.error || 'Failed to update user');
       }
 
-      const result = await response.json();
 
       setConfirmModal({
         isOpen: true,

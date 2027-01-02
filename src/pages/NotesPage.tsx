@@ -255,11 +255,6 @@ function berlinMomentLabel(iso: string): string {
 
 // Takes the translator explicitly: this is module scope, where t() is not a
 // value. Currently unreferenced, kept because it encodes the label rule.
-function noteDisplayLabel(note: Note, t: (k: TranslationKey) => string): string {
-  if (note.note_text.trim()) return note.note_text;
-  const nt = NOTE_TYPES.find(nt => nt.value === note.note_type);
-  return nt ? t(nt.label) : t('notes.one');
-}
 
 function NoteDateLabel({ note }: { note: Note }) {
   const { t } = useTranslation();

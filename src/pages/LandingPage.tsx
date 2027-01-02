@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   TrendingUp, Users, Wallet, FileText, Car, Wrench, BarChart3,
-  ChevronRight, CheckCircle, ArrowRight, Shield, Zap, Globe,
+  CheckCircle, ArrowRight, Shield, Zap, Globe,
   DollarSign, Target, AlertTriangle, Clock, Star, Menu, X,
-  TrendingDown, Calendar, ChevronDown, Receipt, Settings, CreditCard,
+  ChevronDown, Receipt, Settings, CreditCard,
 } from 'lucide-react';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';

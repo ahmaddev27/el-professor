@@ -14,7 +14,7 @@ import { deleteChecked, updateChecked } from '../lib/writeOutcome';
 import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 
 export const useDatabase = () => {
-  const { user, profile } = useAuth();
+  const { user } = useAuth();
   const { t } = useTranslation();
   /*
     The company the session is in (plan 3.4b), not the account's membership.
@@ -64,11 +64,12 @@ export const useDatabase = () => {
       // Test the connection with a simple query to receipts table
       addDebugInfo('🧪 Testing connection to receipts table...');
       addDebugInfo(`🔓 Using authenticated access: ${user ? 'Authenticated' : 'Anonymous'}`);
-      const { data, error } = await withTimeout(
+      const { data, error } = await withTimeout(Promise.resolve(
         supabase
           .from('receipts')
           .select('id')
-          .limit(1),
+          .limit(1)
+      ),
         5000
       );
         
@@ -128,12 +129,13 @@ export const useDatabase = () => {
 
     try {
       addDebugInfo('🗄️ Loading drivers from database...');
-      const { data, error } = await withTimeout(
+      const { data, error } = await withTimeout(Promise.resolve(
         supabase
           .from('drivers')
           .select('*')
           .eq('company_id', companyId)
-          .order('name'),
+          .order('name')
+      ),
         8000
       );
       
@@ -307,14 +309,14 @@ export const useDatabase = () => {
       // so paging on `date` alone can repeat a row on one page and drop it from
       // the next. fetchAllPaginated's own header states the same rule.
       const data = await fetchAllPaginated<any>(
-        (from, to) => withTimeout(
+        (from, to) => withTimeout(Promise.resolve(
           supabase
             .from('receipts')
             .select('*')
             .eq('company_id', companyId)
             .order('date')
             .order('id', { ascending: true })
-            .range(from, to),
+            .range(from, to)),
           8000
         ),
         // Domain vocabulary: 'Beleg' stays German in both languages.

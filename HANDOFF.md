@@ -1,6 +1,8 @@
 # Handoff
 
-Last updated: **31.12.2026**
+Last updated: **01.01.2027**
+
+- **01.01.2027: the simulated chain now connects to the real Reidey ride instead of treating its destination as optional** (`full-month/4.19.0`; no migration, `SCHEMA_EPOCH` unchanged, no host step). The first approach remains from the company base. The last generated passenger ride before an imported ride must end at its located pickup; the first afterward starts at its located drop-off. If that required route cannot fit, the generator no longer substitutes a random destination or falls back to an unrelated ordinary shift; it may keep the other side if that part fits. Typed note rides retain their earlier best-effort endpoint behavior. The imported row stays untouched and `IMPORTIERT`; generated rows stay `SIMULIERT`. Checks: 34 full-month tests, all 3 real-bridge tests, and the targeted typed-ride compatibility test passed. `npm run typecheck` still reports the repository's existing errors in unrelated files; no simulator file appears in its errors. Changes are local only; nothing pushed and no PR opened.
 
 - **31.12.2026: the panel notes whether the Fahrtenbuch of a document request was sent** (branch `feat/document-request-handling`, PR #644 into `staging`). "Dokumentanfragen" has a column Fahrtenbuch with three states (Nicht gesendet, In Bearbeitung, Gesendet), changed by the owner or support; every change is in the audit log. It is a note: nothing is mailed, and the customer does not see it.
   - **Migration `20261231140000_monthly_document_request_handling.sql`**, additive; `SCHEMA_EPOCH` unchanged, no `.env` key, no host step. Tests, typecheck, build and the RLS kit run on CI only.

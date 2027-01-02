@@ -423,7 +423,7 @@ const BelegePage: React.FC = () => {
             ? (data) => handleUpdateReceipt(editingReceipt.id, data)
             : handleAddReceipt
           }
-          receipt={editingReceipt}
+          receipt={editingReceipt ?? undefined}
           title={editingReceipt ? t('belege.edit') : t('belege.new')}
           drivers={drivers}
           existingReceipts={receipts}

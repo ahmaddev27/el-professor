@@ -222,12 +222,6 @@ function minutesToTimeStr(m: number): string {
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
 
-function parseCents(s: string): number {
-  const normalized = s.replace(',', '.').trim();
-  if (!normalized) return 0;
-  const n = parseFloat(normalized);
-  return isNaN(n) ? 0 : Math.round(n * 100);
-}
 
 function centsToDisplay(cents: number): string {
   return (cents / 100).toFixed(2).replace('.', ',');
@@ -360,32 +354,6 @@ function canMoveToOwner(block: DayBlock, ownerOccupied: OccupiedMap): boolean {
     }
   }
   return true;
-}
-
-function computeGrossFromTrips(trips: FahrtenbuchTrip[], driverId: string, hourlyCents: number): number {
-  if (hourlyCents <= 0 || trips.length === 0) return 0;
-  let totalMins = 0;
-  const segsByDate = new Map<string, ReturnType<typeof normalizeTripServiceDate>>();
-  const segById = new Map<string, ReturnType<typeof normalizeTripServiceDate>[number]>();
-  for (const trip of trips) {
-    const segs = normalizeTripServiceDate(trip);
-    for (const seg of segs) {
-      segById.set(seg.id, seg);
-      if (!segsByDate.has(seg.serviceDate)) segsByDate.set(seg.serviceDate, []);
-      segsByDate.get(seg.serviceDate)!.push(seg);
-    }
-  }
-  for (const [, segs] of segsByDate) {
-    segs.sort((a, b) => a.startMinutes - b.startMinutes);
-    const blocks = groupRidesIntoBlocks(segs, driverId, segs[0]?.serviceDate ?? '');
-    const { merged } = mergeBlocksIfNeeded(blocks);
-    for (const b of merged) {
-      const start = minutesToTimeStr(b.startMin);
-      const end = minutesToTimeStr(b.endMin);
-      totalMins += segDuration(start, end);
-    }
-  }
-  return Math.round((totalMins / 60) * hourlyCents);
 }
 
 export interface GrossBreakdown {

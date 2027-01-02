@@ -13,7 +13,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   X, Upload, CheckCircle2, AlertTriangle, RefreshCw,
-  Database, Filter, ChevronDown,
+  Database, Filter,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useTranslation } from '../contexts/LanguageContext';

@@ -16,7 +16,7 @@ import {
   Lock,
   Link2,
 } from 'lucide-react';
-import { useCompanySettings, resolveLogoUrl } from '../contexts/CompanySettingsContext';
+import { useCompanySettings } from '../contexts/CompanySettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { CompanySettingsFormData } from '../types/settings';
 import { supabase } from '../lib/supabase';

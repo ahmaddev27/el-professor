@@ -5,17 +5,16 @@ import { NIGHT_PREMIUM_START_HOUR, PREMIUM_RATES, premiumDaySegments, premiumPay
 import { computeLohnartSeconds } from '../utils/historicalWorkingHoursCleanEngine';
 import { resolveNoteBehavior } from '../utils/noteBehavior';
 import { absenceDays, findNoteConflicts, planNoteDays, type NoteConflict } from '../utils/stundennachweisNoteDays';
-import { ChevronLeft, ChevronRight, Download, RefreshCw, ArrowRight, Clock, StickyNote, Moon, Sun, Star, Save, FileSpreadsheet, AlertTriangle, CalendarRange, ChevronDown, Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, RefreshCw, ArrowRight, Clock, StickyNote, Moon, Sun, Star, Save, AlertTriangle, CalendarRange, ChevronDown, Loader2 } from 'lucide-react';
 import { categorizeWarnings, formatDateDE, groupByDate, type WarningGroup } from '../utils/warningCategories';
 import { supabase } from '../lib/supabase';
 import { useCompanySettings } from '../contexts/CompanySettingsContext';
 import { format, getDaysInMonth } from 'date-fns';
-import { exportFahreruebersichtToExcel, SavedStundennachweis, DriverSummary } from '../utils/fahreruebersichtExport';
 import { useSuperAdmin } from '../contexts/SuperAdminContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import type { TranslationKey } from '../i18n';
 import { engineText } from '../i18n/engineMessage';
-import { ACTIVE_DRIVER_STATUS, isDeactivatedDriver } from '../utils/driverStatus';
+import { ACTIVE_DRIVER_STATUS } from '../utils/driverStatus';
 import {
   Alert,
   Badge,
@@ -218,12 +217,6 @@ function dateIsHoliday(d: Date, bundesland?: string | null): boolean {
 
 // Returns all holiday date-strings for a specific month (1-based) and year.
 // Used to pre-check whether any holidays exist before attempting allocation.
-function getHolidaysInMonth(year: number, month: number, bundesland?: string | null): string[] {
-  const all = getHolidaysForYear(year, bundesland);
-  const prefix = `${year}-${String(month).padStart(2, '0')}-`;
-  return [...all].filter(k => k.startsWith(prefix)).sort();
-}
-
 // ─── Types ─────────────────────────────────────────────────────────────────
 
 interface DriverOption {
@@ -298,12 +291,37 @@ function deserializeRowDate(row: Record<string, unknown>, month: number, year: n
 
 // Restore a rows_json array from DB to proper DayRow[] with Date objects.
 function deserializeRows(rawRows: unknown[], month: number, year: number): DayRow[] {
-  return (rawRows as Record<string, unknown>[]).map(r => ({
-    ...(r as DayRow),
-    von3: (r as Record<string, unknown>).von3 as string ?? '',
-    bis3: (r as Record<string, unknown>).bis3 as string ?? '',
-    date: deserializeRowDate(r, month, year),
-  }));
+  return rawRows
+    .filter((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null)
+    .map(r => {
+      const text = (key: string): string => {
+        const value = r[key];
+        return typeof value === 'string' ? value : '';
+      };
+      const bool = (key: string): boolean => {
+        const value = r[key];
+        return typeof value === 'boolean' ? value : false;
+      };
+      return {
+        dayIndex: typeof r.dayIndex === 'number' ? r.dayIndex : 1,
+        date: deserializeRowDate(r, month, year),
+        weekday: text('weekday'),
+        isSat: bool('isSat'),
+        isSun: bool('isSun'),
+        isHol: bool('isHol'),
+        von1: text('von1'), bis1: text('bis1'),
+        von2: text('von2'), bis2: text('bis2'),
+        von3: text('von3'), bis3: text('bis3'),
+        grundlohn: text('grundlohn'),
+        nachtarbeit: text('nachtarbeit'),
+        nachtarbeit04: text('nachtarbeit04'),
+        samstag: text('samstag'),
+        sonntag: text('sonntag'),
+        feiertag: text('feiertag'),
+        weihnachten: text('weihnachten'),
+        noteHighlight: bool('noteHighlight'),
+      };
+    });
 }
 
 // The rows as `rows_json` keeps them after a save on this page. A sheet first
@@ -896,12 +914,10 @@ export function generatePlan(params: PlanParams): DayRow[] {
   const chosenPlain      = spreadSelect(allPlainWeekdays,     plainBudgetCents);
   const plainUsed        = new Set(chosenPlain);
   const nightCandidatePool = allPlainWeekdays.filter(idx => !plainUsed.has(idx));
-  const plainCandidates    = []; // unused days for spillover — populated below
   const chosenNight      = spreadSelect(nightCandidatePool,   nightBudgetCents);
   const chosenDayPremium = spreadSelect(dayPremiumCandidates, dayPremiumBudgetCents);
   const chosen           = [...chosenPlain, ...chosenNight, ...chosenDayPremium].sort((a, b) => a - b);
   // Spillover pool: weekdays not assigned to any bucket
-  const nightUsed = new Set(chosenNight);
   const allUsed   = new Set(chosen);
   const spilloverCandidates = allPlainWeekdays.filter(idx => !allUsed.has(idx));
 
@@ -922,7 +938,6 @@ export function generatePlan(params: PlanParams): DayRow[] {
   const dayStartPool   = dayStartPools[seed % dayStartPools.length];
 
   const nightSet      = new Set(chosenNight);
-  const dayPremSet    = new Set(chosenDayPremium);
 
   // Per-day effective rate (cents per worked minute).
   // For night candidates, the rate includes a partial night premium estimate
@@ -2124,18 +2139,6 @@ interface PdfData {
   simulated: boolean;
 }
 
-/**
- * Map planning behavior to a German label. Stays German in both UI languages:
- * the value is passed to exportStundennachweisAsPdf as `note_type` and is
- * printed in the notes block of the Stundennachweis handed to the Steuerberater.
- */
-function behaviorLabel(n: Note): string | null {
-  const beh = resolveNoteBehavior(n);
-  if (beh === 'exclude_from_plan')    return 'Abwesenheit';
-  if (beh === 'must_include_in_plan') return 'Pflichtnotiz';
-  return null;
-}
-
 function exportPDF(data: PdfData, filename: string): void {
   const { rows } = data;
 
@@ -2183,7 +2186,21 @@ function exportPDF(data: PdfData, filename: string): void {
     };
   });
   exportStundennachweisAsPdf(
-    { ...data, notes: pdfNotes, warnings: data.warnings ?? [], simulated: data.simulated },
+    {
+      ...data,
+      rows: data.rows.map(row => ({ ...row })),
+      totals: {
+        grundlohn: data.totals.grundlohn,
+        nachtarbeit: data.totals.nachtarbeit,
+        nacht04: data.totals.nacht04,
+        sonntag: data.totals.sonntag,
+        feiertag: data.totals.feiertag,
+        weihnachten: data.totals.weihnachten,
+      },
+      notes: pdfNotes,
+      warnings: data.warnings ?? [],
+      simulated: data.simulated,
+    },
     filename,
   );
 }
@@ -2636,7 +2653,7 @@ export const Timesheet: React.FC<{
   highlightDay?: number | null;
   /** Days an absence note owns: a blank one says why instead of looking forgotten. */
   absentDays?: ReadonlySet<number>;
-}> = ({ driver, month, year, rows, onRowChange, totals, targetSalary, hourlyRate, calcSalary, highlightDay, absentDays }) => {
+}> = ({ driver, month, year, rows, onRowChange, totals, highlightDay, absentDays }) => {
   const { t } = useTranslation();
   const monthName = MONTH_NAMES_DE[month - 1];
 
@@ -3273,9 +3290,6 @@ const StundennachweisPage: React.FC = () => {
    * of production (28.09.2026), so this is the write path in use.
    */
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [generatingExcel, setGeneratingExcel] = useState(false);
-  const [fueMonth, setFueMonth] = useState(new Date().getMonth() + 1);
-  const [fueYear, setFueYear] = useState(new Date().getFullYear());
 
   const [selDriverId, setSelDriverId] = useState('');
   const [selMonth,    setSelMonth]    = useState(0);
@@ -3592,54 +3606,6 @@ const StundennachweisPage: React.FC = () => {
       setSaveError(detail || t('overview.error.unknown'));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleGenerateFahreruebersicht = async () => {
-    if (!companyId) return;
-    setGeneratingExcel(true);
-    try {
-      const [{ data: driversData }, { data: savedData }] = await Promise.all([
-        supabase.from('drivers').select('id, name, personalnummer, status').eq('company_id', companyId).order('name'),
-        supabase.from('saved_stundennachweise').select('*').eq('company_id', companyId).eq('month', fueMonth).eq('year', fueYear),
-      ]);
-      const savedMap = new Map<string, SavedStundennachweis>();
-      for (const s of (savedData || [])) savedMap.set(s.driver_id, s as SavedStundennachweis);
-      // The Fahrerübersicht is a RECORD of one past month, so its predicate is
-      // the month's own drivers, not today's roster: active, plus anyone with a
-      // saved Stundennachweis for exactly this month and year. The read used to
-      // ask the database for active drivers only, which dropped a driver who had
-      // been deactivated since from the overview of a month they worked, while
-      // `saved_stundennachweise` still held their hour record. Filtering here
-      // rather than in the query is what keeps it month-scoped: a former driver
-      // with no saved record for this month still adds no empty row.
-      //
-      // BE EXACT ABOUT WHAT THIS FIXES: `handleGenerateFahreruebersicht` is
-      // referenced nowhere — it, `generatingExcel`, `setFueMonth` and
-      // `setFueYear` are all in the typecheck baseline as unused, so the UI that
-      // once called it is gone and this export cannot currently be reached. It is
-      // dead code inside a live file, the hazard CLAUDE.md records for
-      // `AutoShiftPlanView`. So no operator has produced a wrong sheet from it;
-      // the correction is to the rule, against the day it is rewired, and it is
-      // not evidence that a statutory document went out short a driver.
-      const driverSummaries: DriverSummary[] = (driversData || [])
-        .filter(d => !isDeactivatedDriver(d) || savedMap.has(d.id))
-        .map(d => ({
-          driver_id:      d.id,
-          driver_name:    d.name,
-          personalnummer: d.personalnummer ?? null,
-          saved:          savedMap.get(d.id) ?? null,
-        }));
-      exportFahreruebersichtToExcel({
-        month:       fueMonth,
-        year:        fueYear,
-        companyName: companySettings?.company_name ?? '',
-        drivers:     driverSummaries,
-      });
-    } catch (e) {
-      console.error('Fehler beim Generieren:', e);
-    } finally {
-      setGeneratingExcel(false);
     }
   };
 

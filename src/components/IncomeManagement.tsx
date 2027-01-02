@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Check, DownloadCloud, Download, Info, Pencil, Plus, RefreshCw, Save, Trash2, TrendingUp, Users, X } from 'lucide-react';
-import { Income, IncomeFormData, Driver, INCOME_TYPES } from '../types/receipt';
+import { Income, IncomeFormData, Driver } from '../types/receipt';
 import { supabase } from '../lib/supabase';
 import { deleteChecked } from '../lib/writeOutcome';
 import { useAuth } from '../contexts/AuthContext';
 import { useCompanyScope } from '../hooks/useCompanyScope';
 import { pageWriteRights } from '../lib/pageWriteRights';
 import { useToast } from '../contexts/ToastContext';
-import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, subMonths, getMonth, getYear } from 'date-fns';
+import { format, startOfYear, endOfYear, subMonths, getMonth, getYear } from 'date-fns';
 import { handleDatabaseError } from '../utils/errorHandler';
 import { fetchAllPaginated } from '../utils/fetchAllPaginated';
 import { buildIncomeSheets } from '../utils/listExportSheets';
@@ -133,7 +133,7 @@ const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers, headerActi
   const [selectedDriver, setSelectedDriver] = useState('');
   const [selectedType, setSelectedType] = useState<string>('');
 
-  const { user, profile } = useAuth();
+  const { profile } = useAuth();
   // The rights of the company the session is in — see BelegePage.
   const scope = useCompanyScope();
   // The page the database asks (income), so the browser asks the same question.
@@ -762,19 +762,6 @@ const IncomeManagement: React.FC<IncomeManagementProps> = ({ drivers, headerActi
         ) : (
           <>
             {euro(Number(income.amount))}
-            {/* Unreachable: 'nettofahrt' is not in IncomeType
-                ('bargeld' | 'umsatz' | 'trinkgeld' | 'aktionen'),
-                so this suffix has never rendered. Left disabled
-                rather than repointed — trip_count is populated on
-                all four types in production, so the data does not
-                say which one was meant, and guessing would switch
-                on a suffix across 266 rows of a money screen.
-                TS2367 marks it until someone decides. */}
-            {income.type === 'nettofahrt' && income.trip_count != null && (
-              <span className="ms-2 text-xs font-normal text-fg-subtle">
-                {t('inc.tripsSuffix', { count: income.trip_count })}
-              </span>
-            )}
           </>
         ),
       className: 'ps-1 pe-2 sm:px-4',

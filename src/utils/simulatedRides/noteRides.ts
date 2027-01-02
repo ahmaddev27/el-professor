@@ -545,7 +545,7 @@ function extendPlans(t: Tally, env: NoteRideEnv): void {
 }
 
 /** Where a stretch between fixed points must leave the car: at the base, at a located typed ride's pickup, or anywhere. */
-type FillEnd = { endAtBase: true } | { endAt: PoolAddress } | Record<string, never>;
+type FillEnd = { endAtBase: true } | { endAt: PoolAddress; finalDropoffRequired?: boolean } | Record<string, never>;
 
 /**
  * Simulated neighbours between fixed points: ordinary shifts. One before a typed ride at the base anchor ends at the
@@ -557,7 +557,15 @@ function fill(
   after: FixedRidePlaces | null, owner: { shiftId: string; driver: SimDriver },
 ): { rides: SimRide[]; endMs: number } {
   if (to - from < 20 * MINUTE) return { rides: [], endMs: from };
-  const plan: PlannedShift = { vehicle, startMs: from, plannedEndMs: to, operatingDay: day, ...end, ...(after ? { after } : {}) };
+  const plan: PlannedShift = {
+    vehicle, startMs: from, plannedEndMs: to, operatingDay: day, ...end,
+    // Keep the final passenger destination aligned with the next fixed pickup when that route fits.
+    ...('endAt' in end ? {
+      finalDropoff: end.endAt,
+      ...(end.finalDropoffRequired ? { finalDropoffRequired: true } : {}),
+    } : {}),
+    ...(after ? { after } : {}),
+  };
   const run = runShift(env.ctx, plan, { shiftId: owner.shiftId, vehicle, driver: owner.driver });
   return run ? { rides: run.rides, endMs: run.endMs } : { rides: [], endMs: from };
 }
@@ -598,10 +606,12 @@ function buildPart(env: PlacedEnv, planned: Planned, spec: PartSpec, driver: Sim
   const owner = { shiftId: spec.id, driver };
   for (const typed of spec.typed) {
     const places = env.located.get(typed.id) ?? null;
-    const head = fill(env, vehicle, group.day, cursor, typed.startMs, places ? { endAt: places.pickup } : { endAtBase: true }, after, owner);
+    const real = realOf(typed);
+    const head = fill(env, vehicle, group.day, cursor, typed.startMs, places
+      ? { endAt: places.pickup, ...(real ? { finalDropoffRequired: true } : {}) }
+      : { endAtBase: true }, after, owner);
     rides.push(...head.rides);
     // A real trip makes no ride of the month: the shift carries it, and the rides before and after are driven around it.
-    const real = realOf(typed);
     if (real) embedded.push(embeddedTripOf(real, env.ctx));
     else rides.push(typedRide(typed, spec.id, vehicle, driver, env.ctx, spec.startMs, places));
     cursor = typed.endMs;
