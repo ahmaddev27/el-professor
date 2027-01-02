@@ -1349,7 +1349,7 @@ export default function CompaniesPage() {
         />
         {editingCompany && (
           <EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)}
-            onUpdated={updated => { setEditingCompany(null); loadCompanies(); }} />
+            onUpdated={() => { setEditingCompany(null); loadCompanies(); }} />
         )}
         {lifecycleModal && (
           <LifecycleConfirmModal

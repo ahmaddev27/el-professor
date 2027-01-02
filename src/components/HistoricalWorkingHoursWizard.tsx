@@ -7456,6 +7456,7 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
       // 4: Inhaber non-conflict
       await step(4);
       const unassigned = p2.surplusBlocks.filter(b => !p2.assignments.some(a => a.blockId === b.blockId));
+      const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
       const ncResult = runInhaberNonConflictStep(unassigned, inhaberName, ownerProtectedBlocks(p1.blocks, p2.protectedCarried));
       setInhaberNcResult(ncResult);
 
@@ -8380,7 +8381,6 @@ export default function HistoricalWorkingHoursWizard({ onBack }: Props) {
           onApplyFreeWindowSearch={() => {
             if (!inhaberLcResult || !inhaberNcResult || !assignmentResult || !phase1Result) return;
             try {
-              const inhaberName = driverConfigs.find(c => c.isOwner)?.driverName ?? 'Inhaber';
               const fwsResult = runInhaberFreeWindowSearch(
                 inhaberNcResult.assignedToInhaberBlocks,
                 inhaberLcResult.selectedBlocks,

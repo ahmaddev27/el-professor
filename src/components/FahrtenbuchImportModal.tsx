@@ -356,7 +356,7 @@ const FahrtenbuchImportModal: React.FC<Props> = ({
   // falling back to the automatic match, and named below, so a stored mapping
   // can never quietly resolve to a different column.
   const [mappingMatch, setMappingMatch] = useState<ColumnMappingMatch>('none');
-  const [mappingShapeKey, setMappingShapeKey] = useState('');
+  const [, setMappingShapeKey] = useState('');
   const [mappingAppliedCount, setMappingAppliedCount] = useState(0);
   const [mappingMissing, setMappingMissing] = useState<MissingMappedColumn[]>([]);
   const [mappingSavedAt, setMappingSavedAt] = useState('');
